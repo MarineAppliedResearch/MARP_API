@@ -298,11 +298,12 @@ describe('Jellyfin (V2) routes', () => {
         expect(res.status).toBe(204);
     });
 
-    it('GET /items/:id/images/:imageType redirects to a direct Jellyfin image URL', async () => {
+    it('GET /items/:id/images/:imageType redirects to the image on the pass-through MARP serves', async () => {
         const res = await request(app).get('/api/v2/jellyfin/items/video1/images/Primary');
 
         expect(res.status).toBe(302);
-        expect(res.headers.location).toContain('/Items/video1/Images/Primary');
+        // Same-origin, so a page served over https can load it; Jellyfin itself is plain http.
+        expect(res.headers.location).toMatch(/^\/jellyfin\/Items\/video1\/Images\/Primary\?/);
     });
 
     it('GET /items/:id/trickplay with an explicit valid width returns parsed tile metadata', async () => {

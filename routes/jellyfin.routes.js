@@ -45,6 +45,24 @@
 const jellyfinController = require('../controller/jellyfin.controller');
 const { asyncHandler } = require('../middleware/error-contract.middleware');
 const { registerOpenApiRoute } = require('../docs/openapi-route-registry');
+const { PROXY_PATH: JELLYFIN_PROXY_PATH } = require('../middleware/jellyfin-proxy.middleware');
+
+/**
+ * The same Jellyfin address, on MARP's own pass-through (`/jellyfin/...`) instead.
+ *
+ * Jellyfin is plain http on another machine, and a page served over https may not load a
+ * picture from it -- so the Inference screen's video pictures were broken whenever MARP was
+ * opened at its https address. The pass-through is how the video player reaches Jellyfin
+ * for the same reason (#181).
+ *
+ * @param {string} jellyfinUrl - An absolute Jellyfin URL.
+ * @returns {string} The same path and query under MARP's pass-through.
+ */
+function throughMarp(jellyfinUrl) {
+    const url = new URL(jellyfinUrl);
+
+    return `${JELLYFIN_PROXY_PATH}${url.pathname}${url.search}`;
+}
 
 /**
  * Shared OpenAPI parameter documentation for the optional client-identity
@@ -368,7 +386,7 @@ function registerJellyfinRoutes(app) {
         path: '/api/v2/jellyfin/items/:id/images/:imageType',
         summary: 'Resolve and redirect to a Jellyfin item image',
         description:
-            'Builds a Jellyfin image URL (e.g. Primary poster, Thumb) for the item and responds with an HTTP redirect to it, following the same signed-redirect pattern as /stream -- MARP never proxies the image bytes itself.',
+            'Builds a Jellyfin image URL (e.g. Primary poster, Thumb) for the item and redirects to it **on the Jellyfin pass-through MARP serves** (`/jellyfin/...`), so the picture loads on a page served over https; Jellyfin itself is plain http. The pass-through needs a MARP session that may read observations.',
         tags: [JELLYFIN_TAG],
         parameters: [
             { in: 'path', name: 'id', required: true, schema: { type: 'string' }, description: 'Jellyfin item id.' },
@@ -379,11 +397,11 @@ function registerJellyfinRoutes(app) {
         ],
         responses: {
             302: {
-                description: 'Redirect to a direct Jellyfin image URL.',
+                description: 'Redirect to the Jellyfin image on the pass-through MARP serves.',
                 headers: {
                     Location: {
                         schema: { type: 'string', format: 'uri' },
-                        description: 'Absolute Jellyfin image URL, including a short-lived access token.',
+                        description: 'The path of the image under `/jellyfin`, including a short-lived access token.',
                     },
                 },
             },
@@ -400,7 +418,7 @@ function registerJellyfinRoutes(app) {
                 },
                 extractClientIdentity(req)
             );
-            res.redirect(302, imageUrl);
+            res.redirect(302, throughMarp(imageUrl));
         }),
     });
 
