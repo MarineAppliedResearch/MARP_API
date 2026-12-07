@@ -1,25 +1,25 @@
 ---
-task: MarineAppliedResearch/MARP_API#379
+task: MarineAppliedResearch/MARP_API#381
 repos: [MARP_API]
 status: implementing
 needs: []
 ---
 
-# Remove model rows with no weights, and fix video pictures over https
+# Promote the R-reviewed training data as Legacy Review
 
-Issue: MarineAppliedResearch/MARP_API#379 · Branch: `379-model-rows-and-video-pictures` from `develop`
+Issue: MarineAppliedResearch/MARP_API#381 · Branch: `381-legacy-review-promotions` from `develop`
 
 ## Goal
 
-After restoring production into the development database: only models MARP can run appear,
-and the Inference screen's video pictures load at MARP's https address.
+The observations biologists marked `R` in the note count as approved for training, so a
+dataset can be built from them.
 
 ## Decisions
 
-- **2026-12-07** (Isaac) — A model with no weights should not be in the database. Removed by
-  migration, archived in `legacy_model_archive` so the migration can be undone.
-- **2026-12-07** — Video pictures go through the `/jellyfin/...` pass-through MARP already
-  serves for the video player, so they are same-origin.
+- **2026-12-07** (Isaac) — "the R notes are already decided, just put them in as Legacy
+  Review." A `Legacy Review` account (no login) is the reviewer of record.
+- Same rules as the earlier R migration: training only, the note is kept, an existing
+  decision wins, exactly `R` (not `r`).
 
 ## Open assumptions
 
@@ -27,14 +27,12 @@ None.
 
 ## Requirements
 
-- **R1** — Every `ml_models` row with no `artifact_sha256` is removed with its species rows,
-  training runs, epochs, summaries and curves; each is archived first, and `down` restores it.
-- **R2** — No model an observation points at is ever removed.
-- **R3** — `GET /api/v2/jellyfin/items/:id/images/:imageType` redirects to a same-origin path
-  under `/jellyfin`.
+- **R1** — Every observation whose note is exactly `R` and has no training decision gets a
+  `promoted` training decision by `Legacy Review`, in the log and the current view.
+- **R2** — Observations that already have a training decision are left alone.
+- **R3** — `down` removes exactly what `up` wrote, and the account if nothing else uses it.
 
-## Status
+## Verification
 
-- **Gate:** implementing
-- **Notes:** R1 run up, down and up on the development database (production copy): 65 models
-  to 2, everything restored exactly on `down`. R3 covered by `tests/jellyfin.test.js`.
+On the development database (2026-12-07 production backup): up promoted 4,274; down
+returned promoted to 0 and removed the account; up again promoted 4,274.
