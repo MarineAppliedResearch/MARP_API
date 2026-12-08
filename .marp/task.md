@@ -32,7 +32,17 @@ None.
 - **R2** — Observations that already have a training decision are left alone.
 - **R3** — `down` removes exactly what `up` wrote, and the account if nothing else uses it.
 
+- **R4** — Observations older GUI builds saved under a Jellyfin item id are renamed to the
+  video's file name, in the spelling their session already uses, by a re-runnable script
+  (`scripts/name-videos-by-file.js`). `video_source_renames` keeps the old values; `--undo`
+  restores them. Isaac, 2026-12-07: "we don't want to run things by jellyfin id, because
+  those ids change." Production needs the script run by hand when promoted.
+
 ## Verification
 
 On the development database (2026-12-07 production backup): up promoted 4,274; down
 returned promoted to 0 and removed the account; up again promoted 4,274.
+
+Rename on the development database: 13,156 observations renamed (190 ids named by Jellyfin,
+3 vanished ids by their session's only video, 3 ids left as they are). `--undo` restored
+every row exactly (whole-table digest matched), and re-applying gave the same result.
