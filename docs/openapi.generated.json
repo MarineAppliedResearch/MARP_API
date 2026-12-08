@@ -13352,6 +13352,94 @@
         }
       }
     },
+    "/v2/training_run/{id}/epochs/classes": {
+      "get": {
+        "summary": "Each species' score at every epoch of one training run",
+        "description": "Per-class validation precision, recall, F1, AP50 and AP50-95 for every epoch, as flat rows ordered by family, class and epoch -- one line per class on a chart. The end-of-run per-class figures are `GET /training_run/{id}/metrics`; these are the same numbers taken at every epoch, so a species that collapses mid-run is visible while the run is going rather than after it.\n\n`class_name` is the model's own class name; no species is resolved here. A class the validator did not score in an epoch has no row for that epoch, and nulls are nulls -- a gap, not a zero. `support` and `image_count` say how many instances and frames the row rests on.\n\nEmpty for a run that has not finished an epoch, and for every run trained by a worker older than 0.1.29, which did not send these. Not a 404: the run exists either way. Requires the `models:read` permission.",
+        "tags": [
+          "V2 · MachineLearning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The training run whose per-class epochs to read."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its per-class epoch rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "epoch_number": {
+                        "type": "integer"
+                      },
+                      "metric_family": {
+                        "type": "string",
+                        "example": "box"
+                      },
+                      "class_name": {
+                        "type": "string",
+                        "example": "Red gorgonian"
+                      },
+                      "precision": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "recall": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "f1_score": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "map50": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "map5095": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "support": {
+                        "type": "integer",
+                        "nullable": true
+                      },
+                      "image_count": {
+                        "type": "integer",
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
     "/v2/training_run/{id}/metrics": {
       "get": {
         "summary": "What one training run measured when it finished",
@@ -15368,7 +15456,7 @@
     "/v2/jellyfin/items/{id}/images/{imageType}": {
       "get": {
         "summary": "Resolve and redirect to a Jellyfin item image",
-        "description": "Builds a Jellyfin image URL (e.g. Primary poster, Thumb) for the item and responds with an HTTP redirect to it, following the same signed-redirect pattern as /stream -- MARP never proxies the image bytes itself.",
+        "description": "Builds a Jellyfin image URL (e.g. Primary poster, Thumb) for the item and redirects to it **on the Jellyfin pass-through MARP serves** (`/jellyfin/...`), so the picture loads on a page served over https; Jellyfin itself is plain http. The pass-through needs a MARP session that may read observations.",
         "tags": [
           "V2 · Jellyfin"
         ],
@@ -15432,14 +15520,14 @@
         ],
         "responses": {
           "302": {
-            "description": "Redirect to a direct Jellyfin image URL.",
+            "description": "Redirect to the Jellyfin image on the pass-through MARP serves.",
             "headers": {
               "Location": {
                 "schema": {
                   "type": "string",
                   "format": "uri"
                 },
-                "description": "Absolute Jellyfin image URL, including a short-lived access token."
+                "description": "The path of the image under `/jellyfin`, including a short-lived access token."
               }
             }
           },
