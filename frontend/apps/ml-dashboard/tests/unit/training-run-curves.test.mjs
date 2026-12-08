@@ -2570,3 +2570,65 @@ test('a trainer picture opens large, and steps through the rest of the gallery',
   viewer.dispatchEvent(new screen.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.ok(viewer.hidden, 'and Escape closes it');
 });
+
+/* Each species' score at every epoch (#268). The overall mAP is a mean over classes, so a
+   rare species collapsing while the common ones hold barely moves it -- the CAMPA group-1
+   run lost red gorgonian from 0.76 to 0.35 AP@50 while its overall curve only sagged. */
+
+/** One per-class epoch row, as `GET /training_run/:id/epochs/classes` serves it. */
+const classRow = (epochNumber, className, values = {}) => ({
+  epoch_number: epochNumber, metric_family: 'box', class_name: className,
+  precision: null, recall: null, f1_score: null, map50: null, map5095: null,
+  support: 31, image_count: 12, ...values,
+});
+
+/** A species card out of an opened run panel, by its title. */
+const speciesCard = (detail, title) => [...detail.querySelectorAll('.evaluation-card')]
+  .find((one) => (one.querySelector('h5')?.textContent || '') === title);
+
+test('each species gets its own line per epoch, and an unscored epoch is a gap', async (t) => {
+  const screen = await drawScreen('training.html', {
+    ...answers([epoch(1, { map50: 0.8 }), epoch(2, { map50: 0.7 }), epoch(3, { map50: 0.6 })]),
+    trainingRunEpochClasses: async () => [
+      classRow(1, 'Fish-eating anemone', { map50: 0.95, recall: 0.9 }),
+      classRow(2, 'Fish-eating anemone', { map50: 0.94, recall: 0.9 }),
+      classRow(3, 'Fish-eating anemone', { map50: 0.93, recall: 0.88 }),
+      classRow(1, 'Red gorgonian', { map50: 0.64, recall: 0.55 }),
+      // Not scored at epoch 2: no row, so the line breaks there.
+      classRow(3, 'Red gorgonian', { map50: 0.35, recall: 0.26 }),
+    ],
+  });
+
+  t.after(screen.close);
+
+  const detail = await open(screen, 21779);
+  const ap = speciesCard(detail, 'AP@50 by species');
+
+  assert.ok(ap, 'the AP@50 by species card is drawn');
+  assert.deepEqual(seriesIn(ap, 'species-Red gorgonian').data, [0.64, null, 0.35],
+    'the collapse is drawn, and the epoch it was not scored is a gap rather than a zero');
+  assert.deepEqual(seriesIn(ap, 'species-Fish-eating anemone').data, [0.95, 0.94, 0.93]);
+  assert.deepEqual(yShown(ap), [0, 1], 'a fixed axis, as on the overall quality chart');
+
+  const recall = speciesCard(detail, 'Recall by species');
+  assert.deepEqual(seriesIn(recall, 'species-Red gorgonian').data, [0.55, null, 0.26]);
+
+  // One line per species and no others: no mean line standing in for them.
+  // Copied out: the array belongs to the page's realm, and deepEqual compares prototypes.
+  assert.deepEqual([...chartIn(ap).marpOption.series.map((one) => one.id)].sort(),
+    ['species-Fish-eating anemone', 'species-Red gorgonian']);
+});
+
+test('a run whose worker sent no species scores draws no species cards', async (t) => {
+  const screen = await drawScreen('training.html', {
+    ...answers([epoch(1, { map50: 0.8 })]),
+    trainingRunEpochClasses: async () => [],
+  });
+
+  t.after(screen.close);
+
+  const detail = await open(screen, 21779);
+
+  assert.equal(speciesCard(detail, 'AP@50 by species'), undefined);
+  assert.equal(speciesCard(detail, 'Recall by species'), undefined);
+});

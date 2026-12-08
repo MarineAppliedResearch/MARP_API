@@ -2299,6 +2299,81 @@ function epochChart(spec, epochs) {
 }
 
 /**
+ * One metric, one line per species, over the epochs.
+ *
+ * **Why it exists:** the overall mAP is a mean over classes, so a rare species collapsing
+ * while the common ones hold barely moves it. This is the chart that shows the collapse
+ * while the run is going rather than after it.
+ *
+ * Eight colours, then the same eight dashed, so a species list longer than the palette
+ * still has a line per class that can be told apart. A species the validator did not
+ * score in an epoch leaves a gap there.
+ *
+ * @param {Object} spec - `{title, note, column}`; `column` is the row field to plot.
+ * @param {Object[]} rows - `GET /training_run/:id/epochs/classes`, box family.
+ * @param {Object[]} epochs - The run's epochs, for the x axis.
+ * @returns {string} An `<article>`.
+ */
+function speciesEpochChart(spec, rows, epochs) {
+  const numbers = epochs.map((epoch) => epoch.epoch_number);
+  const classes = [...new Set(rows.map((row) => row.class_name))].sort();
+  const theme = chartTheme();
+  const number = (value) => (value === null || value === undefined ? null : Number(value));
+
+  const option = {
+    grid: { left: 42, right: 18, top: 64, bottom: 36 },
+    xAxis: {
+      type: 'category', data: numbers, boundaryGap: false,
+      name: 'Epoch', nameLocation: 'middle', nameGap: 24, ...theme.axis,
+    },
+    /* Fixed 0 to 1: these are fractions by definition, and a fixed axis lets runs compare by eye. */
+    yAxis: { type: 'value', min: 0, max: 1, ...theme.axis },
+    tooltip: {
+      ...theme.tooltip,
+      valueFormatter: (value) => (value === null || value === undefined ? 'not scored' : Number(value).toFixed(3)),
+    },
+    dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
+    series: classes.map((name, index) => {
+      const { color } = chartKey(`class-${(index % 8) + 1}`);
+      const at = new Map(rows.filter((row) => row.class_name === name)
+        .map((row) => [row.epoch_number, number(row[spec.column])]));
+
+      return {
+        id: `species-${name}`, name, type: 'line',
+        data: numbers.map((epoch) => (at.has(epoch) ? at.get(epoch) : null)),
+        connectNulls: false, symbolSize: 4,
+        lineStyle: { color, width: 2, type: index >= 8 ? [6, 4] : 'solid' }, itemStyle: { color },
+      };
+    }),
+  };
+
+  return `<article class="evaluation-card history-card"><header><div><h5>${spec.title}</h5>`
+    + `<p>${spec.note}</p></div></header>`
+    + `${chartSlot(option, chartText(`${spec.title} by epoch for ${classes.length} species`), { key: epochs.length ? `species-${epochs[0].training_run_id}-${spec.column}` : '' })}</article>`;
+}
+
+/**
+ * The per-species charts for a run, or nothing when it reported none.
+ *
+ * Box family only: that is what a detection run scores. A run from a worker older than
+ * 0.1.29 has no rows, and gets no card rather than an empty one.
+ *
+ * @param {Object[]} rows - `GET /training_run/:id/epochs/classes`.
+ * @param {Object[]} epochs - The run's epochs.
+ * @returns {string}
+ */
+function speciesEpochCharts(rows, epochs) {
+  const box = (rows || []).filter((row) => row.metric_family === 'box');
+
+  if (!box.length || !epochs.length) return '';
+
+  return [
+    { title: 'AP@50 by species', note: 'Higher is better &middot; validation &middot; each species on its own', column: 'map50' },
+    { title: 'Recall by species', note: 'Share of each species&rsquo; animals found &middot; validation', column: 'recall' },
+  ].map((spec) => speciesEpochChart(spec, box, epochs)).join('');
+}
+
+/**
  * What a training job is training, and what that task's panel shows.
  *
  * **Keyed by task so a second one is a list of series rather than a component.** Every run
@@ -3214,6 +3289,8 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
       : 'This run&rsquo;s task is unknown, so there is no set of charts to draw for it.'}</p>`
     : (epochs.length
       ? plan.charts.map((chart) => epochChart(chart, epochs)).join('')
+        /* Each species' line beside the overall ones, when the worker sent them. */
+        + speciesEpochCharts(evidence && evidence.classEpochs, epochs)
       : '<p class="hint">No epoch has been reported yet. This fills in as the run reports them.</p>');
 
   /* **No range control on these.** Their x-axis is the epoch number, not a clock, so
@@ -3484,11 +3561,14 @@ function wireTrainingJobDetail(head, detail) {
         /* **Settled, not awaited together.** The epochs are the charts and the pace is
            two figures beside them; a pace route that is slow or missing on an older MARP
            should cost those two figures, not the panel. */
-        const [gotEpochs, gotPace, gotMetrics, gotFiles] = await Promise.allSettled([
+        const [gotEpochs, gotPace, gotMetrics, gotFiles, gotClasses] = await Promise.allSettled([
           window.MarpApi.trainingRunEpochs(run.id),
           window.MarpApi.trainingRunPace(run.id),
           window.MarpApi.trainingRunMetrics(run.id),
           window.MarpApi.trainingRunArtifacts(run.id),
+          /* Settled like the rest: an older API without the route costs these charts only. */
+          window.MarpApi.trainingRunEpochClasses
+            ? window.MarpApi.trainingRunEpochClasses(run.id) : Promise.resolve([]),
         ]);
 
         if (gotEpochs.status === 'rejected') throw gotEpochs.reason;
@@ -3507,6 +3587,7 @@ function wireTrainingJobDetail(head, detail) {
           metrics: Array.isArray(measured.metrics) ? measured.metrics : [],
           matrices: Array.isArray(measured.confusion_matrices) ? measured.confusion_matrices : [],
           files: gotFiles.status === 'fulfilled' ? gotFiles.value : [],
+          classEpochs: gotClasses.status === 'fulfilled' && Array.isArray(gotClasses.value) ? gotClasses.value : [],
           curves: trainingCurvesByRun.get(run.id) || [],
           curvesState: trainingCurvesByRun.has(run.id) ? 'read' : 'unread',
           steps: await readTrainingSteps(run.id),

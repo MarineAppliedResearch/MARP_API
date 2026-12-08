@@ -87,6 +87,23 @@ function epochEvent(seq, epoch, precision) {
                 // Deliberately unmapped: it must survive on the event and not
                 // break the projection.
                 'lr/pg0': 0.00123,
+                /* Each species' score this epoch, in the blocks worker 0.1.29 sends:
+                   the end-of-run report's shape. Two classes, one scoring higher
+                   each epoch and one lower, so a mix-up between them shows. */
+                metric_families: [{
+                    family: 'box',
+                    overall: { precision: precision, recall: 0.5, map50: 0.6, map5095: 0.3 },
+                    per_class: [
+                        {
+                            class: 'Red gorgonian', precision: 0.7, recall: 0.6 - epoch / 10,
+                            f1: 0.6, ap50: 0.8 - epoch / 10, ap5095: 0.4, support: 31, images: 12,
+                        },
+                        {
+                            class: 'Fish-eating anemone', precision: 0.9, recall: 0.9,
+                            f1: 0.9, ap50: 0.9 + epoch / 100, ap5095: 0.7, support: 240, images: 99,
+                        },
+                    ],
+                }],
             },
         },
     };
@@ -171,19 +188,25 @@ afterAll(async () => {
     await db.sequelize.query('DELETE FROM gpu_job_events WHERE attempt_id = :attemptId', {
         replacements: { attemptId }, logging: false,
     });
-    /* The catalogue outlives the attempt its rows came from: `gpu_attempt_settings`
-       cascades, `inference_settings` does not. Left behind, these are rows this file
-       added to a database it does not own. */
-    await db.sequelize.query(
-        `DELETE FROM inference_settings
-          WHERE engine = 'marp_training'
-            AND name IN ('lr0', 'optimizer', 'momentum',
-                         'compute_device', 'compute_device_index', 'train_script_commit')`,
-        { logging: false }
-    );
     await db.sequelize.query('DELETE FROM gpu_job_attempts WHERE job_id = :jobId', {
         replacements: { jobId }, logging: false,
     });
+    /* The catalogue outlives the attempt its rows came from: `gpu_attempt_settings`
+       cascades, `inference_settings` does not. Left behind, these are rows this file
+       added to a database it does not own.
+
+       **Only the ones nothing else uses**, so after the attempt is gone. A database
+       that has run a real training job already holds these names, referenced by that
+       job's attempt; deleting them is refused by the foreign key and was never this
+       file's to do. */
+    await db.sequelize.query(
+        `DELETE FROM inference_settings s
+          WHERE s.engine = 'marp_training'
+            AND s.name IN ('lr0', 'optimizer', 'momentum',
+                           'compute_device', 'compute_device_index', 'train_script_commit')
+            AND NOT EXISTS (SELECT 1 FROM gpu_attempt_settings a WHERE a.setting_id = s.id)`,
+        { logging: false }
+    );
     await db.sequelize.query('DELETE FROM gpu_jobs WHERE id = :jobId', {
         replacements: { jobId }, logging: false,
     });
@@ -885,6 +908,38 @@ describe('a training job writes training_runs and epochs', () => {
         );
 
         expect(count).toBe(2);
+    });
+
+    test('each epoch keeps each species\' score, and the run serves them per class', async () => {
+        const run = await db.sequelize.query(
+            'SELECT id FROM training_runs WHERE job_id = :jobId',
+            { replacements: { jobId }, type: db.Sequelize.QueryTypes.SELECT, logging: false }
+        );
+
+        const res = await global.api.get(`/api/v2/training_run/${run[0].id}/epochs/classes`);
+
+        expect(res.status).toBe(200);
+
+        // Two classes over two epochs, and the replay above added none.
+        expect(res.body).toHaveLength(4);
+
+        // Ordered by class, then epoch: one line per class without sorting.
+        expect(res.body.map((row) => [row.class_name, row.epoch_number])).toEqual([
+            ['Fish-eating anemone', 1], ['Fish-eating anemone', 2],
+            ['Red gorgonian', 1], ['Red gorgonian', 2],
+        ]);
+
+        // The collapsing species falls and the other rises: nothing swapped between them.
+        const gorgonian = res.body.filter((row) => row.class_name === 'Red gorgonian');
+        expect(gorgonian[0].map50).toBeCloseTo(0.7);
+        expect(gorgonian[1].map50).toBeCloseTo(0.6);
+        expect(gorgonian[1].recall).toBeCloseTo(0.4);
+        expect(gorgonian[1].support).toBe(31);
+        expect(gorgonian[1].image_count).toBe(12);
+        expect(gorgonian[1].metric_family).toBe('box');
+
+        const anemone = res.body.filter((row) => row.class_name === 'Fish-eating anemone');
+        expect(anemone[1].map50).toBeCloseTo(0.92);
     });
 
     test('publishing the result closes the run and records what it actually did', async () => {
