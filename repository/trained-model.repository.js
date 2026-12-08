@@ -78,44 +78,6 @@ function composeName(datasetName, when) {
 
 
 /**
- * Resolves the dataset's class names to species ids.
- *
- * **Exactly one match, or the registration fails.** A name matching nothing, or matching
- * two rows, means the model's vocabulary cannot be stated — and a model registered with a
- * hole in its vocabulary is one the tracking engine will refuse later, somewhere far from
- * here. Common names are not unique across the catalogue, which is why "two matches" is a
- * real case rather than a defensive one.
- *
- * @async
- * @param {Object} db - The models object.
- * @param {string[]} classNames - The dataset's class names, in index order.
- * @param {Object} transaction - The open transaction.
- * @returns {Promise<number[]>} Species ids, in the same order.
- * @throws {Error} When a name does not resolve to exactly one species.
- */
-async function resolveSpecies(db, classNames, transaction) {
-    const ids = [];
-
-    for (const name of classNames) {
-        const rows = await db.sequelize.query(
-            'SELECT id FROM species WHERE comname = :name',
-            { replacements: { name }, type: db.Sequelize.QueryTypes.SELECT, transaction, logging: false }
-        );
-
-        if (rows.length !== 1) {
-            throw new Error(
-                `dataset class "${name}" matches ${rows.length} species by common name; `
-                + 'a model cannot be registered without knowing what it was trained on'
-            );
-        }
-        ids.push(rows[0].id);
-    }
-
-    return ids;
-}
-
-
-/**
  * Registers the model a finished training job produced.
  *
  * Called from the same transaction that closes the training run, so a model never exists
@@ -192,8 +154,7 @@ async function registerTrainedModel({ db, job, transaction }) {
             await publishedRules(db, job.id, transaction), classes.map((c) => c.comname)
         );
     } else {
-        const classNames = await datasetClassNames(db, dataset.dataset_id, transaction);
-        speciesIds = await resolveSpecies(db, classNames, transaction);
+        speciesIds = await datasetSpeciesIds(db, dataset.dataset_id, transaction);
     }
 
     // A name nobody else has. The suffix is a counter rather than a timestamp, because two
@@ -344,16 +305,21 @@ async function deriveModelType(db, { parent, datasetId, transaction }) {
 }
 
 /**
- * The class names a dataset was packaged with.
+ * The species a dataset was packaged with, by id, in class order.
+ *
+ * **By id, never by name.** This used to read the species' common names and look them up
+ * again, which refused every dataset with a name on two lists: "Red sea urchin" is on
+ * Inverts and GULF_Inverts, so every CAMPA group-1 training finished, uploaded its weights
+ * and was then refused, re-queued and trained again from the start (2026-12-08).
  *
  * @async
  * @param {Object} db - The models object.
  * @param {number} datasetId - `datasets.id`.
  * @param {Object} transaction - The open transaction.
- * @returns {Promise<string[]>} The names, in index order.
+ * @returns {Promise<number[]>} Species ids, in index order.
  * @throws {Error} When the dataset has none recorded.
  */
-async function datasetClassNames(db, datasetId, transaction) {
+async function datasetSpeciesIds(db, datasetId, transaction) {
     /* From `dataset_classes`, which records a *species* per index, rather than from the
        `class_names` strings this used to read. The two were written hours apart for the
        same question and settled into one on 2026-10-20 (#268). Resolving strings against
@@ -361,9 +327,8 @@ async function datasetClassNames(db, datasetId, transaction) {
        was renamed -- which has happened in this platform, under records that were correct
        when they were made. An index means a species; the name is how it is printed. */
     const rows = await db.sequelize.query(
-        `SELECT s.comname
+        `SELECT dc.species_id
            FROM dataset_classes dc
-           JOIN species s ON s.id = dc.species_id
           WHERE dc.dataset_id = :id
           ORDER BY dc.class_index`,
         { replacements: { id: datasetId }, type: db.Sequelize.QueryTypes.SELECT, transaction, logging: false }
@@ -376,7 +341,7 @@ async function datasetClassNames(db, datasetId, transaction) {
         );
     }
 
-    return rows.map((row) => String(row.comname));
+    return rows.map((row) => Number(row.species_id));
 }
 
 
