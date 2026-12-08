@@ -238,6 +238,18 @@ class DatasetController {
     }
 
     /**
+     * Each species' score at every epoch of one training run.
+     *
+     * @async
+     * @param {number|string} runId - The training run.
+     * @returns {Promise<Array<Object>>}
+     */
+    async getEpochClassMetricsForRun(runId) {
+        logger.info('Controller: getEpochClassMetricsForRun')
+        return await datasetService.getEpochClassMetricsForRun(runId);
+    }
+
+    /**
      * Create a new ML model record.
      *
      * @async

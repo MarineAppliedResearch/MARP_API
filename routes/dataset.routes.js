@@ -2235,6 +2235,64 @@ function registerDatasetRoutes(app) {
     registerVersionedRoute(app, {
         method: 'get',
         permission: 'models:read',
+        path: '/api/training_run/:id/epochs/classes',
+        summary: 'Each species\' score at every epoch of one training run',
+        description:
+            'Per-class validation precision, recall, F1, AP50 and AP50-95 for every epoch, as flat rows ordered by family, class and epoch -- one line per class on a chart. The end-of-run per-class figures are `GET /training_run/{id}/metrics`; these are the same numbers taken at every epoch, so a species that collapses mid-run is visible while the run is going rather than after it.\n\n'
+            + '`class_name` is the model\'s own class name; no species is resolved here. A class the validator did not score in an epoch has no row for that epoch, and nulls are nulls -- a gap, not a zero. `support` and `image_count` say how many instances and frames the row rests on.\n\n'
+            + 'Empty for a run that has not finished an epoch, and for every run trained by a worker older than 0.1.29, which did not send these. Not a 404: the run exists either way.',
+        tags: ['V1 · MachineLearning'],
+        parameters: [
+            {
+                in: 'path', name: 'id', required: true, schema: { type: 'integer' },
+                description: 'The training run whose per-class epochs to read.',
+            },
+        ],
+        responses: {
+            200: {
+                description: 'Its per-class epoch rows.',
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'array',
+                            items: {
+                                type: 'object',
+                                properties: {
+                                    epoch_number: { type: 'integer' },
+                                    metric_family: { type: 'string', example: 'box' },
+                                    class_name: { type: 'string', example: 'Red gorgonian' },
+                                    precision: { type: 'number', nullable: true },
+                                    recall: { type: 'number', nullable: true },
+                                    f1_score: { type: 'number', nullable: true },
+                                    map50: { type: 'number', nullable: true },
+                                    map5095: { type: 'number', nullable: true },
+                                    support: { type: 'integer', nullable: true },
+                                    image_count: { type: 'integer', nullable: true },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            // Checked, as for the epochs, so a mistyped id is a 404 and not an empty chart.
+            const run = await datasetController.getTrainingRunById(req.params.id);
+
+            if (!run) {
+                throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                    `Training run ${req.params.id} was not found.`);
+            }
+
+            res.json(await datasetController.getEpochClassMetricsForRun(req.params.id));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'models:read',
         path: '/api/training_run/:id/metrics',
         summary: 'What one training run measured when it finished',
         description:

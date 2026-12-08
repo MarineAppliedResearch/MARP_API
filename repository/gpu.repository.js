@@ -40,6 +40,8 @@
 
 const { QueryTypes } = require('sequelize');
 const { epochMetrics, readPhase } = require('../db/epoch-metrics');
+// The end-of-run parser reads each epoch's per-species blocks too: the worker sends the same shape.
+const { finalMetrics } = require('../db/final-metrics');
 const { systemReading } = require('../db/worker-telemetry');
 
 /**
@@ -3151,6 +3153,66 @@ class GpuRepository {
                 transaction,
             }
         );
+
+        await this.recordEpochClassMetrics(trainingRunId, epochNumber, metrics, transaction);
+    }
+
+    /**
+     * Writes each species' score for one epoch, when the worker sent them.
+     *
+     * Read with the same parser as the end-of-run report, because the worker sends
+     * the same blocks: one parser means one answer to what a missing count or a
+     * `nan` means. Only per-class rows are kept; the all-classes row is already the
+     * epoch's own columns.
+     *
+     * An older worker sends no `metric_families`, which writes nothing. A replayed
+     * event inserts nothing either, on the unique index.
+     *
+     * @async
+     * @param {number} trainingRunId - The run the epoch belongs to.
+     * @param {number} epochNumber - The epoch, as the worker numbered it.
+     * @param {Object} metrics - The event's metric mapping.
+     * @param {Object} transaction - The open transaction to write inside.
+     * @returns {Promise<void>} Resolves when written, or skipped.
+     */
+    async recordEpochClassMetrics(trainingRunId, epochNumber, metrics, transaction) {
+        if (!Array.isArray(metrics.metric_families)) return;
+
+        // The split is required by the parser and stored nowhere here: an epoch is
+        // always scored on validation.
+        const parsed = finalMetrics({ split: 'validation', metrics: metrics.metric_families });
+        const rows = parsed ? parsed.rows.filter((row) => row.class_name !== null) : [];
+
+        if (!rows.length) return;
+
+        for (const row of rows) {
+            await this.db.sequelize.query(
+                `INSERT INTO epoch_class_metrics (epoch_id, metric_family, class_name, precision,
+                                                  recall, f1_score, map50, map5095, support,
+                                                  image_count)
+                 SELECT e.id, :family, :className, :precision, :recall, :f1, :map50,
+                        :map5095, :support, :imageCount
+                   FROM epochs e
+                  WHERE e.training_run_id = :runId AND e.epoch_number = :epochNumber
+                 ON CONFLICT (epoch_id, metric_family, class_name) DO NOTHING`,
+                {
+                    replacements: {
+                        runId: trainingRunId,
+                        epochNumber,
+                        family: row.metric_family,
+                        className: row.class_name,
+                        precision: row.precision ?? null,
+                        recall: row.recall ?? null,
+                        f1: row.f1_score ?? null,
+                        map50: row.map50 ?? null,
+                        map5095: row.map5095 ?? null,
+                        support: row.support ?? null,
+                        imageCount: row.image_count ?? null,
+                    },
+                    transaction,
+                }
+            );
+        }
     }
 
     /**

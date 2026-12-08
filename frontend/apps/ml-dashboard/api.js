@@ -1536,6 +1536,20 @@
   }
 
   /**
+   * `GET /api/v2/training_run/:id/epochs/classes` -- each species' score at every epoch.
+   *
+   * Flat rows, one per epoch per class, ordered by class then epoch. Empty for a run
+   * trained by a worker older than 0.1.29, which did not send them; a caller draws
+   * nothing rather than an error.
+   *
+   * @param {number|string} runId - The training run.
+   * @returns {Promise<Object[]>}
+   */
+  function trainingRunEpochClasses(runId) {
+    return request(`/training_run/${encodeURIComponent(runId)}/epochs/classes`);
+  }
+
+  /**
    * `GET /api/v2/training_run/:id/pace` -- how fast the epochs are going.
    *
    * `gpu_attempt_progress`, sampled about once a minute while the attempt runs: one
@@ -2088,6 +2102,7 @@
     listTrainingRuns,
     freshness,
     trainingRunEpochs,
+    trainingRunEpochClasses,
     trainingRunPace,
     trainingRunSamples,
     trainingRunMetrics,

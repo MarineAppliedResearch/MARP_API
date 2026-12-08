@@ -748,6 +748,11 @@ body[data-topbar="hidden"] .topbar { margin-top: calc(-1 * var(--topbar-h, 0px))
 .class-2 { --key: var(--amber-300); }
 .class-3 { --key: var(--violet-300); }
 .class-4 { --key: var(--mint-400); }
+/* Four more for the per-species epoch charts, where a group model has seven or more classes. */
+.class-5 { --key: var(--cyan-300); }
+.class-6 { --key: var(--red-400); }
+.class-7 { --key: var(--green-300); }
+.class-8 { --key: var(--violet-500); }
 /* **A pair per loss component: same colour, train solid and validation dashed.** The
    question an ML reader asks of a loss chart is whether the two are diverging, and that
    is only readable if the pair shares a colour -- six unrelated colours would make it a

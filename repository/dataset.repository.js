@@ -1252,6 +1252,35 @@ class DatasetRepository {
         }
     }
 
+    /**
+     * Each species' score at every epoch of one training run, as flat rows.
+     *
+     * One row per epoch per class per metric family, ordered so a reader can draw a
+     * line per class without sorting. A class the validator did not evaluate in an
+     * epoch has no row there, and nulls stay null: a gap, not a zero.
+     *
+     * @async
+     * @param {number|string} runId - The training run.
+     * @returns {Promise<Array<Object>>} Rows with `epoch_number` and the class's metrics.
+     * @throws {Error} Re-throws any database failure.
+     */
+    async getEpochClassMetricsForRun(runId) {
+        try {
+            return await this.db.sequelize.query(
+                `SELECT e.epoch_number, m.metric_family, m.class_name, m.precision, m.recall,
+                        m.f1_score, m.map50, m.map5095, m.support, m.image_count
+                   FROM epoch_class_metrics m
+                   JOIN epochs e ON e.id = m.epoch_id
+                  WHERE e.training_run_id = :runId
+                  ORDER BY m.metric_family, m.class_name, e.epoch_number`,
+                { replacements: { runId }, type: QueryTypes.SELECT }
+            );
+        } catch (err) {
+            console.error('Error in getEpochClassMetricsForRun():', err);
+            throw err;
+        }
+    }
+
     async getEpochById(epochID) {
         try {
             const epoch = await this.db.epochs.findByPk(epochID);
