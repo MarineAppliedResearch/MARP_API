@@ -1,83 +1,62 @@
 ---
-task: MarineAppliedResearch/MARP_API#384
-repos: [MARP_API]
+task: MarineAppliedResearch/MARP_API#268
+repos: [MARP_API, marp-inference-worker]
 status: implementing
 needs: []
 ---
 
 ## Goal
 
-The ML Dashboard shows the learning rate and optimizer a training run actually used. Today
-both are blank on every recent run, although the worker reports them.
+Every detection training run is judged on dives no model has ever trained on, and the
+ML Dashboard shows that score, per species, at the end of the run. Today validation and
+test share dives with training, the model is chosen and reported on the same split, and
+the test split is built but never scored -- so the numbers on the dashboard overstate how
+well a model will do on a new dive, and cannot tell a better run from a worse one.
 
-## What was found
-
-- `openTrainingRun` creates the `training_runs` row at the first metric event (#295) and
-  copies `resolved` `lr0`/`optimizer` from `gpu_attempt_settings` only at that moment.
-  `recordAttemptSettings` never touches `training_runs`.
-- On the development database the worker's resolved report has a *lower* `seq` than the
-  first metric (e.g. attempt 248: settings at seq 11, first metric at seq 12), yet the run
-  row was created 13 ms before the settings rows (`created_at` 19:56:03.948 against
-  `recorded_at` 19:56:03.961, each `NOW()` of its own transaction). So the two arrive in
-  separate event batches and the metric's batch is committed first. Order cannot be relied
-  on; the fix has to work either way round.
-- `appendEvents` locks the attempt row `FOR UPDATE`, so two batches for one attempt are
-  serialised: whichever commits second sees the other's rows. Writing from the settings
-  side is therefore enough, with no race.
-- Every training run in the development database has both columns null while each attempt
-  has `lr0 = 0.0001` and `optimizer = AdamW` recorded as `resolved`.
+Step 1 of the training-quality plan agreed on 2026-12-09 (more boxed tracks and short
+comparison runs come after it, and are judged with it).
 
 ## Requirements
 
-- **R1** — When an attempt's resolved `lr0` or `optimizer` is recorded and its job already
-  has a training run, the run's `learning_rate` / `optimizer` are filled from it.
-- **R2** — Only `source = 'resolved'` values reach those columns, never the requested ones
-  (unchanged rule).
-- **R3** — The existing order (settings first, then the run opens) still carries them.
-- **R4** — No backfill of existing runs.
+- **R1** -- MARP keeps a permanent list of held-out dive-lines. A detection build never puts an
+  observation from a held-out line into `train` or `eval`; it puts all of them in `test`.
+- **R2** -- A detection build splits the remaining data by whole dive, never inside one:
+  every observation of a dive lands in the same split.
+- **R3** -- `balance_classes` adds frames to `train` only. `eval` and `test` keep the
+  natural species mix, one sampling per track as requested.
+- **R4** -- At the end of a training run the worker scores the registered weights on the
+  `test` split, overall and per species, and reports it as its own result, separate from
+  validation.
+- **R5** -- The ML Dashboard shows the held-out-dive score beside the validation score for
+  a training run, overall and per species, labelled so the two cannot be confused.
+- **R6** -- A build whose selection has no observations from a held-out dive says so,
+  rather than producing an empty `test` that reads as a score of nothing.
 
 ## Open assumptions
 
-- [ ] **A1 · behavioural · non-blocking** — A later attempt of the same job (a retry or a
-  resume; there is one run per job) reports resolved values when the run already has them.
-  **Recommended: fill only an empty column, never overwrite.** In practice the values are
-  identical across attempts (same data, same settings, and a resume rebuilds the optimizer
-  from the checkpoint's own arguments), and each attempt's own values stay in
-  `gpu_attempt_settings`. Overwriting with the latest would be the other reasonable answer.
-- [ ] **A2 · behavioural · non-blocking** — `compute_device` and `train_script_commit`
-  are also copied only when the run opens. They come in the worker's *first* settings
-  report, sent before the model is loaded, and every run in the development database has
-  `compute_device` set, so they are left as they are. Say if they should follow the same
-  path.
+- [x] **A1 · scientific/data-meaning · blocking** — What one held-out unit is. **Answered by Isaac 2026-12-09: each line separately** -- every dive-line (dive 9 line 860 and dive 9 line 1140 are two units) can go to its own split. Because dive and line numbers repeat across years in `CAMPA 2025 ML Annotations`, a line is identified by project + year of its video + dive number + line; every session and video of that line moves together.
+- [x] **A2 · database/schema · blocking** — Where the held-out list lives. **Answered by Isaac 2026-12-09: a small database table.** Recommended: a small
+  table, one row per held-out dive (project, year, dive number, when and why), written by a
+  migration with the first list, so every build and every machine use the same dives.
+- [ ] **A3 · product/UI · non-blocking** — Which dive-lines are held out. Recommended: chosen once so every species of the
+  current CAMPA group 1 is present and they hold roughly 15-20% of its approved tracks;
+  listed in the PR for review; changeable only by a new migration.
+- [ ] **A4 · behavioural · non-blocking** — `eval` is chosen by whole dive-line from the lines that are not held out,
+  at the requested share; with ~16 dive-lines it will be coarse.
+- [ ] **A5 · behavioural · non-blocking** — The worker scores `best.pt` (the file MARP registers) on `test` at the
+  build's image size, with the same per-species blocks the per-epoch report sends.
+- [ ] **A6 · cross-repository · non-blocking** — New worker result field for the test score; an older worker
+  simply sends none and the dashboard says "not scored".
 
-## Decisions
+## Out of scope
 
-- **2026-12-09** — Written from `recordAttemptSettings`, in the same transaction, after the
-  settings rows: one `UPDATE` of the job's run using `COALESCE`, reading back the stored
-  resolved rows rather than the report, so the stored merge rule is what decides.
+More boxed tracks, comparison runs, augmentation settings, background frames, track-level
+scoring.
 
-## Plan
-
-1. Test: metrics first, settings second, run carries the rate and optimizer. Red first.
-2. Fill from `recordAttemptSettings`.
-3. `npx jest tests/gpu-training-run-record.test.js`, then `npm run test:gpu` once.
-
-## Acceptance criteria
-
-- The new test fails on the current code and passes after.
-- The existing settings-first test still passes.
-
-## Test plan
-
-`tests/gpu-training-run-record.test.js`, new test *a run opened before the resolved settings
-arrive still gets them* (R1, R3 via the existing test, R2 by sending a requested value the
-column must not take). Then the `gpu` group once.
-
-## Status
-
-- **Gate:** verifying
-- **Notes:** no assumption is blocking. The new test failed before the fix
-  (`Expected: "AdamW"`, `Received: null`) and passes after; all 17 tests in the file and
-  all 466 in `npm run test:gpu` pass. The corpus guard fails 12 files in the group, every
-  one on rows the live training (job 467) and the live API's thumbnail work wrote to the
-  same database while the suite ran -- none on rows a test created.
+- [ ] **A7 · cross-repository · non-blocking** — How the test score travels. A second
+  `final_metrics` artifact would collapse into the validation one (the worker keys
+  published artifacts by role, `job_process.py:261`; MARP ingests the first
+  `final_metrics` artifact only, `training-metrics.service.js:77-79`). Decided: a new
+  artifact role `final_metrics_test`, the same report shape with `split: 'test'`; MARP
+  ingests it beside `final_metrics`, stored per `(training_run_id, dataset_split)`. An older
+  worker sends none. A run stopped early is not ingested today, test or val; unchanged here.
