@@ -10908,7 +10908,7 @@
                   },
                   "subsets": {
                     "type": "array",
-                    "description": "The builder is a union of queries, each sent to a split by the person assembling it. Sent in the order they were added, because that is what \"first\" means: an observation matched by two subsets belongs to the earlier one, and a connected frame group spanning two splits is pulled whole into the one its earliest member claimed. Use this **or** `filters`, not both.",
+                    "description": "The builder is a union of queries, each sent to a split by the person assembling it. Sent in the order they were added, because that is what \"first\" means: an observation matched by two subsets belongs to the earlier one, and a dive-line spanning two splits is pulled whole into the one its earliest member claimed. **Every observation of a held-out dive-line (`held_out_dive_lines`) goes to `test` whatever its subset asked, and `test` holds nothing else**: other lines asked for `test` go to validation, and the dataset `notes` say so. Use this **or** `filters`, not both.",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -10922,7 +10922,7 @@
                         },
                         "shares": {
                           "type": "object",
-                          "description": "Divide this subset across splits in these proportions, normalised, rather than sending it to one. Measured in frames, and each species is divided separately so a rare one reaches every split. Whole connected groups move together, so a near-duplicate picture cannot land in two.",
+                          "description": "Divide this subset across splits in these proportions, normalised, rather than sending it to one. Measured in frames, and each species is divided separately so a rare one reaches every split. Whole dive-lines move together, so no dive is both trained and scored on. A `test` share is added to validation, because `test` is the held-out dive-lines only.",
                           "example": {
                             "train": 70,
                             "validation": 20,
@@ -11119,6 +11119,44 @@
                       "additionalProperties": {
                         "type": "integer"
                       }
+                    },
+                    "held_out": {
+                      "type": "object",
+                      "description": "What the `test` split holds: every observation of a held-out dive-line in the selection, and nothing else. `message` is set when there are none, because an empty test split cannot score a model on unseen dives (#268).",
+                      "properties": {
+                        "observations": {
+                          "type": "integer"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "project_id": {
+                                "type": "integer"
+                              },
+                              "year": {
+                                "type": "integer"
+                              },
+                              "dive": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "message": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "notes": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "What the build will write into the dataset `notes` about its test split, or null."
                     },
                     "per_class": {
                       "type": "array",
