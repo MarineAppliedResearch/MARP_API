@@ -1236,7 +1236,8 @@ test('support and images sit before the scores they qualify', async (t) => {
   const detail = await open(screen, 21779);
   const headers = [...detail.querySelectorAll('.class-metrics thead th')].map((h) => h.textContent);
 
-  assert.deepEqual(headers, ['Class', 'Support', 'Images', 'Precision', 'Recall', 'F1', 'AP@50', 'AP@50–95'],
+  // The held-out dives' AP@50 sits beside validation's, each named for its split (#268 R5).
+  assert.deepEqual(headers, ['Class', 'Support', 'Images', 'Precision', 'Recall', 'F1', 'Validation AP@50', 'Held-out dives AP@50', 'AP@50–95'],
     'the size of the sample arrives before the claim about it');
 
   /* **Worst AP first**, which is what the table is asked: Sponge .58, Urchin .80,

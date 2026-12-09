@@ -2420,7 +2420,7 @@ const TRAINING_TASKS = {
       },
     ],
     sections: ['matrix', 'classes', 'curves', 'files'],
-    headline: { label: 'Best mAP@50', from: 'map50', note: 'across reported epochs' },
+    headline: { label: 'Best mAP@50', from: 'map50', note: 'validation, across reported epochs' },
   },
   classification: {
     label: 'Classification',
@@ -2465,7 +2465,7 @@ const TRAINING_TASKS = {
     label: 'Segmentation',
     charts: [],
     sections: ['matrix', 'classes', 'curves', 'files'],
-    headline: { label: 'Best mAP@50', from: 'map50', note: 'across reported epochs' },
+    headline: { label: 'Best mAP@50', from: 'map50', note: 'validation, across reported epochs' },
   },
 };
 
@@ -2719,7 +2719,7 @@ function confusionMatrix(matrix, image, raw = []) {
  * @param {Object[]} classes - `metrics_summary` rows for this run, or empty.
  * @returns {string}
  */
-function perClassTable(classes) {
+function perClassTable(classes, heldOut = []) {
   if (!classes.length) {
     /* **"Recorded none" rather than "not yet", because an empty answer is an answer.**
        The API session settled that a final-metrics report with no `metrics` block is
@@ -2747,8 +2747,32 @@ function perClassTable(classes) {
      `support` is labelled instances; `image_count` is how many frames held them. 142
      instances across 37 frames is a shoal, across 140 a scatter, and the scores cannot
      tell those apart. */
+  /* **Validation AP@50 and the held-out dives' AP@50 side by side, each named for its
+     split** (#268 R5). The rest of the row is validation; the held-out column is the
+     score on dives no training run ever sees, which is what a new dive will look like. */
   const columns = [['Precision', 'precision'], ['Recall', 'recall'], ['F1', 'f1_score'],
-    ['AP@50', 'map50'], ['AP@50&ndash;95', 'map5095']];
+    ['Validation AP@50', 'map50'], ['Held-out dives AP@50', 'held_out_map50'], ['AP@50&ndash;95', 'map5095']];
+  const HELD_OUT_TITLE = 'Scored on the held-out dive-lines, which no training run ever uses';
+
+  /* Matched by family and class name, the way the validation rows are keyed. A run with
+     no held-out report says "not scored" in every cell; a class absent from the held-out
+     dives gets a dash, because there was nothing of it to score. */
+  const scored = heldOut.length > 0;
+  const heldOutOf = new Map(heldOut.map((row) => [`${row.metric_family || 'box'}|${row.class_name ?? ''}`, row]));
+  const heldOutCell = (family, row) => {
+    if (!scored) return `<td class="faint" title="${HELD_OUT_TITLE}">not scored</td>`;
+
+    const match = heldOutOf.get(`${family}|${row.class_name ?? ''}`);
+
+    if (!match || match.map50 === null || match.map50 === undefined) {
+      return `<td title="${HELD_OUT_TITLE}"><span class="dash" title="Not in the held-out dives">&mdash;</span></td>`;
+    }
+
+    const over = match.support === null || match.support === undefined
+      ? '' : `, over ${Number(match.support).toLocaleString('en-US')} labelled instance${Number(match.support) === 1 ? '' : 's'}`;
+
+    return `<td title="${HELD_OUT_TITLE}${over}">${Number(match.map50).toFixed(3)}</td>`;
+  };
   const counts = [
     ['Support', 'support', 'Labelled instances of this class in the evaluated split'],
     ['Images', 'image_count', 'How many frames contained it'],
@@ -2813,7 +2837,7 @@ function perClassTable(classes) {
         + counts.map(([, key]) => `<td class="num">${count(row[key])}</td>`).join('')
         /* The AP@50 cell carries its own bar, so the column reads as a ranking at a
            glance rather than as five decimals to compare by eye. */
-        + columns.map(([, key]) => (key === 'map50' && row[key] !== null && row[key] !== undefined
+        + columns.map(([, key]) => (key === 'held_out_map50' ? heldOutCell(family, row) : key === 'map50' && row[key] !== null && row[key] !== undefined
           ? `<td class="apcell"${over}><span class="apbar" style="--v:${Math.max(0, Math.min(1, Number(row[key]))).toFixed(3)}"></span>`
             + `<span class="apnum">${cell(row[key])}</span></td>`
           : `<td${over}>${cell(row[key])}</td>`)).join('') + '</tr>';
@@ -2838,7 +2862,7 @@ function perClassTable(classes) {
            computed here would be arithmetic of mine rather than a measurement. Same
            answer, different reasons, and the weaker one is not a licence for the other. */
         + counts.map(() => '<td class="num"><span class="dash" title="Reported per class only">&mdash;</span></td>').join('')
-        + `${columns.map(([, key]) => `<td>${cell(overall[key])}</td>`).join('')}</tr></tfoot>`
+        + `${columns.map(([, key]) => (key === 'held_out_map50' ? heldOutCell(family, overall) : `<td>${cell(overall[key])}</td>`)).join('')}</tr></tfoot>`
       : '';
 
     const heading = families.size > 1
@@ -2847,7 +2871,7 @@ function perClassTable(classes) {
 
     return `${heading}<div class="class-metrics-wrap"><table class="class-metrics"><thead><tr><th>Class</th>`
       + `${counts.map(([label, , said]) => `<th class="num" title="${said}">${label}</th>`).join('')}`
-      + `${columns.map(([label]) => `<th>${label}</th>`).join('')}</tr></thead>`
+      + `${columns.map(([label, key]) => (key === 'held_out_map50' ? `<th title="${HELD_OUT_TITLE}">${label}</th>` : `<th>${label}</th>`)).join('')}</tr></thead>`
       + `<tbody>${body}</tbody>${foot}</table></div>`;
   };
 
@@ -2858,6 +2882,7 @@ function perClassTable(classes) {
        read against each other are not each at their best. Buried in a tooltip this would
        be true and useless. */
     + `<p>${families.size > 1 ? 'One table per metric family. ' : ''}`
+    + 'Scored on the validation split, except <b>Held-out dives</b>: dive-lines no training run ever uses. '
     + 'All classes are scored at one shared confidence threshold, chosen from the mean F1 '
     + '&mdash; so a class whose own best threshold is elsewhere reads below its peak.'
     + '</p></div></header>'
@@ -3036,7 +3061,7 @@ function thresholdCurves(curves, state, published) {
  *
  * @type {string[]}
  */
-const INGEST_ARTIFACTS = ['final_metrics', 'metrics_curves'];
+const INGEST_ARTIFACTS = ['final_metrics', 'final_metrics_test', 'metrics_curves'];
 
 function trainingPlots(plots) {
   /* What each of YOLO's own outputs is, in words. Anything not named here is still shown,
@@ -3231,7 +3256,9 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     /* The aggregate row -- the one with no class name -- is where an end-of-run figure
        lives. Absent until the run has finished and published its metrics. */
     : (() => {
-      const rows = (evidence && Array.isArray(evidence.metrics)) ? evidence.metrics : [];
+      /* Validation's aggregate, never the held-out one: the headline is validation. */
+      const rows = ((evidence && Array.isArray(evidence.metrics)) ? evidence.metrics : [])
+        .filter((row) => row.dataset_split !== 'test');
       const overall = rows.find((row) => !row.class_name);
       const value = overall ? overall[headline.from] : null;
 
@@ -3261,6 +3288,19 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     ? timed.reduce((sum, value) => sum + value, 0) / timed.length
     : null;
 
+  /* **The held-out dives' score, beside validation's** (#268 R5): the aggregate box row
+     of the `test` report. "Not scored" when the run has none -- an older worker, or a
+     dataset with no held-out line -- rather than a dash that could mean anything. */
+  const heldOutRows = ((evidence && Array.isArray(evidence.metrics)) ? evidence.metrics : [])
+    .filter((row) => row.dataset_split === 'test');
+  const heldOutOverall = heldOutRows.find((row) => !row.class_name && (row.metric_family || 'box') === 'box');
+  const heldOutMap = heldOutOverall && heldOutOverall.map50 !== null && heldOutOverall.map50 !== undefined
+    ? Number(heldOutOverall.map50) : null;
+  const heldOutTile = headline.from === 'map50'
+    ? metric('Held-out dives mAP@50', heldOutMap === null ? '<span class="faint">not scored</span>' : heldOutMap.toFixed(3),
+      heldOutMap === null ? 'no held-out report' : 'dive-lines never trained on')
+    : '';
+
   const settings = [
     metric('Epochs reported', progress, total ? 'of the configured total' : 'no total recorded'),
     /* **Not `tookText`**, which rounds to whole minutes: a 40-second epoch would read
@@ -3269,6 +3309,7 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     metric('Epoch time', meanEpoch === null ? NONE : shortDuration(meanEpoch),
       meanEpoch === null ? 'not reported' : `mean of ${timed.length} reported`),
     metric(headline.label, best === null ? NONE : best.toFixed(3), headline.note),
+    heldOutTile,
     metric('Batch size', run.batch_size ?? NONE),
     metric('Learning rate', run.learning_rate ?? NONE),
     metric('Optimizer', run.optimizer || NONE),
@@ -3309,7 +3350,9 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
   const raw = everyFile.filter((file) => INGEST_ARTIFACTS.includes(file.name));
   /* The split a confusion matrix is for is its own; the first is the validation one in
      every run so far, and the card names whichever it drew rather than assuming. */
-  const matrices = Array.isArray(found.matrices) ? found.matrices : [];
+  /* Validation's first: `/metrics` orders by split name, so `test` would come first. */
+  const matrices = (Array.isArray(found.matrices) ? found.matrices : [])
+    .slice().sort((a, b) => (a.dataset_split === 'test') - (b.dataset_split === 'test'));
   const rendered = files.find((file) => /^confusion_matrix$/.test(file.name || ''));
 
   /* **Which sections exist is the task's to say, and this is the part that was a
@@ -3323,7 +3366,9 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
      nothing here knows what such a run does or does not report. */
   const drawn = {
     matrix: () => confusionMatrix(matrices[0] || null, rendered ? rendered.url : null, raw),
-    classes: () => perClassTable(Array.isArray(found.metrics) ? found.metrics : []),
+    classes: () => perClassTable(
+      (Array.isArray(found.metrics) ? found.metrics : []).filter((row) => row.dataset_split !== 'test'),
+      (Array.isArray(found.metrics) ? found.metrics : []).filter((row) => row.dataset_split === 'test')),
     curves: () => thresholdCurves(Array.isArray(found.curves) ? found.curves : [], found.curvesState,
       raw.some((file) => file.name === 'metrics_curves')),
     files: () => trainingPlots(files),
