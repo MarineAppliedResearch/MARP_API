@@ -168,6 +168,10 @@ beforeAll(async () => {
     made.workerCreated = !worker;
 
     seeded = await fixture.seedCorpus(runId);
+
+    /* Three dive-lines, the last held out: a build divides by whole line and sends a
+       held-out line to test (#268), so this is what puts the corpus in three splits. */
+    await fixture.splitIntoLines(seeded, { holdOutFourth: true });
 }, 60000);
 
 afterAll(async () => {
@@ -252,9 +256,9 @@ describe('a dataset build, end to end with the extractor stubbed (#268)', () => 
         const queued = await queueBuild({
             name: `Jest Build Runner ${runId}`,
             subsets: [
-                { split: 'train', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[0]] } },
-                { split: 'validation', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] } },
-                { split: 'test', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[2]] } },
+                { split: 'train', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[0]] } },
+                { split: 'validation', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] } },
+                { split: 'test', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[2]] } },
             ],
         });
 
@@ -404,7 +408,7 @@ describe('a dataset build, end to end with the extractor stubbed (#268)', () => 
         expect(found).toBe('');
     });
 
-    test('the connected group stayed whole, in the split its earliest member claimed', async () => {
+    test('the dive-line stayed whole, in the split its earliest member claimed', async () => {
         const members = await q(
             `SELECT observation_id, inclusion_type, selection_method
                FROM dataset_observations
@@ -414,8 +418,9 @@ describe('a dataset build, end to end with the extractor stubbed (#268)', () => 
         );
 
         /* R7, and the reason the subsets above were chosen to cut across the group:
-           `second` was matched by the validation subset and is in train, because it
-           shares frames 101 and 102 with `first`. */
+           `second` was matched by the validation subset and is in train, because it is on
+           `first`'s dive-line (and shares frames 101 and 102 with it). `fourth` was sent
+           to test and is there because its line is held out (#268). */
         const splitOf = Object.fromEntries(members.map((row) => [row.observation_id, row.inclusion_type]));
 
         expect(splitOf[seeded.first]).toBe('train');
@@ -612,7 +617,7 @@ describe('what a build does with what it could not cut (#268)', () => {
 
         const queued = await queueBuild({
             name: `Jest Build Missing ${runId}`,
-            filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] },
+            filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] },
             splits: { train: 1 },
         });
 
@@ -697,7 +702,7 @@ describe('a pass that falters is retried, not fatal (#268)', () => {
 
         const queued = await queueBuild({
             name: `Jest Build Faltering ${runId}`,
-            filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] },
+            filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] },
             splits: { train: 1 },
         });
 
@@ -734,7 +739,7 @@ describe('a pass that falters is retried, not fatal (#268)', () => {
 
         const queued = await queueBuild({
             name: `Jest Build Doomed ${runId}`,
-            filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] },
+            filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] },
             splits: { train: 1 },
         });
 
@@ -779,7 +784,7 @@ describe('opening a video survives a timeout (#268)', () => {
 
         const queued = await queueBuild({
             name: `Jest Build Probe Timeout ${runId}`,
-            filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] },
+            filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] },
             splits: { train: 1 },
         });
 
@@ -805,7 +810,7 @@ describe('opening a video survives a timeout (#268)', () => {
 
         const queued = await queueBuild({
             name: `Jest Build Probe Dead ${runId}`,
-            filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] },
+            filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] },
             splits: { train: 1 },
         });
 
@@ -837,7 +842,7 @@ describe('opening a video survives a timeout (#268)', () => {
 
         const queued = await queueBuild({
             name: `Jest Build No Rate ${runId}`,
-            filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] },
+            filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] },
             splits: { train: 1 },
         });
 
@@ -1000,27 +1005,30 @@ describe('a subset that is divided rather than sent to one split (#268)', () => 
            only understood "these dives into train" made them run the same query three
            times to say it. */
         const placed = await splitsOf('Shares', [
-            { filters: { session: [seeded.sessionId] }, shares: { train: 0.5, test: 0.5 } },
+            { filters: { session: seeded.lineSessions }, shares: { train: 0.5, test: 0.5 } },
         ]);
 
         expect(placed.size).toBe(4);
 
-        const used = new Set(placed.values());
-
-        /* Both of the splits it named, and only those. If this ever fails with one
-           split, the division put everything in one place -- which for a 50/50 of four
-           observations in three groups is a bug in the division, not a close call. */
-        expect(used).toEqual(new Set(['train', 'test']));
+        /* **Test is the held-out line and nothing else** (#268 A8): `fourth`'s line goes
+           there, and the test share of the other two lines goes to eval -- one line each
+           side of a 50/50. If this ever fails with one split for those two, the division
+           put everything in one place, which is a bug rather than a close call. */
+        expect(placed.get(seeded.fourth)).toBe('test');
+        expect(new Set([placed.get(seeded.first), placed.get(seeded.third)])).toEqual(new Set(['train', 'eval']));
     }, 120000);
 
     test('a share of zero means that split gets none', async () => {
         const placed = await splitsOf('Zero Share', [
-            { filters: { session: [seeded.sessionId] }, shares: { train: 1, eval: 0 } },
+            { filters: { session: seeded.lineSessions }, shares: { train: 1, eval: 0 } },
         ]);
 
-        // Asked for none, given none -- rather than a rounding error's worth.
+        // Asked for none, given none -- rather than a rounding error's worth. The held-out
+        // line goes to test whatever the shares say (#268 R1).
+        expect(placed.get(seeded.fourth)).toBe('test');
+        placed.delete(seeded.fourth);
         expect(new Set(placed.values())).toEqual(new Set(['train']));
-        expect(placed.size).toBe(4);
+        expect(placed.size).toBe(3);
     }, 120000);
 
     test('an observation two subsets match still lands in exactly one split', async () => {
@@ -1028,21 +1036,22 @@ describe('a subset that is divided rather than sent to one split (#268)', () => 
            before the subsets are reconciled, so a query that matches everything cannot
            move what an earlier subset already claimed. */
         const placed = await splitsOf('Shares Overlap', [
-            { split: 'test', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[0]] } },
-            { filters: { session: [seeded.sessionId] }, shares: { train: 0.5, eval: 0.5 } },
+            { split: 'test', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[0]] } },
+            { filters: { session: seeded.lineSessions }, shares: { train: 0.5, eval: 0.5 } },
         ]);
 
         expect(placed.size).toBe(4);
 
-        /* `first` was claimed by the earlier subset, and `second` shares frames with it,
-           so the group goes whole to where its earliest member went -- even though the
-           divided subset matched both of them too. */
-        expect(placed.get(seeded.first)).toBe('test');
-        expect(placed.get(seeded.second)).toBe('test');
+        /* `first` was claimed by the earlier subset, and `second` shares its line, so the
+           line goes whole to where its earliest member went -- even though the divided
+           subset matched both of them too. That subset asked for test, and test holds
+           only held-out lines, so it is eval (#268 A8). */
+        expect(placed.get(seeded.first)).toBe('eval');
+        expect(placed.get(seeded.second)).toBe('eval');
 
-        // And the two the divided subset was left to place are in the splits it named.
+        // The divided subset placed `third`; `fourth`'s line is held out.
         expect(['train', 'eval']).toContain(placed.get(seeded.third));
-        expect(['train', 'eval']).toContain(placed.get(seeded.fourth));
+        expect(placed.get(seeded.fourth)).toBe('test');
     }, 120000);
 });
 

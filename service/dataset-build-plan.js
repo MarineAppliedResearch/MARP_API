@@ -228,6 +228,215 @@ function assignSplits(groups, ratios = { train: 0.8, eval: 0.2 }) {
 }
 
 /**
+ * The year a video was recorded, read from its filename.
+ *
+ * **Sessions carry no survey date**, only when the row was created, so the video's own
+ * name is the one place the year is written: `20240731_150901 Fwd.mp4`,
+ * `20251014_230136_Fwd`. The year is part of what names a dive-line, because dive and
+ * line numbers repeat across years (A1).
+ *
+ * @param {?string} video - `observations.video_source`.
+ * @returns {?number} The year, or null when the name carries no date.
+ */
+function videoYear(video) {
+    const match = /(?:^|\D)(20\d{2})(\d{2})(\d{2})_\d{6}/.exec(String(video == null ? '' : video));
+
+    return match ? Number(match[1]) : null;
+}
+
+/**
+ * The name of one dive-line: project, year, dive and line.
+ *
+ * The same string from a held-out row and from a selected observation, so a build can
+ * ask "is this held out" with one set lookup.
+ *
+ * @param {?number} projectId - The session's project.
+ * @param {?number} year - From {@link videoYear}, or the held-out row's year.
+ * @param {string} dive - As `sessions.dive` spells it.
+ * @param {string} line - As `sessions.line` spells it.
+ * @returns {string} The key.
+ */
+function lineKey(projectId, year, dive, line) {
+    return [projectId, year, String(dive).trim(), String(line).trim()].join('|');
+}
+
+/**
+ * The dive-line one selected observation belongs to.
+ *
+ * An observation with no session has no dive or line, so its video stands in: it is
+ * still kept whole, which is the point of the key.
+ *
+ * @param {Object} row - A selected observation, with `session_project_id`, `dive`, `line`.
+ * @returns {string} From {@link lineKey}, or `video:<source>` with no session.
+ */
+function diveLineKey(row) {
+    if (row.dive == null || row.line == null) return `video:${row.video_source}`;
+
+    return lineKey(row.session_project_id == null ? null : Number(row.session_project_id),
+        videoYear(row.video_source), row.dive, row.line);
+}
+
+/**
+ * The held-out list as a set of keys a build can look rows up in.
+ *
+ * @param {Array<{project_id: number, year: number, dive: string, line: string}>} rows -
+ * `held_out_dive_lines`.
+ * @returns {Set<string>} Keys from {@link lineKey}.
+ */
+function heldOutKeys(rows) {
+    return new Set((rows || []).map((row) => lineKey(Number(row.project_id), Number(row.year), row.dive, row.line)));
+}
+
+/**
+ * The groups of observations that must share a split: whole dive-lines (R2).
+ *
+ * **A dive-line is the unit, not a stretch of frames.** Frames five seconds apart were the
+ * leak {@link connectedGroups} closed; frames from the same dive are the bigger one --
+ * the same seabed, the same water, the same camera -- so a model scored on another part
+ * of a dive it trained on is scored on a scene it has seen.
+ *
+ * **Lines that share a video move together.** Every video of a line moves with it (A1),
+ * so two lines cut from one video are one group. That also keeps every connected frame
+ * group whole, since those never leave their video.
+ *
+ * @param {Array<Object>} rows - Selected observations.
+ * @returns {Array<Array<Object>>} The groups, in the order their first row appeared.
+ */
+function diveLineGroups(rows) {
+    const parent = new Map();
+
+    const find = (node) => {
+        let at = node;
+
+        while (parent.get(at) !== at) at = parent.get(at);
+
+        return at;
+    };
+
+    const join = (a, b) => {
+        if (!parent.has(a)) parent.set(a, a);
+        if (!parent.has(b)) parent.set(b, b);
+
+        const ra = find(a);
+        const rb = find(b);
+
+        if (ra !== rb) parent.set(rb, ra);
+    };
+
+    for (const row of rows) join(`line:${diveLineKey(row)}`, `video:${row.video_source}`);
+
+    const groups = new Map();
+
+    for (const row of rows) {
+        const root = find(`line:${diveLineKey(row)}`);
+
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root).push(row);
+    }
+
+    return [...groups.values()];
+}
+
+/**
+ * The split a non-held-out observation goes to when somebody asked for `test`.
+ *
+ * **`test` holds the held-out lines and nothing else**, so every run is scored on the same
+ * dives and two runs can be compared (A8). A request for test from other lines still
+ * means "do not train on these", so they go to validation, which honours that.
+ *
+ * @param {Array<string>} names - The split names the build used.
+ * @returns {string} `validation` when the build speaks of validation, otherwise `eval`.
+ */
+function evalSplitFor(names) {
+    return names.includes('validation') ? 'validation' : 'eval';
+}
+
+/**
+ * Ratios with any `test` share folded into validation (A8).
+ *
+ * @param {Object} ratios - `{train, eval|validation, test}`.
+ * @returns {Object} The same without `test`.
+ */
+function withoutTest(ratios) {
+    const { test, ...rest } = ratios || {};
+
+    if (!(Number(test) > 0)) return rest;
+
+    const into = evalSplitFor(Object.keys(rest));
+
+    return { ...rest, [into]: (Number(rest[into]) || 0) + Number(test) };
+}
+
+/**
+ * Split a selection by whole dive-line, held-out lines to `test` (R1, R2).
+ *
+ * Held-out lines never reach `train` or `eval`. The rest are divided by
+ * {@link assignSplits} -- rarest species first, as before -- with a dive-line group as
+ * the unit instead of a frame group. With a dozen or so lines the shares are coarse (A4).
+ *
+ * @param {Array<Object>} rows - Selected observations.
+ * @param {Object} ratios - The requested shares; a `test` share goes to validation.
+ * @param {Set<string>} heldOut - From {@link heldOutKeys}.
+ * @returns {Map<string, Array<Object>>} Split name to its observations.
+ */
+function splitByDiveLine(rows, ratios, heldOut = new Set()) {
+    const kept = [];
+    const test = [];
+
+    for (const group of diveLineGroups(rows)) {
+        if (group.some((row) => heldOut.has(diveLineKey(row)))) test.push(...group);
+        else kept.push(group);
+    }
+
+    const out = kept.length ? assignSplits(kept, withoutTest(ratios)) : new Map();
+
+    if (test.length) out.set('test', test);
+
+    return out;
+}
+
+/**
+ * Which held-out lines a build's test split holds, and what to say when it holds none.
+ *
+ * @constant
+ * @type {string}
+ */
+const NO_HELD_OUT = 'No observation in this selection comes from a held-out dive-line, so the '
+    + 'test split is empty and a model trained on this dataset cannot be scored on unseen dives.';
+
+/**
+ * What a build's `test` split holds, for its notes and the estimate (R6).
+ *
+ * @param {Map<string, Array<Object>>} splits - The build's splits.
+ * @param {Set<string>} heldOut - From {@link heldOutKeys}.
+ * @returns {{observations: number, lines: Array<Object>, message: ?string}} `lines` as
+ * `{project_id, year, dive, line}`; `message` only when there are none.
+ */
+function heldOutSummary(splits, heldOut) {
+    const test = splits.get('test') || [];
+    const lines = new Map();
+
+    for (const row of test) {
+        const key = diveLineKey(row);
+
+        if (!heldOut.has(key) || lines.has(key)) continue;
+
+        lines.set(key, {
+            project_id: Number(row.session_project_id),
+            year: videoYear(row.video_source),
+            dive: row.dive,
+            line: row.line,
+        });
+    }
+
+    return {
+        observations: test.length,
+        lines: [...lines.keys()].sort().map((key) => lines.get(key)),
+        message: test.length ? null : NO_HELD_OUT,
+    };
+}
+
+/**
  * Place observations in the splits their subsets asked for.
  *
  * The builder is a union of queries, each sent to a split by the person assembling it --
@@ -245,11 +454,16 @@ function assignSplits(groups, ratios = { train: 0.8, eval: 0.2 }) {
  *   member claimed -- otherwise a frame holding two animals is in both, and the
  *   evaluation is scored on pictures the model trained on.
  *
+ * **The group is a whole dive-line now** (R2), so a line two subsets divided between
+ * them goes whole to the earlier one, and **a held-out line goes to `test` whatever its
+ * subset asked** (R1). Other lines asked for `test` go to validation (A8).
+ *
  * @param {Array<{split: string, rows: Array<Object>}>} subsets - In the order they were
  * added, which is what "first" means.
+ * @param {Set<string>} [heldOut] - From {@link heldOutKeys}.
  * @returns {Map<string, Array<Object>>} Split name to its observations.
  */
-function assignFromSubsets(subsets) {
+function assignFromSubsets(subsets, heldOut = new Set()) {
     /* First wins, so a later subset never moves what an earlier one placed. */
     const splitOf = new Map();
     const rowOf = new Map();
@@ -283,8 +497,9 @@ function assignFromSubsets(subsets) {
     for (const id of splitOf.keys()) rank.set(id, next++);
 
     const out = new Map();
+    const evalName = evalSplitFor(subsets.map((subset) => subset.split));
 
-    for (const group of connectedGroups(rows)) {
+    for (const group of diveLineGroups(rows)) {
         const owner = group.reduce(
             (first, row) => (rank.get(Number(row.observation_id)) < rank.get(Number(first.observation_id))
                 ? row
@@ -292,7 +507,9 @@ function assignFromSubsets(subsets) {
             group[0]
         );
 
-        const split = splitOf.get(Number(owner.observation_id));
+        const asked = splitOf.get(Number(owner.observation_id));
+        const held = group.some((row) => heldOut.has(diveLineKey(row)));
+        const split = held ? 'test' : (asked === 'test' ? evalName : asked);
 
         if (!out.has(split)) out.set(split, []);
 
@@ -923,8 +1140,9 @@ function pickFrames(available, n, random) {
  *
  * Without balancing, `n` each. **With it, every class aims for what the largest class gets
  * at `n` per object** (#296, *equal frames per class*), so a class with fewer objects takes
- * more frames from each. Balanced within each split, against that split's own largest
- * class, so validation and test are sampled the way train is (settled 2026-10-29, A2).
+ * more frames from each. **Train only** (#268 R3): eval and test keep the natural species
+ * mix at `n` per object, because a score on a rebalanced split is a score on a mix no dive
+ * has. This replaces balancing every split, settled 2026-10-29 (A2 of #296).
  *
  * A class's target is shared across its objects evenly, shortest track first: an object
  * that cannot give its share gives every frame it has, and the rest is spread over the
@@ -939,8 +1157,8 @@ function quotas(splits, available, sampling) {
     const n = sampling.frames_per_object;
     const out = new Map();
 
-    for (const rows of splits.values()) {
-        if (!sampling.balance_classes) {
+    for (const [split, rows] of splits) {
+        if (!sampling.balance_classes || split !== 'train') {
             for (const row of rows) out.set(Number(row.observation_id), n);
             continue;
         }
@@ -1070,6 +1288,7 @@ module.exports = {
     DEFAULT_FRAMES_PER_OBJECT,
     MAX_SEED,
     NEAR_MISS_FRAMES,
+    NO_HELD_OUT,
     CLASSIFICATION_DIRECTORIES,
     CLASS_SLUG_LENGTH,
     assignFromSubsets,
@@ -1081,12 +1300,20 @@ module.exports = {
     classificationDirectoryFor,
     classificationPlan,
     connectedGroups,
+    diveLineGroups,
+    diveLineKey,
     estimateBuild,
     extractionPlan,
     framesWithBox,
+    heldOutKeys,
+    heldOutSummary,
+    lineKey,
     objectRandom,
     pickFrames,
     sampleFrames,
     samplingSettings,
+    splitByDiveLine,
+    videoYear,
     vocabulary,
+    withoutTest,
 };

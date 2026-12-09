@@ -60,3 +60,14 @@ scoring.
   artifact role `final_metrics_test`, the same report shape with `split: 'test'`; MARP
   ingests it beside `final_metrics`, stored per `(training_run_id, dataset_split)`. An older
   worker sends none. A run stopped early is not ingested today, test or val; unchanged here.
+- [ ] **A8 · behavioural · non-blocking** — What `test` holds when a build also asks for
+  test. Decided in implementation (the coordinator delegated how R1/R2 meet `subsets`):
+  `test` holds the held-out dive-lines and nothing else, so every run is scored on the same
+  dives. A held-out line goes to `test` whatever its subset asked; other lines asked for
+  `test` (a subset's `split: 'test'` or a `test` share) go to validation, which keeps "do
+  not train on these", and the dataset's `notes` say so. Alternative: honour test requests
+  on other lines too, which makes the test score differ from build to build.
+- [ ] **A9 · behavioural · non-blocking** — Two dive-lines cut from one video (dive 11
+  lines 1270 and 2070 share `20240731_183051 Fwd.mp4`) move together, since every video of
+  a line moves with it (A1). The first held-out list holds both. An observation with no
+  session is grouped by its video.

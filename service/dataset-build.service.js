@@ -1060,7 +1060,7 @@ function packageArchive(staging) {
  * @param {Object} options - The claimed job and its settled selection.
  * @returns {Promise<Object>} What `runOne` returns for a finished or cancelled build.
  */
-async function runClassificationBuild({ job, attempt, datasetId, staging, splits, classes }) {
+async function runClassificationBuild({ job, attempt, datasetId, staging, splits, classes, notes = null }) {
     const wanted = plan.classificationPlan(splits, classes);
 
     /* **The vocabulary with the handle each class was written as.** A classify model
@@ -1085,6 +1085,7 @@ async function runClassificationBuild({ job, attempt, datasetId, staging, splits
         datasetId,
         observations: included,
         classes: classes.length,
+        notes,
     });
 
     await buildRepository.reportProgress(attempt.id, { phase: 'reading tiles', unit: 'crops' });
@@ -1376,9 +1377,16 @@ async function runHabitatBuild({ job, attempt, datasetId, staging, image, spec }
  * the build will (#296): an estimate made any other way is a second answer that can
  * disagree with the first.
  *
+ * **Whole dive-lines, and the held-out ones go to `test`** (#268 R1, R2). A subset still
+ * names its split or its shares; what moves is the unit -- a dive-line rather than a
+ * stretch of frames -- and a held-out line goes to `test` whatever was asked. `test`
+ * holds nothing else: other lines asked for it go to validation (A8).
+ *
  * @async
  * @param {Object} spec - The build's spec: `subsets`, or `filters` and `splits`.
- * @returns {Promise<{rows: Array<Object>, splits: Map<string, Array<Object>>}>}
+ * @returns {Promise<{rows: Array<Object>, splits: Map<string, Array<Object>>,
+ *   heldOut: Object, notes: ?string}>} `heldOut` from `plan.heldOutSummary`; `notes`
+ *   is what the dataset should say about it, or null when there is nothing to say.
  */
 async function selectSplits(spec) {
     /* Two shapes, because the builder has two. A dashboard build is a union of
@@ -1386,6 +1394,12 @@ async function selectSplits(spec) {
        declared are honoured. A build that only named filters gets the ratios. */
     let rows;
     let splits;
+
+    // Read once per build, so every subset is split against the same list.
+    const heldOut = plan.heldOutKeys(await buildRepository.heldOutDiveLines());
+
+    /* Whether anybody asked for `test`, so the notes can say where those went. */
+    let askedForTest = false;
 
     if (Array.isArray(spec.subsets) && spec.subsets.length) {
         const selected = [];
@@ -1400,27 +1414,40 @@ async function selectSplits(spec) {
                the subsets are reconciled, so the first-assignment rule still settles
                an observation two subsets both matched. */
             if (subset.shares && Object.keys(subset.shares).length) {
-                const divided = plan.assignSplits(plan.connectedGroups(matched), subset.shares);
+                if (Number(subset.shares.test) > 0) askedForTest = true;
+
+                const divided = plan.splitByDiveLine(matched, subset.shares, heldOut);
 
                 for (const [split, rowsIn] of divided) selected.push({ split, rows: rowsIn });
             } else {
+                if (subset.split === 'test') askedForTest = true;
+
                 selected.push({ split: subset.split || 'train', rows: matched });
             }
         }
 
-        splits = plan.assignFromSubsets(selected);
+        splits = plan.assignFromSubsets(selected, heldOut);
         rows = [...splits.values()].flat();
     } else {
+        const ratios = spec.splits || { train: 0.8, eval: 0.2 };
+
+        if (Number(ratios.test) > 0) askedForTest = true;
+
         rows = await mosaicRepository.selectForBuild({ filters: spec.filters || {} });
-        splits = plan.assignSplits(
-            plan.connectedGroups(rows),
-            spec.splits || { train: 0.8, eval: 0.2 }
-        );
+        splits = plan.splitByDiveLine(rows, ratios, heldOut);
     }
 
     await markUnboxed(rows);
 
-    return { rows, splits };
+    const summary = plan.heldOutSummary(splits, heldOut);
+    const notes = [
+        summary.message,
+        askedForTest
+            ? 'Test holds only the held-out dive-lines; observations asked for test from other lines went to validation.'
+            : null,
+    ].filter(Boolean);
+
+    return { rows, splits, heldOut: summary, notes: notes.length ? notes.join(' ') : null };
 }
 
 /**
@@ -1475,13 +1502,17 @@ async function markUnboxed(rows) {
  * @returns {Promise<Object>} From `estimateBuild`.
  */
 async function estimate(spec, sampling) {
-    const { rows, splits } = await selectSplits(spec);
+    const { rows, splits, heldOut, notes } = await selectSplits(spec);
 
+    /* `held_out` and `notes` ride beside the counts so the build flow can say, before
+       anything is queued, that a selection has no held-out line to score on (R6). */
     if (!rows.length) {
-        return { observations: 0, images: 0, every_frame: 0, per_split: {}, per_class: [] };
+        return {
+            observations: 0, images: 0, every_frame: 0, per_split: {}, per_class: [], held_out: heldOut, notes,
+        };
     }
 
-    return plan.estimateBuild(splits, plan.vocabulary(rows), sampling);
+    return { ...plan.estimateBuild(splits, plan.vocabulary(rows), sampling), held_out: heldOut, notes };
 }
 
 /**
@@ -1545,7 +1576,7 @@ async function runOne() {
             return await runHabitatBuild({ job, attempt, datasetId, staging, image, spec }, release);
         }
 
-        const { rows, splits } = await selectSplits(spec);
+        const { rows, splits, notes } = await selectSplits(spec);
 
         if (!rows.length) {
             throw new Error('Those filters match no promoted observation with keyframes and a species.');
@@ -1561,7 +1592,7 @@ async function runOne() {
            build before this one was. */
         if (spec.task === 'classification') {
             return await runClassificationBuild({
-                job, attempt, datasetId, staging, splits, classes,
+                job, attempt, datasetId, staging, splits, classes, notes,
             });
         }
 
@@ -1584,6 +1615,7 @@ async function runOne() {
             datasetId,
             observations: included,
             classes: classes.length,
+            notes,
         });
 
         await buildRepository.reportProgress(attempt.id, {

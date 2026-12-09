@@ -378,16 +378,34 @@ async function reportProgress(attemptId, progress) {
  * @param {number} selection.datasetId - The dataset being built.
  * @param {number} selection.observations - How many observations it will include.
  * @param {number} selection.classes - How many classes their species make up.
+ * @param {?string} [selection.notes] - What the selection means for scoring; null leaves
+ * the dataset's notes as they are.
  * @returns {Promise<void>}
  */
-async function recordSelection({ datasetId, observations, classes }) {
+async function recordSelection({ datasetId, observations, classes, notes = null }) {
+    /* `notes` carries what the selection means for scoring -- no held-out line, or test
+       requests sent to validation (#268 R6) -- so it is on the dataset while it builds. */
     await db.sequelize.query(
         `UPDATE datasets
             SET num_observations = :observations,
                 num_classes = :classes,
+                notes = COALESCE(:notes, notes),
                 updated_at = NOW()
           WHERE id = :datasetId`,
-        { replacements: { datasetId, observations, classes } }
+        { replacements: { datasetId, observations, classes, notes } }
+    );
+}
+
+/**
+ * The dive-lines no detection build trains on (#268 R1).
+ *
+ * @async
+ * @returns {Promise<Array<{project_id: number, year: number, dive: string, line: string}>>}
+ */
+async function heldOutDiveLines() {
+    return db.sequelize.query(
+        'SELECT project_id, year, dive, line FROM held_out_dive_lines ORDER BY project_id, year, dive, line',
+        { type: QueryTypes.SELECT }
     );
 }
 
@@ -1356,6 +1374,7 @@ module.exports = {
     deleteBuildJobsFor,
     deleteDataset,
     getBuildSetup,
+    heldOutDiveLines,
     countRunningBuilds,
     getQueuedBuilds,
     moveQueuedBuild,

@@ -151,7 +151,9 @@ async function seedCorpus(runId) {
         videos: {
             one: `jest-build-one-${runId}.mp4`,
             two: `jest-build-two-${runId}.mp4`,
-            three: `jest-build-three-${runId}.mp4`,
+            /* Dated the way CAMPA names its videos, so its line can be held out: a held-out
+               dive-line is named by the year its video was recorded (#268). */
+            three: `jest-build-three-${runId}-20240801_000000.mp4`,
             /* For the batching test, which seeds its own long observation in its own
                session so the builds above cannot see it. */
             long: `jest-build-long-${runId}.mp4`,
@@ -221,9 +223,11 @@ async function seedCorpus(runId) {
  * @returns {Promise<number>} The new session id.
  */
 async function addSession(seeded, label) {
+    /* No user: user 1 is not in every database -- a production dump starts at 19 -- and a
+       session's owner is nothing a build reads. */
     const [session] = await q(
         `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-         VALUES (:projectId, 1, :dive, 'L1', :lineId, 'transect', NOW(), NOW())
+         VALUES (:projectId, NULL, :dive, 'L1', :lineId, 'transect', NOW(), NOW())
          RETURNING session_id`,
         {
             projectId: seeded.projectId,
@@ -376,6 +380,9 @@ async function removeCorpus(seeded) {
     }
 
     if (seeded.projectId) {
+        await db.sequelize.query('DELETE FROM held_out_dive_lines WHERE project_id = :id', {
+            replacements: { id: seeded.projectId },
+        });
         await db.sequelize.query('DELETE FROM projects WHERE project_id = :id', {
             replacements: { id: seeded.projectId },
         });
@@ -495,6 +502,50 @@ function removePictures(datasetIds) {
     }
 }
 
+/**
+ * Put the corpus on three dive-lines: `first` and `second` stay on the fixture's line,
+ * `third` and `fourth` move to a line each (#268 R2).
+ *
+ * A build divides by whole dive-line, and the corpus starts on one, so a suite that
+ * wants observations in different splits has to put them on different lines. Opt-in, so
+ * a suite filtering on `seeded.sessionId` alone sees what it always saw.
+ *
+ * @async
+ * @param {Object} seeded - What {@link seedCorpus} returned; gains `lineSessions`.
+ * @param {Object} [options] - `{holdOutFourth}`: put `fourth`'s line on the held-out list,
+ * so a build sends it to `test`. Removed with the project in {@link removeCorpus}.
+ * @returns {Promise<Array<number>>} The three sessions.
+ */
+async function splitIntoLines(seeded, { holdOutFourth = false } = {}) {
+    const lineB = await addSession(seeded, 'B');
+    const lineC = await addSession(seeded, 'C');
+
+    /* Their own line numbers: `addSession`'s dive keeps only the run id's last digits,
+       so every fixture session shares one dive, and would otherwise share one line. */
+    await db.sequelize.query("UPDATE sessions SET line = 'L2' WHERE session_id = :id", { replacements: { id: lineB } });
+    await db.sequelize.query("UPDATE sessions SET line = 'L3' WHERE session_id = :id", { replacements: { id: lineC } });
+
+    await db.sequelize.query('UPDATE observations SET session_id = :session WHERE observation_id = :id', {
+        replacements: { session: lineB, id: seeded.third },
+    });
+    await db.sequelize.query('UPDATE observations SET session_id = :session WHERE observation_id = :id', {
+        replacements: { session: lineC, id: seeded.fourth },
+    });
+
+    if (holdOutFourth) {
+        // 2024 is the year in `videos.three`; the row goes when the project does.
+        await db.sequelize.query(
+            `INSERT INTO held_out_dive_lines (project_id, year, dive, line, reason)
+             SELECT project_id, 2024, dive, line, 'jest' FROM sessions WHERE session_id = :session`,
+            { replacements: { session: lineC } }
+        );
+    }
+
+    seeded.lineSessions = [seeded.sessionId, lineB, lineC];
+
+    return seeded.lineSessions;
+}
+
 module.exports = {
     DEFAULT_BOX,
     FPS,
@@ -504,6 +555,7 @@ module.exports = {
     removeCorpus,
     removePictures,
     seedCorpus,
+    splitIntoLines,
     stagingDirectories,
     stubExtraction,
 };

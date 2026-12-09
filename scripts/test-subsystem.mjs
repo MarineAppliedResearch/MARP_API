@@ -207,6 +207,8 @@ const SUBSYSTEMS = {
             'dataset-build-resume',
             // #296: frames per object, the estimate, and that the two agree.
             'dataset-build-sampling',
+            // #268 Step 1: held-out dive-lines reach test, the rest split by whole line.
+            'dataset-build-held-out',
             // #271: a build saves its pictures for review and leaves out flagged ones.
             'dataset-review-build',
             /* #268 1.2: the build's progress as the Datasets screen reads it. Written

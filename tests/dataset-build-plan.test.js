@@ -24,6 +24,7 @@
 const {
     DEFAULT_FRAMES_PER_OBJECT,
     NEAR_MISS_FRAMES,
+    NO_HELD_OUT,
     assignFromSubsets,
     assignSplits,
     boxAt,
@@ -32,11 +33,17 @@ const {
     classificationDirectoryFor,
     classificationPlan,
     connectedGroups,
+    diveLineGroups,
+    diveLineKey,
     estimateBuild,
     extractionPlan,
+    heldOutKeys,
+    heldOutSummary,
     pickFrames,
     sampleFrames,
     samplingSettings,
+    splitByDiveLine,
+    videoYear,
     vocabulary,
 } = require('../service/dataset-build-plan');
 
@@ -441,7 +448,8 @@ describe('splits the builder declared (#268)', () => {
     test('each subset goes to the split it asked for', () => {
         const where = placement(assignFromSubsets([
             { split: 'train', rows: [observation({ id: 1, first: 100, last: 200 })] },
-            { split: 'eval', rows: [observation({ id: 2, first: 9000, last: 9100 })] },
+            // Another video: one video is one dive, and a dive is never divided (#268 R2).
+            { split: 'eval', rows: [observation({ id: 2, video: 'b.mp4', first: 9000, last: 9100 })] },
         ]));
 
         expect(where.get(1)).toBe('train');
@@ -454,7 +462,7 @@ describe('splits the builder declared (#268)', () => {
 
         const where = placement(assignFromSubsets([
             { split: 'train', rows: [shared] },
-            { split: 'eval', rows: [shared, observation({ id: 2, first: 9000, last: 9100 })] },
+            { split: 'eval', rows: [shared, observation({ id: 2, video: 'b.mp4', first: 9000, last: 9100 })] },
         ]));
 
         expect(where.get(1)).toBe('train');
@@ -480,7 +488,7 @@ describe('splits the builder declared (#268)', () => {
             { split: 'train', rows: [observation({ id: 1, first: 0, last: 100 })] },
             { split: 'eval', rows: [observation({ id: 2, first: 90, last: 190 })] },
             { split: 'train', rows: [observation({ id: 3, first: 180, last: 280 })] },
-            { split: 'eval', rows: [observation({ id: 4, first: 5000, last: 5100 })] },
+            { split: 'eval', rows: [observation({ id: 4, video: 'b.mp4', first: 5000, last: 5100 })] },
         ]);
 
         const seen = new Map();
@@ -1069,21 +1077,24 @@ describe('frames per object (#296)', () => {
         expect(picked.get(1)).toHaveLength(10);
     });
 
-    test('balancing is per split, against that split\'s own largest class', () => {
-        const rows = selected([
-            ...[1, 2, 3, 4].map((id) => observation({ id, video: `a${id}.mp4`, first: 0, last: 499, species: 1, comname: 'Anemone' })),
-            observation({ id: 5, video: 'm5.mp4', first: 0, last: 499, species: 2, comname: 'Mussel' }),
-            observation({ id: 6, video: 'a6.mp4', first: 0, last: 499, species: 1, comname: 'Anemone' }),
-            observation({ id: 7, video: 'm7.mp4', first: 0, last: 499, species: 2, comname: 'Mussel' }),
-        ]);
+    test('R3: balancing adds frames to train only; eval and test keep the natural mix', () => {
+        /* Train: four anemones, one mussel -- the mussel takes 40. Eval and test: three
+           anemones, one mussel each. Balanced as train is, each mussel there would take
+           30, and the score would be on a species mix no dive has. */
+        const anemones = (ids) => ids.map((id) => observation({ id, video: `a${id}.mp4`, first: 0, last: 499, species: 1, comname: 'Anemone' }));
+        const mussel = (id) => observation({ id, video: `m${id}.mp4`, first: 0, last: 499, species: 2, comname: 'Mussel' });
         const splits = new Map([
-            ['train', rows.filter((row) => row.observation_id <= 5)],
-            ['eval', rows.filter((row) => row.observation_id > 5)],
+            ['train', [...anemones([1, 2, 3, 4]), mussel(5)]],
+            ['eval', [...anemones([6, 7, 8]), mussel(9)]],
+            ['test', [...anemones([10, 11, 12]), mussel(13)]],
         ]);
         const picked = sampleFrames(splits, sampling(10, true));
 
         expect(picked.get(5)).toHaveLength(40);
-        expect(picked.get(7)).toHaveLength(10);
+        expect(picked.get(9)).toHaveLength(10);
+        expect(picked.get(13)).toHaveLength(10);
+        expect(picked.get(6)).toHaveLength(10);
+        expect(picked.get(10)).toHaveLength(10);
     });
 
     test('sampling never moves an observation between splits', () => {
@@ -1198,5 +1209,228 @@ describe('reviewing a dataset\'s pictures (#271)', () => {
 
         expect([...plan([{ ...row, flagged_frames: [] }], sampling(10)).frames.keys()])
             .toEqual([...plan([row], sampling(10)).frames.keys()]);
+    });
+});
+
+/**
+ * One observation on a named dive-line, the way the selection query returns it.
+ *
+ * The video is named the way CAMPA's are -- `20240731_150901 Fwd.mp4` -- so the year is
+ * read from it exactly as a real build reads it.
+ *
+ * @param {Object} row - `{id, year, dive, line, project, video, first, last, species, comname}`.
+ * @returns {Object} A selected row with `session_project_id`, `dive` and `line`.
+ */
+function onLine({
+    id, year = 2024, dive, line, project = 67, video, first = 100, last = 120, species = 1, comname = 'Anemone',
+}) {
+    return {
+        ...observation({
+            id,
+            video: video || `${year}07${String(dive).padStart(2, '0')}_${String(line).padStart(6, '0')} Fwd.mp4`,
+            first,
+            last,
+            species,
+            comname,
+        }),
+        session_project_id: project,
+        dive: String(dive),
+        line: String(line),
+    };
+}
+
+/** Where each observation ended up. */
+function placed(splits) {
+    const where = new Map();
+
+    for (const [name, rows] of splits) {
+        for (const row of rows) where.set(row.observation_id, name);
+    }
+
+    return where;
+}
+
+/** A held-out list, as the table holds it: `[year, dive, line, project]`. */
+const heldOutList = (...lines) => heldOutKeys(lines.map(([year, dive, line, project = 67]) => ({
+    project_id: project, year, dive: String(dive), line: String(line),
+})));
+
+describe('held-out dive-lines (#268 R1)', () => {
+
+    test('the year is read from the video name, in both spellings CAMPA uses', () => {
+        expect(videoYear('20240731_150901 Fwd.mp4')).toBe(2024);
+        expect(videoYear('20251014_230136_Fwd')).toBe(2025);
+        expect(videoYear('dive8_line1000_example.mp4')).toBeNull();
+        expect(videoYear(null)).toBeNull();
+    });
+
+    test('dive 10 of 2024 and dive 10 of 2025 are different lines', () => {
+        const a = onLine({ id: 1, year: 2024, dive: 10, line: 1220 });
+        const b = onLine({ id: 2, year: 2025, dive: 10, line: 1220 });
+
+        expect(diveLineKey(a)).not.toBe(diveLineKey(b));
+
+        const splits = splitByDiveLine([a, b], { train: 1 }, heldOutList([2024, 10, 1220]));
+
+        expect(placed(splits).get(1)).toBe('test');
+        expect(placed(splits).get(2)).toBe('train');
+    });
+
+    test('every observation of a held-out line goes to test, whichever session or video it is in', () => {
+        const rows = [
+            // The held-out line under two spellings of one video, as dive 10 line 1220 is.
+            onLine({ id: 1, dive: 13, line: 350, video: '20240801_185533 Fwd.mp4' }),
+            onLine({ id: 2, dive: 13, line: 350, video: '20240801_185533_Fwd', species: 2, comname: 'Mussel' }),
+            ...[3, 4, 5, 6, 7, 8].map((id) => onLine({
+                id, dive: id, line: id * 100, species: id % 2 ? 1 : 2, comname: id % 2 ? 'Anemone' : 'Mussel',
+            })),
+        ];
+        const splits = splitByDiveLine(rows, { train: 0.8, eval: 0.2 }, heldOutList([2024, 13, 350]));
+
+        expect(splits.get('test').map((r) => r.observation_id).sort()).toEqual([1, 2]);
+        for (const name of ['train', 'eval']) {
+            expect((splits.get(name) || []).some((r) => [1, 2].includes(r.observation_id))).toBe(false);
+        }
+    });
+
+    test('test holds nothing but held-out lines, even when a test share is asked for', () => {
+        const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => onLine({ id, dive: id, line: 1 }));
+        const splits = splitByDiveLine(rows, { train: 70, validation: 20, test: 10 }, heldOutList([2024, 4, 1]));
+
+        expect(splits.get('test').map((r) => r.observation_id)).toEqual([4]);
+        // The test share went to validation, which honours "do not train on these" (A8).
+        expect([...splits.keys()].sort()).toEqual(['test', 'train', 'validation']);
+    });
+
+    test('R6: a selection with no held-out line has no test split, and says so', () => {
+        const rows = [1, 2, 3].map((id) => onLine({ id, dive: id, line: 1 }));
+        const heldOut = heldOutList([2025, 20, 4]);
+        const splits = splitByDiveLine(rows, { train: 0.8, eval: 0.2 }, heldOut);
+
+        expect(splits.has('test')).toBe(false);
+        expect(heldOutSummary(splits, heldOut)).toEqual({ observations: 0, lines: [], message: NO_HELD_OUT });
+    });
+
+    test('R6: a selection with held-out lines names them and says nothing more', () => {
+        const rows = [
+            onLine({ id: 1, year: 2025, dive: 20, line: 4 }),
+            onLine({ id: 2, year: 2025, dive: 20, line: 4, first: 900, last: 950 }),
+            onLine({ id: 3, dive: 7, line: 320 }),
+        ];
+        const heldOut = heldOutList([2025, 20, 4]);
+
+        expect(heldOutSummary(splitByDiveLine(rows, { train: 1 }, heldOut), heldOut)).toEqual({
+            observations: 2,
+            lines: [{ project_id: 67, year: 2025, dive: '20', line: '4' }],
+            message: null,
+        });
+    });
+});
+
+describe('whole dive-lines (#268 R2)', () => {
+
+    test('a dive-line is never divided between splits, however far apart its observations are', () => {
+        // Twelve lines, each with observations thousands of frames apart in two videos, so
+        // frame grouping alone would have divided every one of them.
+        const rows = [];
+        let id = 0;
+
+        for (let dive = 1; dive <= 12; dive++) {
+            for (let k = 0; k < 4; k++) {
+                id += 1;
+                rows.push(onLine({
+                    id,
+                    dive,
+                    line: 100,
+                    video: `2024070${k % 2}_0000${String(dive).padStart(2, '0')} d${dive}.mp4`,
+                    first: k * 5000,
+                    last: k * 5000 + 20,
+                    species: (id % 3) + 1,
+                    comname: ['A', 'B', 'C'][id % 3],
+                }));
+            }
+        }
+
+        const splits = splitByDiveLine(rows, { train: 0.75, eval: 0.25 }, new Set());
+        const where = placed(splits);
+        const splitOfLine = new Map();
+
+        for (const row of rows) {
+            const line = `${row.dive}/${row.line}`;
+
+            if (splitOfLine.has(line)) expect(where.get(row.observation_id)).toBe(splitOfLine.get(line));
+            else splitOfLine.set(line, where.get(row.observation_id));
+        }
+
+        expect(new Set(splitOfLine.values())).toEqual(new Set(['train', 'eval']));
+    });
+
+    test('two lines cut from one video move together', () => {
+        const shared = '20240731_183051 Fwd.mp4';
+        const groups = diveLineGroups([
+            onLine({ id: 1, dive: 11, line: 1270, video: shared, first: 0, last: 10 }),
+            onLine({ id: 2, dive: 11, line: 2070, video: shared, first: 90000, last: 90010 }),
+            onLine({ id: 3, dive: 12, line: 200 }),
+        ]);
+
+        expect(groups.map((g) => g.map((r) => r.observation_id))).toEqual([[1, 2], [3]]);
+    });
+
+    test('the rarest species still reaches train and eval when its lines allow it', () => {
+        /* The rare species is on three lines of ten. At 80/20 the first two go to train
+           and the third to eval -- with only two, both would go to train, which is the
+           coarseness A4 accepts. */
+        const rows = [];
+
+        for (let dive = 1; dive <= 10; dive++) {
+            rows.push(onLine({ id: dive * 10, dive, line: 1, species: 1, comname: 'Common', last: 300 }));
+            if ([2, 5, 8].includes(dive)) {
+                rows.push(onLine({ id: dive * 10 + 1, dive, line: 1, species: 2, comname: 'Rare', first: 400, last: 420 }));
+            }
+        }
+
+        const splits = splitByDiveLine(rows, { train: 0.8, eval: 0.2 }, new Set());
+
+        for (const name of ['train', 'eval']) {
+            expect(splits.get(name).some((r) => r.species_id === 2)).toBe(true);
+        }
+    });
+
+    test('the same selection splits the same way every time', () => {
+        const rows = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => onLine({ id, dive: id, line: 5, species: (id % 2) + 1 }));
+        const once = splitByDiveLine(rows, { train: 0.75, eval: 0.25 }, heldOutList([2024, 2, 5]));
+        const again = splitByDiveLine([...rows].reverse(), { train: 0.75, eval: 0.25 }, heldOutList([2024, 2, 5]));
+
+        expect([...placed(again)].sort()).toEqual([...placed(once)].sort());
+    });
+
+    test('subsets: a held-out line goes to test whatever its subset asked', () => {
+        const where = placed(assignFromSubsets([
+            { split: 'train', rows: [onLine({ id: 1, dive: 13, line: 350 }), onLine({ id: 2, dive: 14, line: 540 })] },
+        ], heldOutList([2024, 13, 350])));
+
+        expect(where.get(1)).toBe('test');
+        expect(where.get(2)).toBe('train');
+    });
+
+    test('subsets: a line two subsets divided goes whole to the earlier one', () => {
+        // Two species of one line sent to different splits, thousands of frames apart.
+        const where = placed(assignFromSubsets([
+            { split: 'train', rows: [onLine({ id: 1, dive: 9, line: 860, first: 0, last: 10 })] },
+            { split: 'validation', rows: [onLine({ id: 2, dive: 9, line: 860, first: 50000, last: 50010, species: 2 })] },
+        ]));
+
+        expect(where.get(2)).toBe('train');
+    });
+
+    test('subsets: another line asked for test goes to validation, so test stays the held-out lines', () => {
+        const where = placed(assignFromSubsets([
+            { split: 'train', rows: [onLine({ id: 1, dive: 1, line: 910 })] },
+            { split: 'validation', rows: [onLine({ id: 2, dive: 8, line: 1000 })] },
+            { split: 'test', rows: [onLine({ id: 3, dive: 9, line: 1140 }), onLine({ id: 4, dive: 13, line: 350 })] },
+        ], heldOutList([2024, 13, 350])));
+
+        expect(where.get(3)).toBe('validation');
+        expect(where.get(4)).toBe('test');
     });
 });
