@@ -2741,6 +2741,54 @@ class GpuRepository {
                 }
             );
         }
+
+        if (resolved.some((setting) => setting.name === 'lr0' || setting.name === 'optimizer')) {
+            await this.fillResolvedTrainingRun(attemptId, transaction);
+        }
+    }
+
+    /**
+     * Copy an attempt's resolved learning rate and optimizer into its job's training run (#384).
+     *
+     * **The run usually opens first.** `openTrainingRun` reads these at the first metric
+     * event (#295), and a real worker's metric batch is committed before the batch
+     * carrying its resolved settings -- so every run had both columns null while every
+     * attempt had both recorded. `appendEvents` locks the attempt, so whichever batch
+     * lands second sees the other's rows, and writing from this side closes the gap.
+     *
+     * **Read back from `gpu_attempt_settings`, `resolved` only**, the same rule the run
+     * opens with: the stored row is what the merge decided, and a requested value for
+     * these two exists and is wrong.
+     *
+     * **Fills an empty column and never overwrites one.** A run belongs to the job, so a
+     * retry or a resume reports into a run an earlier attempt already filled; each
+     * attempt's own values stay in `gpu_attempt_settings`.
+     *
+     * @async
+     * @param {number} attemptId - The attempt whose settings were just recorded.
+     * @param {Object} transaction - The events transaction.
+     * @returns {Promise<void>} Resolves once the run is filled, or when there is no run yet.
+     */
+    async fillResolvedTrainingRun(attemptId, transaction) {
+        await this.db.sequelize.query(
+            `UPDATE training_runs r
+                SET learning_rate = COALESCE(r.learning_rate, (
+                        SELECT a.value_real
+                          FROM gpu_attempt_settings a
+                          JOIN inference_settings s ON s.id = a.setting_id
+                         WHERE a.attempt_id = :attemptId AND a.source = 'resolved' AND s.name = 'lr0')),
+                    optimizer = COALESCE(r.optimizer, (
+                        SELECT a.value_text
+                          FROM gpu_attempt_settings a
+                          JOIN inference_settings s ON s.id = a.setting_id
+                         WHERE a.attempt_id = :attemptId AND a.source = 'resolved' AND s.name = 'optimizer')),
+                    updated_at = NOW()
+               FROM gpu_job_attempts t
+              WHERE t.id = :attemptId
+                AND r.job_id = t.job_id
+                AND (r.learning_rate IS NULL OR r.optimizer IS NULL)`,
+            { replacements: { attemptId }, transaction }
+        );
     }
 
     /**
