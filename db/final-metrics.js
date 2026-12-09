@@ -50,6 +50,19 @@ const FINAL_METRICS_SCHEMA = 1;
 const FINAL_METRICS_ROLE = 'final_metrics';
 
 /**
+ * The role the held-out-dive score travels under (#268 R4, A7).
+ *
+ * **Its own role, the same report shape, `split: 'test'`.** A second `final_metrics`
+ * artifact would collapse into the first: the worker keys what it publishes by role, and
+ * the ingest takes one artifact per role. Stored beside the validation report, per
+ * `(training_run_id, dataset_split)`; an older worker sends none.
+ *
+ * @constant
+ * @type {string}
+ */
+const FINAL_METRICS_TEST_ROLE = 'final_metrics_test';
+
+/**
  * The role the per-threshold curves travel under.
  *
  * **A separate artifact from the report, on the worker's advice and for a good reason.**
@@ -641,6 +654,7 @@ module.exports = {
     CURVE_COLUMNS,
     metricCurves,
     FINAL_METRICS_ROLE,
+    FINAL_METRICS_TEST_ROLE,
     METRIC_FAMILIES,
     isKnownFamily,
     ORIENTATIONS,

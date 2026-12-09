@@ -34,6 +34,7 @@ const logger = require('../logger/api.logger');
 const { ARTIFACT_DIRECTORY } = require('../config/gpu-orchestration');
 const {
     FINAL_METRICS_ROLE,
+    FINAL_METRICS_TEST_ROLE,
     METRICS_CURVES_ROLE,
     finalMetrics,
     metricCurves,
@@ -63,29 +64,54 @@ class TrainingMetricsService {
      * workspace is deleted once MARP holds the result (#65). There is no backfill
      * anywhere, so a run without a report is simply a run without one.
      *
+     * **Two reports, each stored against its own split** (#268 R4, A7). `final_metrics` is
+     * the validation report; `final_metrics_test` is the held-out-dive score, the same
+     * shape with `split: 'test'`. Each replaces only its own split's rows, so neither
+     * disturbs the other, and either may be absent.
+     *
      * @async
      * @param {Object} job - The job row, with `artifacts` filtered to this attempt.
      * @returns {Promise<Object>} `{stored}` with what was written, or `{skipped}`, or
-     *   `{failed}` with the reason. Never throws.
+     *   `{failed}` with the reason -- for the validation report -- plus `test` with the
+     *   same answer for the held-out report when the attempt handed one over. Never
+     *   throws.
      */
     async ingestFinalMetrics(job) {
-        try {
-            if (!job || job.kind !== 'training') {
-                return { skipped: 'not a training job' };
-            }
+        if (!job || job.kind !== 'training') {
+            return { skipped: 'not a training job' };
+        }
 
+        const primary = await this.ingestReport(job, FINAL_METRICS_ROLE);
+        const hasTest = (job.artifacts || []).some((row) => row.artifact_type === FINAL_METRICS_TEST_ROLE);
+
+        /* Only when there is one, so a run from an older worker answers exactly as it did. */
+        return hasTest ? { ...primary, test: await this.ingestReport(job, FINAL_METRICS_TEST_ROLE, 'test') } : primary;
+    }
+
+    /**
+     * Read one end-of-run report artifact into the run's record.
+     *
+     * @async
+     * @param {Object} job - The job row, with `artifacts` filtered to this attempt.
+     * @param {string} role - `final_metrics` or `final_metrics_test`.
+     * @param {?string} [mustBe] - The split this role has to name; a held-out report
+     *   naming `val` would otherwise replace the validation rows.
+     * @returns {Promise<Object>} `{stored}`, `{skipped}` or `{failed}`. Never throws.
+     */
+    async ingestReport(job, role, mustBe = null) {
+        try {
             const artifact = (job.artifacts || []).find(
-                (row) => row.artifact_type === FINAL_METRICS_ROLE
+                (row) => row.artifact_type === role
             );
 
             if (!artifact) {
-                return { skipped: `this attempt handed over no ${FINAL_METRICS_ROLE} artifact` };
+                return { skipped: `this attempt handed over no ${role} artifact` };
             }
 
             const report = this.readReport(job, artifact);
 
             if (report === null) {
-                return { failed: `job ${job.id}'s ${FINAL_METRICS_ROLE} artifact is not readable JSON` };
+                return { failed: `job ${job.id}'s ${role} artifact is not readable JSON` };
             }
 
             const parsed = finalMetrics(report);
@@ -95,6 +121,10 @@ class TrainingMetricsService {
                guess indistinguishable from something the worker said. */
             if (!parsed || !parsed.split) {
                 return { failed: `job ${job.id}'s report does not say which split it evaluated` };
+            }
+
+            if (mustBe && parsed.split !== mustBe) {
+                return { failed: `job ${job.id}'s ${role} artifact says split ${parsed.split}, not ${mustBe}` };
             }
 
             const run = await this.repository.findTrainingRunByJob(job.id);
@@ -283,7 +313,7 @@ class TrainingMetricsService {
 
         if (!fs.existsSync(file)) {
             logger.error(
-                `Error::job ${job.id}'s ${FINAL_METRICS_ROLE} artifact ${artifact.hash} `
+                `Error::job ${job.id}'s ${artifact.artifact_type} artifact ${artifact.hash} `
                 + 'is recorded but its bytes are not on disk'
             );
 
