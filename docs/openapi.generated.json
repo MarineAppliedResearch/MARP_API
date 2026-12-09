@@ -10922,7 +10922,7 @@
                         },
                         "shares": {
                           "type": "object",
-                          "description": "Divide this subset across splits in these proportions, normalised, rather than sending it to one. Measured in frames, and each species is divided separately so a rare one reaches every split. Whole dive-lines move together, so no dive is both trained and scored on. A `test` share is added to validation, because `test` is the held-out dive-lines only.",
+                          "description": "Divide this subset across splits in these proportions, normalised, rather than sending it to one. Measured in tracks, species by species. Whole dive-lines move together, so no dive is both trained and scored on; validation lines are chosen so every species on two or more lines gets validation tracks near its share, never taking a species’ last training line. A `test` share is added to validation, because `test` is the held-out dive-lines only.",
                           "example": {
                             "train": 70,
                             "validation": 20,
@@ -11150,6 +11150,29 @@
                         "message": {
                           "type": "string",
                           "nullable": true
+                        }
+                      }
+                    },
+                    "validation": {
+                      "type": "object",
+                      "description": "Validation is whole dive-lines chosen to cover the species: every species on two or more lines that are not held out gets validation tracks, and none loses its last training line. `missing` names each species that gets none, and why -- `all on one line`, or `its lines are needed for training`. Empty when no validation was asked for.",
+                      "properties": {
+                        "missing": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "species_id": {
+                                "type": "integer"
+                              },
+                              "comname": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
                         }
                       }
                     },
