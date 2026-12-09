@@ -43,6 +43,8 @@ const {
     sampleFrames,
     samplingSettings,
     splitByDiveLine,
+    validationGapNote,
+    validationGaps,
     videoYear,
     vocabulary,
 } = require('../service/dataset-build-plan');
@@ -1432,5 +1434,121 @@ describe('whole dive-lines (#268 R2)', () => {
 
         expect(where.get(3)).toBe('validation');
         expect(where.get(4)).toBe('test');
+    });
+});
+
+describe('validation chosen to cover the species (#268 A10)', () => {
+
+    /**
+     * The real CAMPA group-1 promoted tracks on the lines that are not held out, one row
+     * per track: `[year, dive, line, {species: tracks}]`. Rarest-first frame balancing sent
+     * two small lines to eval on this and left 282, 287, 423 and 446 with no validation.
+     */
+    const GROUP_ONE = [
+        [2024, 1, 910, { 281: 75, 282: 157, 284: 1, 287: 115 }],
+        [2024, 10, 1220, { 282: 8, 287: 189, 423: 123, 446: 7 }],
+        [2024, 12, 200, { 282: 2, 287: 27, 446: 41 }],
+        [2024, 14, 540, { 281: 23, 282: 24, 287: 91, 292: 4, 446: 14 }],
+        [2024, 8, 1000, { 281: 18, 284: 34, 287: 39 }],
+        [2024, 9, 1140, { 281: 1, 284: 18 }],
+        [2024, 9, 860, { 281: 29, 284: 32, 287: 10 }],
+        [2025, 7, 320, { 281: 4, 282: 17, 287: 29, 446: 29 }],
+        [2026, 38, 'Exp11', { 292: 8 }],
+        [2026, 40, 1220, { 292: 6 }],
+    ];
+
+    const NAMES = {
+        281: 'Fish-eating anemone', 282: 'White-plumed anemone', 284: 'Red sea urchin',
+        287: 'California sea cucumber', 292: 'Red gorgonian', 423: 'Fragile pink urchin', 446: 'Short red gorgonian',
+    };
+
+    /** The fixture as selected rows, a track every 200 frames along its line. */
+    function groupOneRows() {
+        const rows = [];
+        let id = 0;
+
+        for (const [year, dive, line, tracks] of GROUP_ONE) {
+            let at = 0;
+
+            for (const [species, count] of Object.entries(tracks)) {
+                for (let k = 0; k < count; k++) {
+                    id += 1;
+                    at += 200;
+                    rows.push(onLine({
+                        id, year, dive, line, first: at, last: at + 20, species: Number(species), comname: NAMES[species],
+                    }));
+                }
+            }
+        }
+
+        return rows;
+    }
+
+    /** Tracks per species per split. */
+    function tracksBySplit(splits) {
+        const out = {};
+
+        for (const [name, rows] of splits) {
+            for (const row of rows) {
+                out[row.species_id] = out[row.species_id] || { train: 0, eval: 0 };
+                out[row.species_id][name] = (out[row.species_id][name] || 0) + 1;
+            }
+        }
+
+        return out;
+    }
+
+    test('A10: every species on two or more lines gets validation tracks, near its share', () => {
+        const counts = tracksBySplit(splitByDiveLine(groupOneRows(), { train: 0.8, eval: 0.2 }, new Set()));
+
+        for (const species of [281, 282, 284, 287, 292, 446]) {
+            const { train, eval: held } = counts[species];
+            const share = held / (train + held);
+
+            expect(held).toBeGreaterThan(0);
+            // Whole lines make it coarse; "roughly the share" is within half of it either way.
+            expect(share).toBeGreaterThan(0.1);
+            expect(share).toBeLessThan(0.3);
+        }
+    });
+
+    test('A10: a species on one line gets no validation tracks, keeps its line in train, and is named', () => {
+        const splits = splitByDiveLine(groupOneRows(), { train: 0.8, eval: 0.2 }, new Set());
+
+        expect(tracksBySplit(splits)[423]).toEqual({ train: 123, eval: 0 });
+        expect(validationGaps(splits)).toEqual([
+            { species_id: 423, comname: 'Fragile pink urchin', reason: 'all on one line' },
+        ]);
+        expect(validationGapNote(validationGaps(splits)))
+            .toBe('No validation tracks: Fragile pink urchin, all on one line.');
+    });
+
+    test('A10: a species\' last training line is never taken', () => {
+        // X is on both lines; Y only on the second. The second must stay in train for Y,
+        // so X's validation comes from the first.
+        const rows = [
+            onLine({ id: 1, dive: 1, line: 1, species: 1, comname: 'X' }),
+            onLine({ id: 2, dive: 2, line: 2, species: 1, comname: 'X' }),
+            onLine({ id: 3, dive: 2, line: 2, species: 2, comname: 'Y', first: 400, last: 420 }),
+        ];
+        const where = placed(splitByDiveLine(rows, { train: 0.5, eval: 0.5 }, new Set()));
+
+        expect(where.get(1)).toBe('eval');
+        expect(where.get(2)).toBe('train');
+        expect(where.get(3)).toBe('train');
+    });
+
+    test('A10: the same selection chooses the same lines in any row order', () => {
+        const rows = groupOneRows();
+        const once = placed(splitByDiveLine(rows, { train: 0.8, eval: 0.2 }, new Set()));
+        const again = placed(splitByDiveLine([...rows].reverse(), { train: 0.8, eval: 0.2 }, new Set()));
+
+        expect([...again].sort()).toEqual([...once].sort());
+    });
+
+    test('A10: no validation share asked, no validation lines', () => {
+        const splits = splitByDiveLine(groupOneRows(), { train: 1 }, new Set());
+
+        expect([...splits.keys()]).toEqual(['train']);
     });
 });

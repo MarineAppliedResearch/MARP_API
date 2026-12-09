@@ -39,6 +39,9 @@ let seeded;
 /** Session ids by name: the held-out line, the same numbers a year later, three others. */
 const sessions = {};
 
+/** A line holding the only species-C track, kept out of `sessions` so other tests never see it. */
+let lineE;
+
 /** Observation ids on the held-out line. */
 const heldOutObservations = [];
 
@@ -162,6 +165,10 @@ beforeAll(async () => {
         await trackIn(sessions[key], `jest-${runId}-20240802_1${line}00 Fwd.mp4`, speciesA, 100);
         await trackIn(sessions[key], `jest-${runId}-20240802_1${line}00 Fwd.mp4`, speciesB, 5000);
     }
+
+    // Species C on one line only: it can have no validation tracks (A10).
+    lineE = await lineSession('440');
+    await trackIn(lineE, `jest-${runId}-20240803_144000 Fwd.mp4`, seeded.speciesIds[2], 100);
 
     const [row] = await q(
         `INSERT INTO held_out_dive_lines (project_id, year, dive, line, reason)
@@ -295,5 +302,20 @@ describe('held-out dive-lines in a build (#268)', () => {
         expect(answer.status).toBe(200);
         expect(answer.body.per_split).toEqual({ train: 6, test: 6, eval: 6 });
         expect(answer.body.notes).toMatch(/went to validation/);
+    });
+
+    test('A10: a species on one line is named as having no validation tracks', async () => {
+        const answer = await global.api.post('/api/v2/dataset/build/estimate').send({
+            filters: { session: [sessions.b, sessions.c, sessions.d, lineE] },
+            splits: { train: 0.75, eval: 0.25 },
+        });
+
+        expect(answer.status).toBe(200);
+        expect(answer.body.validation.missing).toEqual([
+            { species_id: seeded.speciesIds[2], comname: seeded.names.C, reason: 'all on one line' },
+        ]);
+        expect(answer.body.notes).toContain(`No validation tracks: ${seeded.names.C}, all on one line.`);
+        // Both species on several lines did get validation.
+        expect(answer.body.per_split.eval).toBeGreaterThan(0);
     });
 });

@@ -1385,8 +1385,9 @@ async function runHabitatBuild({ job, attempt, datasetId, staging, image, spec }
  * @async
  * @param {Object} spec - The build's spec: `subsets`, or `filters` and `splits`.
  * @returns {Promise<{rows: Array<Object>, splits: Map<string, Array<Object>>,
- *   heldOut: Object, notes: ?string}>} `heldOut` from `plan.heldOutSummary`; `notes`
- *   is what the dataset should say about it, or null when there is nothing to say.
+ *   heldOut: Object, validation: Object, notes: ?string}>} `heldOut` from
+ *   `plan.heldOutSummary`; `validation.missing` from `plan.validationGaps`; `notes` is
+ *   what the dataset should say about both, or null when there is nothing to say.
  */
 async function selectSplits(spec) {
     /* Two shapes, because the builder has two. A dashboard build is a union of
@@ -1398,8 +1399,12 @@ async function selectSplits(spec) {
     // Read once per build, so every subset is split against the same list.
     const heldOut = plan.heldOutKeys(await buildRepository.heldOutDiveLines());
 
-    /* Whether anybody asked for `test`, so the notes can say where those went. */
+    /* Whether anybody asked for `test`, so the notes can say where those went, and for
+       validation at all, so a species left without it is named rather than noticed. A
+       test share folds into validation, so asking for test asks for validation too. */
     let askedForTest = false;
+    let askedForEval = false;
+    const evalAsked = (shares) => ['eval', 'validation', 'test'].some((name) => Number((shares || {})[name]) > 0);
 
     if (Array.isArray(spec.subsets) && spec.subsets.length) {
         const selected = [];
@@ -1415,12 +1420,14 @@ async function selectSplits(spec) {
                an observation two subsets both matched. */
             if (subset.shares && Object.keys(subset.shares).length) {
                 if (Number(subset.shares.test) > 0) askedForTest = true;
+                if (evalAsked(subset.shares)) askedForEval = true;
 
                 const divided = plan.splitByDiveLine(matched, subset.shares, heldOut);
 
                 for (const [split, rowsIn] of divided) selected.push({ split, rows: rowsIn });
             } else {
                 if (subset.split === 'test') askedForTest = true;
+                if (['eval', 'validation', 'test'].includes(subset.split)) askedForEval = true;
 
                 selected.push({ split: subset.split || 'train', rows: matched });
             }
@@ -1432,6 +1439,7 @@ async function selectSplits(spec) {
         const ratios = spec.splits || { train: 0.8, eval: 0.2 };
 
         if (Number(ratios.test) > 0) askedForTest = true;
+        if (evalAsked(ratios)) askedForEval = true;
 
         rows = await mosaicRepository.selectForBuild({ filters: spec.filters || {} });
         splits = plan.splitByDiveLine(rows, ratios, heldOut);
@@ -1440,14 +1448,24 @@ async function selectSplits(spec) {
     await markUnboxed(rows);
 
     const summary = plan.heldOutSummary(splits, heldOut);
+
+    // Each species with no validation tracks, by name and why (A10).
+    const missing = askedForEval ? plan.validationGaps(splits) : [];
     const notes = [
         summary.message,
         askedForTest
             ? 'Test holds only the held-out dive-lines; observations asked for test from other lines went to validation.'
             : null,
+        plan.validationGapNote(missing),
     ].filter(Boolean);
 
-    return { rows, splits, heldOut: summary, notes: notes.length ? notes.join(' ') : null };
+    return {
+        rows,
+        splits,
+        heldOut: summary,
+        validation: { missing },
+        notes: notes.length ? notes.join(' ') : null,
+    };
 }
 
 /**
@@ -1502,17 +1520,17 @@ async function markUnboxed(rows) {
  * @returns {Promise<Object>} From `estimateBuild`.
  */
 async function estimate(spec, sampling) {
-    const { rows, splits, heldOut, notes } = await selectSplits(spec);
+    const { rows, splits, heldOut, validation, notes } = await selectSplits(spec);
 
     /* `held_out` and `notes` ride beside the counts so the build flow can say, before
        anything is queued, that a selection has no held-out line to score on (R6). */
     if (!rows.length) {
         return {
-            observations: 0, images: 0, every_frame: 0, per_split: {}, per_class: [], held_out: heldOut, notes,
+            observations: 0, images: 0, every_frame: 0, per_split: {}, per_class: [], held_out: heldOut, validation, notes,
         };
     }
 
-    return { ...plan.estimateBuild(splits, plan.vocabulary(rows), sampling), held_out: heldOut, notes };
+    return { ...plan.estimateBuild(splits, plan.vocabulary(rows), sampling), held_out: heldOut, validation, notes };
 }
 
 /**

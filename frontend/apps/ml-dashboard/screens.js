@@ -14484,8 +14484,21 @@ function wireDatasetBuilder() {
           .map((entry) => `${escapeHtml(entry.comname)} ${Number(entry.images).toLocaleString('en-US')}`)
           .join(' &middot; ');
 
+        /* **What the build will be scored on, before it is started** (#268 R6, A10): the
+           held-out dive-lines that become test, and the notes -- no held-out line at all,
+           test requests sent to validation, a species left with no validation tracks. */
+        const held = answer.held_out || null;
+        const lines = held && Array.isArray(held.lines) ? held.lines : [];
+        const heldSaid = lines.length
+          ? `<br>Held out for testing: <b>${Number(held.observations || 0).toLocaleString('en-US')}</b> tracks on `
+            + lines.map((one) => escapeHtml(`${one.year} dive ${one.dive} line ${one.line}`)).join(', ')
+          : '';
+        const notes = answer.notes ? `<br><b>Note:</b> <span data-build-notes>${escapeHtml(answer.notes)}</span>` : '';
+
         out.innerHTML = `The build will cut <b>${images.toLocaleString('en-US')}</b> images${fewer}.`
-          + (perClass ? `<br>Images per class: ${perClass}` : '');
+          + (perClass ? `<br>Images per class: ${perClass}` : '')
+          + heldSaid
+          + notes;
       } catch (error) {
         if (asked !== estimateAsked) return;
         out.textContent = `Could not work out the image count (${error.status || 'no answer'}). The build can still be queued.`;

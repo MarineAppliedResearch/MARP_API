@@ -71,3 +71,13 @@ scoring.
   lines 1270 and 2070 share `20240731_183051 Fwd.mp4`) move together, since every video of
   a line moves with it (A1). The first held-out list holds both. An observation with no
   session is grouped by its video.
+- [x] **A10 · behavioural · decided by the coordinator 2026-12-09** — How validation lines
+  are chosen. Rarest-first frame balancing over a dozen lines sent two small lines to eval
+  on the real group-1 selection and left four of seven species without validation. Now:
+  eval is still whole dive-lines, chosen from the lines not held out so that every species
+  on at least two of those lines gets some eval tracks, aiming at the requested eval share
+  of each species' tracks (default 20%), never taking a species' last training line. A
+  species on only one line (423, on 2024 dive 10 line 1220) gets none, and the build notes
+  and the estimate name each such species ("No validation tracks: Fragile pink urchin, all
+  on one line."). Deterministic. Test stays the held-out lines only. The build flow shows
+  the held-out lines and these notes before a build is started.

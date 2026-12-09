@@ -368,16 +368,147 @@ function withoutTest(ratios) {
 }
 
 /**
+ * Which dive-lines go to validation, chosen to cover the species (#268 A10).
+ *
+ * **Not frame balancing.** Rarest-first by frames, run over a dozen lines, sent two small
+ * lines to eval on the real CAMPA group-1 selection and left four of seven species with no
+ * validation track -- and validation is what picks the model. So this works in tracks
+ * (observations), species by species:
+ *
+ * 1. A species on two or more lines gets some validation tracks. The species with the
+ *    fewest tracks are seen to first, each taking the line that brings the species it
+ *    carries closest to their share.
+ * 2. Then any further line that brings them closer overall is added, and none that would
+ *    take them further past it.
+ * 3. **A species' last training line is never taken.** A line is only eligible while every
+ *    species on it has another line left in train, so a species on one line (423 on 2024
+ *    dive 10 line 1220) gets no validation tracks, and nor does anything sharing its line.
+ *
+ * Deterministic: ties go to the smaller line, then the lowest observation id, so the same
+ * selection chooses the same lines in any row order.
+ *
+ * @param {Array<Array<Object>>} groups - From {@link diveLineGroups}, held-out lines removed.
+ * @param {number} share - The validation share of each species' tracks, 0..1.
+ * @returns {Set<number>} Indexes into `groups` of the lines that go to validation.
+ */
+function chooseEvalLines(groups, share) {
+    const chosen = new Set();
+
+    if (!(share > 0)) return chosen;
+
+    const measured = groups.map((group, index) => {
+        const tracks = new Map();
+
+        for (const row of group) {
+            const id = Number(row.species_id);
+
+            tracks.set(id, (tracks.get(id) || 0) + 1);
+        }
+
+        return {
+            index,
+            tracks,
+            size: group.length,
+            first: Math.min(...group.map((row) => Number(row.observation_id))),
+        };
+    });
+
+    const total = new Map();
+    const trainLines = new Map();
+
+    for (const line of measured) {
+        for (const [id, count] of line.tracks) {
+            total.set(id, (total.get(id) || 0) + count);
+            trainLines.set(id, (trainLines.get(id) || 0) + 1);
+        }
+    }
+
+    const inEval = new Map();
+    const target = (id) => total.get(id) * share;
+
+    /* What a line would do for the species on it: tracks that fill a shortfall count for,
+       tracks past the share count against, each as a fraction of that species' tracks so
+       a common species does not drown the rare ones. */
+    const score = (line) => {
+        let sum = 0;
+
+        for (const [id, count] of line.tracks) {
+            const short = Math.max(0, target(id) - (inEval.get(id) || 0));
+
+            sum += (Math.min(count, short) - Math.max(0, count - short)) / total.get(id);
+        }
+
+        return sum;
+    };
+
+    // Every species on it keeps a training line if this one goes.
+    const eligible = (line) => !chosen.has(line.index)
+        && [...line.tracks.keys()].every((id) => trainLines.get(id) >= 2);
+
+    const better = (a, b) => (b === null
+        || a.value > b.value
+        || (a.value === b.value && (a.line.size < b.line.size
+            || (a.line.size === b.line.size && a.line.first < b.line.first))));
+
+    const take = (line) => {
+        chosen.add(line.index);
+
+        for (const [id, count] of line.tracks) {
+            inEval.set(id, (inEval.get(id) || 0) + count);
+            trainLines.set(id, trainLines.get(id) - 1);
+        }
+    };
+
+    // 1. Coverage, fewest tracks first.
+    const species = [...total.keys()].sort((a, b) => total.get(a) - total.get(b) || a - b);
+
+    for (const id of species) {
+        if (inEval.get(id)) continue;
+
+        let best = null;
+
+        for (const line of measured) {
+            if (!line.tracks.has(id) || !eligible(line)) continue;
+
+            const candidate = { line, value: score(line) };
+
+            if (better(candidate, best)) best = candidate;
+        }
+
+        if (best) take(best.line);
+    }
+
+    // 2. Towards the share, while a line still helps more than it overshoots.
+    for (;;) {
+        let best = null;
+
+        for (const line of measured) {
+            if (!eligible(line)) continue;
+
+            const candidate = { line, value: score(line) };
+
+            if (candidate.value > 0 && better(candidate, best)) best = candidate;
+        }
+
+        if (!best) break;
+
+        take(best.line);
+    }
+
+    return chosen;
+}
+
+/**
  * Split a selection by whole dive-line, held-out lines to `test` (R1, R2).
  *
- * Held-out lines never reach `train` or `eval`. The rest are divided by
- * {@link assignSplits} -- rarest species first, as before -- with a dive-line group as
- * the unit instead of a frame group. With a dozen or so lines the shares are coarse (A4).
+ * Held-out lines never reach `train` or `eval`. Of the rest, validation lines are chosen
+ * by {@link chooseEvalLines} to cover the species (A10), and everything else is train.
  *
  * @param {Array<Object>} rows - Selected observations.
  * @param {Object} ratios - The requested shares; a `test` share goes to validation.
  * @param {Set<string>} heldOut - From {@link heldOutKeys}.
- * @returns {Map<string, Array<Object>>} Split name to its observations.
+ * @returns {Map<string, Array<Object>>} Split name to its observations; a split that got
+ * nothing is left out, so no archive lists an empty directory.
  */
 function splitByDiveLine(rows, ratios, heldOut = new Set()) {
     const kept = [];
@@ -388,11 +519,79 @@ function splitByDiveLine(rows, ratios, heldOut = new Set()) {
         else kept.push(group);
     }
 
-    const out = kept.length ? assignSplits(kept, withoutTest(ratios)) : new Map();
+    const folded = withoutTest(ratios);
+    const evalName = evalSplitFor(Object.keys(folded));
+    const sum = Object.values(folded).reduce((at, value) => at + (Number(value) > 0 ? Number(value) : 0), 0);
+
+    if (!(sum > 0)) throw new Error('At least one split must have a share above zero.');
+
+    const evalShare = (Number(folded[evalName]) > 0 ? Number(folded[evalName]) : 0) / sum;
+
+    /* Asked for validation only: every line there. Otherwise validation is chosen and the
+       rest is train, whatever other names the shares used. */
+    const chosen = evalShare >= 1
+        ? new Set(kept.map((_, index) => index))
+        : chooseEvalLines(kept, evalShare);
+
+    const out = new Map();
+    const put = (name, group) => {
+        if (!out.has(name)) out.set(name, []);
+        out.get(name).push(...group);
+    };
+
+    kept.forEach((group, index) => put(chosen.has(index) ? evalName : 'train', group));
 
     if (test.length) out.set('test', test);
 
     return out;
+}
+
+/**
+ * The species a build gives no validation tracks, and why (#268 A10).
+ *
+ * Named in the build's notes and the estimate, so a species absent from validation is a
+ * stated fact rather than an empty row on the training screen.
+ *
+ * @param {Map<string, Array<Object>>} splits - The build's splits.
+ * @returns {Array<{species_id: number, comname: string, reason: string}>} By common name.
+ */
+function validationGaps(splits) {
+    const trained = [...splits].filter(([name]) => name !== 'test').flatMap(([, rows]) => rows);
+    const validated = new Set([...(splits.get('eval') || []), ...(splits.get('validation') || [])]
+        .map((row) => Number(row.species_id)));
+    const lines = new Map();
+    const names = new Map();
+
+    diveLineGroups(trained).forEach((group, index) => {
+        for (const row of group) {
+            const id = Number(row.species_id);
+
+            if (!lines.has(id)) lines.set(id, new Set());
+            lines.get(id).add(index);
+            names.set(id, row.comname || `species ${id}`);
+        }
+    });
+
+    return [...lines.keys()]
+        .filter((id) => !validated.has(id))
+        .map((id) => ({
+            species_id: id,
+            comname: names.get(id),
+            reason: lines.get(id).size === 1 ? 'all on one line' : 'its lines are needed for training',
+        }))
+        .sort((a, b) => a.comname.localeCompare(b.comname) || a.species_id - b.species_id);
+}
+
+/**
+ * The sentence the notes carry for {@link validationGaps}, or null when there are none.
+ *
+ * @param {Array<Object>} gaps - From {@link validationGaps}.
+ * @returns {?string}
+ */
+function validationGapNote(gaps) {
+    return gaps.length
+        ? `No validation tracks: ${gaps.map((gap) => `${gap.comname}, ${gap.reason}`).join('; ')}.`
+        : null;
 }
 
 /**
@@ -1295,6 +1494,7 @@ module.exports = {
     assignSplits,
     blockedFrames,
     boxAt,
+    chooseEvalLines,
     classFolderName,
     classesJson,
     classificationDirectoryFor,
@@ -1313,6 +1513,8 @@ module.exports = {
     sampleFrames,
     samplingSettings,
     splitByDiveLine,
+    validationGapNote,
+    validationGaps,
     videoYear,
     vocabulary,
     withoutTest,
