@@ -92,6 +92,23 @@ const BASE_MODELS = [
             + 'The family rockfish5 belongs to. A starting point for training, never for inference.',
     },
     {
+        // The detection starting point that has never seen MARP's own video, so a model
+        // trained from it can be scored honestly on the held-out dive-lines (#268).
+        name: 'MBARI-Benthic-Supercategory-2025',
+        file: 'MBARI-Benthic-Supercategory-2025.pt',
+        modelType: 'detection',
+        architecture: 'yolo11x',
+        engine: 'ultralytics',
+        fileFormat: 'pt',
+        bytes: 114442201,
+        // Pinned from the copy MARP registered on 2026-09-18 and lost to the 2026-12-07
+        // restore; the worker's model cache kept the bytes.
+        sha256: '65dfbfad13ca1bd6ddf70268761d8e9fbc66b7605112a5975296b07aba1afd22',
+        source: 'the MBARI benthic supercategory YOLO11x detector registered in MARP on 2026-09-18',
+        notes: 'MBARI benthic supercategory detector, YOLO11x, 29 seafloor groups. '
+            + 'A starting point for training detectors on MARP data, never for inference.',
+    },
+    {
         name: 'dinov2-vitb14',
         file: 'model.safetensors',
         modelType: 'habitat',
