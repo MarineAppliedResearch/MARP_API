@@ -10364,9 +10364,121 @@ async function fillProjectPickers() {
     }).join('')
     : '<option value="">No projects</option>';
 
+  /* The searchable dropdown's rows (#387): one per project, the same ids as the options. */
+  const rows = (projects || []).map((project) => {
+    const id = project.project_id === undefined ? project.id : project.project_id;
+    const name = project.name || ('Project ' + id);
+    return '<button type="button" class="one-row" data-value="' + id + '" data-name="' + escapeHtml(name) + '">'
+      + escapeHtml(name) + '</button>';
+  }).join('') || '<p class="nodata">No projects</p>';
+
   pickers.forEach((picker) => {
     /* Only an empty one, so refilling does not throw away a choice somebody made. */
     if (!picker.options.length) picker.innerHTML = options;
+    const menu = $('[data-one-menu]', picker.parentElement);
+    if (menu && !menu.children.length) menu.innerHTML = rows;
+    syncOnePick(picker);
+  });
+
+  wireOnePicks();
+}
+
+/**
+ * Makes a run group's Project dropdown say what its hidden select holds (#387).
+ *
+ * The select is the value the run submits; the dropdown only chooses it. So the label and
+ * the marked row are read back from the select, never kept separately -- which is also
+ * what keeps a copied run group honest, since a copy's select starts unchosen.
+ *
+ * @param {HTMLSelectElement} picker - A `[data-marp-project]` select.
+ */
+function syncOnePick(picker) {
+  const field = picker && picker.parentElement;
+  if (!field) return;
+  const label = $('[data-one-label]', field);
+  const chosen = picker.value;
+  if (label) {
+    const option = chosen ? [...picker.options].find((one) => one.value === chosen) : null;
+    label.textContent = option ? option.textContent : 'Choose a project';
+  }
+  $$('[data-one-menu] .one-row', field).forEach((row) => {
+    row.setAttribute('aria-selected', String(row.dataset.value === chosen));
+  });
+}
+
+/** Set once the page-wide listeners are in place, so refilling never adds a second set. */
+let onePicksWired = false;
+
+/**
+ * The page-wide wiring for every run group's Project dropdown (#387).
+ *
+ * Delegated to the document, not attached to each dropdown, because a new run group is a
+ * copy of the first, and a copy carries no listeners. One project only: choosing a row
+ * sets the hidden select, says so, and closes the dropdown.
+ */
+function wireOnePicks() {
+  if (onePicksWired) return;
+  onePicksWired = true;
+
+  document.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-one-menu] .one-row');
+    if (row) {
+      const field = row.closest('.one-pick-field');
+      const picker = field && $('[data-marp-project]', field);
+      if (picker) {
+        picker.value = row.dataset.value;
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const pick = row.closest('[data-one-pick]');
+      if (pick) pick.open = false;
+      return;
+    }
+
+    /* Opened with the cursor in the search box, so a project can be typed for at once. */
+    const summary = event.target.closest('[data-one-pick] > summary');
+    if (summary) {
+      setTimeout(() => {
+        const pick = summary.parentElement;
+        if (pick.open) $('[data-one-search]', pick)?.focus();
+      }, 0);
+    }
+
+    /* A click anywhere else closes an open one. */
+    $$('[data-one-pick][open]').forEach((pick) => {
+      if (!pick.contains(event.target)) pick.open = false;
+    });
+  });
+
+  /* The label follows the select however it changed: a row, or anything else that sets it. */
+  document.addEventListener('change', (event) => {
+    if (event.target.matches && event.target.matches('[data-marp-project]')) syncOnePick(event.target);
+  });
+
+  /* The search hides rows only; the chosen project stays chosen. */
+  document.addEventListener('input', (event) => {
+    const search = event.target.closest && event.target.closest('[data-one-search]');
+    if (!search) return;
+    const pick = search.closest('[data-one-pick]');
+    const words = search.value.trim().toLowerCase();
+    let shown = 0;
+    $$('[data-one-menu] .one-row', pick).forEach((row) => {
+      row.hidden = Boolean(words) && !row.dataset.name.toLowerCase().includes(words);
+      if (!row.hidden) shown += 1;
+    });
+    const none = $('[data-one-none]', pick);
+    if (none) {
+      none.hidden = !words || shown > 0;
+      none.textContent = 'No project matches “' + search.value.trim() + '”';
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const pick = event.target.closest && event.target.closest('[data-one-pick][open]');
+    if (pick) {
+      pick.open = false;
+      $('summary', pick)?.focus();
+    }
   });
 }
 
@@ -10451,7 +10563,7 @@ async function inferenceSubmissions() {
     const configs = $$('[data-model-config]', group);
 
     if (!Number.isInteger(projectId) || projectId <= 0) {
-      refusals.push(where + ': choose the MARP project its observations belong to.');
+      refusals.push(where + ': choose the project its observations belong to.');
     }
 
     if (!targets.length) refusals.push(where + ': add at least one video range.');
@@ -10832,7 +10944,17 @@ function wireInferenceForm() {
       $$('[data-target], [data-model-config]', clone).forEach((el) => el.remove());
       const title = $('.run-group-head b', clone); if (title) title.textContent = 'New query group';
       const note = $('.run-group-head small', clone); if (note) note.textContent = 'Choose another project, dive, or model assignment';
-      $('.run-groups').appendChild(clone); activeGroup = clone; refreshPlan();
+      /* A copy carries the first group's Project label and any search it had (#387);
+         its select starts unchosen, so the dropdown is made to say so. */
+      const copyPick = $('[data-one-pick]', clone);
+      if (copyPick) {
+        copyPick.open = false;
+        $$('.one-row', copyPick).forEach((row) => { row.hidden = false; });
+        const copyNone = $('[data-one-none]', copyPick); if (copyNone) copyNone.hidden = true;
+      }
+      $('.run-groups').appendChild(clone);
+      syncOnePick($('[data-marp-project]', clone));
+      activeGroup = clone; refreshPlan();
       $('.video-query-panel')?.scrollIntoView({ block: 'start' }); return;
     }
   });

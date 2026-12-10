@@ -221,7 +221,20 @@
                 <section class="plan-section">
                   <header><span><b>Where the observations go</b><small>A session per run, under the dive</small></span></header>
                   <div class="model-fields">
-                    <label>MARP project<select class="sel" data-marp-project data-rendered></select></label>
+                    <!-- One project, searchable (#387). The select holds the value the run
+                         submits and stays hidden; the dropdown is how it is chosen. -->
+                    <div class="one-pick-field">
+                      <select class="sel" data-marp-project data-rendered hidden aria-label="Project"></select>
+                      <details class="multi-pick drop-pick" data-one-pick>
+                        <summary><span>Project</span><b data-one-label data-rendered></b></summary>
+                        <div class="drop-panel">
+                          <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
+                            <input class="inp" type="search" placeholder="Search projects" aria-label="Search projects" data-one-search></span>
+                          <div class="multi-menu" data-one-menu data-rendered></div>
+                          <p class="nodata" data-one-none hidden></p>
+                        </div>
+                      </details>
+                    </div>
                   </div>
                 </section>
 

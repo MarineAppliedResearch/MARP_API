@@ -1936,6 +1936,17 @@ details.fold .fbody { padding: 4px 12px 14px; }
 .drop-pick .drop-panel .nodata { margin: 0; padding: 4px 2px; font-size: 11px; }
 /* `display: flex` above would otherwise outrank the hidden attribute the search sets. */
 .drop-pick .multi-menu label[hidden], .drop-pick .nodata[hidden] { display: none; }
+/* A run group's Project: the same dropdown, one choice (#387). The select underneath holds
+   the value the run submits and is never shown. */
+.one-pick-field { position: relative; min-width: 0; }
+.one-pick-field > select[hidden] { display: none; }
+/* A run group clips what overflows it, to keep its rounded corners; while its Project list
+   is open, let the list hang out of the box rather than be cut off at its edge. */
+.run-group:has([data-one-pick][open]) { overflow: visible; }
+.drop-pick .one-row { display: block; width: 100%; padding: 5px 6px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.drop-pick .one-row:hover, .drop-pick .one-row:focus-visible { background: rgba(42, 214, 220, .08); }
+.drop-pick .one-row[aria-selected="true"] { background: rgba(42, 214, 220, .14); color: var(--white); font-weight: 600; }
+.drop-pick .one-row[hidden] { display: none; }
 .query-search { display: grid; gap: 6px; color: var(--text); font-size: 11.5px; font-weight: 600; }
 .query-search .search { width: 100%; min-width: 0; }
 .query-search .search .inp { width: 100%; }
