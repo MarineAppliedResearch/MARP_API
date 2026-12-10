@@ -2706,6 +2706,12 @@
                 "example": 0,
                 "description": "First frame to process, included."
               },
+              "start_seconds": {
+                "type": "number",
+                "minimum": 0,
+                "example": 45,
+                "description": "On submission only, instead of `start_frame`: where to start, as a time into the video. MARP converts it at the video's own frame rate, read from its Jellyfin item, so it needs a `jellyfin_item_id`; the frame it became is reported in `derived_range.start_frame`. Never stored and never sent to a worker -- the queued range is always frames. Giving both is refused."
+              },
               "end_frame": {
                 "type": "integer",
                 "minimum": 1,
