@@ -33,7 +33,8 @@ async function page(t) {
     listVideoLibraries: async () => LIBRARIES,
     listVideoChildren: async (id) => {
       loads.push(id);
-      return id.startsWith('p') ? [1, 2].map((n) => ({ id: `d${n}-${id}`, name: `Dive0${n} ${id}`, isFolder: true })) : [];
+      return id.startsWith('p') ? [1, 2].map((n) => ({ id: `d${n}-${id}`, name: `Dive0${n}`, isFolder: true }))
+        : [{ id: `v-${id}`, name: `video of ${id}`, isFolder: false, path: '/x.mp4' }];
     },
   });
   t.after(screen.close);
@@ -133,34 +134,48 @@ test('it closes on a click outside it and on Escape, and not on a tick inside it
   assert.equal(pick.open, false, 'and so does Escape');
 });
 
-test('Dives is the same dropdown: closed, named, searchable, and its search outlives a redraw', async (t) => {
+test('Dives is the same dropdown, and names each dive with its project', async (t) => {
   const { window, document, dives, box, pick } = await page(t);
   const label = dives.querySelector('[data-fills="jf-dives-label"]');
   const search = dives.querySelector('[data-drop-search]');
-  const shown = () => [...dives.querySelectorAll('[data-fills="jf-dives"] label')]
-    .filter((row) => !row.hidden).map((row) => row.querySelector('input').dataset.name);
-
-  assert.equal(dives.open, false, 'closed when the page opens');
-  assert.equal(label.textContent, 'Dive01 p0', 'the first dive, by name');
-
-  const tick = (name) => {
-    const one = dives.querySelector(`input[data-name="${name}"]`);
+  const rows = () => [...dives.querySelectorAll('[data-fills="jf-dives"] label')];
+  const shown = () => rows().filter((row) => !row.hidden).map((row) => row.textContent.trim());
+  const tick = (shownAs) => {
+    const one = dives.querySelector(`input[data-label="${shownAs}"]`);
     one.checked = true;
     one.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
-  tick('Dive02 p0');
-  await settle();
-  assert.equal(label.textContent, 'Dive01 p0, Dive02 p0', 'more than one, by name');
 
-  search.value = '02';
-  search.dispatchEvent(new window.Event('input', { bubbles: true }));
-  assert.deepEqual(shown(), ['Dive02 p0']);
+  assert.equal(dives.open, false, 'closed when the page opens');
+  assert.equal(label.textContent, 'CAMPA2019 / Dive01', 'the first dive, with its project (#386)');
 
-  // A second project redraws the dive list; the search still holds.
+  // Two projects: every dive name now appears twice, and each row still says whose it is.
   box('SALT7').checked = true;
   box('SALT7').dispatchEvent(new window.Event('change', { bubbles: true }));
   await settle();
-  assert.deepEqual(shown(), ['Dive02 p0', 'Dive02 p3'], 'the redrawn list is narrowed too');
+  assert.deepEqual(shown(), ['CAMPA2019 / Dive01', 'CAMPA2019 / Dive02', 'SALT7 / Dive01', 'SALT7 / Dive02']);
+
+  tick('SALT7 / Dive01');
+  await settle();
+  assert.equal(label.textContent, 'CAMPA2019 / Dive01, SALT7 / Dive01', 'the two Dive01s told apart when closed');
+
+  // What a video carries, and what the run is sent, is still the dive's own name.
+  const stamped = [...document.querySelectorAll('[data-video-choice]')].map((card) => card.dataset.videoDive);
+  assert.deepEqual(stamped, ['Dive01', 'Dive01'], 'the project is shown, never sent as part of the dive');
+
+  // The search finds a dive by its project as well as by its own name.
+  search.value = 'salt';
+  search.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.deepEqual(shown(), ['SALT7 / Dive01', 'SALT7 / Dive02']);
+  search.value = 'dive02';
+  search.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.deepEqual(shown(), ['CAMPA2019 / Dive02', 'SALT7 / Dive02']);
+
+  // A redraw, from a third project, keeps the search.
+  box('GULF2023').checked = true;
+  box('GULF2023').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle();
+  assert.deepEqual(shown(), ['CAMPA2019 / Dive02', 'GULF2023 / Dive02', 'SALT7 / Dive02'], 'the redrawn list is narrowed too');
 
   search.value = 'zzz';
   search.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -172,9 +187,9 @@ test('Dives is the same dropdown: closed, named, searchable, and its search outl
   assert.equal(pick.open, false, 'Projects closed when Dives was opened');
 
   // With no project ticked, the dive list says why it is empty.
-  for (const name of ['CAMPA2019', 'SALT7']) box(name).checked = false;
+  for (const name of ['CAMPA2019', 'SALT7', 'GULF2023']) box(name).checked = false;
   box('CAMPA2019').dispatchEvent(new window.Event('change', { bubbles: true }));
   await settle();
   assert.match(dives.querySelector('[data-fills="jf-dives"]').textContent, /Pick a project to list its dives/);
-  assert.equal(document.querySelector('[data-fills="jf-dives-label"]').textContent, 'None');
+  assert.equal(label.textContent, 'None');
 });

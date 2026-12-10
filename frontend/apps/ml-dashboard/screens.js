@@ -5196,29 +5196,29 @@ async function wireVideoPicker() {
 
   const escape = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
-  /** Which boxes are ticked in a menu, as [{id, name}]. */
+  /** Which boxes are ticked in a menu, as [{id, name, label}]. */
   const chosen = (menu) => [...menu.querySelectorAll('input:checked')]
-    .map((box) => ({ id: box.dataset.id, name: box.dataset.name }));
+    .map((box) => ({ id: box.dataset.id, name: box.dataset.name, label: box.dataset.label || box.dataset.name }));
 
-  /** A menu of checkboxes. The first is ticked so the screen opens on something. */
-  const menu = (items, extra) => items.map((item, index) =>
-    `<label><input type="checkbox" data-id="${escape(item.id)}" data-name="${escape(item.name)}"`
-    + `${index === 0 ? ' checked' : ''}>${escape(item.name)}`
-    + `${extra(item) ? ` <small>${extra(item)}</small>` : ''}</label>`).join('');
+  /* A menu of checkboxes. The first is ticked so the screen opens on something.
 
-  const say = (node, items) => {
-    if (!node) return;
-    node.textContent = items.length === 0 ? 'None'
-      : (items.length === 1 ? items[0].name : `${items.length} selected`);
-  };
+     **What a row says is not always its name** (#386). Every project has a Dive01, so a
+     dive is shown as `CAMPA2019 / Dive01`. That goes in `data-label`, and `data-name`
+     stays the dive's own name: it is what is stamped on each video and sent with the
+     run, where it places the session under the dive. */
+  const menu = (items, extra) => items.map((item, index) => {
+    const label = item.label || item.name;
+    return `<label><input type="checkbox" data-id="${escape(item.id)}" data-name="${escape(item.name)}"`
+      + ` data-label="${escape(label)}"${index === 0 ? ' checked' : ''}>${escape(label)}`
+      + `${extra(item) ? ` <small>${extra(item)}</small>` : ''}</label>`;
+  }).join('');
 
-  /* The projects by name, not a count (#385): the closed dropdown is the only place
-     that says what is picked. One line, cut off by the stylesheet; the whole list in
-     the tooltip. */
+  /* What is picked, by name, not a count (#385): the closed dropdown is the only place
+     that says it. One line, cut off by the stylesheet; the whole list in the tooltip. */
   const sayNames = (node, items) => {
     if (!node) return;
-    node.textContent = items.length ? items.map((item) => item.name).join(', ') : 'None';
-    node.title = items.length > 1 ? items.map((item) => item.name).join('\n') : '';
+    node.textContent = items.length ? items.map((item) => item.label).join(', ') : 'None';
+    node.title = items.length > 1 ? items.map((item) => item.label).join('\n') : '';
   };
 
   /* Set once the Dives dropdown is wired; re-applied whenever its list is redrawn. */
@@ -5298,7 +5298,10 @@ async function wireVideoPicker() {
 
     try {
       const lists = await Promise.all(picked.map((p) => window.MarpApi.listVideoChildren(p.id)));
-      const folders = lists.flat().filter((item) => item.isFolder);
+      // Each dive carries its project: dive names repeat in every project (#386).
+      const folders = lists.flatMap((list, index) => (list || [])
+        .filter((item) => item.isFolder)
+        .map((item) => ({ ...item, label: `${picked[index].name} / ${item.name}` })));
       dives.innerHTML = menu(folders, (f) => f.childCount ? `${f.childCount} items` : '');
     } catch (error) {
       dives.innerHTML = `<label class="nodata">Could not load dives (${error.status || 'no answer'})</label>`;
@@ -5353,7 +5356,9 @@ function wireDropdown(menu, noun) {
     for (const row of menu.querySelectorAll('label')) {
       const box = row.querySelector('input[data-name]');
       if (!box) continue;
-      row.hidden = Boolean(words) && !box.dataset.name.toLowerCase().includes(words);
+      // What the row shows, so a dive is found by its project too (#386).
+      const shownAs = (box.dataset.label || box.dataset.name).toLowerCase();
+      row.hidden = Boolean(words) && !shownAs.includes(words);
       if (!row.hidden) shown += 1;
     }
     if (none) {
