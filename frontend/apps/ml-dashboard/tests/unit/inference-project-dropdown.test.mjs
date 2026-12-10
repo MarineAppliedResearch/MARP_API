@@ -1,10 +1,11 @@
 /**
- * The Inference page's Projects filter is a dropdown with a search, not an open list.
+ * The Inference page's Projects and Dives filters are dropdowns with a search, not open lists.
  *
  * With eighteen projects the filter was every project as a checkbox, open by default
  * and laid out in place, and it broke the layout of the whole screen (#385). Wanted: a
  * dropdown that takes more than one project, searches them by name, and shows the
- * picked ones when closed without pushing the page around.
+ * picked ones when closed without pushing the page around. Dives, the same control
+ * beside it, was made the same way at Isaac's word.
  *
  * @author Isaac Travers
  */
@@ -32,7 +33,7 @@ async function page(t) {
     listVideoLibraries: async () => LIBRARIES,
     listVideoChildren: async (id) => {
       loads.push(id);
-      return id.startsWith('p') ? [{ id: `d-${id}`, name: `Dive of ${id}`, isFolder: true }] : [];
+      return id.startsWith('p') ? [1, 2].map((n) => ({ id: `d${n}-${id}`, name: `Dive0${n} ${id}`, isFolder: true })) : [];
     },
   });
   t.after(screen.close);
@@ -45,9 +46,10 @@ async function page(t) {
     loads,
     pick,
     label: pick.querySelector('[data-fills="jf-projects-label"]'),
-    search: pick.querySelector('[data-project-search]'),
+    search: pick.querySelector('[data-drop-search]'),
     rows: () => [...pick.querySelectorAll('[data-fills="jf-projects"] label')],
     box: (name) => pick.querySelector(`input[data-name="${name}"]`),
+    dives: document.querySelector('[data-dive-pick]'),
   };
 }
 
@@ -100,7 +102,7 @@ test('the search narrows the list by name and never changes what is ticked', asy
   assert.equal(box('CAMPA2019').checked, true, 'still ticked');
   assert.equal(loads.length, before, 'typing reloaded no dives');
 
-  const none = pick.querySelector('[data-project-none]');
+  const none = pick.querySelector('[data-drop-none]');
   assert.equal(none.hidden, true);
 
   search.value = 'zzz';
@@ -129,4 +131,50 @@ test('it closes on a click outside it and on Escape, and not on a tick inside it
   pick.open = true;
   pick.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(pick.open, false, 'and so does Escape');
+});
+
+test('Dives is the same dropdown: closed, named, searchable, and its search outlives a redraw', async (t) => {
+  const { window, document, dives, box, pick } = await page(t);
+  const label = dives.querySelector('[data-fills="jf-dives-label"]');
+  const search = dives.querySelector('[data-drop-search]');
+  const shown = () => [...dives.querySelectorAll('[data-fills="jf-dives"] label')]
+    .filter((row) => !row.hidden).map((row) => row.querySelector('input').dataset.name);
+
+  assert.equal(dives.open, false, 'closed when the page opens');
+  assert.equal(label.textContent, 'Dive01 p0', 'the first dive, by name');
+
+  const tick = (name) => {
+    const one = dives.querySelector(`input[data-name="${name}"]`);
+    one.checked = true;
+    one.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  tick('Dive02 p0');
+  await settle();
+  assert.equal(label.textContent, 'Dive01 p0, Dive02 p0', 'more than one, by name');
+
+  search.value = '02';
+  search.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.deepEqual(shown(), ['Dive02 p0']);
+
+  // A second project redraws the dive list; the search still holds.
+  box('SALT7').checked = true;
+  box('SALT7').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle();
+  assert.deepEqual(shown(), ['Dive02 p0', 'Dive02 p3'], 'the redrawn list is narrowed too');
+
+  search.value = 'zzz';
+  search.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.match(dives.querySelector('[data-drop-none]').textContent, /No dive matches .zzz./);
+
+  // Opening one dropdown closes the other: a click in Dives is outside Projects.
+  pick.open = true;
+  dives.querySelector('summary').click();
+  assert.equal(pick.open, false, 'Projects closed when Dives was opened');
+
+  // With no project ticked, the dive list says why it is empty.
+  for (const name of ['CAMPA2019', 'SALT7']) box(name).checked = false;
+  box('CAMPA2019').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle();
+  assert.match(dives.querySelector('[data-fills="jf-dives"]').textContent, /Pick a project to list its dives/);
+  assert.equal(document.querySelector('[data-fills="jf-dives-label"]').textContent, 'None');
 });

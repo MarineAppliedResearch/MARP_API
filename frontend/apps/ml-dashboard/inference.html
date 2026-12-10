@@ -162,21 +162,26 @@
             </header>
             <div class="panel-bd">
               <div class="query-fields">
-                <!-- A dropdown, not an open list (#385): eighteen projects laid out in
-                     place pushed the whole panel down. The search box sits outside the
+                <!-- Dropdowns, not open lists (#385): eighteen projects laid out in
+                     place pushed the whole panel down. Each search box sits outside its
                      menu so typing in it never reaches the menu's change listener. -->
-                <details class="multi-pick drop-pick" data-project-pick>
+                <details class="multi-pick drop-pick" data-drop-pick data-project-pick>
                   <summary><span>Projects</span><b data-rendered data-fills="jf-projects-label"></b></summary>
                   <div class="drop-panel">
                     <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
-                      <input class="inp" type="search" placeholder="Search projects" aria-label="Search projects" data-project-search></span>
+                      <input class="inp" type="search" placeholder="Search projects" aria-label="Search projects" data-drop-search></span>
                     <div class="multi-menu" data-rendered data-fills="jf-projects"></div>
-                    <p class="nodata" data-project-none hidden></p>
+                    <p class="nodata" data-drop-none hidden></p>
                   </div>
                 </details>
-                <details class="multi-pick">
+                <details class="multi-pick drop-pick" data-drop-pick data-dive-pick>
                   <summary><span>Dives</span><b data-rendered data-fills="jf-dives-label"></b></summary>
-                  <div class="multi-menu" data-rendered data-fills="jf-dives"></div>
+                  <div class="drop-panel">
+                    <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
+                      <input class="inp" type="search" placeholder="Search dives" aria-label="Search dives" data-drop-search></span>
+                    <div class="multi-menu" data-rendered data-fills="jf-dives"></div>
+                    <p class="nodata" data-drop-none hidden></p>
+                  </div>
                 </details>
                 <label class="query-search"><span>Filter videos</span>
                   <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>

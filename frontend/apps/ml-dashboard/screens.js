@@ -5221,10 +5221,13 @@ async function wireVideoPicker() {
     node.title = items.length > 1 ? items.map((item) => item.name).join('\n') : '';
   };
 
+  /* Set once the Dives dropdown is wired; re-applied whenever its list is redrawn. */
+  let narrowDives = () => {};
+
   /** Render the videos of whatever dives are ticked. */
   async function showVideos() {
     const picked = chosen(dives);
-    say(divesLabel, picked);
+    sayNames(divesLabel, picked);
 
     if (!picked.length) {
       videos.innerHTML = '<p class="nodata">Choose a dive to see its videos.</p>';
@@ -5289,7 +5292,7 @@ async function wireVideoPicker() {
     sayNames(projectsLabel, picked);
 
     if (!picked.length) {
-      dives.innerHTML = '';
+      dives.innerHTML = '<label class="nodata">Pick a project to list its dives</label>';
       return showVideos();
     }
 
@@ -5301,6 +5304,8 @@ async function wireVideoPicker() {
       dives.innerHTML = `<label class="nodata">Could not load dives (${error.status || 'no answer'})</label>`;
     }
 
+    // A search typed for one set of projects still applies to the dives of the next.
+    narrowDives();
     return showVideos();
   }
 
@@ -5319,25 +5324,28 @@ async function wireVideoPicker() {
      whenever a level above them changes. */
   projects.addEventListener('change', showDives);
   dives.addEventListener('change', showVideos);
-  wireProjectDropdown(projects);
+  wireDropdown(projects, 'project');
+  narrowDives = wireDropdown(dives, 'dive');
 
   await showDives();
 }
 
 /**
- * The Projects dropdown's search and closing (#385).
+ * A Projects or Dives dropdown's search and closing (#385).
  *
  * The search only hides rows: what is ticked stays ticked, so narrowing the list to
  * find a second project never drops the first. It lives outside the menu, so typing
- * in it never fires the menu's own change listener and reloads the dives.
+ * in it never fires the menu's own change listener and reloads the level below.
  *
- * @param {HTMLElement} menu - The `jf-projects` menu inside the dropdown.
+ * @param {HTMLElement} menu - The checkbox menu inside the dropdown.
+ * @param {string} noun - What the rows are, for the no-match line: 'project', 'dive'.
+ * @returns {Function} Re-applies the search, for a menu that is redrawn.
  */
-function wireProjectDropdown(menu) {
-  const pick = menu.closest('[data-project-pick]');
-  if (!pick) return;
-  const search = pick.querySelector('[data-project-search]');
-  const none = pick.querySelector('[data-project-none]');
+function wireDropdown(menu, noun) {
+  const pick = menu.closest('[data-drop-pick]');
+  if (!pick) return () => {};
+  const search = pick.querySelector('[data-drop-search]');
+  const none = pick.querySelector('[data-drop-none]');
 
   const narrow = () => {
     const words = (search?.value || '').trim().toLowerCase();
@@ -5350,12 +5358,12 @@ function wireProjectDropdown(menu) {
     }
     if (none) {
       none.hidden = !words || shown > 0;
-      none.textContent = `No project matches “${search.value.trim()}”`;
+      none.textContent = `No ${noun} matches “${search.value.trim()}”`;
     }
   };
   search?.addEventListener('input', narrow);
 
-  /* Opened with the cursor in the search box, so a project can be typed for at once. */
+  /* Opened with the cursor in the search box, so a name can be typed for at once. */
   pick.addEventListener('toggle', () => {
     if (pick.open) search?.focus();
   });
@@ -5370,6 +5378,8 @@ function wireProjectDropdown(menu) {
       pick.querySelector('summary')?.focus();
     }
   });
+
+  return narrow;
 }
 
 /**
