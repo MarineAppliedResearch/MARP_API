@@ -163,6 +163,11 @@ test('Dives is the same dropdown, and names each dive with its project', async (
   const stamped = [...document.querySelectorAll('[data-video-choice]')].map((card) => card.dataset.videoDive);
   assert.deepEqual(stamped, ['Dive01', 'Dive01'], 'the project is shown, never sent as part of the dive');
 
+  // Each video card says which project and dive it came from: the two videos above are
+  // in two different Dive01s, and their filenames alone would not say so.
+  const where = [...document.querySelectorAll('[data-video-choice] .video-where')].map((node) => node.textContent);
+  assert.deepEqual(where, ['CAMPA2019 / Dive01', 'SALT7 / Dive01']);
+
   // The search finds a dive by its project as well as by its own name.
   search.value = 'salt';
   search.dispatchEvent(new window.Event('input', { bubbles: true }));

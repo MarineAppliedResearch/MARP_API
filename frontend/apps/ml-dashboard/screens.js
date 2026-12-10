@@ -5247,7 +5247,7 @@ async function wireVideoPicker() {
          path later. */
       const files = lists.flatMap((list, index) => (list || [])
         .filter((item) => !item.isFolder)
-        .map((item) => ({ ...item, dive: picked[index]?.name || '' })));
+        .map((item) => ({ ...item, dive: picked[index]?.name || '', where: picked[index]?.label || '' })));
 
       if (count) {
         count.innerHTML = `<b>${files.length} video${files.length === 1 ? '' : 's'}</b>`
@@ -5261,6 +5261,9 @@ async function wireVideoPicker() {
           + `<label class="video-select"><input type="checkbox"${index === 0 ? ' checked' : ''} aria-label="Select ${escape(file.name)}"></label>`
           + `<div class="video-thumb"><img loading="lazy" src="/api/v2/jellyfin/items/${encodeURIComponent(file.id)}/images/Primary" alt="${escape(file.name)}"></div>`
           + `<div class="video-meta"><b>${escape(file.name)}</b>`
+          /* Which project and dive it is from, on the card itself: with several projects
+             picked the filenames alone do not say, and every project has a Dive01 (#386). */
+          + (file.where ? `<span class="video-where">${escape(file.where)}</span>` : '')
           + `<span class="faint">${escape(file.path || '')}${when ? ` &middot; ${when}` : ''}</span></div>`
           /* **The line and the frame range, which nothing else can supply.** The picker
              was rewritten to read the real Jellyfin library and these went with the old

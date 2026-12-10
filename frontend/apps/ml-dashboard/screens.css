@@ -1973,6 +1973,8 @@ details.fold .fbody { padding: 4px 12px 14px; }
 .video-meta { display: grid; align-content: start; gap: 3px; min-width: 0; }
 .video-meta b { color: var(--white); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .video-meta .faint { font-size: 9.5px; overflow-wrap: anywhere; }
+/* The project and dive a video is from (#386): brighter than the path, which says the same thing buried. */
+.video-meta .video-where { color: var(--text); font-size: 10.5px; font-weight: 600; }
 .video-scope { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .video-scope label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); font-size: 10px; }
 .video-scope .inp { min-width: 0; }
