@@ -592,6 +592,66 @@ describe('GPU job submission: the range it works out', () => {
             expect(response.body.error.message).toMatch(/Jellyfin item/);
         });
     });
+
+    /**
+     * A start as a time. The Inference page asked for a first frame, which nobody can know
+     * without stepping through the video; Isaac, 2026-12-10, on skipping the title slides:
+     * "there is no easy way to just know exactly which frame". A time is converted at the
+     * video's own rate, the same one its length comes from.
+     */
+    describe('start_seconds', () => {
+        it('starts at that time, converted at the frame rate of that video', async () => {
+            // Read for the start, then again for the length.
+            jellyfinRepository.getVideoFrameRate
+                .mockResolvedValueOnce({ realFrameRate: 24.946 })
+                .mockResolvedValueOnce({ realFrameRate: 24.946 });
+
+            const response = await submitRange({ start_seconds: 45 });
+            const start = Math.floor(45 * 24.946);
+            const frames = Math.floor((JELLYFIN_ITEM.runtimeTicks / 10_000_000) * 24.946);
+
+            expect(response.status).toBe(200);
+            expect(response.body.jobs[0].spec.range).toEqual({ start_frame: start, end_frame: frames });
+            // The stored range is frames only: nothing downstream learns a second way to start.
+            expect(response.body.jobs[0].spec.range.start_seconds).toBeUndefined();
+            // And the frame it became is said, as every other derived bound is.
+            expect(response.body.derived_range).toEqual({ start_frame: start, end_frame: frames, frames: frames - start });
+        });
+
+        it('refuses a start given both as a frame and as a time', async () => {
+            const response = await submitRange({ start_frame: 10, start_seconds: 45 });
+
+            expect(response.status).toBe(400);
+            expect(response.body.error.message).toMatch(/not both/);
+        });
+
+        it('refuses a negative time, and one that is not a number', async () => {
+            for (const bad of [-1, 'soon']) {
+                const response = await submitRange({ start_seconds: bad });
+
+                expect(response.status).toBe(400);
+                expect(response.body.error.message).toMatch(/start_seconds/);
+            }
+        });
+
+        it('refuses a time at or past the end of the video, and says so in those words', async () => {
+            const hour = JELLYFIN_ITEM.runtimeTicks / 10_000_000;
+            const response = await submitRange({ start_seconds: hour + 60 });
+
+            expect(response.status).toBe(400);
+            expect(response.body.error.message).toMatch(/past the end of the video/);
+        });
+
+        it('refuses a time for a bare url, which has no frame rate to read', async () => {
+            const response = await submitRange({ start_seconds: 45, end_frame: 100000 }, {
+                url: RESOLVED_URL,
+                source_name: 'jest-start-bare.mp4',
+            });
+
+            expect(response.status).toBe(400);
+            expect(response.body.error.message).toMatch(/Jellyfin item/);
+        });
+    });
 });
 
 /**

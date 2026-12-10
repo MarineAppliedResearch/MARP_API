@@ -2356,6 +2356,7 @@ const buildOpenApiSpec = () => {
                                 required: ['start_frame', 'end_frame'],
                                 properties: {
                                     start_frame: { type: 'integer', minimum: 0, example: 0, description: 'First frame to process, included.' },
+                                    start_seconds: { type: 'number', minimum: 0, example: 45, description: 'On submission only, instead of `start_frame`: where to start, as a time into the video. MARP converts it at the video\'s own frame rate, read from its Jellyfin item, so it needs a `jellyfin_item_id`; the frame it became is reported in `derived_range.start_frame`. Never stored and never sent to a worker -- the queued range is always frames. Giving both is refused.' },
                                     end_frame: { type: 'integer', minimum: 1, example: 9000, description: 'One past the last frame to process, excluded. `[0, 9000)` is nine thousand frames.' },
                                     job_start_frame: { type: 'integer', minimum: 0, example: 0, description: 'Where the **job** begins, as against where this lease does. Present only on a lease of a job somebody already worked part of: MARP moves `start_frame` forward to the resume point, and this says what it moved. Never accepted on submission and never stored -- the submitted spec is left exactly as it was sent. A worker uses it to show the frames an earlier attempt covered as covered rather than skipped.' },
                                 },

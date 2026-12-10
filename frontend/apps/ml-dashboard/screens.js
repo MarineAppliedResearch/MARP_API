@@ -5271,15 +5271,17 @@ async function wireVideoPicker() {
              target it produced had no line, and a line is half of what places a session.
              The range went the same way, leaving no way to run part of a video at all.
 
-             Blank frames mean the whole video, and MARP says what it worked that out to
-             be rather than this screen guessing at a length it cannot know. */
+             **A start time, not a frame range** (Isaac, 2026-12-10). The boxes asked for a
+             first and last frame, which nobody can know without stepping through the video;
+             what they were for is skipping the title slides at the start, and a time can be
+             read off any player. MARP converts it at the video's own rate. Blank is the
+             whole video, and MARP says how long it worked that out to be. */
           + '<div class="video-scope">'
           + '<label class="line-entry">Line<input class="inp" type="text" inputmode="numeric"'
           + ` aria-label="Line for ${escape(file.name)}" placeholder="e.g. 4"></label>`
-          + '<label>From frame<input class="inp" type="number" min="0" step="1" data-start-frame'
-          + ` aria-label="First frame of ${escape(file.name)}" placeholder="start"></label>`
-          + '<label>To frame<input class="inp" type="number" min="1" step="1" data-end-frame'
-          + ` aria-label="Last frame of ${escape(file.name)}" placeholder="whole video"></label>`
+          + '<label title="How far into the video to start, as minutes:seconds: 0:45 skips the first 45 seconds. Blank starts at the beginning.">'
+          + 'Start at<input class="inp" type="text" inputmode="numeric" data-start-time'
+          + ` aria-label="Start time for ${escape(file.name)}" placeholder="0:00"></label>`
           + '</div>'
           + '</article>';
       }).join('') : '<p class="nodata">That dive holds no video files.</p>';
@@ -10640,18 +10642,22 @@ async function inferenceSubmissions() {
           },
         };
 
-        /* **Sent only when somebody scoped the run.** Left out, MARP derives the end
-           from the Jellyfin item and reports back what it decided -- which is the one
-           thing this screen could not work out for itself. A half-open range, so
-           `to` is one past the last frame, exactly as the API documents it. */
-        const from = (target.dataset.startFrame || '').trim();
-        const to = (target.dataset.endFrame || '').trim();
-
-        if (from !== '' || to !== '') {
-          body.spec.range = {};
-
-          if (from !== '') body.spec.range.start_frame = Number(from);
-          if (to !== '') body.spec.range.end_frame = Number(to);
+        /* **Sent only when somebody set a start.** As a time, which MARP converts at the
+           video's own frame rate -- this screen does not know the rate, and the footage
+           is not all one. The end is always the end of the video, which MARP works out
+           from the Jellyfin item and reports back. */
+        const from = (target.dataset.startTime || '').trim();
+        if (from !== '') {
+          const seconds = secondsFromTime(from);
+          if (seconds === null) {
+            const title = $('.mono', target)?.textContent || 'a video';
+            const refusal = where + ': "' + from + '" is not a start time for ' + title
+              + '. Write it as minutes:seconds, such as 0:45.';
+            // Once, though the card is submitted once per model.
+            if (!refusals.includes(refusal)) refusals.push(refusal);
+          } else if (seconds > 0) {
+            body.spec.range = { start_seconds: seconds };
+          }
         }
 
         if (Number.isFinite(pieceMinutes) && pieceMinutes > 0) body.piece_seconds = pieceMinutes * 60;
@@ -10663,6 +10669,25 @@ async function inferenceSubmissions() {
   });
 
   return refusals.length ? { refusals } : { bodies, clocks };
+}
+
+/**
+ * A start time as typed, in seconds: `45`, `0:45`, `1:02:03`, `2:30.5`.
+ *
+ * Plain seconds are accepted as well as minutes:seconds, because both are what a person
+ * reads off a player. Anything else is null rather than a guess, so the run is refused
+ * with the video named instead of starting somewhere nobody chose.
+ *
+ * @param {string} text - What was typed in a Start at box.
+ * @returns {?number} Seconds, or null when it is not a time.
+ */
+function secondsFromTime(text) {
+  const parts = String(text).trim().split(':');
+  if (parts.length > 3 || parts.some((part) => !/^\d+(\.\d+)?$/.test(part))) return null;
+  const numbers = parts.map(Number);
+  // Only the first part may run past 59: "90" seconds is fine, "1:90" is a typo.
+  if (numbers.slice(1).some((n) => n >= 60)) return null;
+  return numbers.reduce((total, n) => total * 60 + n, 0);
 }
 
 /**
@@ -10748,10 +10773,9 @@ function wireInferenceForm() {
     const title = $('.video-meta b', choice)?.textContent.trim() || 'video';
     const dive = (choice.dataset.videoDive || '').trim();
     const line = $('.line-entry .inp', choice)?.value.trim();
-    /* Read as text and kept as text: an empty box is "not set", and `Number('')` is 0,
-       which would silently submit frame 0 as a deliberate start. */
-    const from = $('[data-start-frame]', choice)?.value.trim() || '';
-    const to = $('[data-end-frame]', choice)?.value.trim() || '';
+    /* Read as text and kept as text: an empty box is "not set", and it is checked as a
+       time when the run is submitted, where a refusal can say which video it was. */
+    const from = $('[data-start-time]', choice)?.value.trim() || '';
 
     return {
       id: choice.dataset.videoId,
@@ -10759,8 +10783,7 @@ function wireInferenceForm() {
       dive,
       line,
       from,
-      to,
-      range: from || to ? `Frames ${from || '0'}\u2013${to || 'end'}` : 'Entire video',
+      range: from ? `From ${from}` : 'Entire video',
     };
   };
 
@@ -10804,8 +10827,7 @@ function wireInferenceForm() {
     /* The line was in the card's prose and nowhere a submission could read it, so a
        plan that displayed "Line 4" submitted nothing of the sort. */
     + '" data-video-line="' + safe(parts.line || '')
-    + '" data-start-frame="' + safe(parts.from || '')
-    + '" data-end-frame="' + safe(parts.to || '') + '"><span class="mini-thumb' + (parts.line ? '' : ' pending') + '">'
+    + '" data-start-time="' + safe(parts.from || '') + '"><span class="mini-thumb' + (parts.line ? '' : ' pending') + '">'
     + (parts.line ? 'L' + safe(parts.line) : '—') + '</span><span><b class="mono">' + safe(parts.title)
     + '</b><small>' + (parts.dive ? safe(parts.dive) + ' · ' : '') + safe(parts.range)
     /* **The line is typed here too.** It used to be read only from the picker at the

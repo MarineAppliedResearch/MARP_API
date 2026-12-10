@@ -2459,9 +2459,35 @@ class GpuService {
         // wrong ranges got queued in one afternoon -- one from a frame rate read
         // off a screenshot, one from windows picked by hand (#199).
         const range = spec.range && typeof spec.range === 'object' ? spec.range : {};
-        const startFrame = range.start_frame === undefined || range.start_frame === null
-            ? 0
-            : requiredInteger(range.start_frame, 'spec.range.start_frame');
+        const givenStartFrame = range.start_frame !== undefined && range.start_frame !== null;
+        const givenStartSeconds = range.start_seconds !== undefined && range.start_seconds !== null;
+        let startFrame = givenStartFrame ? requiredInteger(range.start_frame, 'spec.range.start_frame') : 0;
+
+        /* **A start as a time, converted at this video's own rate.** The Inference page
+           used to ask for a first frame, which nobody can know without stepping through
+           the video; a time, such as the end of the title slides, is something a person
+           can read off any player (#387 follow-on, Isaac 2026-12-10). The same rate as
+           the length below and `piece_seconds`, so all three agree. */
+        if (givenStartSeconds) {
+            if (givenStartFrame) {
+                invalid('Give spec.range.start_frame or spec.range.start_seconds, not both.');
+            }
+
+            const seconds = Number(range.start_seconds);
+
+            if (!Number.isFinite(seconds) || seconds < 0) {
+                invalid('spec.range.start_seconds must be a number of seconds, zero or greater.');
+            }
+
+            if (!spec.video.jellyfin_item_id) {
+                invalid(
+                    'spec.range.start_seconds needs a frame rate, and MARP reads one only from a Jellyfin item. '
+                    + 'Give spec.range.start_frame for a video given as a bare url.'
+                );
+            }
+
+            startFrame = Math.floor(seconds * await this.frameRateForVideo(spec.video));
+        }
 
         if (startFrame < 0) {
             invalid('spec.range.start_frame must be zero or greater.');
@@ -2475,6 +2501,13 @@ class GpuService {
         // `end_frame == start_frame` is the empty range. Rejected here rather
         // than queued: a job covering no frames would lease, run, report success
         // and produce nothing, which looks like a working pipeline losing data.
+        if (endFrame <= startFrame && givenStartSeconds) {
+            invalid(
+                `spec.range.start_seconds (${range.start_seconds}) is at or past the end of the video, `
+                + `which MARP makes ${endFrame} frames long; there would be nothing left to run.`
+            );
+        }
+
         if (endFrame <= startFrame) {
             invalid(
                 'spec.range.end_frame must be greater than spec.range.start_frame. '
@@ -2597,7 +2630,8 @@ class GpuService {
         // a model registration with no bytes behind it (#198, #199).
         const derivedRange = {};
 
-        if (range.start_frame === undefined || range.start_frame === null) {
+        // Including a start given as a time: the frame it became is MARP's working out.
+        if (!givenStartFrame) {
             derivedRange.start_frame = startFrame;
         }
 
