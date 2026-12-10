@@ -5212,6 +5212,15 @@ async function wireVideoPicker() {
       : (items.length === 1 ? items[0].name : `${items.length} selected`);
   };
 
+  /* The projects by name, not a count (#385): the closed dropdown is the only place
+     that says what is picked. One line, cut off by the stylesheet; the whole list in
+     the tooltip. */
+  const sayNames = (node, items) => {
+    if (!node) return;
+    node.textContent = items.length ? items.map((item) => item.name).join(', ') : 'None';
+    node.title = items.length > 1 ? items.map((item) => item.name).join('\n') : '';
+  };
+
   /** Render the videos of whatever dives are ticked. */
   async function showVideos() {
     const picked = chosen(dives);
@@ -5277,7 +5286,7 @@ async function wireVideoPicker() {
   /** Render the dives of whatever projects are ticked, then their videos. */
   async function showDives() {
     const picked = chosen(projects);
-    say(projectsLabel, picked);
+    sayNames(projectsLabel, picked);
 
     if (!picked.length) {
       dives.innerHTML = '';
@@ -5310,8 +5319,57 @@ async function wireVideoPicker() {
      whenever a level above them changes. */
   projects.addEventListener('change', showDives);
   dives.addEventListener('change', showVideos);
+  wireProjectDropdown(projects);
 
   await showDives();
+}
+
+/**
+ * The Projects dropdown's search and closing (#385).
+ *
+ * The search only hides rows: what is ticked stays ticked, so narrowing the list to
+ * find a second project never drops the first. It lives outside the menu, so typing
+ * in it never fires the menu's own change listener and reloads the dives.
+ *
+ * @param {HTMLElement} menu - The `jf-projects` menu inside the dropdown.
+ */
+function wireProjectDropdown(menu) {
+  const pick = menu.closest('[data-project-pick]');
+  if (!pick) return;
+  const search = pick.querySelector('[data-project-search]');
+  const none = pick.querySelector('[data-project-none]');
+
+  const narrow = () => {
+    const words = (search?.value || '').trim().toLowerCase();
+    let shown = 0;
+    for (const row of menu.querySelectorAll('label')) {
+      const box = row.querySelector('input[data-name]');
+      if (!box) continue;
+      row.hidden = Boolean(words) && !box.dataset.name.toLowerCase().includes(words);
+      if (!row.hidden) shown += 1;
+    }
+    if (none) {
+      none.hidden = !words || shown > 0;
+      none.textContent = `No project matches “${search.value.trim()}”`;
+    }
+  };
+  search?.addEventListener('input', narrow);
+
+  /* Opened with the cursor in the search box, so a project can be typed for at once. */
+  pick.addEventListener('toggle', () => {
+    if (pick.open) search?.focus();
+  });
+
+  /* A dropdown closes when you are done with it: a click anywhere else, or Escape. */
+  pick.ownerDocument.addEventListener('click', (event) => {
+    if (pick.open && !pick.contains(event.target)) pick.open = false;
+  });
+  pick.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && pick.open) {
+      pick.open = false;
+      pick.querySelector('summary')?.focus();
+    }
+  });
 }
 
 /**
