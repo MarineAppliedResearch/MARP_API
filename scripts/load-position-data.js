@@ -11,6 +11,14 @@
  *   line; time is `Sec`, UTC seconds since 2000-01-01; position on-line only.
  * - `gulf` -- SALT_MERCI. Cruise, dive (`EventID`), transect (`TransectID`); time is
  *   `Date_Time` (UTC); position for the whole dive (`Position_All`).
+ * - `mbnms` -- MBNMS 2013. Dive, line; time is `sec` (UTC seconds since 2000); a CTD table.
+ * - `noaa` -- NOAA Express 2018. Lines with transects inside them; time is a date plus a
+ *   time of day (UTC); a CTD table.
+ * - `ocnms` -- OCNMS 2019. Dives, lines and transects; a date plus a time of day; a CTD
+ *   table. Its latitude and longitude were converted from UTM in the wrong zone and are
+ *   recalculated here from its UTM coordinates (zone 10).
+ *
+ * A project the file names that MARP does not have is created (MBNMS 2013, OCNMS 2019).
  *
  * The site list comes from `seed-data/position-data/sites.json`, the reviewed list in
  * which every site and label spelling found in these files maps to one site code.
@@ -26,6 +34,7 @@
  * Usage (from the repository root):
  *   node scripts/load-position-data.js --layout campa --project "CAMPA 2024" --csv <dir> [--apply]
  *   node scripts/load-position-data.js --layout gulf --csv <dir> [--apply]
+ *   node scripts/load-position-data.js --layout mbnms|noaa|ocnms --project "<name>" --csv <dir> [--apply]
  *   node scripts/load-position-data.js --link-sessions [--apply]
  *
  * `<dir>` is what the export script wrote, `source.json` included. A load links
@@ -187,11 +196,64 @@ function fromAccessDate(v) {
     return new Date(Date.UTC(+m[3], +m[1] - 1, +m[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)));
 }
 
+/**
+ * A date column and a time-of-day column as one UTC moment. Access writes a date as
+ * `M/D/YYYY 0:00:00` and a time as `12/30/1899 H:MM:SS` (or `H:MM:SS`); the date comes from
+ * the first, the time from the second.
+ *
+ * @param {string} date
+ * @param {string} time
+ * @returns {Date|null}
+ */
+function fromDateAndTime(date, time) {
+    const d = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec((date ?? '').trim());
+    const t = /(\d{1,2}):(\d{2}):(\d{2})\s*$/.exec((time ?? '').trim());
+    if (!d || !t) return null;
+    return new Date(Date.UTC(+d[3], +d[1] - 1, +d[2], +t[1], +t[2], +t[3]));
+}
+
+/** An end that reads earlier than its start crossed midnight: the next day. */
+const endAfter = (start, end) => (start && end && end < start ? new Date(end.getTime() + 86400000) : end);
+
+/**
+ * UTM easting and northing (WGS84, northern hemisphere) to latitude and longitude.
+ * Snyder's inverse series, accurate to well under a metre across a zone -- far finer than
+ * the positions it converts.
+ *
+ * @param {number} easting
+ * @param {number} northing
+ * @param {number} zone
+ * @returns {{lat: number, lon: number}|null}
+ */
+function utmToLatLon(easting, northing, zone) {
+    if (easting === null || northing === null || !zone) return null;
+    const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996;
+    const e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+    const e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+    const x = easting - 500000, y = northing;
+    const mu = y / k0 / (a * (1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256));
+    const phi1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu)
+        + (21 * e1 ** 2 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu)
+        + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+    const sin = Math.sin(phi1), cos = Math.cos(phi1), tan = Math.tan(phi1);
+    const n1 = a / Math.sqrt(1 - e2 * sin ** 2), t1 = tan ** 2, c1 = ep2 * cos ** 2;
+    const r1 = a * (1 - e2) / (1 - e2 * sin ** 2) ** 1.5, d = x / (n1 * k0);
+    const lat = phi1 - (n1 * tan / r1) * (d ** 2 / 2 - (5 + 3 * t1 + 10 * c1 - 4 * c1 ** 2 - 9 * ep2) * d ** 4 / 24
+        + (61 + 90 * t1 + 298 * c1 + 45 * t1 ** 2 - 252 * ep2 - 3 * c1 ** 2) * d ** 6 / 720);
+    const lon = (d - (1 + 2 * t1 + c1) * d ** 3 / 6
+        + (5 - 2 * c1 + 28 * t1 - 3 * c1 ** 2 + 8 * ep2 + 24 * t1 ** 2) * d ** 5 / 120) / cos;
+    return { lat: lat * 180 / Math.PI, lon: (zone * 6 - 183) + lon * 180 / Math.PI };
+}
+
 /** The UTM zone a longitude falls in; CAMPA stores eastings without one. */
 const utmZone = (lon) => (lon === null ? null : Math.floor((lon + 180) / 6) + 1);
 
+/** Other spellings of a segment type. NOAA and OCNMS write "Off Transect" where the others write "Off". */
+const SEGMENT_ALIASES = { 'off transect': 'off' };
+
 /** `Pull/Off`, `Stop/Pull` ... one segment type per part. */
-const segmentTypes = (v) => [...new Set(String(v ?? '').split('/').map((s) => s.trim().toLowerCase()).filter(Boolean))];
+const segmentTypes = (v) => [...new Set(String(v ?? '').split('/').map((s) => s.trim().toLowerCase())
+    .filter(Boolean).map((s) => SEGMENT_ALIASES[s] || s))];
 
 /** `SALT7` -> `SALT 7`: the project name a Gulf cruise is recorded under in MARP. */
 const gulfProjectName = (cruise) => String(cruise).replace(/\s+/g, '').replace(/^([A-Za-z]+)(\d+)$/, (_, a, d) => `${a.toUpperCase()} ${d}`);
@@ -317,6 +379,17 @@ async function importId(t, source, layout) {
     return row.id;
 }
 
+/** A project by name, created when MARP does not have it (R13). */
+async function projectOrCreate(t, name) {
+    const found = await projectByName(t, name);
+    if (found) return found;
+    const [row] = await q(t,
+        'INSERT INTO projects (name, "createdAt", "updatedAt") VALUES (:name, NOW(), NOW()) RETURNING project_id', { name });
+    report.add('projects created');
+    report.problem(`created project "${name}", which MARP did not have`);
+    return row.project_id;
+}
+
 async function projectByName(t, name) {
     const [p] = await q(t,
         `SELECT project_id FROM projects WHERE name = :name
@@ -348,15 +421,16 @@ async function upsertDive(t, d) {
 
 async function upsertTransect(t, x) {
     const [row] = await q(t,
-        `INSERT INTO transects (dive_id, label, kind, site_id, start_utc, end_utc, do_not_process, notes, import_id, source_id)
-         VALUES (:dive, :label, :kind, :site, :start, :end, :dnp, :notes, :import, :source)
-         ON CONFLICT (dive_id, label) DO UPDATE SET kind = EXCLUDED.kind, site_id = EXCLUDED.site_id,
+        `INSERT INTO transects (dive_id, label, kind, site_id, start_utc, end_utc, do_not_process, notes, import_id, source_id, parent_transect_id)
+         VALUES (:dive, :label, :kind, :site, :start, :end, :dnp, :notes, :import, :source, :parent)
+         ON CONFLICT (dive_id, kind, label) DO UPDATE SET site_id = EXCLUDED.site_id,
             start_utc = EXCLUDED.start_utc, end_utc = EXCLUDED.end_utc, do_not_process = EXCLUDED.do_not_process,
-            notes = EXCLUDED.notes, import_id = EXCLUDED.import_id, source_id = EXCLUDED.source_id
+            notes = EXCLUDED.notes, import_id = EXCLUDED.import_id, source_id = EXCLUDED.source_id,
+            parent_transect_id = EXCLUDED.parent_transect_id
          RETURNING id, (xmax = 0) AS inserted`,
         {
             dive: x.dive, label: x.label, kind: x.kind, site: x.site, start: x.start, end: x.end,
-            dnp: x.doNotProcess, notes: x.notes, import: x.import, source: x.source,
+            dnp: Boolean(x.doNotProcess), notes: x.notes ?? null, import: x.import, source: x.source ?? null, parent: x.parent ?? null,
         });
     report.add(row.inserted ? 'transects added' : 'transects already present');
     return row.id;
@@ -389,18 +463,27 @@ const POSITION_COLUMNS = [
     ['o2_saturation', 'float8'], ['import_id', 'int'], ['source_id', 'int'],
 ];
 
+/** CTD columns, in insert order. */
+const CTD_COLUMNS = [
+    ['dive_id', 'int'], ['recorded_at', 'timestamptz'], ['temperature', 'float8'], ['conductivity', 'float8'],
+    ['pressure', 'float8'], ['depth_m', 'float8'], ['dissolved_oxygen', 'float8'], ['oxygen_saturation', 'float8'],
+    ['oxygen_percent', 'float8'], ['salinity', 'float8'], ['import_id', 'int'], ['source_id', 'int'],
+];
+
 /**
- * Buffers position rows and writes them in batches. A second within a dive already
+ * Buffers per-second rows and writes them in batches. A second within a dive already
  * present is skipped, so a re-run adds nothing; a second repeated within one source
  * file is counted separately.
  */
 class PositionWriter {
-    constructor(t) { this.t = t; this.rows = []; this.seen = new Set(); }
+    constructor(t, table = 'position_samples', columns = POSITION_COLUMNS, what = 'positions') {
+        this.t = t; this.rows = []; this.seen = new Set(); this.table = table; this.columns = columns; this.what = what;
+    }
 
     async add(r) {
-        if (!r.dive_id || !r.recorded_at) { report.add('positions without dive or time; skipped'); return; }
+        if (!r.dive_id || !r.recorded_at) { report.add(`${this.what} without dive or time; skipped`); return; }
         const k = `${r.dive_id}|${r.recorded_at.getTime()}`;
-        if (this.seen.has(k)) { report.add('positions repeating a second in the source; skipped'); return; }
+        if (this.seen.has(k)) { report.add(`${this.what} repeating a second in the source; skipped`); return; }
         this.seen.add(k);
         this.rows.push(r);
         if (this.rows.length >= BATCH) await this.flush();
@@ -408,16 +491,16 @@ class PositionWriter {
 
     async flush() {
         if (!this.rows.length) return;
-        const bind = POSITION_COLUMNS.map(([c]) => this.rows.map((r) => (r[c] === undefined ? null : r[c])));
-        const cols = POSITION_COLUMNS.map(([c]) => c).join(', ');
-        const arrays = POSITION_COLUMNS.map(([, type], i) => `$${i + 1}::${type}[]`).join(', ');
+        const bind = this.columns.map(([c]) => this.rows.map((r) => (r[c] === undefined ? null : r[c])));
+        const cols = this.columns.map(([c]) => c).join(', ');
+        const arrays = this.columns.map(([, type], i) => `$${i + 1}::${type}[]`).join(', ');
         const [, meta] = await sequelize.query(
-            `INSERT INTO position_samples (${cols}) SELECT * FROM unnest(${arrays})
+            `INSERT INTO ${this.table} (${cols}) SELECT * FROM unnest(${arrays})
              ON CONFLICT (dive_id, recorded_at) DO NOTHING`,
             { transaction: this.t, bind });
         const inserted = typeof meta === 'number' ? meta : (meta?.rowCount ?? 0);
-        report.add('positions added', inserted);
-        report.add('positions already present', this.rows.length - inserted);
+        report.add(`${this.what} added`, inserted);
+        report.add(`${this.what} already present`, this.rows.length - inserted);
         this.rows = [];
     }
 }
@@ -589,6 +672,258 @@ async function loadGulf(t, dir, source, lookup) {
     return [...projects.values()].filter(Boolean);
 }
 
+// ----------------------------------------------------------------------------- MBNMS, NOAA, OCNMS
+
+/**
+ * Stops, pulls and samples in these files name a dive and a time but no transect: each
+ * goes on the transect running at its start -- a survey or transit transect before a line.
+ */
+function containing(transects, diveId, at) {
+    if (!at) return null;
+    const on = transects.filter((x) => x.diveId === diveId && x.start && x.end && x.start <= at && at <= x.end);
+    return (on.find((x) => x.kind !== 'line') || on[0] || null)?.id ?? null;
+}
+
+async function placeSegments(t, transects, rows, imp) {
+    for (const r of rows) {
+        const tid = containing(transects, r.diveId, r.start);
+        if (!tid) { report.problem(`${r.types.join('/')} at ${r.start?.toISOString() ?? 'no time'} on dive ${r.dive}: no transect running then; skipped`); continue; }
+        await insertSegments(t, tid, r.types, { start: r.start, end: r.end, notes: r.notes ?? null, import: imp, source: r.source ?? null });
+    }
+}
+
+/** A dive spans its first to its last recorded second or transect, where its file gives no dive times. */
+async function fillDiveSpans(t, project) {
+    await q(t,
+        `UPDATE dives d SET start_utc = COALESCE(d.start_utc, LEAST(x.p0, x.c0, x.t0)), end_utc = COALESCE(d.end_utc, GREATEST(x.p1, x.c1, x.t1))
+           FROM (SELECT d2.id,
+                        (SELECT MIN(recorded_at) FROM position_samples p WHERE p.dive_id = d2.id) p0,
+                        (SELECT MAX(recorded_at) FROM position_samples p WHERE p.dive_id = d2.id) p1,
+                        (SELECT MIN(recorded_at) FROM ctd_samples c WHERE c.dive_id = d2.id) c0,
+                        (SELECT MAX(recorded_at) FROM ctd_samples c WHERE c.dive_id = d2.id) c1,
+                        (SELECT MIN(start_utc) FROM transects x WHERE x.dive_id = d2.id) t0,
+                        (SELECT MAX(end_utc) FROM transects x WHERE x.dive_id = d2.id) t1
+                   FROM dives d2 WHERE d2.project_id = :project) x
+          WHERE d.id = x.id`, { project });
+}
+
+/** One loader-side record of a transect, for placing segments and parents without a query. */
+const remember = (list, id, diveId, kind, start, end, label) => { list.push({ id, diveId, kind, start, end, label }); return id; };
+
+async function loadMbnms(t, dir, projectName, source, lookup) {
+    const project = await projectOrCreate(t, projectName);
+    const imp = await importId(t, source, 'mbnms');
+    const dives = new Map(); const siteOf = new Map(); const transects = [];
+    const dive = async (n) => {
+        const key = String(n).trim();
+        if (!dives.has(key)) dives.set(key, await upsertDive(t, { project, dive: key, import: imp }));
+        return dives.get(key);
+    };
+    for await (const r of readCsv(findCsv(dir, ['List_DiveInfo']))) {
+        siteOf.set(String(r.dive).trim(), resolveSite(lookup, 'mbnms', r.siteid, null));
+        await dive(r.dive);
+    }
+    for await (const r of readCsv(findCsv(dir, ['List_LineTCs']))) {
+        const diveId = await dive(r.dive);
+        const label = text(r.line);
+        const start = fromSec(r.bsec), end = endAfter(fromSec(r.bsec), fromSec(r.esec));
+        // A transit leg is named for the line it leaves, with a trailing t ("PP07t").
+        const kind = /\dt$/.test(label) || /transit/i.test(r.note ?? '') ? 'transit' : 'survey';
+        remember(transects, await upsertTransect(t, {
+            dive: diveId, label, kind, site: siteOf.get(String(r.dive).trim()) ?? null, start, end,
+            notes: text(r.note), import: imp, source: num(r.id),
+        }), diveId, kind, start, end, label);
+    }
+    const stops = [];
+    for await (const r of readCsv(findCsv(dir, ['List_StopsPulls']))) {
+        stops.push({ dive: r.dive, diveId: await dive(r.dive), types: segmentTypes(r.type), start: fromSec(r.bsec),
+            end: endAfter(fromSec(r.bsec), fromSec(r.esec)), notes: text(r.note), source: num(r.id) });
+    }
+    await placeSegments(t, transects, stops, imp);
+
+    const writer = new PositionWriter(t);
+    for await (const r of readCsv(findCsv(dir, ['Data_ROVposition']))) {
+        report.add('position rows read');
+        const lon = num(r.lon);
+        await writer.add({
+            dive_id: await dive(r.dive), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon, utm_zone: utmZone(lon),
+            easting: num(r.x), northing: num(r.y), depth_m: num(r.depth), heading: num(r.heading), pitch: num(r.pitch),
+            altitude_m: num(r.altimeter_down), forward_range_m: num(r.range), temperature: num(r.temperature), import_id: imp,
+        });
+    }
+    await writer.flush();
+    const ctd = new PositionWriter(t, 'ctd_samples', CTD_COLUMNS, 'CTD readings');
+    for await (const r of readCsv(findCsv(dir, ['Data_CTD']))) {
+        report.add('CTD rows read');
+        await ctd.add({
+            dive_id: await dive(r.dive), recorded_at: fromSec(r.sec), temperature: num(r.temp_degc),
+            conductivity: num(r.conductivity_secpermeter), pressure: num(r.pressure_straingauge_db), depth_m: num(r.depth_m),
+            dissolved_oxygen: num(r.oxygen_sbe_mll), oxygen_percent: num(r.oxygen_sbe), oxygen_saturation: num(r.oxygen_saturation_mll),
+            salinity: num(r.salinity_psu), import_id: imp,
+        });
+    }
+    await ctd.flush();
+    await fillDiveSpans(t, project);
+    return [project];
+}
+
+async function loadNoaa(t, dir, projectName, source, lookup) {
+    const project = await projectOrCreate(t, projectName);
+    const imp = await importId(t, source, 'noaa');
+    const dives = new Map(); const transects = [];
+    const dive = async (n) => {
+        const key = String(n).trim();
+        if (!dives.has(key)) dives.set(key, await upsertDive(t, { project, dive: key, import: imp }));
+        return dives.get(key);
+    };
+    // Lines first: each transect names the line it sits inside.
+    const lineOf = new Map();
+    for await (const r of readCsv(findCsv(dir, ['List_LineTCs']))) {
+        const label = text(r.line);
+        if (!label) { report.problem(`dive ${r.dive}: a line with no name; skipped`); continue; }
+        const diveId = await dive(r.dive);
+        const start = fromDateAndTime(r.b_date, r.btc), end = endAfter(start, fromDateAndTime(r.e_date || r.b_date, r.etc));
+        const id = remember(transects, await upsertTransect(t, {
+            dive: diveId, label, kind: 'line', site: resolveSite(lookup, 'noaa', r.site, null), start, end,
+            notes: text(r.note), import: imp,
+        }), diveId, 'line', start, end, label);
+        lineOf.set(`${String(r.dive).trim()}|${label}`, id);
+    }
+    for await (const r of readCsv(findCsv(dir, ['List_TransectTCs']))) {
+        const diveId = await dive(r.dive);
+        // Labelled as MARP's sessions name it: "1_T1" is dive 1, transect T1.
+        const label = text((r.lineid || '').split('_').slice(1).join('_')) || text(r.transect)?.replace(/\s+/g, '');
+        const start = fromDateAndTime(r.b_date, r.btc), end = endAfter(start, fromDateAndTime(r.e_date || r.b_date, r.etc));
+        remember(transects, await upsertTransect(t, {
+            dive: diveId, label, kind: 'survey', site: resolveSite(lookup, 'noaa', r.site, null), start, end, import: imp,
+            parent: lineOf.get(`${String(r.dive).trim()}|${text(r.line)}`) ?? null,
+        }), diveId, 'survey', start, end, label);
+    }
+    const stops = [];
+    for await (const r of readCsv(findCsv(dir, ['List_StopsPulls']))) {
+        const start = fromDateAndTime(r.b_date, r.btc);
+        stops.push({ dive: r.dive, diveId: await dive(r.dive), types: segmentTypes(r.type), start,
+            end: endAfter(start, fromDateAndTime(r.e_date || r.b_date, r.etc)), source: num(r.id) });
+    }
+    await placeSegments(t, transects, stops, imp);
+
+    const writer = new PositionWriter(t);
+    for await (const r of readCsv(findCsv(dir, ['Data_ROVposition']))) {
+        report.add('position rows read');
+        const lon = num(r.longitude);
+        await writer.add({
+            dive_id: await dive(r.dive), recorded_at: fromDateAndTime(r.date, r.tc), latitude: num(r.lattitude), longitude: lon,
+            utm_zone: utmZone(lon), easting: num(r.x), northing: num(r.y), depth_m: num(r.depth), heading: num(r.heading),
+            pitch: num(r.pitch), altitude_m: num(r.down_range), forward_range_m: num(r.forward_range),
+            temperature: num(r.temperature), import_id: imp,
+        });
+    }
+    await writer.flush();
+    const ctd = new PositionWriter(t, 'ctd_samples', CTD_COLUMNS, 'CTD readings');
+    for await (const r of readCsv(findCsv(dir, ['Data_CTD']))) {
+        report.add('CTD rows read');
+        await ctd.add({
+            dive_id: await dive(r.dive), recorded_at: fromDateAndTime(r.date, r.tc), temperature: num(r.temperature),
+            conductivity: num(r.conductivity), depth_m: num(r.depth), dissolved_oxygen: num(r.oxygen),
+            oxygen_saturation: num(r.oxygensaturation), oxygen_percent: num(r.oxygenpercent), salinity: num(r.salinity), import_id: imp,
+        });
+    }
+    await ctd.flush();
+    await fillDiveSpans(t, project);
+    return [project];
+}
+
+/** OCNMS 2019's eastings and northings are UTM zone 10; its latitude and longitude were converted in zone 11. */
+const OCNMS_ZONE = 10;
+
+async function loadOcnms(t, dir, projectName, source, lookup) {
+    const project = await projectOrCreate(t, projectName);
+    const imp = await importId(t, source, 'ocnms');
+    await q(t, 'UPDATE imports SET notes = :notes WHERE id = :imp', { imp, notes:
+        'Latitude and longitude recalculated from the file\'s UTM easting and northing in zone 10. The file\'s own '
+        + 'values were converted in zone 11 (about 6 degrees too far east, inland Washington); converting the stored '
+        + 'easting and northing in zone 11 gives them back. Decided 2026-12-15, MARP_API#393 R16.' });
+    const dives = new Map(); const siteOf = new Map(); const transects = [];
+    const dive = async (n, extra = {}) => {
+        const key = String(n).trim();
+        if (!dives.has(key) || Object.keys(extra).length) dives.set(key, await upsertDive(t, { project, dive: key, import: imp, ...extra }));
+        return dives.get(key);
+    };
+    const diveRows = [];
+    for await (const r of readCsv(findCsv(dir, ['Dive_TCs']))) diveRows.push(r);
+    const lineRows = [];
+    for await (const r of readCsv(findCsv(dir, ['Line_TCs']))) lineRows.push(r);
+    const transectRows = [];
+    for await (const r of readCsv(findCsv(dir, ['Transect_TCs']))) transectRows.push(r);
+    const withPasses = new Set([...lineRows, ...transectRows].map((r) => String(r.dive).trim()));
+
+    for (const r of diveRows) {
+        const start = fromDateAndTime(r.date, r.btc);
+        const site = resolveSite(lookup, 'ocnms', r.site, null);
+        siteOf.set(String(r.dive).trim(), site);
+        await dive(r.dive, { start, end: endAfter(start, fromDateAndTime(r.date, r.etc)), notes: text(r.note),
+            site: withPasses.has(String(r.dive).trim()) ? null : site });
+    }
+    for (const r of lineRows) {
+        const diveId = await dive(r.dive);
+        const start = fromDateAndTime(r.date, r.btc), end = endAfter(start, fromDateAndTime(r.date, r.etc));
+        const label = text(r.line);
+        remember(transects, await upsertTransect(t, {
+            dive: diveId, label, kind: 'line', site: resolveSite(lookup, 'ocnms', r.site, null) ?? siteOf.get(String(r.dive).trim()) ?? null,
+            start, end, notes: text(r.note), import: imp,
+        }), diveId, 'line', start, end, label);
+    }
+    for (const r of transectRows) {
+        const diveId = await dive(r.dive);
+        const start = fromDateAndTime(r.date, r.btc), end = endAfter(start, fromDateAndTime(r.date, r.etc));
+        const parent = transects.find((x) => x.kind === 'line' && x.diveId === diveId && x.start <= start && start <= x.end);
+        const label = text(r.transect);
+        remember(transects, await upsertTransect(t, {
+            dive: diveId, label, kind: 'survey', site: siteOf.get(String(r.dive).trim()) ?? null, start, end,
+            notes: text(r.note), import: imp, source: num(r.id), parent: parent?.id ?? null,
+        }), diveId, 'survey', start, end, label);
+    }
+    const segments = [];
+    for await (const r of readCsv(findCsv(dir, ['Stops_Pulls']))) {
+        const start = fromDateAndTime(r.date, r.btc);
+        segments.push({ dive: r.dive, diveId: await dive(r.dive), types: segmentTypes(r.type), start, end: endAfter(start, fromDateAndTime(r.date, r.etc)) });
+    }
+    for await (const r of readCsv(findCsv(dir, ['Collection_TCs']))) {
+        const start = fromDateAndTime(r.date, r.btc);
+        segments.push({ dive: r.dive, diveId: await dive(r.dive), types: ['sample'], start, end: endAfter(start, fromDateAndTime(r.date, r.etc)),
+            notes: [text(r.sample) && `sample ${text(r.sample)}`, text(r.note)].filter(Boolean).join('; ') || null });
+    }
+    await placeSegments(t, transects, segments, imp);
+
+    const writer = new PositionWriter(t);
+    for await (const r of readCsv(findCsv(dir, ['ROV_Position']))) {
+        report.add('position rows read');
+        const fixed = utmToLatLon(num(r.x), num(r.y), OCNMS_ZONE);
+        if (fixed) report.add('positions recalculated from UTM zone 10');
+        await writer.add({
+            dive_id: await dive(r.dive), recorded_at: fromDateAndTime(r.date, r.tc), latitude: fixed?.lat ?? null,
+            longitude: fixed?.lon ?? null, utm_zone: OCNMS_ZONE, easting: num(r.x), northing: num(r.y), depth_m: num(r.depth),
+            heading: num(r.heading), pitch: num(r.pitch), roll: num(r.roll), camera_tilt: num(r.tilt),
+            altitude_m: num(r.down_range), forward_range_m: num(r.forward_range), temperature: num(r.temperature),
+            import_id: imp, source_id: num(r.id),
+        });
+    }
+    await writer.flush();
+    const ctd = new PositionWriter(t, 'ctd_samples', CTD_COLUMNS, 'CTD readings');
+    for await (const r of readCsv(findCsv(dir, ['CTD']))) {
+        report.add('CTD rows read');
+        await ctd.add({
+            dive_id: await dive(r.dive), recorded_at: fromSec(r.sec) ?? fromDateAndTime(r.date, r.tc), temperature: num(r.temperature),
+            conductivity: num(r.conductivity), pressure: num(r.pressure), depth_m: num(r.depth), dissolved_oxygen: num(r.oxygen),
+            oxygen_percent: num(r.oxygenpercent), oxygen_saturation: num(r.oxygensaturation), salinity: num(r.salinity),
+            import_id: imp, source_id: num(r.id),
+        });
+    }
+    await ctd.flush();
+    await fillDiveSpans(t, project);
+    return [project];
+}
+
 // ----------------------------------------------------------------------------- sessions
 
 /**
@@ -618,7 +953,7 @@ async function linkSessions(t, projectIds) {
     const exact = await q(t,
         `UPDATE sessions s SET transect_id = x.id
            FROM transects x JOIN dives d ON d.id = x.dive_id
-          WHERE d.project_id = s.project_id AND d.dive_number = s.dive AND x.label = s.line
+          WHERE d.project_id = s.project_id AND d.dive_number = s.dive AND x.label = s.line AND x.kind <> 'line'
             AND s.type <> 'MarineDebris' ${scope}
          RETURNING s.session_id`, r);
     report.add('sessions linked by dive and line', exact.length);
@@ -632,7 +967,7 @@ async function linkSessions(t, projectIds) {
                    FROM transects x JOIN dives d ON d.id = x.dive_id JOIN projects p ON p.project_id = d.project_id
                   WHERE p.name = :project AND s.project_id = p.project_id
                     AND trim(s.dive) = :dive AND trim(s.line) = :line
-                    AND d.dive_number = :tdive AND x.label = :label
+                    AND d.dive_number = :tdive AND x.label = :label AND x.kind <> 'line'
                     AND s.transect_id IS NULL AND s.type <> 'MarineDebris' ${scope}
                  RETURNING s.session_id`,
                 { ...r, project: group.project, dive: l.dive, line: l.line, tdive: l.transect_dive, label: l.transect });
@@ -653,7 +988,7 @@ async function linkSessions(t, projectIds) {
             SELECT obs.session_id, x.id AS transect_id, COUNT(*) AS inside
               FROM obs
               JOIN dives d ON d.project_id = obs.project_id
-              JOIN transects x ON x.dive_id = d.id AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
+              JOIN transects x ON x.dive_id = d.id AND x.kind <> 'line' AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
              WHERE (CASE WHEN obs.own_dive THEN d.dive_number = obs.dive ELSE obs.vdate IS NOT NULL END)
                AND (obs.vdate IS NULL OR obs.vdate IN ((x.start_utc AT TIME ZONE 'UTC')::date, (x.end_utc AT TIME ZONE 'UTC')::date))
                AND CASE WHEN (x.start_utc AT TIME ZONE 'UTC')::time <= (x.end_utc AT TIME ZONE 'UTC')::time
@@ -696,15 +1031,16 @@ async function main() {
     try {
         let projects = [];
         if (!args['link-sessions'] || args.layout) {
-            if (!['campa', 'gulf'].includes(args.layout)) throw new Error('--layout campa|gulf is required');
+            if (!['campa', 'gulf', 'mbnms', 'noaa', 'ocnms'].includes(args.layout)) throw new Error('--layout campa|gulf|mbnms|noaa|ocnms is required');
             if (!args.csv) throw new Error('--csv <export directory> is required');
             const source = JSON.parse(fs.readFileSync(path.join(args.csv, 'source.json'), 'utf8').replace(/^﻿/, ''));
             lookup.siteIds = await seedSites(t, seed);
-            if (args.layout === 'campa') {
-                if (!args.project) throw new Error('--project is required for a CAMPA file');
-                projects = await loadCampa(t, args.csv, args.project, source, lookup);
-            } else {
+            const loaders = { campa: loadCampa, mbnms: loadMbnms, noaa: loadNoaa, ocnms: loadOcnms };
+            if (args.layout === 'gulf') {
                 projects = await loadGulf(t, args.csv, source, lookup);
+            } else {
+                if (!args.project) throw new Error(`--project is required for a ${args.layout} file`);
+                projects = await loaders[args.layout](t, args.csv, args.project, source, lookup);
             }
         }
         await linkSessions(t, projects);
@@ -741,4 +1077,4 @@ if (require.main === module) {
         });
 }
 
-module.exports = { readCsv, headerKey, fromSec, fromAccessDate, segmentTypes, gulfProjectName, utmZone };
+module.exports = { readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon };

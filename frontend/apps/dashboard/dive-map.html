@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Dive map</title>
+  <!-- Experimental (#393, R10): what can be drawn from the position tables. Leaflet and
+       OpenStreetMap tiles load from the internet, as the dashboard's mockup map already does. -->
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    :root { --bg: var(--navy-1000); --panel: var(--navy-900); --accent: var(--cyan-400); --accent-2: var(--cyan-500); }
+    html, body { height: 100%; }
+    body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; }
+    .navbar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+    .navbar .navbar-brand, .navbar .btn { color: var(--white) !important; }
+    .marp-brand-logo { height: 24px; width: auto; display: block; }
+    .layout { flex: 1; display: flex; min-height: 0; }
+    .side { width: 380px; max-width: 45vw; background: var(--panel); overflow-y: auto; padding: 12px; border-right: 1px solid rgba(255,255,255,.06); }
+    #map { flex: 1; min-height: 0; }
+    .form-select { background-color: var(--bg); color: var(--text); border-color: rgba(255,255,255,.15); }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .dive { border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; cursor: pointer; }
+    .dive:hover { border-color: var(--accent); }
+    .dive.active { border-color: var(--accent); background: rgba(34,211,238,.08); }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+    .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
+    .transect:hover { color: var(--accent); }
+    .badge-kind { font-size: .7rem; }
+    .legend { background: rgba(10,20,35,.85); color: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-size: .8rem; line-height: 1.5; }
+    .legend i { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
+    .leaflet-popup-content { font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-expand sticky-top">
+    <div class="container-fluid">
+      <a class="navbar-brand d-flex align-items-center gap-2" href="/apps/dashboard/index.html">
+        <img src="/assets/images/marp-logo-compact.png" alt="MARP" class="marp-brand-logo">
+        <span>Dive map</span> <span class="badge bg-dark ms-1">experimental</span>
+      </a>
+      <div class="d-flex align-items-center gap-2">
+        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                  aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+            <hr class="account__rule">
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <div class="layout">
+    <aside class="side">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="form-label small mb-0">Projects</span>
+        <span><button class="btn btn-link btn-sm p-0 me-2" type="button" id="selectAll">All</button><button class="btn btn-link btn-sm p-0" type="button" id="selectNone">None</button></span>
+      </div>
+      <div id="projectList" class="mb-2 small" style="max-height:220px;overflow-y:auto"><span class="muted">Loading…</span></div>
+      <div class="muted mb-2" id="projectInfo"></div>
+      <p class="text-danger small" id="error" hidden></p>
+      <div id="diveList"></div>
+    </aside>
+    <div id="map" aria-label="Map of dives and transects"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    'use strict';
+
+    // ---- small helpers -------------------------------------------------------------
+    const $ = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const utc = (t) => (t ? new Date(t).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—');
+    const mins = (a, b) => (a && b ? Math.round((new Date(b) - new Date(a)) / 60000) + ' min' : '');
+    const num = (v, unit, dp = 1) => (v === null || v === undefined ? '—' : `${Number(v).toFixed(dp)}${unit}`);
+    // One colour per dive, cycling; enough to tell neighbours apart.
+    const PALETTE = ['#22d3ee', '#f472b6', '#a3e635', '#fbbf24', '#818cf8', '#fb7185', '#34d399', '#f97316', '#60a5fa', '#e879f9'];
+    const colourOf = (i) => PALETTE[i % PALETTE.length];
+    const SITE_COLOUR = { MPA: '#22d3ee', Reference: '#fbbf24' };
+
+    async function getJson(url) {
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (!r.ok) {
+        let msg = `${url} failed (${r.status})`;
+        try { msg = (await r.json()).error.message || msg; } catch (e) { /* keep the status */ }
+        throw new Error(msg);
+      }
+      return r.json();
+    }
+    function showError(e) { $('error').hidden = false; $('error').textContent = e.message || String(e); }
+
+    // ---- map -----------------------------------------------------------------------
+    // A wider click tolerance: a track is a couple of pixels wide.
+    // Deeper than any tile service: tracks and observations are drawn here and stay sharp, and close in
+    // is where individual observations come apart. Each base map stretches its most detailed tiles past that.
+    const MAX_ZOOM = 23;
+    const map = L.map('map', { renderer: L.canvas({ tolerance: 8 }), maxZoom: MAX_ZOOM }).setView([33, -105], 4);
+    const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { maxZoom: MAX_ZOOM, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+    const ocean = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: MAX_ZOOM, maxNativeZoom: 13, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' });
+    // Bathymetry. GEBCO is a global grid (~450 m cells): depth shading, best zoomed out.
+    const gebco = L.tileLayer.wms('https://wms.gebco.net/mapserv?', {
+      layers: 'GEBCO_LATEST', format: 'image/png', version: '1.3.0', maxZoom: MAX_ZOOM, attribution: 'Bathymetry &copy; GEBCO Compilation Group',
+    });
+    // NOAA NCEI's DEM mosaic merges high-resolution coastal models, so it shows relief at survey
+    // scale. It is an ArcGIS image service, so each tile is an exportImage of the tile's box.
+    const NoaaRelief = L.TileLayer.extend({
+      getTileUrl(coords) {
+        const size = this.getTileSize();
+        const nw = this._map.unproject(coords.scaleBy(size), coords.z);
+        const se = this._map.unproject(coords.add([1, 1]).scaleBy(size), coords.z);
+        const a = L.CRS.EPSG3857.project(nw), b = L.CRS.EPSG3857.project(se);
+        return 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage'
+          + `?bbox=${a.x},${b.y},${b.x},${a.y}&bboxSR=3857&imageSR=3857&size=${size.x},${size.y}&format=png&f=image`;
+      },
+    });
+    const relief = new NoaaRelief('', { opacity: 0.55, maxZoom: MAX_ZOOM, attribution: 'Relief &copy; NOAA NCEI' });
+
+    // California MPAs: CDFW's official boundaries [ds582], fetched the first time the layer is shown.
+    const MPA_URL = 'https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query'
+      + '?where=1%3D1&outFields=NAME,FULLNAME,Type,Study_Regi,Area_sq_mi&outSR=4326&maxAllowableOffset=0.0002&geometryPrecision=5&f=geojson';
+    const MPA_COLOUR = { SMR: '#ef4444', FMR: '#b91c1c', SMCA: '#f59e0b', FMCA: '#d97706', 'SMCA (No-Take)': '#f97316',
+      SMP: '#a78bfa', SMRMA: '#22c55e', 'Special Closure': '#64748b' };
+    const mpaLayer = L.featureGroup();
+    let mpaLoaded = false;
+    mpaLayer.on('add', async () => {
+      if (mpaLoaded) return;
+      mpaLoaded = true;
+      try {
+        const fc = await fetch(MPA_URL).then((r) => { if (!r.ok) throw new Error(`MPA boundaries failed (${r.status})`); return r.json(); });
+        L.geoJSON(fc, {
+          style: (f) => ({ color: MPA_COLOUR[f.properties.Type] || '#e2e8f0', weight: 1.5, fillOpacity: 0.15 }),
+          onEachFeature: (f, layer) => layer.bindPopup(
+            `<strong>${esc(f.properties.FULLNAME || f.properties.NAME)}</strong>`
+            + `<div>${esc(f.properties.Type)} · ${esc(f.properties.Study_Regi || '')}</div>`
+            + `<div class="muted">${f.properties.Area_sq_mi ? Number(f.properties.Area_sq_mi).toFixed(2) + ' sq mi' : ''}</div>`),
+        }).addTo(mpaLayer);
+        mpaLayer.bringToBack();
+      } catch (e) { mpaLoaded = false; showError(e); }
+    });
+
+    const diveLayer = L.featureGroup().addTo(map);
+    const transectLayer = L.featureGroup().addTo(map);
+    const siteLayer = L.featureGroup().addTo(map);
+
+    // ---- depth along the tracks, from the ROV's own readings -----------------------
+    // Viridis: perceptually even, and readable over a blue sea. Shallow is yellow, deep purple.
+    const VIRIDIS = ['#fde725', '#b5de2b', '#6ece58', '#35b779', '#1f9e89', '#26828e', '#31688e', '#3e4989', '#482878', '#440154'];
+    const DEPTH_BANDS = VIRIDIS.length;
+    let depthRange = { min: 0, max: 100 };
+    const depthLayer = L.featureGroup();
+    const bandOf = (d) => (d === null || d === undefined ? -1
+      : Math.max(0, Math.min(DEPTH_BANDS - 1, Math.floor((d - depthRange.min) / ((depthRange.max - depthRange.min) || 1) * DEPTH_BANDS))));
+
+    /** The 2nd and 98th percentile of every depth drawn, so one bad reading cannot flatten the scale. */
+    function setDepthRange(features) {
+      const all = features.flatMap((f) => (f.properties.depths || []).filter((d) => d !== null)).sort((a, b) => a - b);
+      if (!all.length) return;
+      depthRange = { min: all[Math.floor(all.length * 0.02)], max: all[Math.floor(all.length * 0.98)] };
+      if (depthRange.max <= depthRange.min) depthRange.max = depthRange.min + 1;
+      depthLegendBody();
+    }
+
+    /**
+     * Draw a track as runs of one colour each: consecutive points in the same depth band are
+     * one polyline, so a dive is tens of lines rather than thousands.
+     */
+    function drawDepthLine(feature, group, weight, onClick) {
+      const c = feature.geometry.coordinates;
+      const depths = feature.properties.depths;
+      let run = [[c[0][1], c[0][0]]];
+      let band = bandOf(depths[0]);
+      const flush = () => {
+        if (run.length < 2) return;
+        L.polyline(run, { color: band < 0 ? '#94a3b8' : VIRIDIS[band], weight, opacity: 0.95 })
+          .on('click', (e) => onClick(e)).addTo(group);
+      };
+      for (let i = 1; i < c.length; i++) {
+        const b = bandOf(depths[i]);
+        run.push([c[i][1], c[i][0]]);
+        if (b !== band) { flush(); run = [[c[i][1], c[i][0]]]; band = b; }
+      }
+      flush();
+    }
+
+    const depthLegend = L.control({ position: 'bottomleft' });
+    depthLegend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.id = 'depthLegend'; return d; };
+    function depthLegendBody() {
+      const el = document.getElementById('depthLegend');
+      if (!el) return;
+      el.innerHTML = '<div><strong>ROV depth</strong></div>'
+        + `<div style="height:10px;width:180px;background:linear-gradient(90deg,${VIRIDIS.join(',')})"></div>`
+        + `<div class="d-flex justify-content-between"><span>${depthRange.min.toFixed(0)} m</span><span>${depthRange.max.toFixed(0)} m</span></div>`;
+    }
+    depthLayer.on('add', () => { depthLegend.addTo(map); depthLegendBody(); });
+    depthLayer.on('remove', () => depthLegend.remove());
+
+    // ---- observations, once zoomed in on an open dive --------------------------------
+    // A dive can hold thousands; drawn only close in, where they can be told apart.
+    const OBS_ZOOM = 16;
+    const obsLayer = L.featureGroup().addTo(map);
+    const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
+    let diveObservations = [];
+    let activeDiveTrack = null;   // the open dive's fine track feature, for habitat ranges
+    // Habitat is a range along the track, coloured by what was recorded.
+    const HABITAT_COLOUR = {
+      Rock: '#ef4444', Boulder: '#f97316', Cobble: '#eab308', Gravel: '#a3e635', Sand: '#fde68a', Mud: '#92400e',
+      'Rubble 1': '#facc15', 'Rubble 2': '#fbbf24', 'TYPE 1': '#c084fc', 'TYPE 2': '#818cf8', 'TYPE 3': '#38bdf8', 'TYPE 4': '#2dd4bf',
+      'Off Transect': '#64748b', Stop: '#94a3b8', Pull: '#94a3b8',
+    };
+    const habitatColour = (name) => HABITAT_COLOUR[(name || '').trim()] || '#4ade80';
+    const isHabitat = (o) => /habitat/i.test(o.sessionType || '');
+
+    /** The track from a range's start to its end: its two ends, and every track point between. */
+    function rangeLine(o) {
+      const pts = [[o.lat, o.lon]];
+      if (activeDiveTrack) {
+        const c = activeDiveTrack.geometry.coordinates, t = activeDiveTrack.properties.times;
+        const a = new Date(o.observedUtc).getTime(), b = new Date(o.endUtc).getTime();
+        for (let i = 0; i < c.length; i++) {
+          const ti = new Date(t[i]).getTime();
+          if (ti > a && ti < b) pts.push([c[i][1], c[i][0]]);
+        }
+      }
+      pts.push([o.endLat, o.endLon]);
+      return pts;
+    }
+
+    /**
+     * Open an observation in the Mosaic's video page, at its moment, with every other
+     * observation in that video boxed. The same window the Mosaic uses, reused the same way
+     * (`marp-mosaic-review/src/ui/video-window.js`): a page already showing the player is told
+     * the next observation over the channel, so it seeks rather than reloads.
+     */
+    const VIDEO_WINDOW = 'marp-mosaic-video';
+    const videoUrl = (observationId) => '/apps/marp-mosaic-review/inspect.html#'
+      + encodeURIComponent(JSON.stringify({ type: 'show', observationId, filters: {} }));
+
+    /**
+     * A link click: when the video window is already showing the player, tell it the next
+     * observation so it seeks, and stay here. Otherwise let the link open the page itself --
+     * an ordinary link, so it works wherever links do, a new tab included.
+     */
+    function openVideo(event, observationId) {
+      if (typeof BroadcastChannel === 'undefined') return;
+      let win = null;
+      try { win = window.open('', VIDEO_WINDOW); } catch (e) { win = null; }
+      let showingPlayer = false;
+      try { showingPlayer = Boolean(win) && win.location.pathname.endsWith('/inspect.html'); } catch (e) { showingPlayer = false; }
+      if (!showingPlayer) return;
+      event.preventDefault();
+      new BroadcastChannel(VIDEO_WINDOW).postMessage({ type: 'show', observationId, filters: {} });
+      win.focus();
+    }
+
+    /* Drawn once when the zoom crosses OBS_ZOOM, not on every pan: opening a popup pans the
+       map, and a redraw on that pan would throw the popup away with its marker. */
+    let obsDrawn = false;
+    function renderObservations(force = false) {
+      const hint = document.getElementById('obsHint');
+      const placed = diveObservations.filter((o) => o.lat !== null);
+      const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
+      if (!want) {
+        obsLayer.clearLayers(); obsDrawn = false;
+        if (hint) hint.textContent = diveObservations.length ? `Zoom in to see ${placed.length.toLocaleString()} observations on this dive.` : '';
+        return;
+      }
+      if (obsDrawn && !force) return;
+      obsLayer.clearLayers(); obsDrawn = true;
+      if (hint) hint.textContent = `${placed.length.toLocaleString()} observations shown`
+        + (placed.length < diveObservations.length ? ` (${diveObservations.length - placed.length} with no position at their second)` : '') + '.';
+      // Habitat ranges first, so the point observations sit on top of them.
+      const ranged = placed.filter((o) => isHabitat(o) && o.endUtc && o.endLat !== null);
+      const points = placed.filter((o) => !ranged.includes(o));
+      for (const o of ranged) {
+        L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' })
+          .bindPopup(() => `<strong>${esc(o.comname || 'habitat')}</strong> <span class="muted">habitat range</span>`
+            + `<div>${esc(o.sessionType)} · transect ${esc(o.transect)}</div>`
+            + `<div class="muted">${utc(o.observedUtc)} → ${utc(o.endUtc).slice(11)} (${Math.round((new Date(o.endUtc) - new Date(o.observedUtc)) / 1000)} s)</div>`
+            + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
+            + `<div class="muted">observation ${o.observationId}</div>`
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`)
+          .addTo(obsLayer);
+      }
+      for (const o of points) {
+        L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: OBS_COLOUR(o.sessionType) })
+          .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
+            + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
+            + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
+            + `<div class="muted">observation ${o.observationId}</div>`
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
+            + `<img src="/api/v2/observations/${o.observationId}/thumbnail" alt="" style="max-width:220px;margin-top:4px;border-radius:4px" onerror="this.remove()">`)
+          .addTo(obsLayer);
+      }
+    }
+    map.on('zoomend', () => renderObservations());
+    L.control.layers(
+      { 'OpenStreetMap': osm, 'Ocean (Esri)': ocean, 'Bathymetry (GEBCO)': gebco },
+      { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
+        'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Sites': siteLayer,
+        'Observations (zoom in)': obsLayer },
+      { collapsed: false }).addTo(map);
+    L.control.scale({ imperial: false }).addTo(map);
+
+    const legend = L.control({ position: 'bottomright' });
+    legend.onAdd = () => {
+      const d = L.DomUtil.create('div', 'legend');
+      d.innerHTML = '<div><i style="background:#22d3ee;height:2px"></i>dive track (one colour per dive)</div>'
+        + '<div><i style="background:#fde047"></i>survey transect</div>'
+        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 4px,transparent 4px 7px)"></i>transit</div>'
+        + '<div><i style="background:#94a3b8"></i>do not process</div>'
+        + '<div><i style="background:#c084fc;opacity:.5;height:8px"></i>line (transects sit inside it)</div>'
+        + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%"></span>MPA site '
+        + '<span class="swatch ms-2" style="background:#fbbf24;border-radius:50%"></span>reference '
+        + '<span class="swatch ms-2" style="background:#94a3b8;border-radius:50%"></span>other</div>'
+        + '<div class="mt-1">MPAs: <span class="swatch" style="background:#ef4444"></span>SMR '
+        + '<span class="swatch ms-1" style="background:#f59e0b"></span>SMCA '
+        + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
+        + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
+        + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
+        + '<span class="swatch ms-1" style="background:#f472b6;border-radius:50%"></span>inverts</div>'
+        + '<div>Habitat ranges: <span class="swatch" style="background:#ef4444"></span>rock '
+        + '<span class="swatch ms-1" style="background:#f97316"></span>boulder '
+        + '<span class="swatch ms-1" style="background:#eab308"></span>cobble '
+        + '<span class="swatch ms-1" style="background:#fde68a"></span>sand '
+        + '<span class="swatch ms-1" style="background:#92400e"></span>mud '
+        + '<span class="swatch ms-1" style="background:#818cf8"></span>Gulf types '
+        + '<span class="swatch ms-1" style="background:#64748b"></span>off transect</div>';
+      return d;
+    };
+    legend.addTo(map);
+
+    /**
+     * Where the ROV was at the vertex nearest a click on a line. Each line carries its
+     * times and readings beside its coordinates, so this needs no request.
+     */
+    function readingAt(feature, latlng) {
+      const c = feature.geometry.coordinates;
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < c.length; i++) {
+        const d = (c[i][1] - latlng.lat) ** 2 + (c[i][0] - latlng.lng) ** 2;
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      const p = feature.properties;
+      return `<div>${utc(p.times[best])}</div>`
+        + `<div>${c[best][1].toFixed(6)}, ${c[best][0].toFixed(6)}</div>`
+        + `<div>depth ${num(p.depths[best], ' m')} · altitude ${num(p.altitudes[best], ' m', 2)} · temp ${num(p.temperatures[best], '°', 2)}</div>`;
+    }
+
+    // ---- state ---------------------------------------------------------------------
+    let dives = [];          // this project's dives, with transects
+    let activeDiveId = null;
+    let activeDiveDepth = null;  // the open dive's fine depth line, inside depthLayer
+
+    let projects = [];                // every project that has dives
+    const projectData = new Map();    // projectId -> { dives, tracks }, fetched once and kept
+    const checkedProjects = () => [...$('projectList').querySelectorAll('input:checked')].map((cb) => Number(cb.value));
+
+    async function loadProjects() {
+      projects = await getJson('/api/v2/position/projects');
+      $('projectList').innerHTML = projects.map((p) => `
+        <label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
+          <input class="form-check-input mt-0" type="checkbox" value="${p.projectId}">
+          <span>${esc(p.name)} <span class="muted">${p.dives} dives · ${p.transects} transects</span></span>
+        </label>`).join('');
+      const fromUrl = (new URLSearchParams(location.search).get('project') || '').split(',').filter(Boolean);
+      $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = fromUrl.includes(cb.value); });
+      await applySelection();
+    }
+
+    /** Fetch whatever newly ticked projects are missing, then draw everything ticked. */
+    async function applySelection() {
+      const ids = checkedProjects();
+      history.replaceState(null, '', ids.length ? `?project=${ids.join(',')}` : location.pathname);
+      $('error').hidden = true;
+      const missing = ids.filter((id) => !projectData.has(id));
+      if (missing.length) {
+        $('projectInfo').textContent = `Loading ${missing.length} project(s)…`;
+        await Promise.all(missing.map(async (id) => {
+          const [diveRows, tracks] = await Promise.all([
+            getJson(`/api/v2/position/projects/${id}/dives`),
+            getJson(`/api/v2/position/projects/${id}/tracks?step=30`),
+          ]);
+          projectData.set(id, { dives: diveRows, tracks });
+        }));
+      }
+      render(ids);
+    }
+
+    function render(ids) {
+      diveLayer.clearLayers(); transectLayer.clearLayers(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null;
+      dives = [];
+      if (!ids.length) return;
+
+      // One colour per dive for a single project; one per project when several are shown.
+      const many = ids.length > 1;
+      const colour = new Map();
+      ids.forEach((id, pi) => projectData.get(id).dives.forEach((d, di) => colour.set(d.id, colourOf(many ? pi : di))));
+      setDepthRange(ids.flatMap((id) => projectData.get(id).tracks.features.filter((f) => f.properties.kind === 'dive')));
+
+      for (const id of ids) {
+        const projectName = projects.find((p) => p.projectId === id)?.name || '';
+        const { dives: projectDives, tracks } = projectData.get(id);
+        dives.push(...projectDives.map((d) => ({ ...d, projectName })));
+        for (const f of tracks.features) {
+          const p = f.properties;
+          if (p.kind === 'dive') {
+            const d = projectDives.find((x) => x.id === p.diveId);
+            const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`;
+            const open = `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a></div>`;
+            L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85 } })
+              .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
+                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open}`).openOn(map))
+              .addTo(diveLayer);
+            drawDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
+              .setContent(`${title}${readingAt(f, e.latlng)}${open}`).openOn(map));
+          } else if (p.kind === 'site') {
+            L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], {
+              radius: 7, weight: 2, color: '#0b1220', fillOpacity: 0.95, fillColor: SITE_COLOUR[p.designation] || '#94a3b8',
+            }).bindTooltip(`${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''} — ${esc(projectName)}`)
+              .bindPopup(`<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`
+                + `<div>${esc(p.designation || 'no designation')}${p.protectionType ? ' · ' + esc(p.protectionType) : ''}</div>`
+                + `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`)
+              .addTo(siteLayer);
+          }
+        }
+      }
+      const bounds = diveLayer.getBounds();
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
+
+      const seconds = dives.reduce((n, d) => n + d.seconds, 0);
+      $('projectInfo').textContent = `${ids.length} project(s) · ${dives.length} dives · ${dives.reduce((n, d) => n + d.transects.length, 0)} transects · `
+        + `${seconds.toLocaleString()} recorded seconds · tracks drawn every 30 s`;
+      $('diveList').innerHTML = ids.map((id, pi) => {
+        const name = projects.find((p) => p.projectId === id)?.name || '';
+        return `<div class="mt-2 mb-1">${many ? `<span class="swatch" style="background:${colourOf(pi)}"></span>` : ''}<strong>${esc(name)}</strong></div>`
+          + projectData.get(id).dives.map((d) => `
+          <div class="dive" data-dive="${d.id}">
+            <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
+              <span class="muted">${d.vehicle ? esc(d.vehicle) : ''} · ${d.startUtc ? utc(d.startUtc).slice(0, 10) : 'no time'} · ${d.transects.length} transect(s)</span></div>
+            <div class="transects" hidden></div>
+          </div>`).join('');
+      }).join('');
+    }
+
+    /** Draw one dive's track at a finer step, with each transect over it. */
+    async function openDive(diveId) {
+      diveId = Number(diveId);
+      activeDiveId = diveId;
+      document.querySelectorAll('.dive').forEach((el) => {
+        const on = Number(el.dataset.dive) === diveId;
+        el.classList.toggle('active', on);
+        el.querySelector('.transects').hidden = !on;
+      });
+      diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
+      transectLayer.clearLayers();
+
+      const d = dives.find((x) => x.id === diveId);
+      diveObservations = [];
+      renderObservations();
+      const [fc, observations] = await Promise.all([
+        getJson(`/api/v2/position/dives/${diveId}/track?step=5`),
+        getJson(`/api/v2/position/dives/${diveId}/observations`).catch(() => []),
+      ]);
+      diveObservations = observations;
+      obsDrawn = false;
+      if (activeDiveDepth) depthLayer.removeLayer(activeDiveDepth);
+      activeDiveDepth = L.featureGroup().addTo(depthLayer);
+      const diveFeature = fc.features.find((f) => f.properties.kind === 'dive');
+      activeDiveTrack = diveFeature || null;
+      if (diveFeature) drawDepthLine(diveFeature, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
+        .setContent(`<strong>Dive ${esc(d.diveNumber)}</strong>${readingAt(diveFeature, e.latlng)}`).openOn(map));
+      const byId = new Map();
+      for (const f of fc.features) {
+        const p = f.properties;
+        const isDive = p.kind === 'dive';
+        // A line is the longer pass a set of transects sits inside (NOAA Express, OCNMS): a wide, faint band under them.
+        const isLine = p.transectKind === 'line';
+        const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : '#fde047');
+        const layer = L.geoJSON(f, { style: {
+          color: colour, weight: isDive ? 2 : isLine ? 14 : 5, opacity: isDive ? 0.7 : isLine ? 0.3 : 0.95,
+          dashArray: p.transectKind === 'transit' ? '6 6' : null,
+        } }).on('click', (e) => {
+          const head = isDive
+            ? `<strong>Dive ${esc(p.diveNumber)}</strong>`
+            : `<strong>${isLine ? 'Line' : 'Transect'} ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}${p.siteName && p.siteName !== p.siteCode ? ' (' + esc(p.siteName) + ')' : ''}`
+              + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
+              + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
+          L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)).openOn(map);
+        }).addTo(transectLayer);
+        if (!isDive) byId.set(p.transectId, layer);
+      }
+      const b = transectLayer.getBounds();
+      if (b.isValid()) map.fitBounds(b.pad(0.15));
+
+      const box = document.querySelector(`.dive[data-dive="${diveId}"] .transects`);
+      box.innerHTML = d.transects.length
+        ? d.transects.map((t) => `<div class="transect" data-transect="${t.id}">
+            <i class="bi bi-arrow-right-short"></i>${esc(t.label)} · ${esc(t.siteCode || 'no site')}
+            ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
+            ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
+            ${t.doNotProcess ? '<span class="badge bg-secondary badge-kind">do not process</span>' : ''}
+            <span class="muted">${mins(t.startUtc, t.endUtc)} · ${t.sessions} session(s)</span></div>`).join('')
+        : `<div class="muted ps-3">No transects. ${d.siteCode ? 'Site ' + esc(d.siteCode) + '.' : ''} ${esc(d.notes || '')}</div>`;
+      box.insertAdjacentHTML('beforeend', '<div class="muted ps-3 mt-1" id="obsHint"></div>');
+      renderObservations();
+      box.querySelectorAll('.transect').forEach((el) => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const layer = byId.get(Number(el.dataset.transect));
+        if (layer) {
+          map.fitBounds(layer.getBounds().pad(0.3));
+          // The handler is on the GeoJSON group, so fire there, at the transect's first point.
+          let first = null; layer.eachLayer((l) => { first = first || l.getLatLngs()[0]; });
+          if (first) layer.fire('click', { latlng: first });
+        }
+      }));
+    }
+
+    $('projectList').addEventListener('change', () => applySelection().catch(showError));
+    $('selectAll').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = true; }); applySelection().catch(showError); });
+    $('selectNone').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = false; }); applySelection().catch(showError); });
+    $('diveList').addEventListener('click', (e) => {
+      const el = e.target.closest('.dive');
+      if (el && Number(el.dataset.dive) !== activeDiveId) openDive(el.dataset.dive).catch(showError);
+    });
+    // "Show this dive's transects" inside a dive popup.
+    map.on('popupopen', (e) => {
+      const v = e.popup.getElement().querySelector('[data-open-video]');
+      if (v) v.addEventListener('click', (ev) => openVideo(ev, Number(v.dataset.openVideo)));
+      const a = e.popup.getElement().querySelector('[data-open-dive]');
+      if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup(); openDive(a.dataset.openDive).catch(showError); });
+    });
+
+    loadProjects().catch(showError);
+  </script>
+</body>
+</html>

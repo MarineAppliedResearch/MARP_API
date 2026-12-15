@@ -1,5 +1,5 @@
 {
- "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites.",
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known).",
  "sites": [
   {
    "program": "campa",
@@ -1200,6 +1200,222 @@
    "designation": null,
    "protection_type": null,
    "region": "TX-LA Shelf"
+  },
+  {
+   "program": "mbnms",
+   "code": "AA",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "DV",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "PL",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "PP",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "PS",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Anacapa Island",
+   "name": "Anacapa Island",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Bandon High Spot",
+   "name": "Bandon High Spot",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Brush Patch",
+   "name": "Brush Patch",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Daisy Bank",
+   "name": "Daisy Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Delgada Canyon",
+   "name": "Delgada Canyon",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Eel River",
+   "name": "Eel River",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Gull Island",
+   "name": "Gull Island",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Heceta Bank",
+   "name": "Heceta Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "La Cruz Canyon",
+   "name": "La Cruz Canyon",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Mendocino Ridge",
+   "name": "Mendocino Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Pt. Arena",
+   "name": "Pt. Arena",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Pt. Conception",
+   "name": "Pt. Conception",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Santa Cruz Island",
+   "name": "Santa Cruz Island",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Santa Lucia Bank",
+   "name": "Santa Lucia Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Sur Canyon",
+   "name": "Sur Canyon",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Sverdrup Bank",
+   "name": "Sverdrup Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Wind Farm South",
+   "name": "Wind Farm South",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "East Rainbow Ridge",
+   "name": "East Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "North Rainbow Ridge",
+   "name": "North Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "Northeast Rainbow Ridge",
+   "name": "Northeast Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "South Hourglass",
+   "name": "South Hourglass",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "South Rainbow Ridge",
+   "name": "South Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
   }
  ],
  "spellings": [
@@ -2517,6 +2733,195 @@
    "site": "TM2",
    "label": null,
    "code": "TM2",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "AA",
+   "label": null,
+   "code": "AA",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "DV",
+   "label": null,
+   "code": "DV",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "PL",
+   "label": null,
+   "code": "PL",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "PP",
+   "label": null,
+   "code": "PP",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "PS",
+   "label": null,
+   "code": "PS",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Anacapa Island",
+   "label": null,
+   "code": "Anacapa Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Bandon High Spot",
+   "label": null,
+   "code": "Bandon High Spot",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Brush Patch",
+   "label": null,
+   "code": "Brush Patch",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Daisy Bank",
+   "label": null,
+   "code": "Daisy Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Delgada Canyon",
+   "label": null,
+   "code": "Delgada Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Eel River",
+   "label": null,
+   "code": "Eel River",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Gull Island",
+   "label": null,
+   "code": "Gull Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Heceta Bank",
+   "label": null,
+   "code": "Heceta Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "La Cruz Canyon",
+   "label": null,
+   "code": "La Cruz Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Mendocino Ridge",
+   "label": null,
+   "code": "Mendocino Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Pt. Arena",
+   "label": null,
+   "code": "Pt. Arena",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Pt. Conception",
+   "label": null,
+   "code": "Pt. Conception",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Santa Cruz Island",
+   "label": null,
+   "code": "Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Santa Lucia Bank",
+   "label": null,
+   "code": "Santa Lucia Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Sur Canyon",
+   "label": null,
+   "code": "Sur Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Sverdrup Bank",
+   "label": null,
+   "code": "Sverdrup Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Wind Farm South",
+   "label": null,
+   "code": "Wind Farm South",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "East Rainbow Ridge",
+   "label": null,
+   "code": "East Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "North Rainbow Ridge",
+   "label": null,
+   "code": "North Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "Northeast Rainbow Ridge",
+   "label": null,
+   "code": "Northeast Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "South Hourglass",
+   "label": null,
+   "code": "South Hourglass",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "South Rainbow Ridge",
+   "label": null,
+   "code": "South Rainbow Ridge",
    "relation": "same"
   }
  ]

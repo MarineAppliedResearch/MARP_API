@@ -9442,6 +9442,226 @@
         }
       }
     },
+    "/v2/position/projects": {
+      "get": {
+        "summary": "Projects that have dives",
+        "description": "Every project with at least one dive, with its cruise id, vessel, and how many dives and transects it has. Requires the `projects:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "responses": {
+          "200": {
+            "description": "Projects with dives.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/position/projects/{projectId}/dives": {
+      "get": {
+        "summary": "A project's dives and their transects",
+        "description": "Each dive with its vehicle, times and number of recorded seconds, and each transect with its site. Requires the `projects:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dives with transects.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No project with that id has position data."
+          }
+        }
+      }
+    },
+    "/v2/position/projects/{projectId}/tracks": {
+      "get": {
+        "summary": "Every dive's track in a project, and its sites",
+        "description": "One line per dive, thinned to `step` seconds (default 30), and a point per site where its transects ran. Requires the `projects:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "step",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "default": 30
+            },
+            "description": "Keep one point every this many seconds."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A GeoJSON FeatureCollection. Each line carries `times`, `depths`, `altitudes` and `temperatures` parallel to its coordinates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No project with that id has position data."
+          }
+        }
+      }
+    },
+    "/v2/position/dives/{diveId}/track": {
+      "get": {
+        "summary": "One dive's track, with its transects",
+        "description": "The dive's line thinned to `step` seconds (default 5), and one line per transect drawn from the same points. Requires the `projects:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "diveId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "step",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "default": 5
+            },
+            "description": "Keep one point every this many seconds."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A GeoJSON FeatureCollection. Each line carries `times`, `depths`, `altitudes` and `temperatures` parallel to its coordinates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No dive with that id has position data."
+          }
+        }
+      }
+    },
+    "/v2/position/dives/{diveId}/observations": {
+      "get": {
+        "summary": "A dive's observations, placed on its track",
+        "description": "Every observation in a session linked to one of the dive's transects, with its UTC time (the transect's date plus `tc`) and the ROV's position, depth and altitude at that second, or the nearest within 5 seconds. Requires the `observations:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "diveId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observations with positions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No dive with that id has position data."
+          }
+        }
+      }
+    },
     "/v2/sessions": {
       "get": {
         "summary": "Fetch all sessions",

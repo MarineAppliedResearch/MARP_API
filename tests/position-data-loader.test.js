@@ -15,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {
-    readCsv, headerKey, fromSec, fromAccessDate, segmentTypes, gulfProjectName, utmZone,
+    readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -46,6 +46,8 @@ describe('the source values', () => {
         expect(segmentTypes('Off/Pull')).toEqual(['off', 'pull']);
         expect(segmentTypes('Pull/stop')).toEqual(['pull', 'stop']);
         expect(segmentTypes('Stop')).toEqual(['stop']);
+        // NOAA Express and OCNMS spell it out.
+        expect(segmentTypes('Off Transect')).toEqual(['off']);
     });
 
     test('a Gulf cruise name finds its MARP project however it is spaced', () => {
@@ -84,5 +86,38 @@ describe('reading an Access CSV', () => {
             { id: '1', site: 'Cat’s Paw', notes: 'a, b' },
             { id: '2', site: 'PE01', notes: 'said "stop"\nthen pull' },
         ]);
+    });
+});
+
+describe('the three 2013-2019 files', () => {
+    // Metres between two positions, near enough at these scales.
+    const metres = (a, b) => Math.hypot((a.lat - b.lat) * 111320, (a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180));
+
+    test('UTM to latitude and longitude matches MBNMS 2013, which stores both', () => {
+        // A real MBNMS row: X, Y in zone 10, and the file's own lat/lon.
+        const p = utmToLatLon(592098.231209885, 4054381.00626116, 10);
+        expect(metres(p, { lat: 36.6305287579, lon: -121.969888946 })).toBeLessThan(0.01);
+    });
+
+    test("OCNMS 2019's longitudes are a zone 11 conversion of zone 10 coordinates, and are corrected", () => {
+        const x = 348581.811690703, y = 5332778.61139229;
+        // The file's own values come back exactly when converted in zone 11 ...
+        expect(metres(utmToLatLon(x, y, 11), { lat: 48.1302378454965, lon: -119.035030129594 })).toBeLessThan(0.01);
+        // ... and zone 10 puts the ROV off the Olympic coast, not in eastern Washington.
+        const fixed = utmToLatLon(x, y, 10);
+        expect(fixed.lon).toBeCloseTo(-125.035, 3);
+        expect(fixed.lat).toBeCloseTo(48.130, 3);
+    });
+
+    test('a date column and a time-of-day column make one UTC moment', () => {
+        expect(fromDateAndTime('10/12/2018 0:00:00', '12/30/1899 3:13:03').toISOString()).toBe('2018-10-12T03:13:03.000Z');
+        expect(fromDateAndTime('09/13/2019', '15:26:58').toISOString()).toBe('2019-09-13T15:26:58.000Z');
+        expect(fromDateAndTime('', '3:13:03')).toBeNull();
+    });
+
+    test('an end that reads earlier than its start is the next day', () => {
+        const start = fromDateAndTime('9/14/2019', '23:50:00');
+        expect(endAfter(start, fromDateAndTime('9/14/2019', '00:10:00')).toISOString()).toBe('2019-09-15T00:10:00.000Z');
+        expect(endAfter(start, fromDateAndTime('9/14/2019', '23:59:00')).toISOString()).toBe('2019-09-14T23:59:00.000Z');
     });
 });

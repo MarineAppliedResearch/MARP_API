@@ -38,6 +38,23 @@ The findings behind the structure, tested against the data, are in #393.
 - **R8** — The loader is dry by default, writes only with `--apply`, and can run twice
   without duplicating anything.
 - **R9** — The loaded counts match the source files.
+- **R10** — *Experimental (asked for 2026-12-15).* A **Dive map** page in the dashboard app
+  draws a project's dives and transects on a Leaflet map: pick a project, see every dive's
+  track; pick a dive, see its track with each transect drawn over it and its sites.
+- **R11** — Read-only API routes serve it: projects that have dives, a project's dives with
+  their transects, a dive's or a project's track as GeoJSON, thinned to one point every
+  *n* seconds so a whole cruise draws in one request, and a dive's observations placed on its track.
+- **R12** — The routes read only; they change nothing.
+- **R13** — Three more files load through the same loader: `MBNMS2013.mdb`, `NOAA_EXPRESS_2018_Submit.mdb`,
+  `OCNMS_2019_submit.mdb`. A project the file names that MARP does not have is created by the loader.
+- **R14** — A transect can sit inside a *line*: a longer pass on the same dive (NOAA Express, OCNMS). A line
+  that runs across dives is one line pass per dive, sharing its name. Sessions link to transects, never to a
+  line.
+- **R15** — CTD readings are their own table, one row per dive per second, with the CTD's own depth and
+  temperature beside the ROV's.
+- **R16** — Wrong positions are corrected: OCNMS 2019's latitude and longitude are recalculated from its UTM
+  coordinates in zone 10. The file's values stay recoverable from the stored easting and northing, and the
+  correction is written on the import.
 
 ## Open assumptions
 
@@ -64,6 +81,11 @@ The findings behind the structure, tested against the data, are in #393.
   project. Not merged here; the loader records each cruise's ID on its SALT/MERCI project.
 - [ ] **A9 · data-meaning · non-blocking** — What counts as a bad reading. The marker
   exists and is left unset.
+- [ ] **A10 · security/permissions · non-blocking** — The map routes ask for `projects:read`,
+  the permission that already reads survey data. No new permission key.
+- [ ] **A11 · environment · non-blocking** — The map draws OpenStreetMap, Esri, GEBCO and NOAA
+  tiles and CDFW's MPA boundaries fetched from the internet, as the dashboard's mockup map already
+  fetches its tiles, and Leaflet from a CDN as that page already loads it. No offline basemap.
 
 ## Decisions
 
@@ -75,6 +97,10 @@ The findings behind the structure, tested against the data, are in #393.
 - **2026-12-15** — The pre-production check (`scripts/verify-migrations-on-copy.js`) accepts a
   drop in `projects` only as a proven merge: recorded aliases, every reference moved to its
   survivor, nothing else touched, and the undo restoring every project's id and name.
+- **2026-12-15** — MBNMS 2013 and OCNMS 2019 become MARP projects, created by the loader; their annotations
+  were never in MARP, so they hold position data only. Wrong locations are fixed (R16).
+- **2026-12-15** — Lines over transects (R14) and a CTD table (R15), as proposed in the conversation and
+  accepted. Whether CAMPA 2025's water-quality columns move to the CTD table is still open; they stay put.
 - **2026-12-15** — SALT 7's transit sessions (dive `trans`), lines 1–6, are `Transit_1`–`Transit_6`.
   Recorded in `seed-data/position-data/session-links.json`, which the loader applies on every
   run. 1,993 of their 1,997 observations fall inside the transit's window; the other 4 sit
@@ -103,7 +129,32 @@ Written at G3.
 
 ## Status
 
-- **Gate:** verified — results in `.marp/verification.md`; every check passes.
+- **Gate:** implementing R10–R16 (the experimental map, and three more files). R1–R9 verified — results in `.marp/verification.md`.
+- **Three more files (R13–R16), 2026-12-15:** loaded into this workspace's database. MBNMS 2013: 12 dives, 14
+  transects, 100,211 positions, 122,654 CTD. NOAA Express 2018: 37 dives, 35 lines, 150 transects (all inside
+  their line), 390,144 positions, 463,777 CTD; all 157 of its MARP sessions linked. OCNMS 2019: 5 dives, 20
+  lines, 19 transects (17 inside a line), 82,252 positions recalculated from UTM zone 10 (now 48.10-48.17 N,
+  125.03-125.18 W), 87,339 CTD. The UTM conversion reproduces MBNMS's stored lat/lon and OCNMS's wrong ones
+  (zone 11) to under a centimetre. Reported, not loaded: two NOAA lines with no name (dives 9, 26), one OCNMS
+  stop and one sample outside any transect. MBNMS site codes AA, DV, PL, PP, PS have no names yet.
+- **Map (R10–R12), 2026-12-15:** `frontend/apps/dashboard/dive-map.html`, linked from the
+  dashboard; routes in `routes/position.routes.js` over `repository/position.repository.js`.
+  Checked by hand in a browser on this workspace's server: CAMPA 2024 and SALT 7 draw, a dive
+  opens with its transects, transits draw dashed, and a click on a transect reads the ROV's time,
+  position, depth and altitude at that second. Added the same day: GEBCO bathymetry as a base map,
+  NOAA NCEI's DEM hillshade as a relief overlay, and CDFW's California MPA boundaries (ds582, as of
+  2019-01-01) as an overlay coloured by type, fetched from those services in the browser. Then: a
+  depth layer colouring tracks by the ROV's own depth (viridis, 2nd–98th percentile scale);
+  observations drawn on an open dive once zoomed in (zoom 16+), placed by a new
+  `GET /api/v2/position/dives/:diveId/observations` (`observations:read`) at the transect's date +
+  `tc`, nearest position within 5 s; and several projects shown at once (all 12: 321 dives,
+  1,891,677 seconds, drawn together). Each observation's popup links to the Mosaic's video page
+  (`marp-mosaic-review/inspect.html`, the same window the Mosaic uses) opened at that observation;
+  checked to resolve the right dive, line and session, not watched playing — that needs a Jellyfin
+  sign-in. Habitat is drawn as a range, not a point (decided 2026-12-15): from `tc` to `etc` along the
+  ROV's track, coloured by substrate; `D.HH:MM:SS` past midnight is read as the next day. Habitat
+  with no `etc` (537 of 28,069 linked) and Substrate60Second stay points. Not yet: an automated test of the routes, and
+  `npm run docs:build` for the new routes.
 - **Notes:** Built and loaded into this workspace's database: 120 sites, 83 areas, 321
   dives, 537 transects, 471 segments, 1,891,677 position seconds; 2,222 sessions linked.
   Still to decide:
