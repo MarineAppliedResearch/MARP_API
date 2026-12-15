@@ -67,7 +67,6 @@ const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middlewa
 
 const {
     LEASE_SECONDS,
-    ATTEMPT_CAP_SECONDS,
     WORKER_OFFLINE_SECONDS,
     ARTIFACT_PATH_PREFIX,
     LIVE_ATTEMPT_STATES,
@@ -2520,30 +2519,8 @@ class GpuRepository {
                 );
             }
 
-            // The per-attempt cap. A worker that heartbeats faithfully forever
-            // while making no progress is otherwise indistinguishable from one
-            // that is working, so the cap is the only thing that ends it.
-            const ranForSeconds = (Date.now() - new Date(attempt.leased_at).getTime()) / 1000;
-
-            if (ranForSeconds > ATTEMPT_CAP_SECONDS) {
-                const result = await this.endAttemptAndReleaseJob({
-                    attempt,
-                    job,
-                    attemptState: 'abandoned',
-                    failureReason: `Attempt exceeded the ${ATTEMPT_CAP_SECONDS}s cap for a single attempt.`,
-                    note: { note: 'attempt cap exceeded', ran_for_seconds: Math.round(ranForSeconds) },
-                    transaction,
-                });
-
-                await transaction.commit();
-
-                return {
-                    action: 'abandon',
-                    reason: 'attempt exceeded the per-attempt cap',
-                    lease_expires_at: null,
-                    job_state: result.jobState,
-                };
-            }
+            // No time limit on an attempt (#390): a run that keeps heartbeating
+            // keeps its lease, however many days it needs.
 
             // Progress and the reported state are written whatever the answer
             // turns out to be: they are evidence about a lease that is still

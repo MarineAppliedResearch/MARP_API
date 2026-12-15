@@ -40,15 +40,9 @@ const HEARTBEAT_SECONDS = 10;
  */
 const LEASE_SECONDS = 60;
 
-/**
- * The longest one attempt may run before the coordinator takes the lease back,
- * in seconds. A worker that heartbeats faithfully forever while making no
- * progress is otherwise indistinguishable from one that is working.
- *
- * @constant
- * @type {number}
- */
-const ATTEMPT_CAP_SECONDS = 24 * 60 * 60;
+/* No limit on how long one attempt may run (#390). A 24-hour cap here killed a
+   training run that was finishing an epoch every two hours, and its replacement
+   started from epoch 0. A run lasts as long as it keeps heartbeating. */
 
 /**
  * Ceiling on a poll's `wait_seconds`, in seconds. A worker asking to wait longer
@@ -549,7 +543,6 @@ const CONTROL_ACTIONS = ['continue', 'cancel', 'pause', 'abandon', 'yield'];
 module.exports = {
     HEARTBEAT_SECONDS,
     LEASE_SECONDS,
-    ATTEMPT_CAP_SECONDS,
     POLL_MAX_WAIT_SECONDS,
     WORKER_OFFLINE_SECONDS,
     POLL_RETRY_INTERVAL_MS,

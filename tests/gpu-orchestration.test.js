@@ -9,7 +9,7 @@
  * `tests/gpu-lease-race.test.js` rather than here.
  *
  * Three things are checked by moving the coordinator's clock rather than by
- * waiting: lease expiry, the per-attempt cap, and what a worker is told after
+ * waiting: lease expiry, that an attempt has no time limit, and what a worker is told after
  * its lease was taken away. Waiting a real minute per assertion would make the
  * suite unusable, and the thing under test is the comparison against the
  * coordinator's clock, which an `UPDATE` exercises exactly as a passing minute
@@ -724,13 +724,14 @@ describe('GPU heartbeat', () => {
         }
     });
 
-    it('takes the lease back from an attempt that has run past the per-attempt cap', async () => {
+    it('keeps the lease of an attempt that has run for days (#390)', async () => {
         const { job, lease } = await submitAndLease();
 
-        // The coordinator's clock is what decides this, so moving when the lease
-        // started is exactly the situation a very long attempt produces.
+        // A 30-epoch training run takes days. A 24-hour cap once killed one part
+        // way and the next attempt started from epoch 0. Moving when the lease
+        // started is exactly what a very long attempt looks like to the coordinator.
         await db.sequelize.query(
-            'UPDATE gpu_job_attempts SET leased_at = NOW() - INTERVAL \'25 hours\' WHERE id = :id',
+            'UPDATE gpu_job_attempts SET leased_at = NOW() - INTERVAL \'10 days\' WHERE id = :id',
             { replacements: { id: lease.attempt_id } }
         );
 
@@ -738,15 +739,14 @@ describe('GPU heartbeat', () => {
             .post(`/api/v2/gpu/attempts/${lease.attempt_id}/heartbeat`)
             .send({ worker_id: workerId, lease_epoch: lease.lease_epoch, state: 'running' });
 
-        expect(beat.body.action).toBe('abandon');
-        expect(beat.body.reason).toMatch(/cap/);
+        expect(beat.status).toBe(200);
+        expect(beat.body.action).toBe('continue');
 
         const [attempt] = await query('SELECT state FROM gpu_job_attempts WHERE id = :id', { id: lease.attempt_id });
         const [after] = await query('SELECT state FROM gpu_jobs WHERE id = :id', { id: job.id });
 
-        expect(attempt.state).toBe('abandoned');
-        // Attempts remain, so the work goes back in the queue rather than dying.
-        expect(after.state).toBe('queued');
+        expect(attempt.state).toBe('running');
+        expect(after.state).toBe('leased');
 
         await global.api.post(`/api/v2/gpu/jobs/${job.id}/cancel`);
     });
@@ -1570,7 +1570,7 @@ describe('GPU pool view', () => {
  * killed, and another with a `last_seen_at` six days old.
  *
  * Every check here moves the coordinator's clock rather than waiting, the way
- * the lease-expiry and attempt-cap checks above already do. Three minutes of
+ * the lease-expiry and no-time-limit checks above already do. Three minutes of
  * real time per assertion would make the suite unusable, and the thing under
  * test is a comparison against `NOW()`, which an `UPDATE` exercises exactly as a
  * passing three minutes would.
