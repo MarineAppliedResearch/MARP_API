@@ -170,6 +170,13 @@ describe('The metric names an epoch is read from', () => {
             train_loss: null,
             accuracy_top1: null,
             accuracy_top5: null,
+
+            /* An epoch from a worker that does not score the held-out split (#391) leaves
+               those null: not scored, rather than scored as nothing. */
+            test_precision: null,
+            test_recall: null,
+            test_map50: null,
+            test_map5095: null,
         });
     });
 

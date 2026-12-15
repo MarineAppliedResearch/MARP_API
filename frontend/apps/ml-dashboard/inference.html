@@ -162,13 +162,26 @@
             </header>
             <div class="panel-bd">
               <div class="query-fields">
-                <details class="multi-pick" open>
+                <!-- Dropdowns, not open lists (#385): eighteen projects laid out in
+                     place pushed the whole panel down. Each search box sits outside its
+                     menu so typing in it never reaches the menu's change listener. -->
+                <details class="multi-pick drop-pick" data-drop-pick data-project-pick>
                   <summary><span>Projects</span><b data-rendered data-fills="jf-projects-label"></b></summary>
-                  <div class="multi-menu" data-rendered data-fills="jf-projects"></div>
+                  <div class="drop-panel">
+                    <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
+                      <input class="inp" type="search" placeholder="Search projects" aria-label="Search projects" data-drop-search></span>
+                    <div class="multi-menu" data-rendered data-fills="jf-projects"></div>
+                    <p class="nodata" data-drop-none hidden></p>
+                  </div>
                 </details>
-                <details class="multi-pick">
+                <details class="multi-pick drop-pick" data-drop-pick data-dive-pick>
                   <summary><span>Dives</span><b data-rendered data-fills="jf-dives-label"></b></summary>
-                  <div class="multi-menu" data-rendered data-fills="jf-dives"></div>
+                  <div class="drop-panel">
+                    <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
+                      <input class="inp" type="search" placeholder="Search dives" aria-label="Search dives" data-drop-search></span>
+                    <div class="multi-menu" data-rendered data-fills="jf-dives"></div>
+                    <p class="nodata" data-drop-none hidden></p>
+                  </div>
                 </details>
                 <label class="query-search"><span>Filter videos</span>
                   <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
@@ -208,7 +221,20 @@
                 <section class="plan-section">
                   <header><span><b>Where the observations go</b><small>A session per run, under the dive</small></span></header>
                   <div class="model-fields">
-                    <label>MARP project<select class="sel" data-marp-project data-rendered></select></label>
+                    <!-- One project, searchable (#387). The select holds the value the run
+                         submits and stays hidden; the dropdown is how it is chosen. -->
+                    <div class="one-pick-field">
+                      <select class="sel" data-marp-project data-rendered hidden aria-label="Project"></select>
+                      <details class="multi-pick drop-pick" data-one-pick>
+                        <summary><span>Project</span><b data-one-label data-rendered></b></summary>
+                        <div class="drop-panel">
+                          <span class="search"><svg class="ico sm"><use href="#i-search"/></svg>
+                            <input class="inp" type="search" placeholder="Search projects" aria-label="Search projects" data-one-search></span>
+                          <div class="multi-menu" data-one-menu data-rendered></div>
+                          <p class="nodata" data-one-none hidden></p>
+                        </div>
+                      </details>
+                    </div>
                   </div>
                 </section>
 

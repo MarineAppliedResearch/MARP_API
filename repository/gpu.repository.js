@@ -38,8 +38,10 @@
 
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { QueryTypes } = require('sequelize');
-const { epochMetrics, readPhase } = require('../db/epoch-metrics');
+const { epochMetrics, readPhase, suggestedEpoch } = require('../db/epoch-metrics');
 // The end-of-run parser reads each epoch's per-species blocks too: the worker sends the same shape.
 const { finalMetrics } = require('../db/final-metrics');
 const { systemReading } = require('../db/worker-telemetry');
@@ -67,9 +69,10 @@ const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middlewa
 
 const {
     LEASE_SECONDS,
-    ATTEMPT_CAP_SECONDS,
     WORKER_OFFLINE_SECONDS,
+    ARTIFACT_DIRECTORY,
     ARTIFACT_PATH_PREFIX,
+    ROTATED_ARTIFACT_KEEP,
     LIVE_ATTEMPT_STATES,
     TERMINAL_JOB_STATES,
     RESULT_OUTCOMES,
@@ -2520,30 +2523,8 @@ class GpuRepository {
                 );
             }
 
-            // The per-attempt cap. A worker that heartbeats faithfully forever
-            // while making no progress is otherwise indistinguishable from one
-            // that is working, so the cap is the only thing that ends it.
-            const ranForSeconds = (Date.now() - new Date(attempt.leased_at).getTime()) / 1000;
-
-            if (ranForSeconds > ATTEMPT_CAP_SECONDS) {
-                const result = await this.endAttemptAndReleaseJob({
-                    attempt,
-                    job,
-                    attemptState: 'abandoned',
-                    failureReason: `Attempt exceeded the ${ATTEMPT_CAP_SECONDS}s cap for a single attempt.`,
-                    note: { note: 'attempt cap exceeded', ran_for_seconds: Math.round(ranForSeconds) },
-                    transaction,
-                });
-
-                await transaction.commit();
-
-                return {
-                    action: 'abandon',
-                    reason: 'attempt exceeded the per-attempt cap',
-                    lease_expires_at: null,
-                    job_state: result.jobState,
-                };
-            }
+            // No time limit on an attempt (#390): a run that keeps heartbeating
+            // keeps its lease, however many days it needs.
 
             // Progress and the reported state are written whatever the answer
             // turns out to be: they are evidence about a lease that is still
@@ -2741,6 +2722,54 @@ class GpuRepository {
                 }
             );
         }
+
+        if (resolved.some((setting) => setting.name === 'lr0' || setting.name === 'optimizer')) {
+            await this.fillResolvedTrainingRun(attemptId, transaction);
+        }
+    }
+
+    /**
+     * Copy an attempt's resolved learning rate and optimizer into its job's training run (#384).
+     *
+     * **The run usually opens first.** `openTrainingRun` reads these at the first metric
+     * event (#295), and a real worker's metric batch is committed before the batch
+     * carrying its resolved settings -- so every run had both columns null while every
+     * attempt had both recorded. `appendEvents` locks the attempt, so whichever batch
+     * lands second sees the other's rows, and writing from this side closes the gap.
+     *
+     * **Read back from `gpu_attempt_settings`, `resolved` only**, the same rule the run
+     * opens with: the stored row is what the merge decided, and a requested value for
+     * these two exists and is wrong.
+     *
+     * **Fills an empty column and never overwrites one.** A run belongs to the job, so a
+     * retry or a resume reports into a run an earlier attempt already filled; each
+     * attempt's own values stay in `gpu_attempt_settings`.
+     *
+     * @async
+     * @param {number} attemptId - The attempt whose settings were just recorded.
+     * @param {Object} transaction - The events transaction.
+     * @returns {Promise<void>} Resolves once the run is filled, or when there is no run yet.
+     */
+    async fillResolvedTrainingRun(attemptId, transaction) {
+        await this.db.sequelize.query(
+            `UPDATE training_runs r
+                SET learning_rate = COALESCE(r.learning_rate, (
+                        SELECT a.value_real
+                          FROM gpu_attempt_settings a
+                          JOIN inference_settings s ON s.id = a.setting_id
+                         WHERE a.attempt_id = :attemptId AND a.source = 'resolved' AND s.name = 'lr0')),
+                    optimizer = COALESCE(r.optimizer, (
+                        SELECT a.value_text
+                          FROM gpu_attempt_settings a
+                          JOIN inference_settings s ON s.id = a.setting_id
+                         WHERE a.attempt_id = :attemptId AND a.source = 'resolved' AND s.name = 'optimizer')),
+                    updated_at = NOW()
+               FROM gpu_job_attempts t
+              WHERE t.id = :attemptId
+                AND r.job_id = t.job_id
+                AND (r.learning_rate IS NULL OR r.optimizer IS NULL)`,
+            { replacements: { attemptId }, transaction }
+        );
     }
 
     /**
@@ -3133,12 +3162,14 @@ class GpuRepository {
                                  map50, map5095, box_loss, cls_loss, dfl_loss,
                                  train_box_loss, train_cls_loss, train_dfl_loss,
                                  loss, train_loss, accuracy_top1, accuracy_top5,
+                                 test_precision, test_recall, test_map50, test_map5095,
                                  duration_seconds, start_offset_s, end_offset_s,
                                  timestamp, created_at, updated_at)
              SELECT :runId, :epochNumber, :precision, :recall,
                     :map50, :map5095, :box_loss, :cls_loss, :dfl_loss,
                     :train_box_loss, :train_cls_loss, :train_dfl_loss,
                     :loss, :train_loss, :accuracy_top1, :accuracy_top5,
+                    :test_precision, :test_recall, :test_map50, :test_map5095,
                     :duration_seconds, :start_offset_s, :end_offset_s,
                     NOW(), NOW(), NOW()
               WHERE NOT EXISTS (
@@ -3248,6 +3279,8 @@ class GpuRepository {
             }
 
             let accepted = 0;
+            // Hashes rotation stopped naming, whose files go once this commits.
+            const freed = [];
 
             for (const event of events) {
                 const inserted = await this.db.sequelize.query(
@@ -3285,6 +3318,11 @@ class GpuRepository {
                         await this.recordTrainingEpoch(attemptId, event, transaction);
                         await this.recordTrainingSample(attemptId, event, transaction);
                     }
+
+                    // A file handed over mid-run (#391): recorded now, not at the end.
+                    if (event.artifact) {
+                        freed.push(...await this.recordMidRunArtifact(attempt, event.artifact, transaction));
+                    }
                 }
             }
 
@@ -3298,6 +3336,9 @@ class GpuRepository {
 
             await transaction.commit();
 
+            /* After the commit, so a rollback never leaves a row naming a deleted file. */
+            await this.discardUnreferencedArtifacts(freed);
+
             return {
                 action: 'continue',
                 reason: null,
@@ -3309,6 +3350,180 @@ class GpuRepository {
             await transaction.rollback();
             logger.error('Error::' + error);
             throw error;
+        }
+    }
+
+    /**
+     * Record a file a worker handed over mid-run, named by an `artifact` event (#391).
+     *
+     * **Only when MARP holds the bytes.** The service has already asked the staging row
+     * and the disk; an event for bytes that are not here is kept on the stream and
+     * records nothing, the same rule a result naming unstaged bytes is refused by.
+     *
+     * **Idempotent on job, role and hash**, so a worker resending the event, or naming
+     * the same bytes again at the end of the run, does not record a second row.
+     *
+     * An `epoch_weights` row carries its training run in `training_run_id` and its epoch
+     * in `metadata.epoch`, which is what ties it to the epoch on the dashboard.
+     *
+     * @async
+     * @param {Object} attempt - The locked attempt row.
+     * @param {Object} artifact - `{role, sha256, epoch, size_bytes, staged}`, where
+     *   `staged` is the staging row when the bytes are held, else null.
+     * @param {Object} transaction - The events transaction.
+     * @returns {Promise<string[]>} Hashes rotation stopped naming.
+     */
+    async recordMidRunArtifact(attempt, artifact, transaction) {
+        const { role, sha256, epoch, staged } = artifact;
+
+        if (!staged) {
+            logger.info(
+                `attempt ${attempt.id} reported ${role} ${sha256}${epoch === null ? '' : ` for epoch ${epoch}`}, `
+                + 'but MARP does not hold its bytes; kept on the event stream and recorded nothing'
+            );
+            return [];
+        }
+
+        const [already] = await this.db.sequelize.query(
+            `SELECT id FROM artifacts
+              WHERE job_id = :jobId AND artifact_type = :role AND hash = :sha256
+              LIMIT 1`,
+            { replacements: { jobId: attempt.job_id, role, sha256 }, type: QueryTypes.SELECT, transaction }
+        );
+
+        if (already) return [];
+
+        // Opened if it is not yet, the way an epoch's metrics open it.
+        const trainingRunId = role === 'epoch_weights'
+            ? await this.openTrainingRun(attempt.id, transaction)
+            : null;
+
+        await this.db.artifacts.create(
+            {
+                training_run_id: trainingRunId,
+                job_id: attempt.job_id,
+                artifact_type: role,
+                path: `${ARTIFACT_PATH_PREFIX}/${sha256}`,
+                // The staged byte count, which MARP measured, rather than the worker's claim.
+                size_mb: Number(staged.bytes) / (1024 * 1024),
+                hash: sha256,
+                metadata: {
+                    sha256,
+                    role,
+                    epoch,
+                    attempt_id: attempt.id,
+                    worker_id: attempt.worker_id,
+                    lease_epoch: attempt.lease_epoch,
+                    content_type: staged.content_type || null,
+                },
+                created_at: new Date(),
+                updated_at: new Date(),
+            },
+            { transaction }
+        );
+
+        return ROTATED_ARTIFACT_KEEP[role] ? this.rotateArtifacts(attempt.job_id, role, transaction) : [];
+    }
+
+    /**
+     * Drop the older rows of a rotated role, keeping what the rules keep (#391).
+     *
+     * `resume`: the newest two of the job. `epoch_weights`: the newest twenty of the run,
+     * plus every row of the suggested epoch, plus any whose weights are registered as a
+     * model. A job has one training run, so the run's rows are the job's.
+     *
+     * "Newest" is the order recorded, not the epoch number: a run resumed from an earlier
+     * checkpoint records an epoch again, and the later recording is the one that stands.
+     *
+     * @async
+     * @param {number} jobId - `gpu_jobs.id`.
+     * @param {string} role - A key of `ROTATED_ARTIFACT_KEEP`.
+     * @param {Object} transaction - The events transaction.
+     * @returns {Promise<string[]>} Hashes no remaining row names; their files can go.
+     */
+    async rotateArtifacts(jobId, role, transaction) {
+        const rows = await this.db.sequelize.query(
+            `SELECT id, hash, metadata->>'epoch' AS epoch
+               FROM artifacts
+              WHERE job_id = :jobId AND artifact_type = :role
+              ORDER BY id DESC`,
+            { replacements: { jobId, role }, type: QueryTypes.SELECT, transaction }
+        );
+
+        let doomed = rows.slice(ROTATED_ARTIFACT_KEEP[role]);
+
+        if (!doomed.length) return [];
+
+        if (role === 'epoch_weights') {
+            // Ranked on the eval split only; `suggestedEpoch` never reads the test_ columns.
+            const epochs = await this.db.sequelize.query(
+                `SELECT e.epoch_number, e.map50, e.map5095
+                   FROM epochs e
+                   JOIN training_runs r ON r.id = e.training_run_id
+                  WHERE r.job_id = :jobId`,
+                { replacements: { jobId }, type: QueryTypes.SELECT, transaction }
+            );
+            const suggested = suggestedEpoch(epochs);
+
+            const registered = new Set((await this.db.sequelize.query(
+                'SELECT artifact_sha256 FROM ml_models WHERE artifact_sha256 IN (:hashes)',
+                { replacements: { hashes: doomed.map((row) => row.hash) }, type: QueryTypes.SELECT, transaction }
+            )).map((row) => row.artifact_sha256));
+
+            doomed = doomed.filter((row) => !registered.has(row.hash)
+                && !(suggested !== null && row.epoch !== null && Number(row.epoch) === suggested));
+        }
+
+        if (!doomed.length) return [];
+
+        await this.db.sequelize.query(
+            'DELETE FROM artifacts WHERE id IN (:ids)',
+            { replacements: { ids: doomed.map((row) => row.id) }, transaction }
+        );
+
+        // A file goes only when no remaining row names its hash -- any job, any role.
+        const hashes = [...new Set(doomed.map((row) => row.hash))];
+        const named = new Set((await this.db.sequelize.query(
+            'SELECT DISTINCT hash FROM artifacts WHERE hash IN (:hashes)',
+            { replacements: { hashes }, type: QueryTypes.SELECT, transaction }
+        )).map((row) => row.hash));
+
+        return hashes.filter((hash) => !named.has(hash));
+    }
+
+    /**
+     * Delete the staged bytes of hashes no artifact names any more (#391).
+     *
+     * Asked again here, after the commit, because another job can have recorded the same
+     * bytes in the meantime. The staging row goes with the file, so the two keep agreeing
+     * about what MARP holds. Never throws: the rows are already gone, and a file left
+     * behind costs disk, not correctness.
+     *
+     * @async
+     * @param {string[]} hashes - Candidates from {@link GpuRepository#rotateArtifacts}.
+     * @returns {Promise<void>}
+     */
+    async discardUnreferencedArtifacts(hashes) {
+        for (const hash of [...new Set(hashes)]) {
+            try {
+                // Named by its hash at staging; nothing else becomes a path here.
+                if (!/^[0-9a-f]{64}$/.test(hash)) continue;
+
+                const [named] = await this.db.sequelize.query(
+                    'SELECT 1 FROM artifacts WHERE hash = :hash LIMIT 1',
+                    { replacements: { hash }, type: QueryTypes.SELECT }
+                );
+                if (named) continue;
+
+                await this.db.sequelize.query(
+                    'DELETE FROM gpu_artifacts_staging WHERE sha256 = :hash',
+                    { replacements: { hash } }
+                );
+                fs.rmSync(path.join(ARTIFACT_DIRECTORY, hash), { force: true });
+                logger.info(`rotated out artifact ${hash}`);
+            } catch (error) {
+                logger.error(`could not discard artifact ${hash}: ${error}`);
+            }
         }
     }
 

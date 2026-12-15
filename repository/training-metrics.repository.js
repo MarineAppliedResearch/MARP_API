@@ -414,6 +414,69 @@ class TrainingMetricsRepository {
 
         return row || null;
     }
+
+    /**
+     * The weights recorded for each epoch of a run, newest recording per epoch (#391).
+     *
+     * Read through the run's job, the way `findArtifacts` reads, and carrying the model
+     * those weights were registered as, if any.
+     *
+     * @async
+     * @param {number} trainingRunId - The run.
+     * @returns {Promise<Object[]>} `{epoch_number, hash, size_mb, created_at, model_id, model_name}`, by epoch.
+     */
+    async findEpochWeights(trainingRunId) {
+        return this.db.sequelize.query(
+            `SELECT DISTINCT ON (epoch_number) epoch_number, hash, size_mb, created_at,
+                    model_id, model_name
+               FROM (
+                 SELECT (a.metadata->>'epoch')::int AS epoch_number, a.id, a.hash, a.size_mb,
+                        a.created_at, m.id AS model_id, m.name AS model_name
+                   FROM artifacts a
+                   JOIN training_runs r ON r.job_id = a.job_id
+                   LEFT JOIN ml_models m ON m.artifact_sha256 = a.hash AND m.training_run_id = r.id
+                  WHERE r.id = :trainingRunId
+                    AND a.artifact_type = 'epoch_weights'
+                    AND a.hash IS NOT NULL
+                    AND a.metadata->>'epoch' ~ '^[0-9]+$'
+               ) recorded
+              ORDER BY epoch_number, id DESC`,
+            { replacements: { trainingRunId }, type: QueryTypes.SELECT }
+        );
+    }
+
+    /**
+     * A run's epochs, as much of each as the suggested-epoch rule reads (#391).
+     *
+     * @async
+     * @param {number} trainingRunId - The run.
+     * @returns {Promise<Object[]>} `{epoch_number, map50, map5095}`.
+     */
+    async findEpochFitness(trainingRunId) {
+        return this.db.sequelize.query(
+            'SELECT epoch_number, map50, map5095 FROM epochs WHERE training_run_id = :trainingRunId',
+            { replacements: { trainingRunId }, type: QueryTypes.SELECT }
+        );
+    }
+
+    /**
+     * The job a run belongs to, as the model registration reads it.
+     *
+     * @async
+     * @param {number} trainingRunId - The run.
+     * @returns {Promise<Object|null>} `{id, kind, spec}` or null.
+     */
+    async findJobOfRun(trainingRunId) {
+        const [job] = await this.db.sequelize.query(
+            `SELECT j.id, j.kind, j.spec
+               FROM training_runs r
+               JOIN gpu_jobs j ON j.id = r.job_id
+              WHERE r.id = :trainingRunId`,
+            { replacements: { trainingRunId }, type: QueryTypes.SELECT }
+        );
+
+        return job || null;
+    }
 }
 
 module.exports = new TrainingMetricsRepository();

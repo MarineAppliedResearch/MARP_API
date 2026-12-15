@@ -1389,6 +1389,9 @@ SELECT o.observation_id,
        sp.comname,
        s.dive,
        s.line,
+       -- The session's project, not the observation's: o.project_id is almost always
+       -- empty, and a dive-line is named by project + year + dive + line (#268).
+       s.project_id AS session_project_id,
        k.first_framenum,
        k.last_framenum,
        k.keyframes,

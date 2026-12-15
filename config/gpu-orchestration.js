@@ -40,15 +40,9 @@ const HEARTBEAT_SECONDS = 10;
  */
 const LEASE_SECONDS = 60;
 
-/**
- * The longest one attempt may run before the coordinator takes the lease back,
- * in seconds. A worker that heartbeats faithfully forever while making no
- * progress is otherwise indistinguishable from one that is working.
- *
- * @constant
- * @type {number}
- */
-const ATTEMPT_CAP_SECONDS = 24 * 60 * 60;
+/* No limit on how long one attempt may run (#390). A 24-hour cap here killed a
+   training run that was finishing an epoch every two hours, and its replacement
+   started from epoch 0. A run lasts as long as it keeps heartbeating. */
 
 /**
  * Ceiling on a poll's `wait_seconds`, in seconds. A worker asking to wait longer
@@ -462,12 +456,13 @@ const REPORTABLE_ATTEMPT_STATES = ['preparing', 'running', 'uploading'];
 
 /**
  * Event kinds. `note` is the coordinator's own; a worker sends `metric`, `log`,
- * or `settings` -- its report of the inference settings it applied (#232).
+ * `settings` -- its report of the inference settings it applied (#232) -- or
+ * `artifact`, saying a file it handed over mid-run has landed (#391).
  *
  * @constant
  * @type {Array<string>}
  */
-const EVENT_KINDS = ['metric', 'log', 'note', 'settings'];
+const EVENT_KINDS = ['metric', 'log', 'note', 'settings', 'artifact'];
 
 /**
  * The kinds a worker may send. `note` is absent on purpose: it is the
@@ -477,7 +472,21 @@ const EVENT_KINDS = ['metric', 'log', 'note', 'settings'];
  * @constant
  * @type {Array<string>}
  */
-const WORKER_EVENT_KINDS = ['metric', 'log', 'settings'];
+const WORKER_EVENT_KINDS = ['metric', 'log', 'settings', 'artifact'];
+
+/**
+ * The artifact roles a worker records mid-run with an `artifact` event (#391), and how
+ * many of each are kept. Older rows of a role rotate out as new ones are recorded.
+ *
+ * `resume` is `last.pt` with its optimizer, kept per job: only the newest is ever handed
+ * out, and the one before it is the fallback while the newest is still being written.
+ * `epoch_weights` is a weights-only copy of each epoch, kept per training run, plus the
+ * suggested epoch and any epoch registered as a model.
+ *
+ * @constant
+ * @type {Object<string, number>}
+ */
+const ROTATED_ARTIFACT_KEEP = Object.freeze({ resume: 2, epoch_weights: 20 });
 
 /**
  * How a recorded setting's value is stored, one value column each on
@@ -549,7 +558,6 @@ const CONTROL_ACTIONS = ['continue', 'cancel', 'pause', 'abandon', 'yield'];
 module.exports = {
     HEARTBEAT_SECONDS,
     LEASE_SECONDS,
-    ATTEMPT_CAP_SECONDS,
     POLL_MAX_WAIT_SECONDS,
     WORKER_OFFLINE_SECONDS,
     POLL_RETRY_INTERVAL_MS,
@@ -586,6 +594,7 @@ module.exports = {
     REPORTABLE_ATTEMPT_STATES,
     EVENT_KINDS,
     WORKER_EVENT_KINDS,
+    ROTATED_ARTIFACT_KEEP,
     SETTING_VALUE_TYPES,
     SETTING_SOURCES,
     RESULT_OUTCOMES,

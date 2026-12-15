@@ -2420,7 +2420,7 @@ const TRAINING_TASKS = {
       },
     ],
     sections: ['matrix', 'classes', 'curves', 'files'],
-    headline: { label: 'Best mAP@50', from: 'map50', note: 'across reported epochs' },
+    headline: { label: 'Best mAP@50', from: 'map50', note: 'validation, across reported epochs' },
   },
   classification: {
     label: 'Classification',
@@ -2465,7 +2465,7 @@ const TRAINING_TASKS = {
     label: 'Segmentation',
     charts: [],
     sections: ['matrix', 'classes', 'curves', 'files'],
-    headline: { label: 'Best mAP@50', from: 'map50', note: 'across reported epochs' },
+    headline: { label: 'Best mAP@50', from: 'map50', note: 'validation, across reported epochs' },
   },
 };
 
@@ -2719,7 +2719,7 @@ function confusionMatrix(matrix, image, raw = []) {
  * @param {Object[]} classes - `metrics_summary` rows for this run, or empty.
  * @returns {string}
  */
-function perClassTable(classes) {
+function perClassTable(classes, heldOut = []) {
   if (!classes.length) {
     /* **"Recorded none" rather than "not yet", because an empty answer is an answer.**
        The API session settled that a final-metrics report with no `metrics` block is
@@ -2747,8 +2747,32 @@ function perClassTable(classes) {
      `support` is labelled instances; `image_count` is how many frames held them. 142
      instances across 37 frames is a shoal, across 140 a scatter, and the scores cannot
      tell those apart. */
+  /* **Validation AP@50 and the held-out dives' AP@50 side by side, each named for its
+     split** (#268 R5). The rest of the row is validation; the held-out column is the
+     score on dives no training run ever sees, which is what a new dive will look like. */
   const columns = [['Precision', 'precision'], ['Recall', 'recall'], ['F1', 'f1_score'],
-    ['AP@50', 'map50'], ['AP@50&ndash;95', 'map5095']];
+    ['Validation AP@50', 'map50'], ['Held-out dives AP@50', 'held_out_map50'], ['AP@50&ndash;95', 'map5095']];
+  const HELD_OUT_TITLE = 'Scored on the held-out dive-lines, which no training run ever uses';
+
+  /* Matched by family and class name, the way the validation rows are keyed. A run with
+     no held-out report says "not scored" in every cell; a class absent from the held-out
+     dives gets a dash, because there was nothing of it to score. */
+  const scored = heldOut.length > 0;
+  const heldOutOf = new Map(heldOut.map((row) => [`${row.metric_family || 'box'}|${row.class_name ?? ''}`, row]));
+  const heldOutCell = (family, row) => {
+    if (!scored) return `<td class="faint" title="${HELD_OUT_TITLE}">not scored</td>`;
+
+    const match = heldOutOf.get(`${family}|${row.class_name ?? ''}`);
+
+    if (!match || match.map50 === null || match.map50 === undefined) {
+      return `<td title="${HELD_OUT_TITLE}"><span class="dash" title="Not in the held-out dives">&mdash;</span></td>`;
+    }
+
+    const over = match.support === null || match.support === undefined
+      ? '' : `, over ${Number(match.support).toLocaleString('en-US')} labelled instance${Number(match.support) === 1 ? '' : 's'}`;
+
+    return `<td title="${HELD_OUT_TITLE}${over}">${Number(match.map50).toFixed(3)}</td>`;
+  };
   const counts = [
     ['Support', 'support', 'Labelled instances of this class in the evaluated split'],
     ['Images', 'image_count', 'How many frames contained it'],
@@ -2813,7 +2837,7 @@ function perClassTable(classes) {
         + counts.map(([, key]) => `<td class="num">${count(row[key])}</td>`).join('')
         /* The AP@50 cell carries its own bar, so the column reads as a ranking at a
            glance rather than as five decimals to compare by eye. */
-        + columns.map(([, key]) => (key === 'map50' && row[key] !== null && row[key] !== undefined
+        + columns.map(([, key]) => (key === 'held_out_map50' ? heldOutCell(family, row) : key === 'map50' && row[key] !== null && row[key] !== undefined
           ? `<td class="apcell"${over}><span class="apbar" style="--v:${Math.max(0, Math.min(1, Number(row[key]))).toFixed(3)}"></span>`
             + `<span class="apnum">${cell(row[key])}</span></td>`
           : `<td${over}>${cell(row[key])}</td>`)).join('') + '</tr>';
@@ -2838,7 +2862,7 @@ function perClassTable(classes) {
            computed here would be arithmetic of mine rather than a measurement. Same
            answer, different reasons, and the weaker one is not a licence for the other. */
         + counts.map(() => '<td class="num"><span class="dash" title="Reported per class only">&mdash;</span></td>').join('')
-        + `${columns.map(([, key]) => `<td>${cell(overall[key])}</td>`).join('')}</tr></tfoot>`
+        + `${columns.map(([, key]) => (key === 'held_out_map50' ? heldOutCell(family, overall) : `<td>${cell(overall[key])}</td>`)).join('')}</tr></tfoot>`
       : '';
 
     const heading = families.size > 1
@@ -2847,7 +2871,7 @@ function perClassTable(classes) {
 
     return `${heading}<div class="class-metrics-wrap"><table class="class-metrics"><thead><tr><th>Class</th>`
       + `${counts.map(([label, , said]) => `<th class="num" title="${said}">${label}</th>`).join('')}`
-      + `${columns.map(([label]) => `<th>${label}</th>`).join('')}</tr></thead>`
+      + `${columns.map(([label, key]) => (key === 'held_out_map50' ? `<th title="${HELD_OUT_TITLE}">${label}</th>` : `<th>${label}</th>`)).join('')}</tr></thead>`
       + `<tbody>${body}</tbody>${foot}</table></div>`;
   };
 
@@ -2858,6 +2882,7 @@ function perClassTable(classes) {
        read against each other are not each at their best. Buried in a tooltip this would
        be true and useless. */
     + `<p>${families.size > 1 ? 'One table per metric family. ' : ''}`
+    + 'Scored on the validation split, except <b>Held-out dives</b>: dive-lines no training run ever uses. '
     + 'All classes are scored at one shared confidence threshold, chosen from the mean F1 '
     + '&mdash; so a class whose own best threshold is elsewhere reads below its peak.'
     + '</p></div></header>'
@@ -3036,7 +3061,10 @@ function thresholdCurves(curves, state, published) {
  *
  * @type {string[]}
  */
-const INGEST_ARTIFACTS = ['final_metrics', 'metrics_curves'];
+const INGEST_ARTIFACTS = ['final_metrics', 'final_metrics_test', 'metrics_curves'];
+
+/** The roles a worker records every epoch (#391), which the epochs table shows instead. */
+const EPOCH_ARTIFACTS = ['epoch_weights', 'resume'];
 
 function trainingPlots(plots) {
   /* What each of YOLO's own outputs is, in words. Anything not named here is still shown,
@@ -3201,6 +3229,78 @@ function openPlotViewer(figures, start) {
 }
 
 /**
+ * Every epoch of a run, eval beside held-out, with a way to keep any recorded one (#391).
+ *
+ * **The eval split and the held-out dive-lines side by side, each named.** The unprefixed
+ * epoch columns are the eval split; `test_*` are the dive-lines no training run uses,
+ * which the worker scores every epoch. The suggested epoch is chosen by the API on the
+ * eval split alone, so the held-out figures of that row stay an honest test.
+ *
+ * **Register reuses the end-of-run registration**, through
+ * `POST /training_run/:id/epochs/:epoch/register`; an epoch already registered shows its
+ * model instead. An epoch with no recorded weights -- an older worker, or one rotated
+ * out -- gets a dash, and a run with none at all has no Weights column.
+ *
+ * @param {Object[]} epochs - `GET /training_run/:id/epochs`, earliest first.
+ * @param {?Object} recorded - `GET /training_run/:id/epochs/weights`, or null when unread.
+ * @returns {string} The card, or nothing for a run with no epochs.
+ */
+function epochTable(epochs, recorded) {
+  if (!epochs.length) return '';
+
+  const HELD_OUT_TITLE = 'Scored on the held-out dive-lines, which no training run ever uses';
+  const cell = (value) => (value === null || value === undefined
+    ? '<td><span class="dash" title="Not reported">&mdash;</span></td>'
+    : `<td>${Number(value).toFixed(3)}</td>`);
+
+  // "Not scored" for a run no epoch of which was scored held-out, as the per-class table says it.
+  const heldOutScored = epochs.some((epoch) => ['test_precision', 'test_recall', 'test_map50', 'test_map5095']
+    .some((key) => epoch[key] !== null && epoch[key] !== undefined));
+  const heldOutCell = (value) => (heldOutScored
+    ? cell(value).replace('<td>', `<td title="${HELD_OUT_TITLE}">`)
+    : `<td class="faint" title="${HELD_OUT_TITLE}">not scored</td>`);
+
+  const weights = recorded && Array.isArray(recorded.epochs) ? recorded.epochs : [];
+  const byEpoch = new Map(weights.map((one) => [Number(one.epoch_number), one]));
+  const suggested = recorded && Number.isInteger(recorded.suggested_epoch) ? recorded.suggested_epoch : null;
+
+  const weightsCell = (number) => {
+    const one = byEpoch.get(number);
+
+    if (!one) return '<td><span class="dash" title="No weights recorded for this epoch">&mdash;</span></td>';
+    if (one.model) {
+      return `<td><a href="./models.html?model=${encodeURIComponent(one.model.id)}" title="The model these weights were registered as">`
+        + `${escapeHtml(one.model.name)}</a></td>`;
+    }
+
+    return `<td><button class="btn sm" type="button" data-register-epoch="${number}">Register as model</button></td>`;
+  };
+
+  const body = epochs.map((epoch) => {
+    const number = Number(epoch.epoch_number);
+    const isSuggested = number === suggested;
+
+    return `<tr${isSuggested ? ' data-suggested' : ''}><th scope="row">${number}`
+      + `${isSuggested ? ' <span class="tag training" title="Highest validation fitness on the eval split: 0.1 &times; mAP@50 + 0.9 &times; mAP@50&ndash;95">Suggested</span>' : ''}</th>`
+      + cell(epoch.precision) + cell(epoch.recall) + cell(epoch.map50) + cell(epoch.map5095)
+      + heldOutCell(epoch.test_precision) + heldOutCell(epoch.test_recall)
+      + heldOutCell(epoch.test_map50) + heldOutCell(epoch.test_map5095)
+      + (weights.length ? weightsCell(number) : '')
+      + '</tr>';
+  }).join('');
+
+  const heads = ['Eval precision', 'Eval recall', 'Eval mAP@50', 'Eval mAP@50&ndash;95'].map((label) => `<th>${label}</th>`).join('')
+    + ['Held-out precision', 'Held-out recall', 'Held-out mAP@50', 'Held-out mAP@50&ndash;95']
+      .map((label) => `<th title="${HELD_OUT_TITLE}">${label}</th>`).join('')
+    + (weights.length ? '<th>Weights</th>' : '');
+
+  return '<article class="evaluation-card epoch-table"><header><div><h5>Epochs</h5>'
+    + `<p>${epochs.length} reported${suggested === null ? '' : ` &middot; epoch ${suggested} suggested`}</p></div></header>`
+    + `<div class="class-metrics-wrap"><table class="epoch-metrics"><thead><tr><th>Epoch</th>${heads}</tr></thead>`
+    + `<tbody>${body}</tbody></table></div></article>`;
+}
+
+/**
  * What a run looks like inside its row.
  *
  * @param {Object} run - The training run.
@@ -3231,7 +3331,9 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     /* The aggregate row -- the one with no class name -- is where an end-of-run figure
        lives. Absent until the run has finished and published its metrics. */
     : (() => {
-      const rows = (evidence && Array.isArray(evidence.metrics)) ? evidence.metrics : [];
+      /* Validation's aggregate, never the held-out one: the headline is validation. */
+      const rows = ((evidence && Array.isArray(evidence.metrics)) ? evidence.metrics : [])
+        .filter((row) => row.dataset_split !== 'test');
       const overall = rows.find((row) => !row.class_name);
       const value = overall ? overall[headline.from] : null;
 
@@ -3261,6 +3363,19 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     ? timed.reduce((sum, value) => sum + value, 0) / timed.length
     : null;
 
+  /* **The held-out dives' score, beside validation's** (#268 R5): the aggregate box row
+     of the `test` report. "Not scored" when the run has none -- an older worker, or a
+     dataset with no held-out line -- rather than a dash that could mean anything. */
+  const heldOutRows = ((evidence && Array.isArray(evidence.metrics)) ? evidence.metrics : [])
+    .filter((row) => row.dataset_split === 'test');
+  const heldOutOverall = heldOutRows.find((row) => !row.class_name && (row.metric_family || 'box') === 'box');
+  const heldOutMap = heldOutOverall && heldOutOverall.map50 !== null && heldOutOverall.map50 !== undefined
+    ? Number(heldOutOverall.map50) : null;
+  const heldOutTile = headline.from === 'map50'
+    ? metric('Held-out dives mAP@50', heldOutMap === null ? '<span class="faint">not scored</span>' : heldOutMap.toFixed(3),
+      heldOutMap === null ? 'no held-out report' : 'dive-lines never trained on')
+    : '';
+
   const settings = [
     metric('Epochs reported', progress, total ? 'of the configured total' : 'no total recorded'),
     /* **Not `tookText`**, which rounds to whole minutes: a 40-second epoch would read
@@ -3269,6 +3384,7 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     metric('Epoch time', meanEpoch === null ? NONE : shortDuration(meanEpoch),
       meanEpoch === null ? 'not reported' : `mean of ${timed.length} reported`),
     metric(headline.label, best === null ? NONE : best.toFixed(3), headline.note),
+    heldOutTile,
     metric('Batch size', run.batch_size ?? NONE),
     metric('Learning rate', run.learning_rate ?? NONE),
     metric('Optimizer', run.optimizer || NONE),
@@ -3305,11 +3421,16 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
   const everyFile = Array.isArray(found.files) ? found.files : [];
   /* The gallery shows what the trainer drew. The two MARP reads instead are reachable
      from the matrix card, where somebody checking a number would look for them. */
-  const files = everyFile.filter((file) => !INGEST_ARTIFACTS.includes(file.name));
+  /* Nor the per-epoch weights and resume points (#391): up to twenty-two files that are
+     the epochs table's business, not pictures of the run. */
+  const files = everyFile.filter((file) => !INGEST_ARTIFACTS.includes(file.name)
+    && !EPOCH_ARTIFACTS.includes(file.name));
   const raw = everyFile.filter((file) => INGEST_ARTIFACTS.includes(file.name));
   /* The split a confusion matrix is for is its own; the first is the validation one in
      every run so far, and the card names whichever it drew rather than assuming. */
-  const matrices = Array.isArray(found.matrices) ? found.matrices : [];
+  /* Validation's first: `/metrics` orders by split name, so `test` would come first. */
+  const matrices = (Array.isArray(found.matrices) ? found.matrices : [])
+    .slice().sort((a, b) => (a.dataset_split === 'test') - (b.dataset_split === 'test'));
   const rendered = files.find((file) => /^confusion_matrix$/.test(file.name || ''));
 
   /* **Which sections exist is the task's to say, and this is the part that was a
@@ -3323,13 +3444,17 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
      nothing here knows what such a run does or does not report. */
   const drawn = {
     matrix: () => confusionMatrix(matrices[0] || null, rendered ? rendered.url : null, raw),
-    classes: () => perClassTable(Array.isArray(found.metrics) ? found.metrics : []),
+    classes: () => perClassTable(
+      (Array.isArray(found.metrics) ? found.metrics : []).filter((row) => row.dataset_split !== 'test'),
+      (Array.isArray(found.metrics) ? found.metrics : []).filter((row) => row.dataset_split === 'test')),
     curves: () => thresholdCurves(Array.isArray(found.curves) ? found.curves : [], found.curvesState,
       raw.some((file) => file.name === 'metrics_curves')),
     files: () => trainingPlots(files),
   };
   const wanted = (plan && plan.sections) || Object.keys(drawn);
-  const evaluation = wanted.map((section) => (drawn[section] ? drawn[section]() : '')).join('');
+  /* The epochs table leads, for a task scored by mAP: its eval columns are those (#391). */
+  const evaluation = (headline.from === 'map50' ? epochTable(epochs, found.epochWeights || null) : '')
+    + wanted.map((section) => (drawn[section] ? drawn[section]() : '')).join('');
 
   /* The inner content only; `trainingJobDetail` owns the wrapper, because it puts the
      live attempt block above this and the two have to sit in one panel. */
@@ -3561,7 +3686,7 @@ function wireTrainingJobDetail(head, detail) {
         /* **Settled, not awaited together.** The epochs are the charts and the pace is
            two figures beside them; a pace route that is slow or missing on an older MARP
            should cost those two figures, not the panel. */
-        const [gotEpochs, gotPace, gotMetrics, gotFiles, gotClasses] = await Promise.allSettled([
+        const [gotEpochs, gotPace, gotMetrics, gotFiles, gotClasses, gotWeights] = await Promise.allSettled([
           window.MarpApi.trainingRunEpochs(run.id),
           window.MarpApi.trainingRunPace(run.id),
           window.MarpApi.trainingRunMetrics(run.id),
@@ -3569,6 +3694,10 @@ function wireTrainingJobDetail(head, detail) {
           /* Settled like the rest: an older API without the route costs these charts only. */
           window.MarpApi.trainingRunEpochClasses
             ? window.MarpApi.trainingRunEpochClasses(run.id) : Promise.resolve([]),
+          /* The recorded epochs and the suggested one (#391); without them the epochs
+             table still draws, with no Weights column and nothing marked. */
+          window.MarpApi.trainingRunEpochWeights
+            ? window.MarpApi.trainingRunEpochWeights(run.id) : Promise.resolve(null),
         ]);
 
         if (gotEpochs.status === 'rejected') throw gotEpochs.reason;
@@ -3588,6 +3717,7 @@ function wireTrainingJobDetail(head, detail) {
           matrices: Array.isArray(measured.confusion_matrices) ? measured.confusion_matrices : [],
           files: gotFiles.status === 'fulfilled' ? gotFiles.value : [],
           classEpochs: gotClasses.status === 'fulfilled' && Array.isArray(gotClasses.value) ? gotClasses.value : [],
+          epochWeights: gotWeights.status === 'fulfilled' ? gotWeights.value : null,
           curves: trainingCurvesByRun.get(run.id) || [],
           curvesState: trainingCurvesByRun.has(run.id) ? 'read' : 'unread',
           steps: await readTrainingSteps(run.id),
@@ -3601,6 +3731,32 @@ function wireTrainingJobDetail(head, detail) {
 
     cell.innerHTML = trainingJobDetail(view, run, epochs, pace, evidence);
     if ($('[data-job-attempts]', cell)) fillJobAttempts(cell, jobId);
+
+    /* **Register an epoch as a model** (#391). Wired once per cell rather than per redraw:
+       this function runs every five seconds on an open run, and a listener added each
+       time would register one click once per poll so far. */
+    if (run && !cell.dataset.registerWired) {
+      cell.dataset.registerWired = 'true';
+      cell.addEventListener('click', async (event) => {
+        const button = event.target.closest && event.target.closest('[data-register-epoch]');
+
+        if (!button || button.disabled) return;
+
+        const runNow = trainingRunsByJob.get(jobId);
+        if (!runNow) return;
+
+        button.disabled = true;
+        button.textContent = 'Registering…';
+
+        try {
+          await window.MarpApi.registerTrainingEpoch(runNow.id, Number(button.dataset.registerEpoch));
+          await detail.redraw();
+        } catch (error) {
+          button.textContent = `Could not register (${error.status || 'no answer'})`;
+          if (error.message) button.title = error.message;
+        }
+      });
+    }
 
     /* **The curves are fetched on asking, once per run.** A thousand points per class is
        a megabyte a panel should not pull on every expansion, still less on every
@@ -5151,26 +5307,38 @@ async function wireVideoPicker() {
 
   const escape = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
-  /** Which boxes are ticked in a menu, as [{id, name}]. */
+  /** Which boxes are ticked in a menu, as [{id, name, label}]. */
   const chosen = (menu) => [...menu.querySelectorAll('input:checked')]
-    .map((box) => ({ id: box.dataset.id, name: box.dataset.name }));
+    .map((box) => ({ id: box.dataset.id, name: box.dataset.name, label: box.dataset.label || box.dataset.name }));
 
-  /** A menu of checkboxes. The first is ticked so the screen opens on something. */
-  const menu = (items, extra) => items.map((item, index) =>
-    `<label><input type="checkbox" data-id="${escape(item.id)}" data-name="${escape(item.name)}"`
-    + `${index === 0 ? ' checked' : ''}>${escape(item.name)}`
-    + `${extra(item) ? ` <small>${extra(item)}</small>` : ''}</label>`).join('');
+  /* A menu of checkboxes. The first is ticked so the screen opens on something.
 
-  const say = (node, items) => {
+     **What a row says is not always its name** (#386). Every project has a Dive01, so a
+     dive is shown as `CAMPA2019 / Dive01`. That goes in `data-label`, and `data-name`
+     stays the dive's own name: it is what is stamped on each video and sent with the
+     run, where it places the session under the dive. */
+  const menu = (items, extra) => items.map((item, index) => {
+    const label = item.label || item.name;
+    return `<label><input type="checkbox" data-id="${escape(item.id)}" data-name="${escape(item.name)}"`
+      + ` data-label="${escape(label)}"${index === 0 ? ' checked' : ''}>${escape(label)}`
+      + `${extra(item) ? ` <small>${extra(item)}</small>` : ''}</label>`;
+  }).join('');
+
+  /* What is picked, by name, not a count (#385): the closed dropdown is the only place
+     that says it. One line, cut off by the stylesheet; the whole list in the tooltip. */
+  const sayNames = (node, items) => {
     if (!node) return;
-    node.textContent = items.length === 0 ? 'None'
-      : (items.length === 1 ? items[0].name : `${items.length} selected`);
+    node.textContent = items.length ? items.map((item) => item.label).join(', ') : 'None';
+    node.title = items.length > 1 ? items.map((item) => item.label).join('\n') : '';
   };
+
+  /* Set once the Dives dropdown is wired; re-applied whenever its list is redrawn. */
+  let narrowDives = () => {};
 
   /** Render the videos of whatever dives are ticked. */
   async function showVideos() {
     const picked = chosen(dives);
-    say(divesLabel, picked);
+    sayNames(divesLabel, picked);
 
     if (!picked.length) {
       videos.innerHTML = '<p class="nodata">Choose a dive to see its videos.</p>';
@@ -5190,7 +5358,7 @@ async function wireVideoPicker() {
          path later. */
       const files = lists.flatMap((list, index) => (list || [])
         .filter((item) => !item.isFolder)
-        .map((item) => ({ ...item, dive: picked[index]?.name || '' })));
+        .map((item) => ({ ...item, dive: picked[index]?.name || '', where: picked[index]?.label || '' })));
 
       if (count) {
         count.innerHTML = `<b>${files.length} video${files.length === 1 ? '' : 's'}</b>`
@@ -5204,6 +5372,9 @@ async function wireVideoPicker() {
           + `<label class="video-select"><input type="checkbox"${index === 0 ? ' checked' : ''} aria-label="Select ${escape(file.name)}"></label>`
           + `<div class="video-thumb"><img loading="lazy" src="/api/v2/jellyfin/items/${encodeURIComponent(file.id)}/images/Primary" alt="${escape(file.name)}"></div>`
           + `<div class="video-meta"><b>${escape(file.name)}</b>`
+          /* Which project and dive it is from, on the card itself: with several projects
+             picked the filenames alone do not say, and every project has a Dive01 (#386). */
+          + (file.where ? `<span class="video-where">${escape(file.where)}</span>` : '')
           + `<span class="faint">${escape(file.path || '')}${when ? ` &middot; ${when}` : ''}</span></div>`
           /* **The line and the frame range, which nothing else can supply.** The picker
              was rewritten to read the real Jellyfin library and these went with the old
@@ -5211,15 +5382,17 @@ async function wireVideoPicker() {
              target it produced had no line, and a line is half of what places a session.
              The range went the same way, leaving no way to run part of a video at all.
 
-             Blank frames mean the whole video, and MARP says what it worked that out to
-             be rather than this screen guessing at a length it cannot know. */
+             **A start time, not a frame range** (Isaac, 2026-12-10). The boxes asked for a
+             first and last frame, which nobody can know without stepping through the video;
+             what they were for is skipping the title slides at the start, and a time can be
+             read off any player. MARP converts it at the video's own rate. Blank is the
+             whole video, and MARP says how long it worked that out to be. */
           + '<div class="video-scope">'
           + '<label class="line-entry">Line<input class="inp" type="text" inputmode="numeric"'
           + ` aria-label="Line for ${escape(file.name)}" placeholder="e.g. 4"></label>`
-          + '<label>From frame<input class="inp" type="number" min="0" step="1" data-start-frame'
-          + ` aria-label="First frame of ${escape(file.name)}" placeholder="start"></label>`
-          + '<label>To frame<input class="inp" type="number" min="1" step="1" data-end-frame'
-          + ` aria-label="Last frame of ${escape(file.name)}" placeholder="whole video"></label>`
+          + '<label title="How far into the video to start, as minutes:seconds: 0:45 skips the first 45 seconds. Blank starts at the beginning.">'
+          + 'Start at<input class="inp" type="text" inputmode="numeric" data-start-time'
+          + ` aria-label="Start time for ${escape(file.name)}" placeholder="0:00"></label>`
           + '</div>'
           + '</article>';
       }).join('') : '<p class="nodata">That dive holds no video files.</p>';
@@ -5232,21 +5405,26 @@ async function wireVideoPicker() {
   /** Render the dives of whatever projects are ticked, then their videos. */
   async function showDives() {
     const picked = chosen(projects);
-    say(projectsLabel, picked);
+    sayNames(projectsLabel, picked);
 
     if (!picked.length) {
-      dives.innerHTML = '';
+      dives.innerHTML = '<label class="nodata">Pick a project to list its dives</label>';
       return showVideos();
     }
 
     try {
       const lists = await Promise.all(picked.map((p) => window.MarpApi.listVideoChildren(p.id)));
-      const folders = lists.flat().filter((item) => item.isFolder);
+      // Each dive carries its project: dive names repeat in every project (#386).
+      const folders = lists.flatMap((list, index) => (list || [])
+        .filter((item) => item.isFolder)
+        .map((item) => ({ ...item, label: `${picked[index].name} / ${item.name}` })));
       dives.innerHTML = menu(folders, (f) => f.childCount ? `${f.childCount} items` : '');
     } catch (error) {
       dives.innerHTML = `<label class="nodata">Could not load dives (${error.status || 'no answer'})</label>`;
     }
 
+    // A search typed for one set of projects still applies to the dives of the next.
+    narrowDives();
     return showVideos();
   }
 
@@ -5265,8 +5443,64 @@ async function wireVideoPicker() {
      whenever a level above them changes. */
   projects.addEventListener('change', showDives);
   dives.addEventListener('change', showVideos);
+  wireDropdown(projects, 'project');
+  narrowDives = wireDropdown(dives, 'dive');
 
   await showDives();
+}
+
+/**
+ * A Projects or Dives dropdown's search and closing (#385).
+ *
+ * The search only hides rows: what is ticked stays ticked, so narrowing the list to
+ * find a second project never drops the first. It lives outside the menu, so typing
+ * in it never fires the menu's own change listener and reloads the level below.
+ *
+ * @param {HTMLElement} menu - The checkbox menu inside the dropdown.
+ * @param {string} noun - What the rows are, for the no-match line: 'project', 'dive'.
+ * @returns {Function} Re-applies the search, for a menu that is redrawn.
+ */
+function wireDropdown(menu, noun) {
+  const pick = menu.closest('[data-drop-pick]');
+  if (!pick) return () => {};
+  const search = pick.querySelector('[data-drop-search]');
+  const none = pick.querySelector('[data-drop-none]');
+
+  const narrow = () => {
+    const words = (search?.value || '').trim().toLowerCase();
+    let shown = 0;
+    for (const row of menu.querySelectorAll('label')) {
+      const box = row.querySelector('input[data-name]');
+      if (!box) continue;
+      // What the row shows, so a dive is found by its project too (#386).
+      const shownAs = (box.dataset.label || box.dataset.name).toLowerCase();
+      row.hidden = Boolean(words) && !shownAs.includes(words);
+      if (!row.hidden) shown += 1;
+    }
+    if (none) {
+      none.hidden = !words || shown > 0;
+      none.textContent = `No ${noun} matches “${search.value.trim()}”`;
+    }
+  };
+  search?.addEventListener('input', narrow);
+
+  /* Opened with the cursor in the search box, so a name can be typed for at once. */
+  pick.addEventListener('toggle', () => {
+    if (pick.open) search?.focus();
+  });
+
+  /* A dropdown closes when you are done with it: a click anywhere else, or Escape. */
+  pick.ownerDocument.addEventListener('click', (event) => {
+    if (pick.open && !pick.contains(event.target)) pick.open = false;
+  });
+  pick.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && pick.open) {
+      pick.open = false;
+      pick.querySelector('summary')?.focus();
+    }
+  });
+
+  return narrow;
 }
 
 /**
@@ -10243,9 +10477,121 @@ async function fillProjectPickers() {
     }).join('')
     : '<option value="">No projects</option>';
 
+  /* The searchable dropdown's rows (#387): one per project, the same ids as the options. */
+  const rows = (projects || []).map((project) => {
+    const id = project.project_id === undefined ? project.id : project.project_id;
+    const name = project.name || ('Project ' + id);
+    return '<button type="button" class="one-row" data-value="' + id + '" data-name="' + escapeHtml(name) + '">'
+      + escapeHtml(name) + '</button>';
+  }).join('') || '<p class="nodata">No projects</p>';
+
   pickers.forEach((picker) => {
     /* Only an empty one, so refilling does not throw away a choice somebody made. */
     if (!picker.options.length) picker.innerHTML = options;
+    const menu = $('[data-one-menu]', picker.parentElement);
+    if (menu && !menu.children.length) menu.innerHTML = rows;
+    syncOnePick(picker);
+  });
+
+  wireOnePicks();
+}
+
+/**
+ * Makes a run group's Project dropdown say what its hidden select holds (#387).
+ *
+ * The select is the value the run submits; the dropdown only chooses it. So the label and
+ * the marked row are read back from the select, never kept separately -- which is also
+ * what keeps a copied run group honest, since a copy's select starts unchosen.
+ *
+ * @param {HTMLSelectElement} picker - A `[data-marp-project]` select.
+ */
+function syncOnePick(picker) {
+  const field = picker && picker.parentElement;
+  if (!field) return;
+  const label = $('[data-one-label]', field);
+  const chosen = picker.value;
+  if (label) {
+    const option = chosen ? [...picker.options].find((one) => one.value === chosen) : null;
+    label.textContent = option ? option.textContent : 'Choose a project';
+  }
+  $$('[data-one-menu] .one-row', field).forEach((row) => {
+    row.setAttribute('aria-selected', String(row.dataset.value === chosen));
+  });
+}
+
+/** Set once the page-wide listeners are in place, so refilling never adds a second set. */
+let onePicksWired = false;
+
+/**
+ * The page-wide wiring for every run group's Project dropdown (#387).
+ *
+ * Delegated to the document, not attached to each dropdown, because a new run group is a
+ * copy of the first, and a copy carries no listeners. One project only: choosing a row
+ * sets the hidden select, says so, and closes the dropdown.
+ */
+function wireOnePicks() {
+  if (onePicksWired) return;
+  onePicksWired = true;
+
+  document.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-one-menu] .one-row');
+    if (row) {
+      const field = row.closest('.one-pick-field');
+      const picker = field && $('[data-marp-project]', field);
+      if (picker) {
+        picker.value = row.dataset.value;
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const pick = row.closest('[data-one-pick]');
+      if (pick) pick.open = false;
+      return;
+    }
+
+    /* Opened with the cursor in the search box, so a project can be typed for at once. */
+    const summary = event.target.closest('[data-one-pick] > summary');
+    if (summary) {
+      setTimeout(() => {
+        const pick = summary.parentElement;
+        if (pick.open) $('[data-one-search]', pick)?.focus();
+      }, 0);
+    }
+
+    /* A click anywhere else closes an open one. */
+    $$('[data-one-pick][open]').forEach((pick) => {
+      if (!pick.contains(event.target)) pick.open = false;
+    });
+  });
+
+  /* The label follows the select however it changed: a row, or anything else that sets it. */
+  document.addEventListener('change', (event) => {
+    if (event.target.matches && event.target.matches('[data-marp-project]')) syncOnePick(event.target);
+  });
+
+  /* The search hides rows only; the chosen project stays chosen. */
+  document.addEventListener('input', (event) => {
+    const search = event.target.closest && event.target.closest('[data-one-search]');
+    if (!search) return;
+    const pick = search.closest('[data-one-pick]');
+    const words = search.value.trim().toLowerCase();
+    let shown = 0;
+    $$('[data-one-menu] .one-row', pick).forEach((row) => {
+      row.hidden = Boolean(words) && !row.dataset.name.toLowerCase().includes(words);
+      if (!row.hidden) shown += 1;
+    });
+    const none = $('[data-one-none]', pick);
+    if (none) {
+      none.hidden = !words || shown > 0;
+      none.textContent = 'No project matches “' + search.value.trim() + '”';
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const pick = event.target.closest && event.target.closest('[data-one-pick][open]');
+    if (pick) {
+      pick.open = false;
+      $('summary', pick)?.focus();
+    }
   });
 }
 
@@ -10330,7 +10676,7 @@ async function inferenceSubmissions() {
     const configs = $$('[data-model-config]', group);
 
     if (!Number.isInteger(projectId) || projectId <= 0) {
-      refusals.push(where + ': choose the MARP project its observations belong to.');
+      refusals.push(where + ': choose the project its observations belong to.');
     }
 
     if (!targets.length) refusals.push(where + ': add at least one video range.');
@@ -10407,18 +10753,22 @@ async function inferenceSubmissions() {
           },
         };
 
-        /* **Sent only when somebody scoped the run.** Left out, MARP derives the end
-           from the Jellyfin item and reports back what it decided -- which is the one
-           thing this screen could not work out for itself. A half-open range, so
-           `to` is one past the last frame, exactly as the API documents it. */
-        const from = (target.dataset.startFrame || '').trim();
-        const to = (target.dataset.endFrame || '').trim();
-
-        if (from !== '' || to !== '') {
-          body.spec.range = {};
-
-          if (from !== '') body.spec.range.start_frame = Number(from);
-          if (to !== '') body.spec.range.end_frame = Number(to);
+        /* **Sent only when somebody set a start.** As a time, which MARP converts at the
+           video's own frame rate -- this screen does not know the rate, and the footage
+           is not all one. The end is always the end of the video, which MARP works out
+           from the Jellyfin item and reports back. */
+        const from = (target.dataset.startTime || '').trim();
+        if (from !== '') {
+          const seconds = secondsFromTime(from);
+          if (seconds === null) {
+            const title = $('.mono', target)?.textContent || 'a video';
+            const refusal = where + ': "' + from + '" is not a start time for ' + title
+              + '. Write it as minutes:seconds, such as 0:45.';
+            // Once, though the card is submitted once per model.
+            if (!refusals.includes(refusal)) refusals.push(refusal);
+          } else if (seconds > 0) {
+            body.spec.range = { start_seconds: seconds };
+          }
         }
 
         if (Number.isFinite(pieceMinutes) && pieceMinutes > 0) body.piece_seconds = pieceMinutes * 60;
@@ -10430,6 +10780,25 @@ async function inferenceSubmissions() {
   });
 
   return refusals.length ? { refusals } : { bodies, clocks };
+}
+
+/**
+ * A start time as typed, in seconds: `45`, `0:45`, `1:02:03`, `2:30.5`.
+ *
+ * Plain seconds are accepted as well as minutes:seconds, because both are what a person
+ * reads off a player. Anything else is null rather than a guess, so the run is refused
+ * with the video named instead of starting somewhere nobody chose.
+ *
+ * @param {string} text - What was typed in a Start at box.
+ * @returns {?number} Seconds, or null when it is not a time.
+ */
+function secondsFromTime(text) {
+  const parts = String(text).trim().split(':');
+  if (parts.length > 3 || parts.some((part) => !/^\d+(\.\d+)?$/.test(part))) return null;
+  const numbers = parts.map(Number);
+  // Only the first part may run past 59: "90" seconds is fine, "1:90" is a typo.
+  if (numbers.slice(1).some((n) => n >= 60)) return null;
+  return numbers.reduce((total, n) => total * 60 + n, 0);
 }
 
 /**
@@ -10515,10 +10884,9 @@ function wireInferenceForm() {
     const title = $('.video-meta b', choice)?.textContent.trim() || 'video';
     const dive = (choice.dataset.videoDive || '').trim();
     const line = $('.line-entry .inp', choice)?.value.trim();
-    /* Read as text and kept as text: an empty box is "not set", and `Number('')` is 0,
-       which would silently submit frame 0 as a deliberate start. */
-    const from = $('[data-start-frame]', choice)?.value.trim() || '';
-    const to = $('[data-end-frame]', choice)?.value.trim() || '';
+    /* Read as text and kept as text: an empty box is "not set", and it is checked as a
+       time when the run is submitted, where a refusal can say which video it was. */
+    const from = $('[data-start-time]', choice)?.value.trim() || '';
 
     return {
       id: choice.dataset.videoId,
@@ -10526,8 +10894,7 @@ function wireInferenceForm() {
       dive,
       line,
       from,
-      to,
-      range: from || to ? `Frames ${from || '0'}\u2013${to || 'end'}` : 'Entire video',
+      range: from ? `From ${from}` : 'Entire video',
     };
   };
 
@@ -10571,8 +10938,7 @@ function wireInferenceForm() {
     /* The line was in the card's prose and nowhere a submission could read it, so a
        plan that displayed "Line 4" submitted nothing of the sort. */
     + '" data-video-line="' + safe(parts.line || '')
-    + '" data-start-frame="' + safe(parts.from || '')
-    + '" data-end-frame="' + safe(parts.to || '') + '"><span class="mini-thumb' + (parts.line ? '' : ' pending') + '">'
+    + '" data-start-time="' + safe(parts.from || '') + '"><span class="mini-thumb' + (parts.line ? '' : ' pending') + '">'
     + (parts.line ? 'L' + safe(parts.line) : '—') + '</span><span><b class="mono">' + safe(parts.title)
     + '</b><small>' + (parts.dive ? safe(parts.dive) + ' · ' : '') + safe(parts.range)
     /* **The line is typed here too.** It used to be read only from the picker at the
@@ -10711,7 +11077,17 @@ function wireInferenceForm() {
       $$('[data-target], [data-model-config]', clone).forEach((el) => el.remove());
       const title = $('.run-group-head b', clone); if (title) title.textContent = 'New query group';
       const note = $('.run-group-head small', clone); if (note) note.textContent = 'Choose another project, dive, or model assignment';
-      $('.run-groups').appendChild(clone); activeGroup = clone; refreshPlan();
+      /* A copy carries the first group's Project label and any search it had (#387);
+         its select starts unchosen, so the dropdown is made to say so. */
+      const copyPick = $('[data-one-pick]', clone);
+      if (copyPick) {
+        copyPick.open = false;
+        $$('.one-row', copyPick).forEach((row) => { row.hidden = false; });
+        const copyNone = $('[data-one-none]', copyPick); if (copyNone) copyNone.hidden = true;
+      }
+      $('.run-groups').appendChild(clone);
+      syncOnePick($('[data-marp-project]', clone));
+      activeGroup = clone; refreshPlan();
       $('.video-query-panel')?.scrollIntoView({ block: 'start' }); return;
     }
   });
@@ -14439,8 +14815,21 @@ function wireDatasetBuilder() {
           .map((entry) => `${escapeHtml(entry.comname)} ${Number(entry.images).toLocaleString('en-US')}`)
           .join(' &middot; ');
 
+        /* **What the build will be scored on, before it is started** (#268 R6, A10): the
+           held-out dive-lines that become test, and the notes -- no held-out line at all,
+           test requests sent to validation, a species left with no validation tracks. */
+        const held = answer.held_out || null;
+        const lines = held && Array.isArray(held.lines) ? held.lines : [];
+        const heldSaid = lines.length
+          ? `<br>Held out for testing: <b>${Number(held.observations || 0).toLocaleString('en-US')}</b> tracks on `
+            + lines.map((one) => escapeHtml(`${one.year} dive ${one.dive} line ${one.line}`)).join(', ')
+          : '';
+        const notes = answer.notes ? `<br><b>Note:</b> <span data-build-notes>${escapeHtml(answer.notes)}</span>` : '';
+
         out.innerHTML = `The build will cut <b>${images.toLocaleString('en-US')}</b> images${fewer}.`
-          + (perClass ? `<br>Images per class: ${perClass}` : '');
+          + (perClass ? `<br>Images per class: ${perClass}` : '')
+          + heldSaid
+          + notes;
       } catch (error) {
         if (asked !== estimateAsked) return;
         out.textContent = `Could not work out the image count (${error.status || 'no answer'}). The build can still be queued.`;

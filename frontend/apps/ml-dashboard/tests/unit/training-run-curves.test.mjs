@@ -666,7 +666,8 @@ test('a finished run with no artifacts shows nothing where they would be', async
   const detail = await open(screen, 21779);
   const heads = [...detail.querySelectorAll('.evaluation-card h5')].map((h) => h.textContent.trim());
 
-  assert.deepEqual(heads, ['Loss', 'Validation quality'],
+  // The epochs table (#391) is something it has: one reported epoch.
+  assert.deepEqual(heads, ['Loss', 'Validation quality', 'Epochs'],
     'the charts it has, and no frames around what it does not');
 
   for (const filler of [/trainer measures them/, /worker publishes/, /worker uploads/,
@@ -1236,7 +1237,8 @@ test('support and images sit before the scores they qualify', async (t) => {
   const detail = await open(screen, 21779);
   const headers = [...detail.querySelectorAll('.class-metrics thead th')].map((h) => h.textContent);
 
-  assert.deepEqual(headers, ['Class', 'Support', 'Images', 'Precision', 'Recall', 'F1', 'AP@50', 'AP@50–95'],
+  // The held-out dives' AP@50 sits beside validation's, each named for its split (#268 R5).
+  assert.deepEqual(headers, ['Class', 'Support', 'Images', 'Precision', 'Recall', 'F1', 'Validation AP@50', 'Held-out dives AP@50', 'AP@50–95'],
     'the size of the sample arrives before the claim about it');
 
   /* **Worst AP first**, which is what the table is asked: Sponge .58, Urchin .80,
@@ -2212,7 +2214,7 @@ test('detection keeps every section and its own headline', async (t) => {
   const heads = [...detail.querySelectorAll('.evaluation-card h5')].map((h) => h.textContent.trim());
 
   assert.deepEqual(heads,
-    ['Loss', 'Validation quality', 'Confusion matrix', 'Per-class quality', 'Threshold curves', 'Training output']);
+    ['Loss', 'Validation quality', 'Epochs', 'Confusion matrix', 'Per-class quality', 'Threshold curves', 'Training output']);
   assert.ok([...detail.querySelectorAll('.jobmetric span')].map((s) => s.textContent)
     .includes('Best mAP@50'));
 });

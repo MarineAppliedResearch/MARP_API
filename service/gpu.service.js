@@ -1467,8 +1467,27 @@ class GpuService {
                 ? settingsReport(event.payload, `events[${index}].payload`)
                 : undefined;
 
-            return { seq, kind, at: event.at, payload: event.payload, settings };
+            // A file handed over mid-run (#391). Its shape is checked here, like a
+            // settings report, so a malformed one refuses the batch before anything is
+            // written; whether MARP holds the bytes is decided below.
+            const artifact = kind === 'artifact'
+                ? this.artifactEvent(event.payload, `events[${index}].payload`)
+                : undefined;
+
+            return { seq, kind, at: event.at, payload: event.payload, settings, artifact };
         });
+
+        /* **The bytes, not the row**, as everywhere else in the hand-off (#225): held means
+           a staging row and the file under it. The staging row rides along, because its
+           byte count is what MARP measured. */
+        for (const event of events) {
+            if (!event.artifact) continue;
+
+            const staged = await gpuRepository.findStagedArtifact(event.artifact.sha256);
+            const held = Boolean(staged) && fs.existsSync(path.join(ARTIFACT_DIRECTORY, event.artifact.sha256));
+
+            event.artifact.staged = held ? staged : null;
+        }
 
         return gpuRepository.appendEvents({
             attemptId: this.attemptIdFromPath(attemptId),
@@ -1476,6 +1495,41 @@ class GpuService {
             leaseEpoch,
             events,
         });
+    }
+
+    /**
+     * Read an `artifact` event's payload: `{role, sha256, size_bytes, epoch}` (#391).
+     *
+     * `role` and `sha256` are required; `size_bytes` and `epoch` are optional and, when
+     * sent, must be whole numbers of zero or more.
+     *
+     * @param {*} payload - The event's payload.
+     * @param {string} field - Where it was, for the error.
+     * @returns {{role: string, sha256: string, size_bytes: ?number, epoch: ?number}}
+     * @throws {ApiError} 400 when it is not that shape.
+     */
+    artifactEvent(payload, field) {
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            invalid(`${field} must be an object {role, sha256, size_bytes, epoch}.`);
+        }
+
+        const role = requiredString(payload.role, `${field}.role`);
+
+        // `artifacts.artifact_type` is a varchar(255).
+        if (role.length > 255) invalid(`${field}.role must be at most 255 characters.`);
+
+        const count = (value, name) => {
+            const read = optionalInteger(value, `${field}.${name}`, null);
+            if (read !== null && read < 0) invalid(`${field}.${name} must be zero or greater.`);
+            return read;
+        };
+
+        return {
+            role,
+            sha256: this.validateSha256(payload.sha256, `${field}.sha256`),
+            size_bytes: count(payload.size_bytes, 'size_bytes'),
+            epoch: count(payload.epoch, 'epoch'),
+        };
     }
 
     /**
@@ -2459,9 +2513,35 @@ class GpuService {
         // wrong ranges got queued in one afternoon -- one from a frame rate read
         // off a screenshot, one from windows picked by hand (#199).
         const range = spec.range && typeof spec.range === 'object' ? spec.range : {};
-        const startFrame = range.start_frame === undefined || range.start_frame === null
-            ? 0
-            : requiredInteger(range.start_frame, 'spec.range.start_frame');
+        const givenStartFrame = range.start_frame !== undefined && range.start_frame !== null;
+        const givenStartSeconds = range.start_seconds !== undefined && range.start_seconds !== null;
+        let startFrame = givenStartFrame ? requiredInteger(range.start_frame, 'spec.range.start_frame') : 0;
+
+        /* **A start as a time, converted at this video's own rate.** The Inference page
+           used to ask for a first frame, which nobody can know without stepping through
+           the video; a time, such as the end of the title slides, is something a person
+           can read off any player (#387 follow-on, Isaac 2026-12-10). The same rate as
+           the length below and `piece_seconds`, so all three agree. */
+        if (givenStartSeconds) {
+            if (givenStartFrame) {
+                invalid('Give spec.range.start_frame or spec.range.start_seconds, not both.');
+            }
+
+            const seconds = Number(range.start_seconds);
+
+            if (!Number.isFinite(seconds) || seconds < 0) {
+                invalid('spec.range.start_seconds must be a number of seconds, zero or greater.');
+            }
+
+            if (!spec.video.jellyfin_item_id) {
+                invalid(
+                    'spec.range.start_seconds needs a frame rate, and MARP reads one only from a Jellyfin item. '
+                    + 'Give spec.range.start_frame for a video given as a bare url.'
+                );
+            }
+
+            startFrame = Math.floor(seconds * await this.frameRateForVideo(spec.video));
+        }
 
         if (startFrame < 0) {
             invalid('spec.range.start_frame must be zero or greater.');
@@ -2475,6 +2555,13 @@ class GpuService {
         // `end_frame == start_frame` is the empty range. Rejected here rather
         // than queued: a job covering no frames would lease, run, report success
         // and produce nothing, which looks like a working pipeline losing data.
+        if (endFrame <= startFrame && givenStartSeconds) {
+            invalid(
+                `spec.range.start_seconds (${range.start_seconds}) is at or past the end of the video, `
+                + `which MARP makes ${endFrame} frames long; there would be nothing left to run.`
+            );
+        }
+
         if (endFrame <= startFrame) {
             invalid(
                 'spec.range.end_frame must be greater than spec.range.start_frame. '
@@ -2597,7 +2684,8 @@ class GpuService {
         // a model registration with no bytes behind it (#198, #199).
         const derivedRange = {};
 
-        if (range.start_frame === undefined || range.start_frame === null) {
+        // Including a start given as a time: the frame it became is MARP's working out.
+        if (!givenStartFrame) {
             derivedRange.start_frame = startFrame;
         }
 

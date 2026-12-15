@@ -359,6 +359,105 @@ describe('a training job writes training_runs and epochs', () => {
     });
 
     /**
+     * The resolved rate and optimizer reach a run that opened before they arrived (#384).
+     *
+     * The run opens at the first metric event (#295), and on a real worker that event's
+     * batch is committed before the batch carrying the resolved settings -- so every run
+     * on the development database had both columns null while its attempt had both
+     * recorded as `resolved`. The order here is that one: metric, then settings.
+     *
+     * A requested report goes in between, deliberately, so the rule that only resolved
+     * values belong in these columns is tested on the late path too.
+     */
+    test('a run opened before the resolved settings arrive still gets them', async () => {
+        const [job] = await db.sequelize.query(
+            `INSERT INTO gpu_jobs (kind, spec, state, attempts_made, max_attempts)
+             VALUES ('training', :spec, 'leased', 1, 1)
+             RETURNING id`,
+            {
+                replacements: {
+                    spec: JSON.stringify({
+                        engine: 'marp_training',
+                        model: { ml_model_id: modelId, name: 'jest', sha256: 'a'.repeat(64) },
+                        dataset: { dataset_id: datasetId },
+                        params: { epochs: 30, batch: 5, lr0: 0.01, optimizer: 'SGD' },
+                    }),
+                },
+                type: db.Sequelize.QueryTypes.SELECT,
+                logging: false,
+            }
+        );
+
+        const [attempt] = await db.sequelize.query(
+            `INSERT INTO gpu_job_attempts (job_id, worker_id, slot_index, lease_epoch, state, lease_expires_at)
+             VALUES (:jobId, :workerId, 2, 1, 'running', NOW() + INTERVAL '1 hour')
+             RETURNING id`,
+            { replacements: { jobId: job.id, workerId }, type: db.Sequelize.QueryTypes.SELECT, logging: false }
+        );
+
+        const post = (events) => global.api
+            .post(`/api/v2/gpu/attempts/${attempt.id}/events`)
+            .send({ worker_id: workerId, lease_epoch: 1, events });
+
+        const settingsEvent = (seq, source, optimizer, lr0) => ({
+            seq,
+            kind: 'settings',
+            payload: {
+                engine: 'marp_training',
+                settings: {
+                    optimizer: { value: optimizer, type: 'text', source },
+                    lr0: { value: lr0, type: 'real', source },
+                },
+                ignored: {},
+            },
+        });
+
+        const run = async () => {
+            const [row] = await db.sequelize.query(
+                'SELECT * FROM training_runs WHERE job_id = :jobId',
+                { replacements: { jobId: job.id }, type: db.Sequelize.QueryTypes.SELECT, logging: false }
+            );
+            return row;
+        };
+
+        try {
+            // The first reading opens the run, with nothing resolved yet.
+            expect((await post([epochEvent(0, 1, 0.33)])).status).toBe(200);
+            expect((await run()).optimizer).toBeNull();
+
+            // What was asked for is not what the run used, and stays out of the columns.
+            expect((await post([settingsEvent(1, 'job', 'SGD', 0.01)])).status).toBe(200);
+            expect((await run()).optimizer).toBeNull();
+            expect((await run()).learning_rate).toBeNull();
+
+            // What the engine resolved, arriving after the run opened, fills it in.
+            expect((await post([settingsEvent(2, 'resolved', 'AdamW', 0.0001)])).status).toBe(200);
+
+            const filled = await run();
+            expect(filled.optimizer).toBe('AdamW');
+            expect(Number(filled.learning_rate)).toBeCloseTo(0.0001, 6);
+        } finally {
+            /* Created here, so removed here, whatever the assertions did. */
+            await db.sequelize.query(
+                'DELETE FROM epochs WHERE training_run_id IN (SELECT id FROM training_runs WHERE job_id = :jobId)',
+                { replacements: { jobId: job.id }, logging: false }
+            );
+            await db.sequelize.query('DELETE FROM training_runs WHERE job_id = :jobId', {
+                replacements: { jobId: job.id }, logging: false,
+            });
+            await db.sequelize.query('DELETE FROM gpu_job_events WHERE attempt_id = :attemptId', {
+                replacements: { attemptId: attempt.id }, logging: false,
+            });
+            await db.sequelize.query('DELETE FROM gpu_job_attempts WHERE id = :attemptId', {
+                replacements: { attemptId: attempt.id }, logging: false,
+            });
+            await db.sequelize.query('DELETE FROM gpu_jobs WHERE id = :jobId', {
+                replacements: { jobId: job.id }, logging: false,
+            });
+        }
+    });
+
+    /**
      * What the worker observed about the machine reaches the run.
      *
      * **Three things are under test here and only one of them is a column.**

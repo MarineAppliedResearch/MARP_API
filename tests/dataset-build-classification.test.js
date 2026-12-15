@@ -202,6 +202,9 @@ beforeAll(async () => {
 
     seeded = await fixture.seedCorpus(runId);
 
+    // Three dive-lines, so the subsets below can land in different splits (#268 R2).
+    await fixture.splitIntoLines(seeded);
+
     /* **Three of the four observations get a tile, and the fourth deliberately does not.**
        About 3% of the real corpus has a failed thumbnail, so a build that assumed every
        selected observation had a picture would be wrong on real data. `fourth` is the
@@ -294,8 +297,8 @@ describe('a classification dataset build, end to end (#268)', () => {
             name: `Jest Classify ${runId}`,
             task: 'classification',
             subsets: [
-                { split: 'train', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[0]] } },
-                { split: 'validation', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] } },
+                { split: 'train', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[0]] } },
+                { split: 'validation', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] } },
             ],
         });
 
@@ -498,7 +501,7 @@ describe('a classification build that would have no train split', () => {
         const response = await global.api.post('/api/v2/dataset/build').send({
             name: `Jest Classify No Train ${runId}`,
             task: 'classification',
-            filters: { session: [seeded.sessionId] },
+            filters: { session: seeded.lineSessions },
             splits: { validation: 1 },
         });
 
@@ -510,7 +513,7 @@ describe('a classification build that would have no train split', () => {
     test('does not refuse the same splits for a detection build', async () => {
         const response = await global.api.post('/api/v2/dataset/build').send({
             name: `Jest Detect No Train ${runId}`,
-            filters: { session: [seeded.sessionId] },
+            filters: { session: seeded.lineSessions },
             splits: { validation: 1 },
         });
 
@@ -553,8 +556,8 @@ describe('a selection holding an observation with no tile', () => {
             name: `Jest Classify Missing ${runId}`,
             task: 'classification',
             subsets: [
-                { split: 'train', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[0], seeded.speciesIds[2]] } },
-                { split: 'validation', filters: { session: [seeded.sessionId], species: [seeded.speciesIds[1]] } },
+                { split: 'train', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[0], seeded.speciesIds[2]] } },
+                { split: 'validation', filters: { session: seeded.lineSessions, species: [seeded.speciesIds[1]] } },
             ],
         });
 
@@ -602,7 +605,7 @@ describe('an unknown task', () => {
         const response = await global.api.post('/api/v2/dataset/build').send({
             name: `Jest Bad Task ${runId}`,
             task: 'segmentation',
-            filters: { session: [seeded.sessionId] },
+            filters: { session: seeded.lineSessions },
         });
 
         expect(response.status).toBe(400);

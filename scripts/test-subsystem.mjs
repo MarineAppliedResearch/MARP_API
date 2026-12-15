@@ -59,6 +59,9 @@ const SUBSYSTEMS = {
             'gpu-job-worker-controls',
             // #319: a paused training run carries on from its checkpoint.
             'gpu-training-resume',
+            // #391: every epoch's weights and resume point recorded mid-run, rotated,
+            // scored on the held-out lines, and registrable as a model.
+            'gpu-epoch-artifacts',
             'gpu-job-list',
             'gpu-pool-telemetry',
             'gpu-telemetry-series',
@@ -207,6 +210,8 @@ const SUBSYSTEMS = {
             'dataset-build-resume',
             // #296: frames per object, the estimate, and that the two agree.
             'dataset-build-sampling',
+            // #268 Step 1: held-out dive-lines reach test, the rest split by whole line.
+            'dataset-build-held-out',
             // #271: a build saves its pictures for review and leaves out flagged ones.
             'dataset-review-build',
             /* #268 1.2: the build's progress as the Datasets screen reads it. Written

@@ -2706,6 +2706,12 @@
                 "example": 0,
                 "description": "First frame to process, included."
               },
+              "start_seconds": {
+                "type": "number",
+                "minimum": 0,
+                "example": 45,
+                "description": "On submission only, instead of `start_frame`: where to start, as a time into the video. MARP converts it at the video's own frame rate, read from its Jellyfin item, so it needs a `jellyfin_item_id`; the frame it became is reported in `derived_range.start_frame`. Never stored and never sent to a worker -- the queued range is always frames. Giving both is refused."
+              },
               "end_frame": {
                 "type": "integer",
                 "minimum": 1,
@@ -7539,6 +7545,30 @@
             "description": "Share of validation images whose correct class was among the top five predictions, 0 to 1. On a short class list this saturates at 1.0 early and says little; it is kept because the trainer reports it, and a run that stops reporting it should look different from one measuring zero.",
             "example": 0.99
           },
+          "test_precision": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Precision on the held-out test split of the dataset -- dive-lines no training run uses -- scored by the worker at the end of this epoch (#391). Null when the dataset has no test split or the worker did not score it. Never used to pick an epoch."
+          },
+          "test_recall": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Recall on the held-out test split at the end of this epoch (#391). Null when not scored."
+          },
+          "test_map50": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Mean Average Precision at 0.5 IoU on the held-out test split at the end of this epoch (#391). The map50 column beside it is the eval split. Null when not scored."
+          },
+          "test_map5095": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Mean Average Precision averaged over IoU 0.5-0.95 on the held-out test split at the end of this epoch (#391). Null when not scored."
+          },
           "start_offset_s": {
             "type": "number",
             "format": "float",
@@ -10908,7 +10938,7 @@
                   },
                   "subsets": {
                     "type": "array",
-                    "description": "The builder is a union of queries, each sent to a split by the person assembling it. Sent in the order they were added, because that is what \"first\" means: an observation matched by two subsets belongs to the earlier one, and a connected frame group spanning two splits is pulled whole into the one its earliest member claimed. Use this **or** `filters`, not both.",
+                    "description": "The builder is a union of queries, each sent to a split by the person assembling it. Sent in the order they were added, because that is what \"first\" means: an observation matched by two subsets belongs to the earlier one, and a dive-line spanning two splits is pulled whole into the one its earliest member claimed. **Every observation of a held-out dive-line (`held_out_dive_lines`) goes to `test` whatever its subset asked, and `test` holds nothing else**: other lines asked for `test` go to validation, and the dataset `notes` say so. Use this **or** `filters`, not both.",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -10922,7 +10952,7 @@
                         },
                         "shares": {
                           "type": "object",
-                          "description": "Divide this subset across splits in these proportions, normalised, rather than sending it to one. Measured in frames, and each species is divided separately so a rare one reaches every split. Whole connected groups move together, so a near-duplicate picture cannot land in two.",
+                          "description": "Divide this subset across splits in these proportions, normalised, rather than sending it to one. Measured in tracks, species by species. Whole dive-lines move together, so no dive is both trained and scored on; validation lines are chosen so every species on two or more lines gets validation tracks near its share, never taking a species’ last training line. A `test` share is added to validation, because `test` is the held-out dive-lines only.",
                           "example": {
                             "train": 70,
                             "validation": 20,
@@ -11119,6 +11149,67 @@
                       "additionalProperties": {
                         "type": "integer"
                       }
+                    },
+                    "held_out": {
+                      "type": "object",
+                      "description": "What the `test` split holds: every observation of a held-out dive-line in the selection, and nothing else. `message` is set when there are none, because an empty test split cannot score a model on unseen dives (#268).",
+                      "properties": {
+                        "observations": {
+                          "type": "integer"
+                        },
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "project_id": {
+                                "type": "integer"
+                              },
+                              "year": {
+                                "type": "integer"
+                              },
+                              "dive": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "message": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "validation": {
+                      "type": "object",
+                      "description": "Validation is whole dive-lines chosen to cover the species: every species on two or more lines that are not held out gets validation tracks, and none loses its last training line. `missing` names each species that gets none, and why -- `all on one line`, or `its lines are needed for training`. Empty when no validation was asked for.",
+                      "properties": {
+                        "missing": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "species_id": {
+                                "type": "integer"
+                              },
+                              "comname": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "notes": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "What the build will write into the dataset `notes` about its test split, or null."
                     },
                     "per_class": {
                       "type": "array",
@@ -13433,6 +13524,169 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/training_run/{id}/epochs/weights": {
+      "get": {
+        "summary": "Each recorded epoch of one training run, and the one to keep",
+        "description": "The epochs whose weights the worker recorded during the run (#391), one entry per epoch -- the newest recording where a resumed run recorded an epoch twice -- with the model each was registered as, if any. Only epochs whose weights are still held are listed: older ones rotate out, keeping the newest twenty, the suggested epoch and any registered one.\n\n`suggested_epoch` is the epoch with the highest validation fitness on the eval split, Ultralytics' own measure: 0.1 x mAP50 + 0.9 x mAP50-95, the earlier epoch winning a tie. **The held-out score is never used to choose it**, so the held-out score of the chosen epoch stays an honest test. Null when no epoch has both eval figures.\n\nEmpty for a run whose worker records no epochs. Not a 404: the run exists either way. Requires the `models:read` permission.",
+        "tags": [
+          "V2 · MachineLearning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The training run."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recorded epochs and the suggested one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "suggested_epoch": {
+                      "type": "integer",
+                      "nullable": true,
+                      "example": 17
+                    },
+                    "epochs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "epoch_number": {
+                            "type": "integer",
+                            "example": 17
+                          },
+                          "sha256": {
+                            "type": "string"
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "recorded_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "model": {
+                            "type": "object",
+                            "nullable": true,
+                            "description": "The model these weights were registered as, or null.",
+                            "properties": {
+                              "id": {
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/training_run/{id}/epochs/{epoch}/register": {
+      "post": {
+        "summary": "Register one recorded epoch of a training run as a model",
+        "description": "Turns the weights recorded for one epoch (#391) into a model, by the same registration a finished run's weights go through: copied into the model store, given the species of the dataset it trained on, tied to its training run, and not preferred. Named for the dataset, the day and the epoch.\n\nRegistering the same epoch again answers with the model already made, `existing: true`. A run still going can have an epoch registered; its end-of-run weights are still registered when it finishes. Requires the `models:write` permission.",
+        "tags": [
+          "V2 · MachineLearning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The training run."
+          },
+          {
+            "in": "path",
+            "name": "epoch",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The epoch, as the run numbered it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "existing": {
+                      "type": "boolean",
+                      "description": "True when this epoch was already registered."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "The run cannot be registered as it stands: its dataset records no classes, or nothing says what kind of model it trained."
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
@@ -16979,7 +17233,7 @@
     "/v2/gpu/attempts/{id}/heartbeat": {
       "post": {
         "summary": "Report progress and receive the one control instruction MARP has",
-        "description": "Extends the lease, overwrites the attempt's progress in place, and answers with what to do next. **This is the only channel by which MARP tells a worker anything**, so `cancel`, `pause` and `abandon` are delivered here and nowhere else. `abandon` means the lease quoted is not the live one -- another machine holds the job, or it was taken back and reassigned -- and nothing was written; stop and discard the work. A worker may report `preparing`, `running` or `uploading`; it may not report a terminal state, because the coordinator's row is the truth about a job and what a finished attempt means is decided by the result route. Every deadline here is judged on the coordinator's clock, including the per-attempt cap that ends an attempt which heartbeats faithfully forever while making no progress. Requires the `jobs:execute` permission.",
+        "description": "Extends the lease, overwrites the attempt's progress in place, and answers with what to do next. **This is the only channel by which MARP tells a worker anything**, so `cancel`, `pause` and `abandon` are delivered here and nowhere else. `abandon` means the lease quoted is not the live one -- another machine holds the job, or it was taken back and reassigned -- and nothing was written; stop and discard the work. A worker may report `preparing`, `running` or `uploading`; it may not report a terminal state, because the coordinator's row is the truth about a job and what a finished attempt means is decided by the result route. Every deadline here is judged on the coordinator's clock. There is no limit on how long an attempt may run (#390): one that keeps heartbeating keeps its lease. Requires the `jobs:execute` permission.",
         "tags": [
           "V2 · GpuCompute"
         ],

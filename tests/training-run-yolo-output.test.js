@@ -41,7 +41,7 @@ const { QueryTypes } = require('sequelize');
 
 const db = require('../model');
 const { ARTIFACT_DIRECTORY } = require('../config/gpu-orchestration');
-const { FINAL_METRICS_ROLE, METRICS_CURVES_ROLE } = require('../db/final-metrics');
+const { FINAL_METRICS_ROLE, FINAL_METRICS_TEST_ROLE, METRICS_CURVES_ROLE } = require('../db/final-metrics');
 const trainingMetricsService = require('../service/training-metrics.service');
 
 /**
@@ -54,6 +54,7 @@ const trainingMetricsService = require('../service/training-metrics.service');
  */
 const CONTENT_TYPES = {
     [FINAL_METRICS_ROLE]: 'application/json',
+    [FINAL_METRICS_TEST_ROLE]: 'application/json',
     [METRICS_CURVES_ROLE]: 'application/json',
     results: 'text/csv',
 };
@@ -1057,5 +1058,120 @@ describe('Reading it back', () => {
         // Asserted on a null specifically. A snapshot would pass with zeros in it, and
         // a zero on a quality metric reads as a model that detects nothing.
         expect(aggregate.f1_score).toBeNull();
+    });
+});
+
+/**
+ * The held-out-dive score, beside the validation one (#268 R4, A7).
+ *
+ * The worker publishes it as `final_metrics_test`, the same report with `split: 'test'`,
+ * because a second `final_metrics` artifact would collapse into the first. Each report
+ * is stored against its own split and neither disturbs the other.
+ */
+describe('The held-out-dive report', () => {
+    beforeEach(async () => {
+        for (const sql of [
+            `DELETE FROM metrics_curves WHERE metrics_summary_id IN
+                 (SELECT id FROM metrics_summary WHERE training_run_id = :id)`,
+            'DELETE FROM metrics_summary WHERE training_run_id = :id',
+            'DELETE FROM training_run_confusion_matrices WHERE training_run_id = :id',
+        ]) {
+            await db.sequelize.query(sql, { replacements: { id: made.trainingRunId } });
+        }
+        await db.sequelize.query('DELETE FROM artifacts WHERE job_id = :id', { replacements: { id: made.jobId } });
+    });
+
+    /** The aggregate box mAP@50 stored for each split, as `{split: map50}`. */
+    const overallBySplit = async () => Object.fromEntries((await query(
+        `SELECT dataset_split, map50 FROM metrics_summary
+          WHERE training_run_id = :id AND class_name IS NULL AND metric_family = 'box'`,
+        { id: made.trainingRunId }
+    )).map((row) => [row.dataset_split, Number(row.map50)]));
+
+    /** A held-out report: same shape, its own split and numbers. */
+    const testReport = () => finalMetricsReport({
+        split: 'test',
+        metrics: [{
+            family: 'box',
+            overall: { precision: 0.6, recall: 0.5, map50: 0.41, map5095: 0.2, fitness: 0.2 },
+            per_class: [{ class: `jest-known-${runId}`, precision: 0.6, recall: 0.5, f1: 0.55, ap50: 0.43, ap5095: 0.21, support: 12, images: 9 }],
+        }],
+    });
+
+    it('stores validation and held-out reports side by side, each under its own split', async () => {
+        await stageArtifact(FINAL_METRICS_ROLE, JSON.stringify(finalMetricsReport()));
+        await stageArtifact(FINAL_METRICS_TEST_ROLE, JSON.stringify(testReport()));
+
+        const result = await trainingMetricsService.ingestFinalMetrics(await jobWithArtifacts());
+
+        expect(result.stored.split).toBe('val');
+        expect(result.test.stored.split).toBe('test');
+
+        const overall = await overallBySplit();
+
+        expect(overall.val).toBeCloseTo(0.79);
+        expect(overall.test).toBeCloseTo(0.41);
+
+        // Two matrices, one per split, rather than one overwriting the other.
+        const matrices = await query(
+            'SELECT dataset_split FROM training_run_confusion_matrices WHERE training_run_id = :id ORDER BY dataset_split',
+            { id: made.trainingRunId }
+        );
+
+        expect(matrices.map((row) => row.dataset_split)).toEqual(['test', 'val']);
+
+        // And the read the dashboard uses serves both.
+        const read = await trainingMetricsService.readMetrics(made.trainingRunId);
+
+        expect(new Set(read.metrics.map((row) => row.dataset_split))).toEqual(new Set(['val', 'test']));
+    });
+
+    it('ingesting again replaces the rows of each split and leaves the other alone', async () => {
+        await stageArtifact(FINAL_METRICS_ROLE, JSON.stringify(finalMetricsReport()));
+        await stageArtifact(FINAL_METRICS_TEST_ROLE, JSON.stringify(testReport()));
+
+        const job = await jobWithArtifacts();
+
+        await trainingMetricsService.ingestFinalMetrics(job);
+        await trainingMetricsService.ingestFinalMetrics(job);
+
+        const [counted] = await query(
+            `SELECT count(*) FILTER (WHERE dataset_split = 'val')::int AS val,
+                    count(*) FILTER (WHERE dataset_split = 'test')::int AS test
+               FROM metrics_summary WHERE training_run_id = :id`,
+            { id: made.trainingRunId }
+        );
+
+        expect(counted).toEqual({ val: 3, test: 2 });
+    });
+
+    it('a held-out report alone is stored, and the answer says validation was absent', async () => {
+        await stageArtifact(FINAL_METRICS_TEST_ROLE, JSON.stringify(testReport()));
+
+        const result = await trainingMetricsService.ingestFinalMetrics(await jobWithArtifacts());
+
+        expect(result.skipped).toBeTruthy();
+        expect(result.test.stored.split).toBe('test');
+        expect(await overallBySplit()).toEqual({ test: 0.41 });
+    });
+
+    it('a validation report alone answers exactly as before, with no test key', async () => {
+        await stageArtifact(FINAL_METRICS_ROLE, JSON.stringify(finalMetricsReport()));
+
+        const result = await trainingMetricsService.ingestFinalMetrics(await jobWithArtifacts());
+
+        expect(result.stored.split).toBe('val');
+        expect(result).not.toHaveProperty('test');
+        expect(Object.keys(await overallBySplit())).toEqual(['val']);
+    });
+
+    it('a held-out artifact that names another split is refused, so it cannot replace validation', async () => {
+        await stageArtifact(FINAL_METRICS_ROLE, JSON.stringify(finalMetricsReport()));
+        await stageArtifact(FINAL_METRICS_TEST_ROLE, JSON.stringify(testReport()).replace('"split":"test"', '"split":"val"'));
+
+        const result = await trainingMetricsService.ingestFinalMetrics(await jobWithArtifacts());
+
+        expect(result.test.failed).toMatch(/not test/);
+        expect((await overallBySplit()).val).toBeCloseTo(0.79);
     });
 });

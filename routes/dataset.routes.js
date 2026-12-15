@@ -161,8 +161,10 @@ function registerDatasetRoutes(app) {
                                 description:
                                     'The builder is a union of queries, each sent to a split by the person assembling it. Sent in the '
                                     + 'order they were added, because that is what "first" means: an observation matched by two subsets '
-                                    + 'belongs to the earlier one, and a connected frame group spanning two splits is pulled whole into '
-                                    + 'the one its earliest member claimed. Use this **or** `filters`, not both.',
+                                    + 'belongs to the earlier one, and a dive-line spanning two splits is pulled whole into the one its '
+                                    + 'earliest member claimed. **Every observation of a held-out dive-line (`held_out_dive_lines`) goes '
+                                    + 'to `test` whatever its subset asked, and `test` holds nothing else**: other lines asked for `test` '
+                                    + 'go to validation, and the dataset `notes` say so. Use this **or** `filters`, not both.',
                                 items: {
                                     type: 'object',
                                     properties: {
@@ -176,9 +178,11 @@ function registerDatasetRoutes(app) {
                                             type: 'object',
                                             description:
                                                 'Divide this subset across splits in these proportions, normalised, rather than '
-                                                + 'sending it to one. Measured in frames, and each species is divided separately so '
-                                                + 'a rare one reaches every split. Whole connected groups move together, so a '
-                                                + 'near-duplicate picture cannot land in two.',
+                                                + 'sending it to one. Measured in tracks, species by species. Whole dive-lines move '
+                                                + 'together, so no dive is both trained and scored on; validation lines are chosen so every species on two or '
+                                                + 'more lines gets validation tracks near its share, never taking a species’ last '
+                                                + 'training line. A `test` share is added to validation, because `test` is the held-out '
+                                                + 'dive-lines only.',
                                             example: { train: 70, validation: 20, test: 10 },
                                             additionalProperties: { type: 'number' },
                                         },
@@ -415,6 +419,55 @@ function registerDatasetRoutes(app) {
                                 images: { type: 'integer', description: 'Images the build would cut.' },
                                 every_frame: { type: 'integer', description: 'Images every frame of every track would have been.' },
                                 per_split: { type: 'object', additionalProperties: { type: 'integer' } },
+                                held_out: {
+                                    type: 'object',
+                                    description:
+                                        'What the `test` split holds: every observation of a held-out dive-line in the selection, '
+                                        + 'and nothing else. `message` is set when there are none, because an empty test split '
+                                        + 'cannot score a model on unseen dives (#268).',
+                                    properties: {
+                                        observations: { type: 'integer' },
+                                        lines: {
+                                            type: 'array',
+                                            items: {
+                                                type: 'object',
+                                                properties: {
+                                                    project_id: { type: 'integer' },
+                                                    year: { type: 'integer' },
+                                                    dive: { type: 'string' },
+                                                    line: { type: 'string' },
+                                                },
+                                            },
+                                        },
+                                        message: { type: 'string', nullable: true },
+                                    },
+                                },
+                                validation: {
+                                    type: 'object',
+                                    description:
+                                        'Validation is whole dive-lines chosen to cover the species: every species on two or '
+                                        + 'more lines that are not held out gets validation tracks, and none loses its last '
+                                        + 'training line. `missing` names each species that gets none, and why -- `all on one '
+                                        + 'line`, or `its lines are needed for training`. Empty when no validation was asked for.',
+                                    properties: {
+                                        missing: {
+                                            type: 'array',
+                                            items: {
+                                                type: 'object',
+                                                properties: {
+                                                    species_id: { type: 'integer' },
+                                                    comname: { type: 'string' },
+                                                    reason: { type: 'string' },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                                notes: {
+                                    type: 'string',
+                                    nullable: true,
+                                    description: 'What the build will write into the dataset `notes` about its test split, or null.',
+                                },
                                 per_class: {
                                     type: 'array',
                                     items: {
@@ -2287,6 +2340,104 @@ function registerDatasetRoutes(app) {
             }
 
             res.json(await datasetController.getEpochClassMetricsForRun(req.params.id));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'models:read',
+        path: '/api/training_run/:id/epochs/weights',
+        summary: 'Each recorded epoch of one training run, and the one to keep',
+        description:
+            'The epochs whose weights the worker recorded during the run (#391), one entry per epoch -- the newest recording where a resumed run recorded an epoch twice -- with the model each was registered as, if any. Only epochs whose weights are still held are listed: older ones rotate out, keeping the newest twenty, the suggested epoch and any registered one.\n\n'
+            + '`suggested_epoch` is the epoch with the highest validation fitness on the eval split, Ultralytics\' own measure: 0.1 x mAP50 + 0.9 x mAP50-95, the earlier epoch winning a tie. **The held-out score is never used to choose it**, so the held-out score of the chosen epoch stays an honest test. Null when no epoch has both eval figures.\n\n'
+            + 'Empty for a run whose worker records no epochs. Not a 404: the run exists either way.',
+        tags: ['V1 · MachineLearning'],
+        parameters: [
+            { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'The training run.' },
+        ],
+        responses: {
+            200: {
+                description: 'The recorded epochs and the suggested one.',
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                suggested_epoch: { type: 'integer', nullable: true, example: 17 },
+                                epochs: {
+                                    type: 'array',
+                                    items: {
+                                        type: 'object',
+                                        properties: {
+                                            epoch_number: { type: 'integer', example: 17 },
+                                            sha256: { type: 'string' },
+                                            bytes: { type: 'integer', nullable: true },
+                                            recorded_at: { type: 'string', format: 'date-time' },
+                                            model: {
+                                                type: 'object',
+                                                nullable: true,
+                                                description: 'The model these weights were registered as, or null.',
+                                                properties: { id: { type: 'integer' }, name: { type: 'string' } },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const run = await datasetController.getTrainingRunById(req.params.id);
+
+            if (!run) {
+                throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                    `Training run ${req.params.id} was not found.`);
+            }
+
+            res.json(await trainingMetricsController.getEpochWeightsForRun(req.params.id));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'models:write',
+        path: '/api/training_run/:id/epochs/:epoch/register',
+        summary: 'Register one recorded epoch of a training run as a model',
+        description:
+            'Turns the weights recorded for one epoch (#391) into a model, by the same registration a finished run\'s weights go through: copied into the model store, given the species of the dataset it trained on, tied to its training run, and not preferred. Named for the dataset, the day and the epoch.\n\n'
+            + 'Registering the same epoch again answers with the model already made, `existing: true`. A run still going can have an epoch registered; its end-of-run weights are still registered when it finishes.',
+        tags: ['V1 · MachineLearning'],
+        parameters: [
+            { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'The training run.' },
+            { in: 'path', name: 'epoch', required: true, schema: { type: 'integer' }, description: 'The epoch, as the run numbered it.' },
+        ],
+        responses: {
+            200: {
+                description: 'The model.',
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                model: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
+                                existing: { type: 'boolean', description: 'True when this epoch was already registered.' },
+                            },
+                        },
+                    },
+                },
+            },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            409: { description: 'The run cannot be registered as it stands: its dataset records no classes, or nothing says what kind of model it trained.' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await trainingMetricsController.registerEpoch(req.params.id, req.params.epoch));
         }),
     });
 

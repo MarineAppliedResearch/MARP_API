@@ -30,8 +30,11 @@ const runId = Date.now();
 const WEIGHTS = Buffer.from(`fake-weights-${runId}`, 'utf8');
 const WEIGHTS_SHA = require('crypto').createHash('sha256').update(WEIGHTS).digest('hex');
 
-/** Two class names that resolve to exactly one species each. */
-const CLASS_NAMES = ['Lingcod', 'Vermilion Rockfish'];
+/** A common name on more than one species list: Inverts and GULF_Inverts both have it. */
+const SHARED_NAME = 'Red sea urchin';
+
+/** The dataset's classes: one name that is unique, and one that is not. */
+const CLASS_NAMES = ['Lingcod', SHARED_NAME];
 
 let datasetId;
 let parentModelId;
@@ -260,6 +263,23 @@ describe('publishing a training job registers its model', () => {
         // Without these the tracking engine refuses the weights, so a model registered
         // with no species is a model no inference job can run.
         expect(rows.map((r) => r.comname)).toEqual([...CLASS_NAMES].sort());
+    });
+
+    test('its species are the dataset\'s own, though a name is on two lists', async () => {
+        // The case that refused every CAMPA group-1 run: if this name ever stops being
+        // shared, the test below proves nothing, so that is checked first.
+        const [shared] = await db.sequelize.query(
+            'SELECT COUNT(*)::int AS n FROM species WHERE comname = :name',
+            { replacements: { name: SHARED_NAME }, type: db.Sequelize.QueryTypes.SELECT, logging: false }
+        );
+        expect(shared.n).toBeGreaterThan(1);
+
+        const ids = (sql) => db.sequelize.query(sql, {
+            replacements: { id: registeredModelId, datasetId }, type: db.Sequelize.QueryTypes.SELECT, logging: false,
+        }).then((rows) => rows.map((r) => Number(r.species_id)).sort((a, b) => a - b));
+
+        expect(await ids('SELECT species_id FROM model_species WHERE model_id = :id'))
+            .toEqual(await ids('SELECT species_id FROM dataset_classes WHERE dataset_id = :datasetId'));
     });
 
     test('re-reporting the same job does not register a second model', async () => {
