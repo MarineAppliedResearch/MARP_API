@@ -43,6 +43,9 @@ const {
 } = require('../db/final-metrics');
 const ingestRepository = require('../repository/observation-ingest.repository');
 const trainingMetricsRepository = require('../repository/training-metrics.repository');
+const { registerTrainedModel } = require('../repository/trained-model.repository');
+const { suggestedEpoch } = require('../db/epoch-metrics');
+const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 
 class TrainingMetricsService {
     /**
@@ -253,6 +256,91 @@ class TrainingMetricsService {
             name: row.artifact_type,
             content_type: row.metadata ? row.metadata.content_type || null : null,
         };
+    }
+
+    /**
+     * Each recorded epoch of a run, and the one MARP suggests keeping (#391).
+     *
+     * An epoch is listed when its `epoch_weights` are recorded and still on disk, which
+     * is what makes it registrable. The suggestion is over every epoch the run reported,
+     * by validation fitness on the eval split -- never the held-out score.
+     *
+     * @async
+     * @param {number|string} trainingRunId - The run.
+     * @returns {Promise<Object>} `{suggested_epoch, epochs: [{epoch_number, sha256, bytes, recorded_at, model}]}`.
+     */
+    async readEpochWeights(trainingRunId) {
+        const [rows, epochs] = await Promise.all([
+            this.repository.findEpochWeights(trainingRunId),
+            this.repository.findEpochFitness(trainingRunId),
+        ]);
+
+        return {
+            suggested_epoch: suggestedEpoch(epochs),
+            epochs: rows
+                .filter((row) => fs.existsSync(path.join(ARTIFACT_DIRECTORY, row.hash)))
+                .map((row) => ({
+                    epoch_number: Number(row.epoch_number),
+                    sha256: row.hash,
+                    bytes: row.size_mb === null ? null : Math.round(row.size_mb * 1024 * 1024),
+                    recorded_at: row.created_at,
+                    model: row.model_id ? { id: Number(row.model_id), name: row.model_name } : null,
+                })),
+        };
+    }
+
+    /**
+     * Register one recorded epoch of a run as a model (#391).
+     *
+     * Through `registerTrainedModel`, the path the end-of-run weights take, so the model
+     * gets the dataset's species and its run in the same way. Registering the same epoch
+     * twice answers with the model already made.
+     *
+     * @async
+     * @param {number|string} trainingRunId - The run.
+     * @param {number|string} epochNumber - The epoch.
+     * @returns {Promise<Object>} `{model: {id, name}, existing}`.
+     * @throws {ApiError} 400 for a bad epoch, 404 when the run or that epoch's weights are not here.
+     */
+    async registerEpoch(trainingRunId, epochNumber) {
+        const epoch = Number(epochNumber);
+        if (!Number.isInteger(epoch) || epoch < 0) {
+            throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'epoch must be a whole number of zero or more.');
+        }
+
+        const job = await this.repository.findJobOfRun(trainingRunId);
+        if (!job) {
+            throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                `Training run ${trainingRunId} was not found, or no GPU job produced it.`);
+        }
+
+        const recorded = (await this.repository.findEpochWeights(trainingRunId))
+            .find((row) => Number(row.epoch_number) === epoch);
+        if (!recorded || !fs.existsSync(path.join(ARTIFACT_DIRECTORY, recorded.hash))) {
+            throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                `Epoch ${epoch} of training run ${trainingRunId} has no recorded weights.`);
+        }
+
+        const transaction = await this.db.sequelize.transaction();
+
+        try {
+            const made = await registerTrainedModel({
+                db: this.db, job, transaction, artifact: { hash: recorded.hash }, epoch,
+            });
+            await transaction.commit();
+
+            return { model: { id: made.id, name: made.name }, existing: Boolean(made.existing) };
+        } catch (error) {
+            await transaction.rollback();
+
+            /* The registration's own refusals -- a dataset with no recorded classes, a
+               model kind nobody can tell -- are plain errors naming what to fix, and are
+               about the run's state rather than a fault here. A database error is not. */
+            if (error && error.name === 'Error') {
+                throw new ApiError(409, ERROR_CODES.CONFLICT, error.message);
+            }
+            throw error;
+        }
     }
 
     /**

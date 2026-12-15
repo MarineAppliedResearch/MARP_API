@@ -59,6 +59,9 @@ const SUBSYSTEMS = {
             'gpu-job-worker-controls',
             // #319: a paused training run carries on from its checkpoint.
             'gpu-training-resume',
+            // #391: every epoch's weights and resume point recorded mid-run, rotated,
+            // scored on the held-out lines, and registrable as a model.
+            'gpu-epoch-artifacts',
             'gpu-job-list',
             'gpu-pool-telemetry',
             'gpu-telemetry-series',

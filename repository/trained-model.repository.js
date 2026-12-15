@@ -87,37 +87,29 @@ function composeName(datasetName, when) {
  * that published no weights, or that has already been registered — the last being what
  * makes a re-reported job produce one model rather than two.
  *
+ * **Also how one recorded epoch becomes a model** (#391): given `artifact`, it registers
+ * those weights -- an `epoch_weights` artifact of the job -- instead of the end-of-run
+ * `weights`, by the same path, so an epoch model knows its species and its run exactly as
+ * the end-of-run one does.
+ *
  * @async
  * @param {Object} params - The call.
  * @param {Object} params.db - The models object.
  * @param {Object} params.job - The job row, with `id`, `kind` and `spec`.
  * @param {Object} params.transaction - The open transaction.
- * @returns {Promise<Object|null>} `{id, name, species}` when one was registered.
+ * @param {?{hash: string}} [params.artifact] - The weights to register; the job's newest
+ *   `weights` artifact when omitted.
+ * @param {?number} [params.epoch] - The epoch those weights are from, for the notes.
+ * @returns {Promise<Object|null>} `{id, name, species}` when one was registered. With
+ *   `artifact`, weights already registered from this run return `{id, name, existing: true}`.
  */
-async function registerTrainedModel({ db, job, transaction }) {
+async function registerTrainedModel({ db, job, transaction, artifact: chosen = null, epoch = null }) {
     if (!job || job.kind !== 'training') return null;
 
     const spec = job.spec || {};
 
-    // Already registered. The check is the job, not the hash: re-reporting a finished job
-    // must not produce a second model, and the weights of one run are one model. Keyed on
-    // `training_run_id` since #321; it used to parse a sentence in `notes`.
-    const [existing] = await db.sequelize.query(
-        `SELECT m.id FROM ml_models m
-           JOIN training_runs r ON r.id = m.training_run_id
-          WHERE r.job_id = :jobId
-          LIMIT 1`,
-        {
-            replacements: { jobId: job.id },
-            type: db.Sequelize.QueryTypes.SELECT,
-            transaction,
-            logging: false,
-        }
-    );
-    if (existing) return null;
-
-    // The weights, as the worker published them.
-    const [artifact] = await db.sequelize.query(
+    // The weights, as the worker published them -- or the epoch somebody chose.
+    const [artifact] = chosen ? [chosen] : await db.sequelize.query(
         `SELECT hash, path FROM artifacts
           WHERE job_id = :jobId AND artifact_type = :role
           ORDER BY id DESC LIMIT 1`,
@@ -132,6 +124,24 @@ async function registerTrainedModel({ db, job, transaction }) {
     // A run that finished without publishing weights has nothing to register. That is a
     // real outcome -- a job stopped before its first improvement -- and not an error.
     if (!artifact || !artifact.hash) return null;
+
+    // Already registered: the same weights from one run are one model. Keyed on the
+    // weights since #391 rather than on the job alone, because a run can now register an
+    // epoch mid-run and must still register its end-of-run weights when it finishes.
+    const [existing] = await db.sequelize.query(
+        `SELECT m.id, m.name FROM ml_models m
+           JOIN training_runs r ON r.id = m.training_run_id
+          WHERE r.job_id = :jobId
+            AND m.artifact_sha256 = :sha256
+          LIMIT 1`,
+        {
+            replacements: { jobId: job.id, sha256: String(artifact.hash).toLowerCase() },
+            type: db.Sequelize.QueryTypes.SELECT,
+            transaction,
+            logging: false,
+        }
+    );
+    if (existing) return chosen ? { id: Number(existing.id), name: existing.name, existing: true } : null;
 
     const source = path.join(ARTIFACT_DIRECTORY, artifact.hash);
     if (!fs.existsSync(source)) {
@@ -160,7 +170,8 @@ async function registerTrainedModel({ db, job, transaction }) {
     // A name nobody else has. The suffix is a counter rather than a timestamp, because two
     // runs over one dataset on one day is the case this exists for and `-2` says that
     // plainly.
-    const base = composeName(dataset.name, new Date());
+    // An epoch's model says which epoch in its name, so two from one run tell apart.
+    const base = composeName(dataset.name, new Date()) + (Number.isInteger(epoch) ? `-epoch-${epoch}` : '');
     const name = await uniqueName(db, base, transaction);
 
     // Copied into the model store, because that is where the route that serves models
@@ -214,7 +225,9 @@ async function registerTrainedModel({ db, job, transaction }) {
                 storagePath: relative,
                 sha256: String(artifact.hash).toLowerCase(),
                 /* The sentence stays as the human-readable provenance. */
-                notes: `Weights ${artifact.hash} trained by GPU job ${job.id}.`,
+                notes: Number.isInteger(epoch)
+                    ? `Weights ${artifact.hash} from epoch ${epoch}, trained by GPU job ${job.id}.`
+                    : `Weights ${artifact.hash} trained by GPU job ${job.id}.`,
                 rules: decisionRules ? JSON.stringify(decisionRules) : null,
                 jobId: job.id,
             },

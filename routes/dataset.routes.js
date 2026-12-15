@@ -2346,6 +2346,104 @@ function registerDatasetRoutes(app) {
     registerVersionedRoute(app, {
         method: 'get',
         permission: 'models:read',
+        path: '/api/training_run/:id/epochs/weights',
+        summary: 'Each recorded epoch of one training run, and the one to keep',
+        description:
+            'The epochs whose weights the worker recorded during the run (#391), one entry per epoch -- the newest recording where a resumed run recorded an epoch twice -- with the model each was registered as, if any. Only epochs whose weights are still held are listed: older ones rotate out, keeping the newest twenty, the suggested epoch and any registered one.\n\n'
+            + '`suggested_epoch` is the epoch with the highest validation fitness on the eval split, Ultralytics\' own measure: 0.1 x mAP50 + 0.9 x mAP50-95, the earlier epoch winning a tie. **The held-out score is never used to choose it**, so the held-out score of the chosen epoch stays an honest test. Null when no epoch has both eval figures.\n\n'
+            + 'Empty for a run whose worker records no epochs. Not a 404: the run exists either way.',
+        tags: ['V1 · MachineLearning'],
+        parameters: [
+            { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'The training run.' },
+        ],
+        responses: {
+            200: {
+                description: 'The recorded epochs and the suggested one.',
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                suggested_epoch: { type: 'integer', nullable: true, example: 17 },
+                                epochs: {
+                                    type: 'array',
+                                    items: {
+                                        type: 'object',
+                                        properties: {
+                                            epoch_number: { type: 'integer', example: 17 },
+                                            sha256: { type: 'string' },
+                                            bytes: { type: 'integer', nullable: true },
+                                            recorded_at: { type: 'string', format: 'date-time' },
+                                            model: {
+                                                type: 'object',
+                                                nullable: true,
+                                                description: 'The model these weights were registered as, or null.',
+                                                properties: { id: { type: 'integer' }, name: { type: 'string' } },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const run = await datasetController.getTrainingRunById(req.params.id);
+
+            if (!run) {
+                throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                    `Training run ${req.params.id} was not found.`);
+            }
+
+            res.json(await trainingMetricsController.getEpochWeightsForRun(req.params.id));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'models:write',
+        path: '/api/training_run/:id/epochs/:epoch/register',
+        summary: 'Register one recorded epoch of a training run as a model',
+        description:
+            'Turns the weights recorded for one epoch (#391) into a model, by the same registration a finished run\'s weights go through: copied into the model store, given the species of the dataset it trained on, tied to its training run, and not preferred. Named for the dataset, the day and the epoch.\n\n'
+            + 'Registering the same epoch again answers with the model already made, `existing: true`. A run still going can have an epoch registered; its end-of-run weights are still registered when it finishes.',
+        tags: ['V1 · MachineLearning'],
+        parameters: [
+            { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'The training run.' },
+            { in: 'path', name: 'epoch', required: true, schema: { type: 'integer' }, description: 'The epoch, as the run numbered it.' },
+        ],
+        responses: {
+            200: {
+                description: 'The model.',
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                model: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
+                                existing: { type: 'boolean', description: 'True when this epoch was already registered.' },
+                            },
+                        },
+                    },
+                },
+            },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            409: { description: 'The run cannot be registered as it stands: its dataset records no classes, or nothing says what kind of model it trained.' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await trainingMetricsController.registerEpoch(req.params.id, req.params.epoch));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'models:read',
         path: '/api/training_run/:id/metrics',
         summary: 'What one training run measured when it finished',
         description:

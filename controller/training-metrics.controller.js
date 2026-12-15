@@ -65,6 +65,29 @@ class TrainingMetricsController {
         logger.info('Controller: locateArtifact');
         return await trainingMetricsService.locateArtifact(runId, hash);
     }
+
+    /**
+     * Each recorded epoch of a run, and the suggested one (#391).
+     *
+     * @param {number|string} runId - The run.
+     * @returns {Promise<Object>}
+     */
+    async getEpochWeightsForRun(runId) {
+        logger.info('Controller: getEpochWeightsForRun');
+        return await trainingMetricsService.readEpochWeights(runId);
+    }
+
+    /**
+     * Register one recorded epoch of a run as a model (#391).
+     *
+     * @param {number|string} runId - The run.
+     * @param {number|string} epoch - The epoch.
+     * @returns {Promise<Object>}
+     */
+    async registerEpoch(runId, epoch) {
+        logger.info('Controller: registerEpoch');
+        return await trainingMetricsService.registerEpoch(runId, epoch);
+    }
 }
 
 module.exports = new TrainingMetricsController();

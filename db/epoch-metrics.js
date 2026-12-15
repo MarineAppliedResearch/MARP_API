@@ -94,6 +94,16 @@ const EPOCH_METRIC_NAMES = {
     duration_seconds: 'duration_seconds',
     start_offset_s: 'start_offset_s',
     end_offset_s: 'end_offset_s',
+
+    /* **The held-out dive-lines' score, taken every epoch** (#391). The worker validates
+       the weights it just trained on the dataset's `test` split -- dive-lines no training
+       run uses -- and names the results itself, with a `test/` prefix. Kept apart from
+       the unprefixed columns, which are the eval split, and never used to pick an epoch
+       (see `suggestedEpoch`), so the score of the epoch chosen stays an honest test. */
+    test_precision: 'test/precision',
+    test_recall: 'test/recall',
+    test_map50: 'test/mAP50',
+    test_map5095: 'test/mAP50-95',
 };
 
 /**
@@ -208,4 +218,63 @@ function readPhase(phase) {
     return { epoch: kind === 'epoch', known: true };
 }
 
-module.exports = { EPOCH_METRIC_NAMES, METRIC_PHASES, epochMetrics, readPhase };
+/**
+ * Ultralytics' own validation fitness for a detector: how it ranks checkpoints for
+ * `best.pt` (#391). Weights over the eval split's mAP50 and mAP50-95.
+ *
+ * @constant
+ * @type {{map50: number, map5095: number}}
+ */
+const FITNESS_WEIGHTS = Object.freeze({ map50: 0.1, map5095: 0.9 });
+
+/**
+ * One epoch's validation fitness, or null when it has no eval mAP to rank by.
+ *
+ * Reads `map50` and `map5095`, which are the eval split. **Never the `test_` columns**:
+ * picking by the held-out score would make it a second validation set and leave the
+ * chosen epoch without an honest test.
+ *
+ * @param {Object} epoch - An `epochs` row, or anything with `map50` and `map5095`.
+ * @returns {?number} The fitness.
+ */
+function epochFitness(epoch) {
+    const read = (value) => (value === null || value === undefined || value === '' ? null : Number(value));
+    const map50 = read(epoch && epoch.map50);
+    const map5095 = read(epoch && epoch.map5095);
+
+    if (!Number.isFinite(map50) || !Number.isFinite(map5095)) return null;
+
+    return FITNESS_WEIGHTS.map50 * map50 + FITNESS_WEIGHTS.map5095 * map5095;
+}
+
+/**
+ * The epoch MARP suggests keeping: the highest validation fitness (#391).
+ *
+ * **The earlier epoch wins a tie**, as it does in Ultralytics, which replaces `best.pt`
+ * only on a strictly better fitness. An epoch without both eval figures is not ranked; a
+ * run with none -- a classifier, or a run that has not finished an epoch -- has no
+ * suggestion.
+ *
+ * @param {Object[]} epochs - The run's epochs, each with `epoch_number`, `map50`, `map5095`.
+ * @returns {?number} The suggested `epoch_number`, or null.
+ */
+function suggestedEpoch(epochs) {
+    let best = null;
+
+    for (const epoch of epochs || []) {
+        const fitness = epochFitness(epoch);
+        const number = Number(epoch.epoch_number);
+
+        if (fitness === null || !Number.isInteger(number)) continue;
+
+        if (!best || fitness > best.fitness || (fitness === best.fitness && number < best.number)) {
+            best = { fitness, number };
+        }
+    }
+
+    return best ? best.number : null;
+}
+
+module.exports = {
+    EPOCH_METRIC_NAMES, METRIC_PHASES, FITNESS_WEIGHTS, epochMetrics, readPhase, epochFitness, suggestedEpoch,
+};

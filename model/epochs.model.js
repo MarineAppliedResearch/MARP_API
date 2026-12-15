@@ -327,6 +327,54 @@ module.exports = (sequelize, DataTypes) => {
       },
 
       // -------------------------------
+      // THE HELD-OUT DIVE-LINES, EVERY EPOCH (#391)
+      //
+      // The worker scores each epoch's weights on the dataset's test split as well as the
+      // eval one. Unprefixed columns stay the eval split; these are the held-out score,
+      // shown beside it and never used to choose an epoch.
+      // -------------------------------
+
+      test_precision: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+        comment:
+          'Precision on the held-out dive-lines at the end of this epoch.',
+        jsonSchema: {
+            description: 'Precision on the held-out test split of the dataset -- dive-lines no training run uses -- scored by the worker at the end of this epoch (#391). Null when the dataset has no test split or the worker did not score it. Never used to pick an epoch.',
+        },
+      },
+
+      test_recall: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+        comment:
+          'Recall on the held-out dive-lines at the end of this epoch.',
+        jsonSchema: {
+            description: 'Recall on the held-out test split at the end of this epoch (#391). Null when not scored.',
+        },
+      },
+
+      test_map50: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+        comment:
+          'mAP at 0.5 IoU on the held-out dive-lines at the end of this epoch.',
+        jsonSchema: {
+            description: 'Mean Average Precision at 0.5 IoU on the held-out test split at the end of this epoch (#391). The map50 column beside it is the eval split. Null when not scored.',
+        },
+      },
+
+      test_map5095: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+        comment:
+          'mAP over IoU 0.5-0.95 on the held-out dive-lines at the end of this epoch.',
+        jsonSchema: {
+            description: 'Mean Average Precision averaged over IoU 0.5-0.95 on the held-out test split at the end of this epoch (#391). Null when not scored.',
+        },
+      },
+
+      // -------------------------------
       // WHERE THE EPOCH SAT IN THE RUN
       //
       // Elapsed seconds since training began, not instants: "ordering and duration only
