@@ -666,7 +666,8 @@ test('a finished run with no artifacts shows nothing where they would be', async
   const detail = await open(screen, 21779);
   const heads = [...detail.querySelectorAll('.evaluation-card h5')].map((h) => h.textContent.trim());
 
-  assert.deepEqual(heads, ['Loss', 'Validation quality'],
+  // The epochs table (#391) is something it has: one reported epoch.
+  assert.deepEqual(heads, ['Loss', 'Validation quality', 'Epochs'],
     'the charts it has, and no frames around what it does not');
 
   for (const filler of [/trainer measures them/, /worker publishes/, /worker uploads/,
@@ -2213,7 +2214,7 @@ test('detection keeps every section and its own headline', async (t) => {
   const heads = [...detail.querySelectorAll('.evaluation-card h5')].map((h) => h.textContent.trim());
 
   assert.deepEqual(heads,
-    ['Loss', 'Validation quality', 'Confusion matrix', 'Per-class quality', 'Threshold curves', 'Training output']);
+    ['Loss', 'Validation quality', 'Epochs', 'Confusion matrix', 'Per-class quality', 'Threshold curves', 'Training output']);
   assert.ok([...detail.querySelectorAll('.jobmetric span')].map((s) => s.textContent)
     .includes('Best mAP@50'));
 });

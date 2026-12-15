@@ -1550,6 +1550,33 @@
   }
 
   /**
+   * `GET /api/v2/training_run/:id/epochs/weights` -- the epochs whose weights the worker
+   * recorded, and the one MARP suggests keeping (#391).
+   *
+   * `{suggested_epoch, epochs: [{epoch_number, sha256, bytes, recorded_at, model}]}`;
+   * `model` is what an epoch was registered as, or null.
+   *
+   * @param {number|string} runId - The training run.
+   * @returns {Promise<Object>}
+   */
+  function trainingRunEpochWeights(runId) {
+    return request(`/training_run/${encodeURIComponent(runId)}/epochs/weights`);
+  }
+
+  /**
+   * `POST /api/v2/training_run/:id/epochs/:epoch/register` -- register one recorded epoch
+   * as a model, by the same path a finished run's weights take (#391).
+   *
+   * @param {number|string} runId - The training run.
+   * @param {number} epoch - The epoch.
+   * @returns {Promise<Object>} `{model: {id, name}, existing}`.
+   */
+  function registerTrainingEpoch(runId, epoch) {
+    return request(`/training_run/${encodeURIComponent(runId)}/epochs/${encodeURIComponent(epoch)}/register`,
+      { method: 'POST' });
+  }
+
+  /**
    * `GET /api/v2/training_run/:id/pace` -- how fast the epochs are going.
    *
    * `gpu_attempt_progress`, sampled about once a minute while the attempt runs: one
@@ -2108,6 +2135,8 @@
     trainingRunMetrics,
     trainingRunCurves,
     trainingRunArtifacts,
+    trainingRunEpochWeights,
+    registerTrainingEpoch,
     listDatasetBuilds,
     datasetComposition,
     datasetBuildQueue,

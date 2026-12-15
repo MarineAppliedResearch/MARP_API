@@ -808,12 +808,14 @@ body[data-topbar="hidden"] .topbar { margin-top: calc(-1 * var(--topbar-h, 0px))
 .eval-tabs button:focus-visible { outline: 2px solid var(--cyan-300); outline-offset: -2px; }
 .eval-view { min-width: 0; display: grid; gap: 12px; }
 .class-metrics-wrap { min-width: 0; overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--r-sm); }
-.class-metrics { width: 100%; min-width: 720px; border-collapse: collapse; color: var(--text); font-size: 10.5px; }
-.class-metrics th, .class-metrics td { padding: 8px 10px; border-bottom: 1px solid var(--hairline); text-align: right; white-space: nowrap; }
-.class-metrics thead th { color: var(--faint); font-size: 8.5px; letter-spacing: .07em; text-transform: uppercase; background: var(--sunk); }
-.class-metrics th:first-child { position: sticky; left: 0; z-index: 1; text-align: left; color: var(--white); background: var(--card-flat); }
-.class-metrics thead th:first-child { z-index: 2; background: var(--sunk); }
-.class-metrics tbody tr:last-child th, .class-metrics tbody tr:last-child td { border-bottom: 0; }
+/* The epochs table (#391) is the same table as the per-class one, under its own name. */
+.class-metrics, .epoch-metrics { width: 100%; min-width: 720px; border-collapse: collapse; color: var(--text); font-size: 10.5px; }
+.class-metrics th, .class-metrics td, .epoch-metrics th, .epoch-metrics td { padding: 8px 10px; border-bottom: 1px solid var(--hairline); text-align: right; white-space: nowrap; }
+.class-metrics thead th, .epoch-metrics thead th { color: var(--faint); font-size: 8.5px; letter-spacing: .07em; text-transform: uppercase; background: var(--sunk); }
+.class-metrics th:first-child, .epoch-metrics th:first-child { position: sticky; left: 0; z-index: 1; text-align: left; color: var(--white); background: var(--card-flat); }
+.class-metrics thead th:first-child, .epoch-metrics thead th:first-child { z-index: 2; background: var(--sunk); }
+.class-metrics tbody tr:last-child th, .class-metrics tbody tr:last-child td,
+.epoch-metrics tbody tr:last-child th, .epoch-metrics tbody tr:last-child td { border-bottom: 0; }
 .eight-class { max-width: 620px; }
 .threshold-mark { stroke: var(--white); stroke-width: 1.2; stroke-dasharray: 3 3; opacity: .65; }
 .threshold-label { fill: var(--white); font: 600 9px var(--body-font); }

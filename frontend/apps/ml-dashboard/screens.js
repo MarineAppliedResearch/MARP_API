@@ -3063,6 +3063,9 @@ function thresholdCurves(curves, state, published) {
  */
 const INGEST_ARTIFACTS = ['final_metrics', 'final_metrics_test', 'metrics_curves'];
 
+/** The roles a worker records every epoch (#391), which the epochs table shows instead. */
+const EPOCH_ARTIFACTS = ['epoch_weights', 'resume'];
+
 function trainingPlots(plots) {
   /* What each of YOLO's own outputs is, in words. Anything not named here is still shown,
      under its own filename -- a plot nobody has described is better seen than hidden. */
@@ -3226,6 +3229,78 @@ function openPlotViewer(figures, start) {
 }
 
 /**
+ * Every epoch of a run, eval beside held-out, with a way to keep any recorded one (#391).
+ *
+ * **The eval split and the held-out dive-lines side by side, each named.** The unprefixed
+ * epoch columns are the eval split; `test_*` are the dive-lines no training run uses,
+ * which the worker scores every epoch. The suggested epoch is chosen by the API on the
+ * eval split alone, so the held-out figures of that row stay an honest test.
+ *
+ * **Register reuses the end-of-run registration**, through
+ * `POST /training_run/:id/epochs/:epoch/register`; an epoch already registered shows its
+ * model instead. An epoch with no recorded weights -- an older worker, or one rotated
+ * out -- gets a dash, and a run with none at all has no Weights column.
+ *
+ * @param {Object[]} epochs - `GET /training_run/:id/epochs`, earliest first.
+ * @param {?Object} recorded - `GET /training_run/:id/epochs/weights`, or null when unread.
+ * @returns {string} The card, or nothing for a run with no epochs.
+ */
+function epochTable(epochs, recorded) {
+  if (!epochs.length) return '';
+
+  const HELD_OUT_TITLE = 'Scored on the held-out dive-lines, which no training run ever uses';
+  const cell = (value) => (value === null || value === undefined
+    ? '<td><span class="dash" title="Not reported">&mdash;</span></td>'
+    : `<td>${Number(value).toFixed(3)}</td>`);
+
+  // "Not scored" for a run no epoch of which was scored held-out, as the per-class table says it.
+  const heldOutScored = epochs.some((epoch) => ['test_precision', 'test_recall', 'test_map50', 'test_map5095']
+    .some((key) => epoch[key] !== null && epoch[key] !== undefined));
+  const heldOutCell = (value) => (heldOutScored
+    ? cell(value).replace('<td>', `<td title="${HELD_OUT_TITLE}">`)
+    : `<td class="faint" title="${HELD_OUT_TITLE}">not scored</td>`);
+
+  const weights = recorded && Array.isArray(recorded.epochs) ? recorded.epochs : [];
+  const byEpoch = new Map(weights.map((one) => [Number(one.epoch_number), one]));
+  const suggested = recorded && Number.isInteger(recorded.suggested_epoch) ? recorded.suggested_epoch : null;
+
+  const weightsCell = (number) => {
+    const one = byEpoch.get(number);
+
+    if (!one) return '<td><span class="dash" title="No weights recorded for this epoch">&mdash;</span></td>';
+    if (one.model) {
+      return `<td><a href="./models.html?model=${encodeURIComponent(one.model.id)}" title="The model these weights were registered as">`
+        + `${escapeHtml(one.model.name)}</a></td>`;
+    }
+
+    return `<td><button class="btn sm" type="button" data-register-epoch="${number}">Register as model</button></td>`;
+  };
+
+  const body = epochs.map((epoch) => {
+    const number = Number(epoch.epoch_number);
+    const isSuggested = number === suggested;
+
+    return `<tr${isSuggested ? ' data-suggested' : ''}><th scope="row">${number}`
+      + `${isSuggested ? ' <span class="tag training" title="Highest validation fitness on the eval split: 0.1 &times; mAP@50 + 0.9 &times; mAP@50&ndash;95">Suggested</span>' : ''}</th>`
+      + cell(epoch.precision) + cell(epoch.recall) + cell(epoch.map50) + cell(epoch.map5095)
+      + heldOutCell(epoch.test_precision) + heldOutCell(epoch.test_recall)
+      + heldOutCell(epoch.test_map50) + heldOutCell(epoch.test_map5095)
+      + (weights.length ? weightsCell(number) : '')
+      + '</tr>';
+  }).join('');
+
+  const heads = ['Eval precision', 'Eval recall', 'Eval mAP@50', 'Eval mAP@50&ndash;95'].map((label) => `<th>${label}</th>`).join('')
+    + ['Held-out precision', 'Held-out recall', 'Held-out mAP@50', 'Held-out mAP@50&ndash;95']
+      .map((label) => `<th title="${HELD_OUT_TITLE}">${label}</th>`).join('')
+    + (weights.length ? '<th>Weights</th>' : '');
+
+  return '<article class="evaluation-card epoch-table"><header><div><h5>Epochs</h5>'
+    + `<p>${epochs.length} reported${suggested === null ? '' : ` &middot; epoch ${suggested} suggested`}</p></div></header>`
+    + `<div class="class-metrics-wrap"><table class="epoch-metrics"><thead><tr><th>Epoch</th>${heads}</tr></thead>`
+    + `<tbody>${body}</tbody></table></div></article>`;
+}
+
+/**
  * What a run looks like inside its row.
  *
  * @param {Object} run - The training run.
@@ -3346,7 +3421,10 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
   const everyFile = Array.isArray(found.files) ? found.files : [];
   /* The gallery shows what the trainer drew. The two MARP reads instead are reachable
      from the matrix card, where somebody checking a number would look for them. */
-  const files = everyFile.filter((file) => !INGEST_ARTIFACTS.includes(file.name));
+  /* Nor the per-epoch weights and resume points (#391): up to twenty-two files that are
+     the epochs table's business, not pictures of the run. */
+  const files = everyFile.filter((file) => !INGEST_ARTIFACTS.includes(file.name)
+    && !EPOCH_ARTIFACTS.includes(file.name));
   const raw = everyFile.filter((file) => INGEST_ARTIFACTS.includes(file.name));
   /* The split a confusion matrix is for is its own; the first is the validation one in
      every run so far, and the card names whichever it drew rather than assuming. */
@@ -3374,7 +3452,9 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
     files: () => trainingPlots(files),
   };
   const wanted = (plan && plan.sections) || Object.keys(drawn);
-  const evaluation = wanted.map((section) => (drawn[section] ? drawn[section]() : '')).join('');
+  /* The epochs table leads, for a task scored by mAP: its eval columns are those (#391). */
+  const evaluation = (headline.from === 'map50' ? epochTable(epochs, found.epochWeights || null) : '')
+    + wanted.map((section) => (drawn[section] ? drawn[section]() : '')).join('');
 
   /* The inner content only; `trainingJobDetail` owns the wrapper, because it puts the
      live attempt block above this and the two have to sit in one panel. */
@@ -3606,7 +3686,7 @@ function wireTrainingJobDetail(head, detail) {
         /* **Settled, not awaited together.** The epochs are the charts and the pace is
            two figures beside them; a pace route that is slow or missing on an older MARP
            should cost those two figures, not the panel. */
-        const [gotEpochs, gotPace, gotMetrics, gotFiles, gotClasses] = await Promise.allSettled([
+        const [gotEpochs, gotPace, gotMetrics, gotFiles, gotClasses, gotWeights] = await Promise.allSettled([
           window.MarpApi.trainingRunEpochs(run.id),
           window.MarpApi.trainingRunPace(run.id),
           window.MarpApi.trainingRunMetrics(run.id),
@@ -3614,6 +3694,10 @@ function wireTrainingJobDetail(head, detail) {
           /* Settled like the rest: an older API without the route costs these charts only. */
           window.MarpApi.trainingRunEpochClasses
             ? window.MarpApi.trainingRunEpochClasses(run.id) : Promise.resolve([]),
+          /* The recorded epochs and the suggested one (#391); without them the epochs
+             table still draws, with no Weights column and nothing marked. */
+          window.MarpApi.trainingRunEpochWeights
+            ? window.MarpApi.trainingRunEpochWeights(run.id) : Promise.resolve(null),
         ]);
 
         if (gotEpochs.status === 'rejected') throw gotEpochs.reason;
@@ -3633,6 +3717,7 @@ function wireTrainingJobDetail(head, detail) {
           matrices: Array.isArray(measured.confusion_matrices) ? measured.confusion_matrices : [],
           files: gotFiles.status === 'fulfilled' ? gotFiles.value : [],
           classEpochs: gotClasses.status === 'fulfilled' && Array.isArray(gotClasses.value) ? gotClasses.value : [],
+          epochWeights: gotWeights.status === 'fulfilled' ? gotWeights.value : null,
           curves: trainingCurvesByRun.get(run.id) || [],
           curvesState: trainingCurvesByRun.has(run.id) ? 'read' : 'unread',
           steps: await readTrainingSteps(run.id),
@@ -3646,6 +3731,32 @@ function wireTrainingJobDetail(head, detail) {
 
     cell.innerHTML = trainingJobDetail(view, run, epochs, pace, evidence);
     if ($('[data-job-attempts]', cell)) fillJobAttempts(cell, jobId);
+
+    /* **Register an epoch as a model** (#391). Wired once per cell rather than per redraw:
+       this function runs every five seconds on an open run, and a listener added each
+       time would register one click once per poll so far. */
+    if (run && !cell.dataset.registerWired) {
+      cell.dataset.registerWired = 'true';
+      cell.addEventListener('click', async (event) => {
+        const button = event.target.closest && event.target.closest('[data-register-epoch]');
+
+        if (!button || button.disabled) return;
+
+        const runNow = trainingRunsByJob.get(jobId);
+        if (!runNow) return;
+
+        button.disabled = true;
+        button.textContent = 'Registering…';
+
+        try {
+          await window.MarpApi.registerTrainingEpoch(runNow.id, Number(button.dataset.registerEpoch));
+          await detail.redraw();
+        } catch (error) {
+          button.textContent = `Could not register (${error.status || 'no answer'})`;
+          if (error.message) button.title = error.message;
+        }
+      });
+    }
 
     /* **The curves are fetched on asking, once per run.** A thousand points per class is
        a megabyte a panel should not pull on every expansion, still less on every
