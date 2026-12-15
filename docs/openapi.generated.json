@@ -7545,6 +7545,30 @@
             "description": "Share of validation images whose correct class was among the top five predictions, 0 to 1. On a short class list this saturates at 1.0 early and says little; it is kept because the trainer reports it, and a run that stops reporting it should look different from one measuring zero.",
             "example": 0.99
           },
+          "test_precision": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Precision on the held-out test split of the dataset -- dive-lines no training run uses -- scored by the worker at the end of this epoch (#391). Null when the dataset has no test split or the worker did not score it. Never used to pick an epoch."
+          },
+          "test_recall": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Recall on the held-out test split at the end of this epoch (#391). Null when not scored."
+          },
+          "test_map50": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Mean Average Precision at 0.5 IoU on the held-out test split at the end of this epoch (#391). The map50 column beside it is the eval split. Null when not scored."
+          },
+          "test_map5095": {
+            "type": "number",
+            "format": "float",
+            "nullable": true,
+            "description": "Mean Average Precision averaged over IoU 0.5-0.95 on the held-out test split at the end of this epoch (#391). Null when not scored."
+          },
           "start_offset_s": {
             "type": "number",
             "format": "float",
@@ -13500,6 +13524,169 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/training_run/{id}/epochs/weights": {
+      "get": {
+        "summary": "Each recorded epoch of one training run, and the one to keep",
+        "description": "The epochs whose weights the worker recorded during the run (#391), one entry per epoch -- the newest recording where a resumed run recorded an epoch twice -- with the model each was registered as, if any. Only epochs whose weights are still held are listed: older ones rotate out, keeping the newest twenty, the suggested epoch and any registered one.\n\n`suggested_epoch` is the epoch with the highest validation fitness on the eval split, Ultralytics' own measure: 0.1 x mAP50 + 0.9 x mAP50-95, the earlier epoch winning a tie. **The held-out score is never used to choose it**, so the held-out score of the chosen epoch stays an honest test. Null when no epoch has both eval figures.\n\nEmpty for a run whose worker records no epochs. Not a 404: the run exists either way. Requires the `models:read` permission.",
+        "tags": [
+          "V2 · MachineLearning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The training run."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recorded epochs and the suggested one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "suggested_epoch": {
+                      "type": "integer",
+                      "nullable": true,
+                      "example": 17
+                    },
+                    "epochs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "epoch_number": {
+                            "type": "integer",
+                            "example": 17
+                          },
+                          "sha256": {
+                            "type": "string"
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "recorded_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "model": {
+                            "type": "object",
+                            "nullable": true,
+                            "description": "The model these weights were registered as, or null.",
+                            "properties": {
+                              "id": {
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/training_run/{id}/epochs/{epoch}/register": {
+      "post": {
+        "summary": "Register one recorded epoch of a training run as a model",
+        "description": "Turns the weights recorded for one epoch (#391) into a model, by the same registration a finished run's weights go through: copied into the model store, given the species of the dataset it trained on, tied to its training run, and not preferred. Named for the dataset, the day and the epoch.\n\nRegistering the same epoch again answers with the model already made, `existing: true`. A run still going can have an epoch registered; its end-of-run weights are still registered when it finishes. Requires the `models:write` permission.",
+        "tags": [
+          "V2 · MachineLearning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The training run."
+          },
+          {
+            "in": "path",
+            "name": "epoch",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The epoch, as the run numbered it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "existing": {
+                      "type": "boolean",
+                      "description": "True when this epoch was already registered."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "The run cannot be registered as it stands: its dataset records no classes, or nothing says what kind of model it trained."
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
