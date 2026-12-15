@@ -1,83 +1,116 @@
 ---
-task: MarineAppliedResearch/MARP_API#268
-repos: [MARP_API, marp-inference-worker]
+task: MarineAppliedResearch/MARP_API#393
+repos: [MARP_API]
 status: implementing
 needs: []
 ---
 
 ## Goal
 
-Every detection training run is judged on dives no model has ever trained on, and the
-ML Dashboard shows that score, per species, at the end of the run. Today validation and
-test share dives with training, the model is chosen and reported on the same split, and
-the test split is built but never scored -- so the numbers on the dashboard overstate how
-well a model will do on a new dive, and cannot tell a better run from a worse one.
+MARP holds the ROV's position and sensor record for every dive, one reading per second,
+beside the annotations made from that dive's video. CAMPA and the Gulf projects (SALT,
+MERCI) use the same tables. The position data already processed for CAMPA 2024, CAMPA 2025
+and SALT/MERCI loads through a checked-in loader, so the same steps run on the testing
+database now and on production later.
 
-Step 1 of the training-quality plan agreed on 2026-12-09 (more boxed tracks and short
-comparison runs come after it, and are judged with it).
+The findings behind the structure, tested against the data, are in #393.
 
 ## Requirements
 
-- **R1** -- MARP keeps a permanent list of held-out dive-lines. A detection build never puts an
-  observation from a held-out line into `train` or `eval`; it puts all of them in `test`.
-- **R2** -- A detection build splits the remaining data by whole dive, never inside one:
-  every observation of a dive lands in the same split.
-- **R3** -- `balance_classes` adds frames to `train` only. `eval` and `test` keep the
-  natural species mix, one sampling per track as requested.
-- **R4** -- At the end of a training run the worker scores the registered weights on the
-  `test` split, overall and per species, and reports it as its own result, separate from
-  validation.
-- **R5** -- The ML Dashboard shows the held-out-dive score beside the validation score for
-  a training run, overall and per species, labelled so the two cannot be confused.
-- **R6** -- A build whose selection has no observations from a held-out dive says so,
-  rather than producing an empty `test` that reads as a score of nothing.
+- **R1** — Sites, and the areas they belong to (region, locality, location, MPA group,
+  implementation region, long-term region), are tables. A site can belong to more than one
+  area; implementation year is stored on the implementation region.
+- **R2** — Vehicles, dives and transects are tables. A transect belongs to one dive and one
+  site; a dive has a site only when it has no transects.
+- **R3** — Stops, pulls, offs and samples are rows in `transect_segments`, one row per
+  type; a combined type in the source (`Pull/Off`) becomes one row per type.
+- **R4** — `position_samples` holds one row per dive per second (UTC), with every
+  navigation and sensor reading the sources carry, stored as recorded, plus a marker for a
+  bad reading.
+- **R5** — Every loaded row records the import it came from (file, checksum) and, where the
+  source has one, the source row's id.
+- **R6** — Sessions link to their transect: by project + dive + line first, then by the
+  time of their observations for those that do not match. What still does not match is
+  reported, not guessed.
+- **R7** — The duplicate projects are merged: `CAMPA-2025`, `CAMPA 2025` and `2025 CAMPA`
+  become one project named `CAMPA 2025`; `Salt 4` merges into `SALT 4`. The old names stay
+  on record, and the merge reverses.
+- **R8** — The loader is dry by default, writes only with `--apply`, and can run twice
+  without duplicating anything.
+- **R9** — The loaded counts match the source files.
 
 ## Open assumptions
 
-- [x] **A1 · scientific/data-meaning · blocking** — What one held-out unit is. **Answered by Isaac 2026-12-09: each line separately** -- every dive-line (dive 9 line 860 and dive 9 line 1140 are two units) can go to its own split. Because dive and line numbers repeat across years in `CAMPA 2025 ML Annotations`, a line is identified by project + year of its video + dive number + line; every session and video of that line moves together.
-- [x] **A2 · database/schema · blocking** — Where the held-out list lives. **Answered by Isaac 2026-12-09: a small database table.** Recommended: a small
-  table, one row per held-out dive (project, year, dive number, when and why), written by a
-  migration with the first list, so every build and every machine use the same dives.
-- [ ] **A3 · product/UI · non-blocking** — Which dive-lines are held out. Recommended: chosen once so every species of the
-  current CAMPA group 1 is present and they hold roughly 15-20% of its approved tracks;
-  listed in the PR for review; changeable only by a new migration.
-- [ ] **A4 · behavioural · non-blocking** — `eval` is chosen by whole dive-line from the lines that are not held out,
-  at the requested share; with ~16 dive-lines it will be coarse.
-- [ ] **A5 · behavioural · non-blocking** — The worker scores `best.pt` (the file MARP registers) on `test` at the
-  build's image size, with the same per-species blocks the per-epoch report sends.
-- [ ] **A6 · cross-repository · non-blocking** — New worker result field for the test score; an older worker
-  simply sends none and the dashboard says "not scored".
+- [x] **A1 · database/schema · blocking** — One structure for both programs — answered
+  2026-12-15: yes; the biologists' tables are not normalized and both programs go into the
+  same tables (#393).
+- [x] **A2 · data-meaning · blocking** — Labels written under another site — answered
+  2026-12-15: they are sites of their own. All other site-review proposals accepted; where
+  CAMPA years disagree, the latest year is used.
+- [x] **A3 · data-meaning · blocking** — Duplicate projects — answered 2026-12-15: they are
+  the same project entered twice by accident; merge them.
+- [x] **A4 · data-meaning · blocking** — CAMPA's vehicle — answered 2026-12-15: the ROV
+  Beagle.
+- [x] **A5 · data-meaning · blocking** — `lineId` — answered 2026-12-15: it is dive_line put
+  together, not needed when dive and line are stored; where it disagrees, dive and line are
+  right.
+- [x] **A6 · data-meaning · blocking** — `Down_Range` and `Height Off Bottom` — answered
+  2026-12-15: both are the altitude sensor.
+- [x] **A7 · environment · blocking** — Where to build — answered 2026-12-15: this
+  workspace's own database; the shared development database is in use for model training.
+  Both reach production later.
+- [ ] **A8 · data-meaning · non-blocking** — Whether the ten cruise-ID projects
+  (`PS2523` … `MT2201`, holding Substrate60Second sessions) merge into their SALT/MERCI
+  project. Not merged here; the loader records each cruise's ID on its SALT/MERCI project.
+- [ ] **A9 · data-meaning · non-blocking** — What counts as a bad reading. The marker
+  exists and is left unset.
 
-## Out of scope
+## Decisions
 
-More boxed tracks, comparison runs, augmentation settings, background frames, track-level
-scoring.
+- **2026-12-15** — Merged project keeps the name `CAMPA 2025` (the CAMPA files' own
+  spelling, and CAMPA 2024's pattern).
+- **2026-12-15** — `lineId` is not removed in this change: the report views and the
+  annotation GUI read it. Removing it, with a calculated replacement, is its own step.
+- **2026-12-15** — Observation UTC time is #76 and not part of this change.
+- **2026-12-15** — The pre-production check (`scripts/verify-migrations-on-copy.js`) accepts a
+  drop in `projects` only as a proven merge: recorded aliases, every reference moved to its
+  survivor, nothing else touched, and the undo restoring every project's id and name.
+- **2026-12-15** — SALT 7's transit sessions (dive `trans`), lines 1–6, are `Transit_1`–`Transit_6`.
+  Recorded in `seed-data/position-data/session-links.json`, which the loader applies on every
+  run. 1,993 of their 1,997 observations fall inside the transit's window; the other 4 sit
+  seconds outside its edges.
 
-- [ ] **A7 · cross-repository · non-blocking** — How the test score travels. A second
-  `final_metrics` artifact would collapse into the validation one (the worker keys
-  published artifacts by role, `job_process.py:261`; MARP ingests the first
-  `final_metrics` artifact only, `training-metrics.service.js:77-79`). Decided: a new
-  artifact role `final_metrics_test`, the same report shape with `split: 'test'`; MARP
-  ingests it beside `final_metrics`, stored per `(training_run_id, dataset_split)`. An older
-  worker sends none. A run stopped early is not ingested today, test or val; unchanged here.
-- [ ] **A8 · behavioural · non-blocking** — What `test` holds when a build also asks for
-  test. Decided in implementation (the coordinator delegated how R1/R2 meet `subsets`):
-  `test` holds the held-out dive-lines and nothing else, so every run is scored on the same
-  dives. A held-out line goes to `test` whatever its subset asked; other lines asked for
-  `test` (a subset's `split: 'test'` or a `test` share) go to validation, which keeps "do
-  not train on these", and the dataset's `notes` say so. Alternative: honour test requests
-  on other lines too, which makes the test score differ from build to build.
-- [ ] **A9 · behavioural · non-blocking** — Two dive-lines cut from one video (dive 11
-  lines 1270 and 2070 share `20240731_183051 Fwd.mp4`) move together, since every video of
-  a line moves with it (A1). The first held-out list holds both. An observation with no
-  session is grouped by its video.
-- [x] **A10 · behavioural · decided by the coordinator 2026-12-09** — How validation lines
-  are chosen. Rarest-first frame balancing over a dozen lines sent two small lines to eval
-  on the real group-1 selection and left four of seven species without validation. Now:
-  eval is still whole dive-lines, chosen from the lines not held out so that every species
-  on at least two of those lines gets some eval tracks, aiming at the requested eval share
-  of each species' tracks (default 20%), never taking a species' last training line. A
-  species on only one line (423, on 2024 dive 10 line 1220) gets none, and the build notes
-  and the estimate name each such species ("No validation tracks: Fragile pink urchin, all
-  on one line."). Deterministic. Test stays the held-out lines only. The build flow shows
-  the held-out lines and these notes before a build is started.
+## Plan
+
+1. Migration: the new tables, `sessions.transect_id`, `projects.cruise_id` / `vessel`.
+2. Migration: merge the duplicate projects, keeping old names in `project_aliases`.
+3. `seed-data/position-data/sites.json`: the reviewed site list and every source spelling.
+4. `scripts/export-access-tables.ps1`: Access → CSV at full precision (a plain export
+   rounds to the display format).
+5. `scripts/load-position-data.js`: CSV → the tables, dry by default.
+6. Load all three files into this workspace's database; compare counts.
+
+## Acceptance criteria
+
+- Counts match the files: 111,602 + 179,284 CAMPA seconds and 1,600,791 Gulf seconds
+  (less exact duplicate seconds, reported); 90 + 132 + 315 transects; 261 Gulf dives.
+- A second `--apply` adds nothing.
+- Every migration runs up and down on an empty database and on a copy of the corpus.
+
+## Test plan
+
+Written at G3.
+
+## Status
+
+- **Gate:** verified — results in `.marp/verification.md`; every check passes.
+- **Notes:** Built and loaded into this workspace's database: 120 sites, 83 areas, 321
+  dives, 537 transects, 471 segments, 1,891,677 position seconds; 2,222 sessions linked.
+  Still to decide:
+  - SALT 7's transit sessions, lines 7–11 (21 sessions, 1,107 observations): numbered
+    differently from the file. Lines 8–10 fall inside `Transit_6`'s window, line 11 matches
+    `Transit_7`. Lines 1–6 are linked (decided 2026-12-15).
+  - Session 3828 (dive 50, line 1990, 155 fish) was filed under CAMPA 2025; its video is
+    2026-06-27 and CAMPA 2026 has the same dive and line.
+  - Stop 58 in CAMPA 2025 names line `37_940`, which the line table records as `37_780`
+    ("Title slide says 37_940"). Not loaded.

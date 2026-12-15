@@ -271,6 +271,10 @@ const SUBSYSTEMS = {
             // another route: it watches what a suite leaves behind rather than
             // what a migration does.
             'corpus-guard',
+            // #393: how the position-data loader reads an Access export -- the
+            // clock, the dates, the quoting. Here because it is about getting
+            // survey data into the schema without changing what it says.
+            'position-data-loader',
             // #152: the public entry pages, read off disk. Here rather than in
             // an entry group of its own -- one suite does not need a group, and
             // this is the same kind of check as `schema`: an invariant about
