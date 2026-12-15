@@ -285,6 +285,9 @@ const SUBSYSTEMS = {
             // deliberately small: that application is being redesigned, so it has an
             // invariant rather than a tier of its own.
             'dashboard-shell',
+            // #261: the latest released version of each client application, and
+            // the GUI's startup check against it.
+            'application-version',
         ],
     },
     datasets: {

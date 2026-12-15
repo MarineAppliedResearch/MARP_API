@@ -16297,6 +16297,200 @@
         }
       }
     },
+    "/v2/applications/{appId}/version": {
+      "get": {
+        "summary": "Read an application's latest version, and whether an install is behind it",
+        "description": "For an application's startup check. Send the installed version as `current_version` to get `update_available`. Requires a signed-in user or a valid token, with no particular permission. An application nobody has published a version for is a 404 with code `RESOURCE_NOT_FOUND`, never an update.",
+        "tags": [
+          "V2 · Applications"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "appId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+            },
+            "example": "Video_Processing_GUI",
+            "description": "The application, by the id it identifies itself with."
+          },
+          {
+            "in": "query",
+            "name": "current_version",
+            "schema": {
+              "type": "string"
+            },
+            "example": "7.4",
+            "description": "The installed version. Dotted whole numbers, one to four parts (`7`, `7.4`, `7.4.1`). A missing part counts as zero, so `7.4` equals `7.4.0`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The latest version, and the comparison when a current version was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "app_id": {
+                      "type": "string",
+                      "example": "Video_Processing_GUI"
+                    },
+                    "latest_version": {
+                      "type": "string",
+                      "example": "7.4.1",
+                      "description": "Dotted whole numbers, one to four parts (`7`, `7.4`, `7.4.1`). A missing part counts as zero, so `7.4` equals `7.4.0`."
+                    },
+                    "published_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When this version was published."
+                    },
+                    "release_notes": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "download_url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Where to get it: a URL or a network folder. Optional."
+                    },
+                    "current_version": {
+                      "type": "string",
+                      "nullable": true,
+                      "example": "7.4",
+                      "description": "The installed version the caller sent, or null."
+                    },
+                    "update_available": {
+                      "type": "boolean",
+                      "nullable": true,
+                      "description": "True only when `latest_version` is newer than `current_version`; an equal or newer install is false. Null when no current version was sent."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Publish an application's latest version",
+        "description": "Records a release. Creates the application's record the first time, and replaces it after that -- including with an older number, which is how a release is withdrawn. Requires the `admin` permission.",
+        "tags": [
+          "V2 · Applications"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "appId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+            },
+            "example": "Video_Processing_GUI",
+            "description": "The application, by the id it identifies itself with."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "latest_version"
+                ],
+                "properties": {
+                  "latest_version": {
+                    "type": "string",
+                    "example": "7.4.1",
+                    "description": "Dotted whole numbers, one to four parts (`7`, `7.4`, `7.4.1`). A missing part counts as zero, so `7.4` equals `7.4.0`."
+                  },
+                  "release_notes": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "download_url": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "A URL or a network folder. Optional."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "app_id": {
+                      "type": "string",
+                      "example": "Video_Processing_GUI"
+                    },
+                    "latest_version": {
+                      "type": "string",
+                      "example": "7.4.1",
+                      "description": "Dotted whole numbers, one to four parts (`7`, `7.4`, `7.4.1`). A missing part counts as zero, so `7.4` equals `7.4.0`."
+                    },
+                    "published_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When this version was published."
+                    },
+                    "release_notes": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "download_url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Where to get it: a URL or a network folder. Optional."
+                    },
+                    "current_version": {
+                      "type": "string",
+                      "nullable": true,
+                      "example": "7.4",
+                      "description": "The installed version the caller sent, or null."
+                    },
+                    "update_available": {
+                      "type": "boolean",
+                      "nullable": true,
+                      "description": "True only when `latest_version` is newer than `current_version`; an equal or newer install is false. Null when no current version was sent."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/model/{id}/never-together": {
       "put": {
         "summary": "Set which substrates a habitat model never reports together",
