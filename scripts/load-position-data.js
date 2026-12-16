@@ -1010,6 +1010,15 @@ const TRACK_OBSERVATIONS = [
  */
 const isTransitLabel = (label) => /^t$|\dt\d*$/i.test(String(label ?? ''));
 
+/**
+ * A debris note as an entry on MARP's MarineDebris list, by code. The note itself is kept on the
+ * observation, so the file's words are never lost: where no entry fits closely the code is a
+ * general one (Other, Unidentified). Dudek 2022 found most of its debris around oil platforms.
+ */
+const DEBRIS_CODES = {
+    'large chain': 44, 'crab/lobster pot': 33, pipe: 53, 'oil rig debris': 56, 'large structure': 100, 'ui debris': 101,
+};
+
 /** The first of several column spellings a row has a value in. */
 const pick = (r, ...keys) => { for (const k of keys) { const v = text(r[k]); if (v !== null) return v; } return null; };
 
@@ -1205,6 +1214,7 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
     // Lines are surveys, unless the file also has transects: then the transects are the
     // surveys and each sits inside the line running at its start.
     const lineKind = tables.transects ? 'line' : 'survey';
+    const lineDive = new Map();   // site|line -> dive, for rows that give no dive (Dudek's debris)
     if (tables.lines) for await (const r of readCsv(tables.lines)) {
         const key = String(r.dive ?? '').trim();
         // NOAA SK 2014's line list writes "PL-4" where its observations write "PL4": its LineID
@@ -1214,6 +1224,7 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
         if (!key || !label) { report.problem(`a line with no dive or name (${JSON.stringify(r).slice(0, 80)}); skipped`); continue; }
         const s = timesOf(r, key);
         const station = text(r.station);
+        if (text(r.site)) lineDive.set(`${text(r.site)}|${label}`, key);
         // A leg between lines ends in t (MBNMS 2012's "IP_3t4", GFNMS 2012's "6t" and "t"), and has no site.
         const transit = isTransitLabel(label) || /transit/i.test(text(r.memo) ?? text(r.note) ?? '');
         await transect({
@@ -1279,21 +1290,58 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
             if (!csv) continue;
             const table = path.basename(csv, '.csv');
             for await (const r of readCsv(csv)) {
-                const key = String(r.dive ?? '').trim();
+                const key = String(r.dive ?? '').trim() || lineDive.get(`${text(r.site)}|${text(r.line)}`) || '';
                 const row = {
                     ...r, substrate: r.substrate ?? r.habitat, speciesname: r.speciesname ?? r.species_name ?? r.scientificname,
                     // NOAA SK 2014 heads its patch cover "%".
                     invert_patch_cover: r.invert_patch_cover ?? r.invertpatch_cover ?? r[''],
                 };
                 const o = archiveObservation(row, spec, null);
+                let type = entry.speciesLists?.[spec.type] ?? spec.type;
+                if (spec.debris) {
+                    // A debris row is its note: the list entry it is, and the note as written.
+                    Object.assign(o, { taxserial: DEBRIS_CODES[String(text(r.note) ?? '').toLowerCase()] ?? 101, comname: null, count: 1 });
+                } else if (spec.habitatPrimary && /rugosity/i.test(text(r.type) ?? '')) {
+                    // NOAA SK 2014's rugosity stretches read against the Rugosity list.
+                    type = 'Rugosity';
+                    Object.assign(o, { comname: text(r.habrugositycode), taxserial: null, count: 1 });
+                } else if (spec.habitatPrimary) {
+                    // A stretch's primary substrate is its habitat; the secondary, any other feature
+                    // (Wall, Ledge) and the file's code for them stay on the row.
+                    Object.assign(o, { comname: text(r.primary), taxserial: null, count: 1 });
+                    o.extra = { ...o.extra, secondary: text(r.secondary), other: text(r.other), habitat_code: text(r.habrugositycode) };
+                }
                 await obs.add({
                     // A region with lists of its own types its sessions by them (Hawaii, BVI).
-                    ...o, observedAt: momentOf(r, key), table, sourceId: r.obsid ?? r.id, raw: r, type: entry.speciesLists?.[spec.type] ?? spec.type,
+                    ...o, observedAt: momentOf(r, key), table, sourceId: r.obsid ?? r.id, raw: r, type,
                     project, dive: key || null, line: lineOf(r, key), processor: r.processor ?? r.processor_name,
                 });
             }
         }
         await obs.finish();
+    }
+
+    // Still photos (Dudek 2022): a photo, what was counted in it, its size and area. No time, so
+    // no dive -- they belong to the project and the site.
+    const photosCsv = entry.stillPhotos ? findCsv(dir, [entry.stillPhotos]) : null;
+    if (entry.stillPhotos && !photosCsv) throw new Error(`${entry.file}: no table ${entry.stillPhotos}`);
+    if (photosCsv) for await (const r of readCsv(photosCsv)) {
+        report.add('still photos read');
+        const [row] = await q(t,
+            `INSERT INTO still_photos (project_id, site_id, photo_id, habitat, length_cm, width_cm, area_m2, counts, note, extra, import_id, source_id)
+             VALUES (:project, :site, :photo, :habitat, :length, :width, :area, :counts, :note, :extra, :imp, :source)
+             ON CONFLICT (import_id, source_id) DO NOTHING RETURNING id`,
+            {
+                project, site: site(r.site), photo: text(r.photo_id), habitat: text(r.habtiat ?? r.habitat),
+                length: num(r.photo_length_cm), width: num(r.photo_width_cm), area: num(r.photo_area_m2),
+                counts: JSON.stringify({ holes: num(r.number_holes), tracks: num(r.number_tracks),
+                    feeding_disturbances: num(r.number_feeding_disturbances), shells: num(r.number_of_shells) }),
+                note: text(r.note),
+                extra: JSON.stringify({ photo_laser_mm: num(r.photo_laser_measurment_mm), photo_laser_cm: num(r.photo_laser_measurment_cm),
+                    batfish_laser_cm: num(r.batfish_laser_measurment_cm) }),
+                imp, source: String(r.id),
+            });
+        report.add(row ? 'still photos added' : 'still photos already present');
     }
 
     // A dive's own site only where no transect says where it was (Project Recover 2022 has no lines).

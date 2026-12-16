@@ -174,7 +174,7 @@ The findings behind the structure, tested against the data, are in #393.
   with its observation tables: Dudek 2022, DSC A 2018, NOAA SK 2014, WSCA 2018, PRNS 2009, OCEANA 2016.
   X/Y-only files are converted in the zone that puts them at their named sites (WSCA 11, NOAA SK and
   PRNS 10). A session naming a line with transects inside it, and nothing finer, links to the line. 18
-  species added retired (migration 20261216180000). All nine now load (see below). NOAA SK 2014's VideoHabitatPrimary is not imported yet.
+  species added retired (migration 20261216180000). All nine now load (see below).
 - **2026-12-16** — Hawaii 2021 and BVI 2021 number their species with codes of their own, so each region
   has lists of its own, as the Gulf does: HAWAII_Fish, HAWAII_Inverts, HAWAII_Habitat, BVI_Inverts,
   BVI_Habitat (migration 20261216190000), built from what the files record, active. Their sessions are
@@ -185,6 +185,12 @@ The findings behind the structure, tested against the data, are in #393.
   and the row keeps the value as `extra.file_processor`.
 - **2026-12-16** — A processor written as two people ("Centoni/Nativo") is the first-named person's; the row
   keeps the pair as `extra.file_processor`. Surname-only first names are matched in the private processors.json.
+- **2026-12-16** — The last three tables. NOAA SK 2014's VideoHabitatPrimary: a stretch's primary substrate
+  is a Habitat observation (secondary, other feature and code kept in `extra`); its rugosity stretches read
+  against a new Rugosity list (None, Low, Medium, High). Dudek 2022's debris rows are MarineDebris
+  observations, mapped to the debris list by note (the note kept), their dive from site and line. Its still
+  photos go to a new `still_photos` table: size and area as columns, the survey's counts as jsonb
+  (migration 20261216200000).
 
 ## Plan
 
