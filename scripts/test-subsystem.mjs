@@ -278,6 +278,8 @@ const SUBSYSTEMS = {
             // #393: the Dive map's MPA lookup, which places a site with no recorded
             // designation by CDFW's boundaries. Beside the loader for the same reason.
             'dive-map-mpa',
+            // #393: the depth range the Dive map colours its tracks by -- what is in view.
+            'dive-map-depth',
             // #152: the public entry pages, read off disk. Here rather than in
             // an entry group of its own -- one suite does not need a group, and
             // this is the same kind of check as `schema`: an invariant about
