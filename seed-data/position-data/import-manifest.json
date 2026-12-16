@@ -20,7 +20,7 @@
     { "file": "NCMPA2014-15.mdb", "layout": "archive", "projectColumn": "project",
       "projects": { "NCMPA2014": "NCMPA 2014", "NCMPA2015": "NCMPA 2015" } },
     { "file": "CIMPAold_Invert.accdb", "layout": "cimpa", "projectByYear": "CIMPA {year}", "skip": "An earlier copy of CIMPA2005_Archivedx.mdb's and CIMPA2006_Archivedx.mdb's invertebrates (same row counts), without positions." },
-    { "file": "CIMPA_GORGvideo.mdb", "layout": "cimpa", "projectByYear": "CIMPA {year}", "skip": "A second, gorgonian-only pass over CIMPA 2005, 2009 and 2014 video, with gorgonian condition; the archived files already record gorgonians on the same lines. Held until it is decided whether both are kept." },
+    { "file": "CIMPA_GORGvideo.mdb", "layout": "cimpa", "projectByYear": "CIMPA {year}", "skip": "A second, gorgonian-only pass over CIMPA 2005, 2009 and 2014 video. Not imported: the archived files' gorgonians on the same lines are the record (decided 2026-12-16)." },
     { "file": "CIMPA2005_Archivedx.mdb", "layout": "archive", "project": "CIMPA 2005" },
     { "file": "CIMPA2006_Archivedx.mdb", "layout": "archive", "project": "CIMPA 2006" },
     { "file": "CIMPA2007_Archivedx.mdb", "layout": "archive", "project": "CIMPA 2007" },

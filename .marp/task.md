@@ -157,7 +157,7 @@ The findings behind the structure, tested against the data, are in #393.
 - **2026-12-16** — The biologists' second delivery (42 more files) includes CIMPA 2005-2015 archives with
   positions. Those seven, NCCMPA 2011 and PGE 2012 load through the `archive` layout. `CIMPAold_Invert`
   is an earlier copy of 2005/2006's invertebrates and stays skipped; `CIMPA_GORGvideo` (a gorgonian-only
-  second pass over the same lines) is held until it is decided whether both passes are kept. UI carpet
+  second pass over the same lines) is not imported: the archives' gorgonians are the record. UI carpet
   worm joins the Habitat list (patches), by migration.
 
 ## Plan
