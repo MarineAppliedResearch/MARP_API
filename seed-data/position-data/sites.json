@@ -1,5 +1,5 @@
 {
- "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used.",
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site.",
  "sites": [
   {
    "program": "campa",
@@ -2340,6 +2340,86 @@
   {
    "program": "archive",
    "code": "TP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SCI-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SMI-1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SMI-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSD",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSE",
    "name": null,
    "locality": null,
    "designation": null,
@@ -5068,6 +5148,139 @@
    "site": "TP1",
    "label": null,
    "code": "TP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI-1",
+   "label": null,
+   "code": "AI1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AI-3",
+   "label": null,
+   "code": "AI3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "BB-1",
+   "label": null,
+   "code": "BB1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "BB-2",
+   "label": null,
+   "code": "BB2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "BB-3",
+   "label": null,
+   "code": "BB3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "FI-1",
+   "label": null,
+   "code": "FI1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "FI-3",
+   "label": null,
+   "code": "FI3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PA-1",
+   "label": null,
+   "code": "PA1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PA-2",
+   "label": null,
+   "code": "PA2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "SCI-2",
+   "label": null,
+   "code": "SCI-2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SMI-1",
+   "label": null,
+   "code": "SMI-1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SMI-2",
+   "label": null,
+   "code": "SMI-2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-2",
+   "label": null,
+   "code": "SRI-2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-3",
+   "label": null,
+   "code": "SRI-3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-6",
+   "label": null,
+   "code": "SRI-6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-7",
+   "label": null,
+   "code": "SRI-7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-8",
+   "label": null,
+   "code": "SRI-8",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSD",
+   "label": null,
+   "code": "PSD",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSE",
+   "label": null,
+   "code": "PSE",
    "relation": "same"
   }
  ]
