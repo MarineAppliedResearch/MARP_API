@@ -66,6 +66,52 @@ function boxOf(value) {
     return { west, south, east, north };
 }
 
+/**
+ * The query panel's filters, or a 400. Every one is optional; together they narrow what a scope
+ * opens to the transects, and the observations on them, that match.
+ *
+ * @param {Object} query
+ * @returns {{species: Array<number>, types: Array<string>, designation: (string|null), from: (string|null),
+ *     to: (string|null), minDepth: (number|null), maxDepth: (number|null)}}
+ */
+function filtersOf(query) {
+    const bad = (message) => new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message);
+    const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const species = list(query.species);
+    const types = list(query.type);
+    if (species.length > 200) throw bad('species must list at most 200 species ids.');
+    if (types.length > 50 || types.some((t) => t.length > 64)) throw bad('type must list at most 50 observation types.');
+    const designation = String(query.designation ?? '').trim() || null;
+    if (designation && !['MPA', 'Reference', 'none'].includes(designation)) throw bad('designation must be MPA, Reference or none.');
+    const day = (v, name) => {
+        const s = String(v ?? '').trim();
+        if (!s) return null;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw bad(`${name} must be a date, YYYY-MM-DD.`);
+        return s;
+    };
+    const metres = (v, name) => {
+        if (v === undefined || v === '') return null;
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0 || n > 11000) throw bad(`${name} must be a depth in metres, 0 to 11000.`);
+        return n;
+    };
+    return {
+        species: species.map((s) => wholeNumber(s, 'species')), types, designation,
+        from: day(query.from, 'from'), to: day(query.to, 'to'),
+        minDepth: metres(query.minDepth, 'minDepth'), maxDepth: metres(query.maxDepth, 'maxDepth'),
+    };
+}
+
+const filterParameters = [
+    { in: 'query', name: 'species', required: false, schema: { type: 'string', example: '412,57' }, description: 'Species ids (`observations.species_id`), comma separated: only observations of these.' },
+    { in: 'query', name: 'type', required: false, schema: { type: 'string', example: 'Fish,GULF_Fish' }, description: 'Session types, comma separated: only observations in these.' },
+    { in: 'query', name: 'designation', required: false, schema: { type: 'string', enum: ['MPA', 'Reference', 'none'] }, description: 'Only transects at sites with this designation; `none` is a site with none recorded.' },
+    { in: 'query', name: 'from', required: false, schema: { type: 'string', format: 'date' }, description: 'Only transects starting on or after this UTC day.' },
+    { in: 'query', name: 'to', required: false, schema: { type: 'string', format: 'date' }, description: 'Only transects starting on or before this UTC day.' },
+    { in: 'query', name: 'minDepth', required: false, schema: { type: 'number', minimum: 0 }, description: "Only observations where the ROV was at least this deep (m) at the observation's second." },
+    { in: 'query', name: 'maxDepth', required: false, schema: { type: 'number', minimum: 0 }, description: 'Only observations where the ROV was at most this deep (m).' },
+];
+
 const scopeParameters = [
     { in: 'query', name: 'project', required: true, schema: { type: 'string', example: '115,116' }, description: 'Project ids, comma separated.' },
     { in: 'query', name: 'site', required: false, schema: { type: 'string', example: 'AI1' }, description: 'Only the transects at this site code.' },
@@ -174,13 +220,14 @@ function registerPositionRoutes(app) {
         permission: 'projects:read',
         path: '/api/position/transects/track',
         summary: "The transects of a site or of whole projects",
-        description: "What the map opens when a site or a project is clicked, as it opens a dive: every transect of the projects (at the site, when one is given), each drawn from its dive's points thinned to `step` seconds (default 5) and carrying its project and dive. `transects` lists them all, including any with too few points to draw.",
+        description: "What the map opens when a site or a project is clicked, as it opens a dive, or when a query is run: every transect of the projects (at the site, when one is given) that the filters leave, each drawn from its dive's points thinned to `step` seconds (default 5, raised when the transects would carry more than 150,000 points) and carrying its project and dive. `transects` lists them all, including any with too few points to draw, each with `hits` (its observations that match) and `individuals` (what those count). A filter on observations keeps only the transects with a match.",
         tags: TAGS,
-        parameters: [...scopeParameters, stepParameter(5)],
-        responses: { 200: geojson, 404: { description: 'Those projects (at that site) have no transects with times.' } },
+        parameters: [...scopeParameters, ...filterParameters, stepParameter(5)],
+        responses: { 200: geojson, 404: { description: 'No transects with times match.' } },
         handler: asyncHandler(async (req, res) => {
-            const fc = await positionRepository.scopeTrack(scopeOf(req.query), wholeNumber(req.query.step, 'step', { max: 3600, fallback: 5 }));
-            if (!fc) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No transects with times there.');
+            const fc = await positionRepository.scopeTrack(scopeOf(req.query),
+                wholeNumber(req.query.step, 'step', { max: 3600, fallback: 5 }), filtersOf(req.query));
+            if (!fc) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No transects with times match.');
             res.json(fc);
         }),
     });
@@ -192,10 +239,23 @@ function registerPositionRoutes(app) {
         summary: "The observations on a site's or projects' transects, in a box",
         description: "Every observation on the transects of the projects (at the site, when one is given) that pass through `bbox`, placed as a dive's are. The box is what keeps a whole project's observations from being placed at once: the map asks for what is in view.",
         tags: TAGS,
-        parameters: [...scopeParameters, { in: 'query', name: 'bbox', required: true, schema: { type: 'string', example: '-119.45,34.01,-119.43,34.03' }, description: 'west,south,east,north in degrees, at most 1 degree across.' }],
+        parameters: [...scopeParameters, ...filterParameters, { in: 'query', name: 'bbox', required: true, schema: { type: 'string', example: '-119.45,34.01,-119.43,34.03' }, description: 'west,south,east,north in degrees, at most 1 degree across.' }],
         responses: { 200: { description: 'Observations with positions.', content: { 'application/json': { schema: { type: 'array', items: { type: 'object' } } } } } },
         handler: asyncHandler(async (req, res) => {
-            res.json(await positionRepository.scopeObservations(scopeOf(req.query), boxOf(req.query.bbox)));
+            res.json(await positionRepository.scopeObservations(scopeOf(req.query), boxOf(req.query.bbox), filtersOf(req.query)));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'observations:read',
+        path: '/api/position/query/options',
+        summary: "What the Dive map's query panel can filter by",
+        description: 'The session types and species of the observations on transects, with how many of each; the sites transects ran at, with their designation; and the first and last transect start.',
+        tags: TAGS,
+        responses: { 200: { description: 'Filter options.', content: { 'application/json': { schema: { type: 'object' } } } } },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await positionRepository.queryOptions());
         }),
     });
 }

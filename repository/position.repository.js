@@ -213,14 +213,39 @@ async function diveObservations(diveId) {
 }
 
 /**
- * The observations on some transects, placed as {@link diveObservations} places them.
+ * A query from the Dive map's query panel, as SQL. Transect conditions read `x` (transects) and
+ * `s` (sites); observation conditions read `o` (observations) and `se` (sessions). Depth is the
+ * ROV's at the observation's second, so it needs the observation placed first.
+ *
+ * @param {Object} [f] - { species, types, designation, from, to, minDepth, maxDepth }; all optional.
+ * @returns {{transect: Array<string>, obs: Array<string>, depth: Array<string>, repl: Object, onObservations: boolean}}
+ */
+function filterSql(f = {}) {
+    const transect = [], obs = [], depth = [], repl = {};
+    if (f.designation === 'none') transect.push('s.designation IS NULL');
+    else if (f.designation) { transect.push('s.designation = :designation'); repl.designation = f.designation; }
+    // Dates are UTC days, as the transect times are.
+    if (f.from) { transect.push("x.start_utc >= CAST(:fromDate AS timestamp) AT TIME ZONE 'UTC'"); repl.fromDate = f.from; }
+    if (f.to) { transect.push("x.start_utc < (CAST(:toDate AS date) + 1)::timestamp AT TIME ZONE 'UTC'"); repl.toDate = f.to; }
+    if (f.species?.length) { obs.push('o.species_id IN (:species)'); repl.species = f.species; }
+    if (f.types?.length) { obs.push('se.type IN (:types)'); repl.types = f.types; }
+    if (f.minDepth !== null && f.minDepth !== undefined) { depth.push('p.depth_m >= :minDepth'); repl.minDepth = f.minDepth; }
+    if (f.maxDepth !== null && f.maxDepth !== undefined) { depth.push('p.depth_m <= :maxDepth'); repl.maxDepth = f.maxDepth; }
+    return { transect, obs, depth, repl, onObservations: obs.length > 0 || depth.length > 0 };
+}
+
+const and = (conds) => conds.map((c) => ` AND ${c}`).join('');
+
+/**
+ * The SQL placing the observations on some transects, as {@link diveObservations} places them.
  *
  * @param {string} where - SQL condition on `x` (transects).
- * @param {Object} replacements
- * @param {Object} [box] - Only observations placed inside it (either end of a habitat range).
- * @returns {Promise<Array<Object>>}
+ * @param {Object} [options] - `box`: keep only those placed inside :west/:south/:east/:north
+ *     (either end of a habitat range); `filter`: a {@link filterSql}, whose depth keeps only
+ *     observations placed at that depth.
+ * @returns {string}
  */
-async function observationsOn(where, replacements, box = null) {
+function placedSql(where, { box = false, filter = null } = {}) {
     const inBox = (a) => `(${a}.latitude BETWEEN :south AND :north AND ${a}.longitude BETWEEN :west AND :east)`;
     const day = `date_trunc('day', x.start_utc AT TIME ZONE 'UTC')`;
     const startTod = `(x.start_utc AT TIME ZONE 'UTC')::time`;
@@ -229,7 +254,8 @@ async function observationsOn(where, replacements, box = null) {
                WHERE ps.dive_id = obs.dive_id AND ps.latitude IS NOT NULL
                  AND ps.recorded_at BETWEEN obs.${at} - interval '5 seconds' AND obs.${at} + interval '5 seconds'
                ORDER BY abs(EXTRACT(EPOCH FROM ps.recorded_at - obs.${at})) LIMIT 1)`;
-    return select(`
+    const kept = [...(box ? [`(${inBox('p')} OR ${inBox('e')})`] : []), ...(filter?.depth || [])];
+    return `
         WITH raw AS (
             SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific,
                    se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
@@ -241,7 +267,7 @@ async function observationsOn(where, replacements, box = null) {
               JOIN sessions se ON se.transect_id = x.id
               JOIN observations o ON o.session_id = se.session_id
               LEFT JOIN species sp ON sp.id = o.species_id
-             WHERE ${where}),
+             WHERE ${where}${and(filter?.obs || [])}),
         obs AS (
             SELECT raw.*, t0 AT TIME ZONE 'UTC' AS observed,
                    CASE WHEN t1 >= t0 THEN t1 AT TIME ZONE 'UTC' END AS ended
@@ -254,53 +280,101 @@ async function observationsOn(where, replacements, box = null) {
           FROM obs
           ${position('observed')} p ON true
           ${position('ended')} e ON obs.ended IS NOT NULL
-         ${box ? `WHERE ${inBox('p')} OR ${inBox('e')}` : ''}
-         ORDER BY obs.observed, obs.observation_id`, { ...replacements, ...(box || {}) });
+         ${kept.length ? `WHERE ${kept.join(' AND ')}` : ''}`;
+}
+
+/**
+ * The observations on some transects, placed as {@link diveObservations} places them.
+ *
+ * @param {string} where - SQL condition on `x` (transects).
+ * @param {Object} replacements
+ * @param {Object} [box] - Only observations placed inside it (either end of a habitat range).
+ * @param {Object} [filter] - A {@link filterSql}.
+ * @returns {Promise<Array<Object>>}
+ */
+async function observationsOn(where, replacements, box = null, filter = null) {
+    return select(`${placedSql(where, { box: Boolean(box), filter })} ORDER BY "observedUtc", "observationId"`,
+        { ...replacements, ...(box || {}), ...(filter?.repl || {}) });
 }
 
 /**
  * The transects of some projects, or of one site within them -- what the map opens when a
- * site or a project is clicked, as it opens a dive. Only transects with times.
+ * site or a project is clicked, as it opens a dive, or when a query is run. Only transects with
+ * times. Each says how many observations on it match (`hits`, all of them without a query) and
+ * how many individuals those count; a query on observations keeps only transects with a match.
  *
  * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
+ * @param {Object} [filters] - See {@link filterSql}.
  * @returns {Promise<Array<Object>>}
  */
-async function scopeTransects({ projectIds, siteCode }) {
+async function scopeTransects({ projectIds, siteCode }, filters = {}) {
+    const f = filterSql(filters);
+    const scoped = `SELECT x.id FROM transects x
+          JOIN dives d ON d.id = x.dive_id
+          LEFT JOIN sites s ON s.id = x.site_id
+         WHERE d.project_id IN (:projectIds) AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
+           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL${and(f.transect)}`;
+    // A depth needs each observation placed; without one a count is enough, and much quicker.
+    const hits = f.depth.length
+        ? `SELECT "transectId" AS id, COUNT(*)::int AS hits, COALESCE(SUM(count), 0)::int AS individuals
+             FROM (${placedSql('x.id IN (SELECT id FROM scoped)', { filter: f })}) placed GROUP BY 1`
+        : `SELECT se.transect_id AS id, COUNT(*)::int AS hits, COALESCE(SUM(o.count), 0)::int AS individuals
+             FROM scoped JOIN sessions se ON se.transect_id = scoped.id
+             JOIN observations o ON o.session_id = se.session_id
+            WHERE true${and(f.obs)} GROUP BY se.transect_id`;
     return select(`
+        WITH scoped AS (${scoped}), hit AS (${hits})
         SELECT x.id, x.dive_id AS "diveId", d.dive_number AS "diveNumber", d.project_id AS "projectId", p.name AS "projectName",
                x.label, x.kind, x.start_utc AS "startUtc", x.end_utc AS "endUtc", x.do_not_process AS "doNotProcess",
                s.code AS "siteCode", s.name AS "siteName", s.designation,
-               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions
-          FROM transects x
+               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions,
+               COALESCE(h.hits, 0) AS hits, COALESCE(h.individuals, 0) AS individuals
+          FROM scoped
+          JOIN transects x ON x.id = scoped.id
           JOIN dives d ON d.id = x.dive_id
           JOIN projects p ON p.project_id = d.project_id
           LEFT JOIN sites s ON s.id = x.site_id
-         WHERE d.project_id IN (:projectIds) AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
-           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
-         ORDER BY p.name, ${DIVE_ORDER}, x.start_utc, x.kind <> 'line'`, { projectIds, siteCode: siteCode ?? null });
+          LEFT JOIN hit h ON h.id = x.id
+         ${f.onObservations ? 'WHERE h.hits > 0' : ''}
+         ORDER BY p.name, ${DIVE_ORDER}, x.start_utc, x.kind <> 'line'`,
+    { projectIds, siteCode: siteCode ?? null, ...f.repl });
 }
+
+/** Most points a scope's lines carry; past it the step is raised, so a query over every survey still draws. */
+const SCOPE_POINTS = 150000;
 
 /**
  * Every transect in a scope as a line from its dive's points, with the transects listed.
  *
  * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
- * @param {number} step
- * @returns {Promise<Object|null>} A FeatureCollection with `transects`, or null when the scope has none.
+ * @param {number} step - Raised when the transects together would carry more than SCOPE_POINTS points.
+ * @param {Object} [filters] - See {@link filterSql}.
+ * @returns {Promise<Object|null>} A FeatureCollection with `transects` and the `step` used, or null when the scope has none.
  */
-async function scopeTrack(scope, step) {
-    const transects = await scopeTransects(scope);
+async function scopeTrack(scope, step, filters = {}) {
+    const transects = await scopeTransects(scope, filters);
     if (!transects.length) return null;
-    const pts = await points([...new Set(transects.map((x) => x.diveId))], step);
-    const byDive = new Map();
+    const seconds = transects.reduce((n, x) => n + (Date.parse(x.endUtc) - Date.parse(x.startUtc)) / 1000, 0);
+    step = Math.min(3600, Math.max(step, Math.ceil(seconds / SCOPE_POINTS)));
+    // Only the seconds inside the transects: a query can reach hundreds of dives.
+    const pts = await select(`
+        SELECT x.id AS "transectId", p.recorded_at AS t, p.latitude AS lat, p.longitude AS lon,
+               p.depth_m AS depth, p.altitude_m AS altitude, p.temperature
+          FROM transects x
+          JOIN position_samples p ON p.dive_id = x.dive_id AND p.recorded_at BETWEEN x.start_utc AND x.end_utc
+         WHERE x.id IN (:ids) AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+           AND MOD(EXTRACT(EPOCH FROM p.recorded_at)::bigint, :step) = 0
+         ORDER BY x.id, p.recorded_at`, { ids: transects.map((x) => x.id), step });
+    const byTransect = new Map();
     for (const p of pts) {
-        if (!byDive.has(p.diveId)) byDive.set(p.diveId, []);
-        byDive.get(p.diveId).push(p);
+        if (!byTransect.has(p.transectId)) byTransect.set(p.transectId, []);
+        byTransect.get(p.transectId).push(p);
     }
-    const features = transects.map((x) => line(
-        (byDive.get(x.diveId) || []).filter((p) => p.t >= x.startUtc && p.t <= x.endUtc),
+    const features = transects.map((x) => line(byTransect.get(x.id) || [],
         { kind: 'transect', transectId: x.id, label: x.label, transectKind: x.kind, diveId: x.diveId, diveNumber: x.diveNumber,
             projectId: x.projectId, projectName: x.projectName, siteCode: x.siteCode, siteName: x.siteName,
-            designation: x.designation, doNotProcess: x.doNotProcess, startUtc: x.startUtc, endUtc: x.endUtc }));
+            designation: x.designation, doNotProcess: x.doNotProcess, startUtc: x.startUtc, endUtc: x.endUtc,
+            hits: x.hits, individuals: x.individuals }));
     return { type: 'FeatureCollection', step, transects, features: features.filter(Boolean) };
 }
 
@@ -310,21 +384,43 @@ async function scopeTrack(scope, step) {
  *
  * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
  * @param {{west: number, south: number, east: number, north: number}} box
+ * @param {Object} [filters] - See {@link filterSql}: only the observations that match.
  * @returns {Promise<Array<Object>>}
  */
-async function scopeObservations({ projectIds, siteCode }, box) {
+async function scopeObservations({ projectIds, siteCode }, box, filters = {}) {
+    const f = filterSql(filters);
     const ids = (await select(`
         SELECT x.id FROM transects x
           JOIN dives d ON d.id = x.dive_id
           LEFT JOIN sites s ON s.id = x.site_id
          WHERE d.project_id IN (:projectIds) AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
-           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
+           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL${and(f.transect)}
            AND EXISTS (SELECT 1 FROM position_samples ps
                         WHERE ps.dive_id = x.dive_id AND ps.recorded_at BETWEEN x.start_utc AND x.end_utc
                           AND ps.latitude BETWEEN :south AND :north AND ps.longitude BETWEEN :west AND :east)`,
-        { projectIds, siteCode: siteCode ?? null, ...box })).map((r) => r.id);
+        { projectIds, siteCode: siteCode ?? null, ...box, ...f.repl })).map((r) => r.id);
     if (!ids.length) return [];
-    return observationsOn('x.id IN (:ids)', { ids }, box);
+    return observationsOn('x.id IN (:ids)', { ids }, box, f);
 }
 
-module.exports = { listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations };
+/**
+ * What the query panel offers: the observation types, species and sites that are on transects,
+ * with how much of each there is, and the span of transect dates.
+ *
+ * @returns {Promise<Object>}
+ */
+async function queryOptions() {
+    const onTransects = 'FROM sessions se JOIN observations o ON o.session_id = se.session_id WHERE se.transect_id IS NOT NULL';
+    const [types, species, sites, [span]] = await Promise.all([
+        select(`SELECT se.type, COUNT(*)::int AS observations ${onTransects} AND se.type IS NOT NULL GROUP BY se.type ORDER BY 2 DESC`),
+        select(`SELECT sp.id, sp.comname, sp.species AS scientific, sp.species_list AS list, COUNT(*)::int AS observations
+                  ${onTransects.replace('WHERE', 'JOIN species sp ON sp.id = o.species_id WHERE')}
+                 GROUP BY sp.id ORDER BY sp.comname, sp.species_list`),
+        select(`SELECT s.code, s.name, s.designation, COUNT(x.id)::int AS transects
+                  FROM sites s JOIN transects x ON x.site_id = s.id GROUP BY s.id ORDER BY s.code`),
+        select('SELECT MIN(start_utc) AS first, MAX(start_utc) AS last FROM transects'),
+    ]);
+    return { types, species, sites, first: span.first, last: span.last };
+}
+
+module.exports = { listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions };
