@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -124,6 +124,18 @@ describe('the three 2013-2019 files', () => {
 });
 
 describe('the archived surveys and their observations', () => {
+    test('NCMPA\'s adult market squid, written with the eggs\' code, is the squid, not the eggs', () => {
+        // NCMPA has market squid's two codes the other way round from MARP (106 adults, 82371 eggs).
+        const m = new ObservationImporter(null, null);
+        const sp = (id, taxserial, comname) => ({ id, taxserial, comname });
+        const inverts = [sp(1, 106, 'California market squid eggs'), sp(2, 82371, 'California market squid'), sp(3, 567420, 'Giant rock-scallop')];
+        m.species = new Map([['Inverts', { byCode: new Map(inverts.map((s) => [s.taxserial, s])), byName: new Map(inverts.map((s) => [loose(s.comname), s])) }]]);
+        expect(m.match('Invert', 106, 'Market squid (adult)').id).toBe(2);
+        expect(m.match('Invert', 106, 'California market squid eggs').id).toBe(1);
+        // Rock scallop is the giant rock scallop under its old code.
+        expect(m.match('Invert', 79763, 'Rock scallop').id).toBe(3);
+        expect(m.match('Invert', 1, 'Nothing like it')).toBeNull();
+    });
     test("an Access time field is MARP's tc: the time of day, without Access's 1899 date", () => {
         expect(timeOfDay('12/30/1899 18:15:16')).toBe('18:15:16');
         expect(timeOfDay('12/30/1899 9:05:01')).toBe('09:05:01');

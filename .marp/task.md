@@ -136,6 +136,15 @@ The findings behind the structure, tested against the data, are in #393.
   tables, and the roll-up files (`CIAP_PositionCTD_Data_All`, `CIAP_Ana_Hab_Bio_with_cruise_info`,
   `CIAP_Video_Data_All`) and the duplicate `NCMPA2014_15_Archived`.
 
+- **2026-12-16** — A species the files record and MARP lacks is added to MARP, not left unmatched.
+  Added retired (`is_active = false`) by `migrations/20261216160000-species-from-the-archived-surveys.js`,
+  so the old observations have a species and nothing new is offered for annotation. Where MARP has
+  the species under another name, the loader's `SPECIES_ALIASES` names it, and an alias wins over the
+  file's code: rock scallop is the giant rock scallop, and NCMPA's market squid codes are swapped
+  (106 adults, 82371 eggs, the other way round from MARP).
+- **2026-12-16** — CCMPA 2007's surname-only processor is the earlier of the two people with that
+  surname; recorded in the private `processors.json`.
+
 ## Plan
 
 1. Migration: the new tables, `sessions.transect_id`, `projects.cruise_id` / `vessel`.
@@ -168,6 +177,13 @@ Written at G3.
 
 ## Status
 
+- **Species, 2026-12-16:** 10 species added retired (7 Habitat, 2 Inverts, 1 GULF_Inverts) and
+  `--rematch` run: 3,869 of the 3,872 unmatched observations now have a species, and NCMPA's 35 adult
+  market squid moved off the eggs. Left: 3 fish rows with no name and a code that is not a fish.
+- **Sessions without a transect, 2026-12-16:** 250 imported sessions. CIMPA 2006's 209 and CIMPA
+  2005's 34 carry dive, line and time on every observation, but the file has no record of those
+  lines (none at all for 2006). The other 7 (81 observations) name a line their dive does not have.
+  Open: whether to make the missing lines from the observations.
 - **Whole folder with observations (R17-R23), 2026-12-16:** loaded into this workspace's database with
   `--package`. 16 files imported, 4 skipped as the manifest says. 526,570 observations in 16 projects
   (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014 and 2015, CIMPA 2005, 2006, 2009 and 2014, and SALT 2

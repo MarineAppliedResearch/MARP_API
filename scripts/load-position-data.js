@@ -50,10 +50,12 @@
  *   node scripts/load-position-data.js --layout gulf --csv <dir> [--apply]
  *   node scripts/load-position-data.js --layout mbnms|noaa|ocnms --project "<name>" --csv <dir> [--apply]
  *   node scripts/load-position-data.js --link-sessions [--apply]
+ *   node scripts/load-position-data.js --rematch [--apply]
  *   node scripts/load-position-data.js --package <dir> [--only <file>] [--apply]
  *
  * `<dir>` is what the export script wrote, `source.json` included. A load links
  * sessions itself afterwards; `--link-sessions` on its own re-runs only that step.
+ * `--rematch` gives imported observations a species once MARP has gained the one they name.
  *
  * @fileoverview Loader for processed ROV position data.
  * @module scripts/load-position-data
@@ -94,7 +96,7 @@ function parseArgs(argv) {
         const a = argv[i];
         if (!a.startsWith('--')) throw new Error(`unexpected argument: ${a}`);
         const key = a.slice(2);
-        if (['apply', 'link-sessions'].includes(key)) out[key] = true;
+        if (['apply', 'link-sessions', 'rematch'].includes(key)) out[key] = true;
         else out[key] = argv[++i];
     }
     return out;
@@ -957,6 +959,17 @@ async function loadOcnms(t, dir, projectName, source, lookup) {
 /** The MARP species list each session type draws from. */
 const SPECIES_LIST = { Fish: 'Fish', Invert: 'Inverts', Habitat: 'Habitat', GULF_Fish: 'GULF_Fish', GULF_Inverts: 'GULF_Inverts' };
 
+/**
+ * A file's name for a species MARP already has under another name, by list. An alias wins
+ * over the file's code. Rock scallop is the giant rock scallop under its old code (79763).
+ * NCMPA has market squid's two codes the other way round from MARP -- 106 for the adults,
+ * 82371 for the eggs -- so by code its adults would be counted as eggs.
+ */
+const SPECIES_ALIASES = {
+    Inverts: { 'Rock scallop': 'Giant rock-scallop', 'Market squid (adult)': 'California market squid' },
+    Habitat: { 'Market squid eggs': 'California market squid eggs' },
+};
+
 /** A name compared loosely: case, spaces and punctuation ignored ("OffTransect" is "Off Transect"). */
 const loose = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -1018,6 +1031,9 @@ class ObservationImporter {
     /** A species within its list: by code, else by common name; null when MARP has neither. */
     match(type, code, name) {
         const list = this.species.get(SPECIES_LIST[type]);
+        const alias = name ? SPECIES_ALIASES[SPECIES_LIST[type]]?.[personName(name)] : null;
+        const byAlias = alias ? list?.byName.get(loose(alias)) : null;
+        if (byAlias) { report.add('observations matched by a named alias'); return byAlias; }
         const byCode = code !== null ? list?.byCode.get(code) : null;
         if (byCode) { report.add('observations matched by species code'); return byCode; }
         const byName = name ? list?.byName.get(loose(name)) : null;
@@ -1478,6 +1494,47 @@ async function linkSessions(t, projectIds) {
     report.unlinked = left;
 }
 
+/**
+ * Match imported observations again, from the file's own code and name, after MARP gained
+ * a species or the loader an alias. A re-import skips rows already present, so without
+ * this they would keep their old match. Only rows with no species, or whose file named
+ * the species differently, can change. The file's code and name are kept where they differ.
+ */
+async function rematchSpecies(t) {
+    const m = new ObservationImporter(t, null);
+    await m.prepare();
+    const rows = await q(t,
+        `SELECT o.observation_id, o.species_id, s.type, oi.extra,
+                COALESCE((oi.extra->>'file_taxserial')::int, o.taxserial) AS code,
+                COALESCE(oi.extra->>'file_commonname', o.comname) AS name
+           FROM observations o JOIN observation_imports oi USING (observation_id) JOIN sessions s USING (session_id)
+          WHERE o.species_id IS NULL OR oi.extra ? 'file_commonname'`);
+    const hit = [];
+    for (const r of rows) {
+        const sp = m.match(r.type, r.code, r.name);
+        if (!sp || sp.id === r.species_id) continue;
+        const extra = { ...(r.extra || {}) };
+        delete extra.file_taxserial; delete extra.file_commonname;
+        if (r.code !== null && sp.taxserial !== r.code) extra.file_taxserial = r.code;
+        if (r.name && loose(sp.comname) !== loose(r.name)) extra.file_commonname = r.name;
+        hit.push({ id: r.observation_id, sp, extra, was: r.species_id });
+    }
+    if (hit.length) {
+        await sequelize.query(
+            `UPDATE observations o SET species_id = x.s, taxserial = x.c, comname = x.n, "updatedAt" = NOW()
+               FROM unnest($1::int[], $2::int[], $3::int[], $4::varchar[]) AS x(id, s, c, n) WHERE o.observation_id = x.id`,
+            { transaction: t, bind: [hit.map((h) => h.id), hit.map((h) => h.sp.id), hit.map((h) => h.sp.taxserial), hit.map((h) => h.sp.comname)] });
+        await sequelize.query(
+            `UPDATE observation_imports oi SET extra = NULLIF(x.e::jsonb, '{}'::jsonb)
+               FROM unnest($1::int[], $2::text[]) AS x(id, e) WHERE oi.observation_id = x.id`,
+            { transaction: t, bind: [hit.map((h) => h.id), hit.map((h) => JSON.stringify(h.extra))] });
+    }
+    report.add('imported observations looked at', rows.length);
+    report.add('given a species where they had none', hit.filter((h) => h.was === null).length);
+    report.add('moved to a different species', hit.filter((h) => h.was !== null).length);
+    await m.finish();
+}
+
 // ----------------------------------------------------------------------------- main
 
 /** A file name compared loosely: `CAMPA 2024_Submit.accdb` is `CAMPA2024_Submit.accdb`. */
@@ -1573,17 +1630,17 @@ async function main() {
         if (!args.csv) throw new Error('--csv <export directory> is required');
         return loadOne({ layout: args.layout, project: args.project }, args.csv, apply, seed, lookup, {});
     }
-    if (!args['link-sessions']) throw new Error('--package <dir>, --layout ... --csv <dir>, or --link-sessions is required');
+    if (!args['link-sessions'] && !args.rematch) throw new Error('--package <dir>, --layout ... --csv <dir>, --link-sessions or --rematch is required');
     const started = Date.now();
     const t = await sequelize.transaction();
     try {
-        await linkSessions(t, []);
+        if (args.rematch) await rematchSpecies(t); else await linkSessions(t, []);
         if (apply) await t.commit(); else await t.rollback();
     } catch (err) {
         await t.rollback();
         throw err;
     }
-    printReport('link sessions', apply, started);
+    printReport(args.rematch ? 'match species again' : 'link sessions', apply, started);
 }
 
 if (require.main === module) {
@@ -1598,5 +1655,5 @@ if (require.main === module) {
 
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter,
 };
