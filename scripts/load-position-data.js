@@ -984,12 +984,25 @@ async function loadOcnms(t, dir, projectName, source, lookup) {
 const TRACK_TABLES = {
     positions: ['Data_ROVposition', 'ROV_Position', 'ROVdata_Final', 'ROVdata', 'Position_Analysis', 'ROV_PositionAnalysis', 'ROVtrackline_Final'],
     dives: ['List_DiveTCs', 'Date_Dive', 'Dive_TCs', 'List_of_Dive_TCs', 'List_DiveInfo', 'List_DiveDate', 'List_SiteDiveDate'],
-    lines: ['List_LineTCs'],
-    transects: ['List_TransectTCs', 'Transect_Tcs', 'List_of_Transect_TCs', 'List_TransectID'],
+    lines: ['List_LineTCs', 'Line_TCs'],
+    transects: ['List_TransectTCs', 'Transect_Tcs', 'List_of_Transect_TCs', 'List_TransectID', 'List_TransectIDs'],
     siteLines: ['List_SiteDiveLine'],
     stops: ['List_StopsPulls', 'Stops_Pulls'],
     ctd: ['Data_CTD', 'CTD'],
 };
+
+/**
+ * The video tables of the surveys that have them (BVI 2021, Hawaii 2021, Dudek 2022 ...), read
+ * as the archived surveys' are. Only the tables a person recorded: the per-second tables
+ * (`_1sec`, `_per_second`) are derived from these. A file can give its own list.
+ */
+const TRACK_OBSERVATIONS = [
+    { type: 'Fish', csv: ['Data_VideoFish', 'VideoFish', 'Fish_Observations_raw'] },
+    { type: 'Fish', csv: ['VideoFish_Small'] },
+    { type: 'Invert', csv: ['Data_VideoInvert', 'VideoInvert', 'Video_Invert', 'Data_InvertObservations', 'Invertebrate_Observations_raw'] },
+    { type: 'Habitat', habitat: true, csv: ['Data_VideoHabitat', 'VideoHabitat', 'Video_Habitat', 'Habitat_Observations', 'Data_Substrate', 'VideoSubstrate'] },
+    { type: 'Habitat', patch: true, csv: ['Data_VideoInvertSeg'] },
+];
 
 /** The first of several column spellings a row has a value in. */
 const pick = (r, ...keys) => { for (const k of keys) { const v = text(r[k]); if (v !== null) return v; } return null; };
@@ -1024,8 +1037,9 @@ class DayRollover {
  * was recorded on: these files' dates are sometimes the local date beside a UTC time.
  */
 function span(r, place = (t) => t) {
-    const date = pick(r, 'bdate', 'b_date', 'begindate', 'date', 'surveydate', 'local_date', 'date_');
-    const start = realSec(r.bsec) ?? place(fromDateAndTime(date, r.btc));
+    const date = pick(r, 'gmt_date', 'utcdate', 'bdate', 'b_date', 'begindate', 'date', 'surveydate', 'local_date', 'date_');
+    // Dudek 2022's line list writes its begin as Sec and TC.
+    const start = realSec(r.bsec ?? r.sec) ?? place(fromDateAndTime(date, r.btc ?? r.tc));
     const end = realSec(r.esec) ?? place(fromDateAndTime(pick(r, 'edate', 'e_date', 'enddate') ?? date, r.etc));
     return { start, end: endAfter(start, end) };
 }
@@ -1052,10 +1066,13 @@ function ontoDive(t, recorded) {
 /** The note on a transect built from the positions that name its line. */
 const FROM_POSITIONS = 'No line record in the file: start and end are the first and last second the positions name this line.';
 
-async function loadTracks(t, dir, entry, source, lookup) {
+async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
     const project = await projectOrCreate(t, entry.project);
     const imp = await importId(t, source, 'tracks');
-    const tables = Object.fromEntries(Object.entries(TRACK_TABLES).map(([k, names]) => [k, findCsv(dir, names)]));
+    // A file names its own table where it has two candidates (BVI's analysis table over its raw one).
+    const tables = Object.fromEntries(Object.entries(TRACK_TABLES).map(([k, names]) =>
+        [k, entry.tables && k in entry.tables ? (entry.tables[k] ? findCsv(dir, [entry.tables[k]]) : null) : findCsv(dir, names)]));
+    if (entry.tables?.positions && !tables.positions) throw new Error(`${entry.file}: no table ${entry.tables.positions}`);
     if (!tables.positions) throw new Error(`${entry.file}: no position table`);
     // A family of surveys can read its site codes separately (OSUWE's SC is not SCI 2012's).
     const program = entry.siteProgram ?? 'tracks';
@@ -1084,14 +1101,38 @@ async function loadTracks(t, dir, entry, source, lookup) {
     // Dives: their site and date. A dive's times come from its own seconds where it has them,
     // and otherwise from its positions and transects (fillDiveSpans) -- a "Local Date" with a
     // UTC time of day can name the wrong day.
+    // A dive can have several rows (WSCA 2018's list is one per line): it spans the earliest
+    // begin to the latest end among them, rather than whichever row came last.
+    const diveRows = new Map();
     if (tables.dives) for await (const r of readCsv(tables.dives)) {
         const key = String(r.dive ?? '').trim();
         if (!key) continue;
-        siteOf.set(key, site(pick(r, 'site', 'siteid')));
-        dateOf.set(key, pick(r, 'bdate', 'begindate', 'surveydate', 'date', 'date_', 'local_date'));
-        await dive(key, { start: realSec(r.bsec), end: realSec(r.esec), notes: text(r.note) });
+        if (!siteOf.get(key)) siteOf.set(key, site(pick(r, 'site', 'siteid')));
+        if (!dateOf.get(key)) dateOf.set(key, pick(r, 'bdate', 'begindate', 'surveydate', 'date', 'date_', 'local_date'));
+        const d = diveRows.get(key) ?? { start: null, end: null, notes: null };
+        const b = realSec(r.bsec), e = realSec(r.esec);
+        if (b && (!d.start || b < d.start)) d.start = b;
+        if (e && (!d.end || e > d.end)) d.end = e;
+        d.notes = d.notes ?? text(r.note);
+        diveRows.set(key, d);
     }
+    for (const [key, d] of diveRows) await dive(key, d);
 
+    // Sites per line. A dive with one site in this list lends it to the lines the list leaves
+    // out (SCMPA 2011), and a list that names no lines is a site per dive (OSUWE 2012).
+    const lineSite = new Map(); const diveSites = new Map();
+    if (tables.siteLines) for await (const r of readCsv(tables.siteLines)) {
+        const key = String(r.dive).trim();
+        const line = text(r.line) ?? text(r.transect) ?? text(r.lineid);
+        const id = site(r.site);
+        if (!dateOf.get(key)) dateOf.set(key, pick(r, 'date', 'date_', 'surveydate'));
+        if (line) lineSite.set(`${key}|${line}`, id);
+        if (!diveSites.has(key)) diveSites.set(key, new Set());
+        diveSites.get(key).add(id);
+    }
+    for (const [key, ids] of diveSites) if (ids.size === 1 && !siteOf.get(key)) siteOf.set(key, [...ids][0]);
+    // (Read before the positions: PRNS 2009's positions leave some dates blank, and this list has them.)
+
     // Positions first: they are the record of when each dive was in the water, which places
     // the lines, transects and stops that give only a time of day.
     const writer = new PositionWriter(t);
@@ -1099,12 +1140,13 @@ async function loadTracks(t, dir, entry, source, lookup) {
     for await (const r of readCsv(tables.positions)) {
         report.add('position rows read');
         const key = String(r.dive ?? '').trim();
-        const at = realSec(r.sec) ?? clock.at(key, pick(r, 'date_utc', 'date', 'surveydate', 'date_') ?? dateOf.get(key), r.tc);
+        const at = realSec(r.sec ?? r.second) ?? clock.at(key, pick(r, 'date_utc', 'date', 'surveydate', 'date_') ?? dateOf.get(key), r.tc);
         seen(key, at);
-        const line = text(r.line);
+        const line = text(r.line ?? r.transect);
         if (line && at) seen(`${key}\u0000${line}`, at);
-        let lat = num(r.lat ?? r.latitude ?? r.lattitude), lon = num(r.lon ?? r.long ?? r.longitude);
-        const x = num(r.x), y = num(r.y);
+        // BVI and Hawaii 2021 were towed (BATFish): their position columns say so.
+        let lat = num(r.lat ?? r.latitude ?? r.lattitude ?? r.batfish_lat), lon = num(r.lon ?? r.long ?? r.longitude ?? r.batfish_lon);
+        const x = num(r.x ?? r.batfish_x), y = num(r.y ?? r.batfish_y);
         if ((lat === null || lon === null) && entry.utmZone && x !== null && y !== null) {
             const p = utmToLatLon(x, y, entry.utmZone);
             lat = p.lat; lon = p.lon;
@@ -1141,18 +1183,6 @@ async function loadTracks(t, dir, entry, source, lookup) {
         await ctd.flush();
     }
 
-    // Sites per line. A dive with one site in this list lends it to the lines the list leaves
-    // out (SCMPA 2011), and a list that names no lines is a site per dive (OSUWE 2012).
-    const lineSite = new Map(); const diveSites = new Map();
-    if (tables.siteLines) for await (const r of readCsv(tables.siteLines)) {
-        const key = String(r.dive).trim();
-        const line = text(r.line) ?? text(r.transect) ?? text(r.lineid);
-        const id = site(r.site);
-        if (line) lineSite.set(`${key}|${line}`, id);
-        if (!diveSites.has(key)) diveSites.set(key, new Set());
-        diveSites.get(key).add(id);
-    }
-    for (const [key, ids] of diveSites) if (ids.size === 1 && !siteOf.get(key)) siteOf.set(key, [...ids][0]);
     const timesOf = (r, key) => span({ ...r, date: r.date ?? dateOf.get(key) }, (at) => ontoDive(at, recorded.get(key)));
 
     // Lines are surveys, unless the file also has transects: then the transects are the
@@ -1160,7 +1190,10 @@ async function loadTracks(t, dir, entry, source, lookup) {
     const lineKind = tables.transects ? 'line' : 'survey';
     if (tables.lines) for await (const r of readCsv(tables.lines)) {
         const key = String(r.dive ?? '').trim();
-        const label = text(r.line) ?? text(r.lineid);
+        // NOAA SK 2014's line list writes "PL-4" where its observations write "PL4": its LineID
+        // ("1_PL4") without the dive is the label the observations use.
+        const label = entry.lineLabel === 'lineid' && text(r.lineid)
+            ? text(r.lineid).replace(new RegExp(`^${key}_`), '') : text(r.line) ?? text(r.transect) ?? text(r.lineid);
         if (!key || !label) { report.problem(`a line with no dive or name (${JSON.stringify(r).slice(0, 80)}); skipped`); continue; }
         const s = timesOf(r, key);
         const station = text(r.station);
@@ -1210,6 +1243,41 @@ async function loadTracks(t, dir, entry, source, lookup) {
         stops.push({ dive: key, diveId: await dive(key), types: segmentTypes(r.type), start: s.start, end: s.end, notes: text(r.note), source: num(r.id) });
     }
     await placeSegments(t, transects, stops, imp);
+
+    // Observations. A row's moment is its seconds, else its date and time of day placed on the
+    // day its dive was recorded; a row with no date at all takes the day of its dive's first second.
+    if (!await observationsBlocked(t, source)) {
+        const obs = new ObservationImporter(t, imp, aliases);
+        await obs.prepare();
+        const momentOf = (r, key) => {
+            const sec = realSec(r.sec ?? r.bsec);
+            if (sec) return sec;
+            const rec = recorded.get(key);
+            const date = pick(r, 'surveydate', 'bdate', 'b_date', 'date') ?? dateOf.get(key)
+                ?? (rec ? `${rec.min.getUTCMonth() + 1}/${rec.min.getUTCDate()}/${rec.min.getUTCFullYear()}` : null);
+            return ontoDive(fromDateAndTime(date, r.tc ?? r.btc), rec);
+        };
+        for (const spec of entry.observations ?? TRACK_OBSERVATIONS) {
+            const csv = findCsv(dir, spec.csv);
+            if (!csv) continue;
+            const table = path.basename(csv, '.csv');
+            for await (const r of readCsv(csv)) {
+                const key = String(r.dive ?? '').trim();
+                const row = {
+                    ...r, substrate: r.substrate ?? r.habitat, speciesname: r.speciesname ?? r.species_name ?? r.scientificname,
+                    // NOAA SK 2014 heads its patch cover "%".
+                    invert_patch_cover: r.invert_patch_cover ?? r.invertpatch_cover ?? r[''],
+                };
+                const o = archiveObservation(row, spec, null);
+                await obs.add({
+                    ...o, observedAt: momentOf(r, key), table, sourceId: r.obsid ?? r.id, raw: r, type: spec.type,
+                    project, dive: key || null, line: text(r.line) ?? text(r.transect), processor: r.processor ?? r.processor_name,
+                });
+            }
+        }
+        await obs.finish();
+    }
+
     // A dive's own site only where no transect says where it was (Project Recover 2022 has no lines).
     for (const [key, siteId] of siteOf) {
         const diveId = dives.get(key);
@@ -1756,6 +1824,16 @@ async function linkSessions(t, projectIds) {
          RETURNING s.session_id`, r);
     report.add('sessions linked by dive and line', exact.length);
 
+    // A session that names a line with transects inside it, and nothing finer, is on the line
+    // (DSC A 2018 records per line). Only where no transect has the label.
+    const onLine = await q(t,
+        `UPDATE sessions s SET transect_id = x.id
+           FROM transects x JOIN dives d ON d.id = x.dive_id
+          WHERE d.project_id = s.project_id AND d.dive_number = s.dive AND x.label = s.line AND x.kind = 'line'
+            AND s.transect_id IS NULL AND s.type <> 'MarineDebris' ${scope}
+         RETURNING s.session_id`, r);
+    report.add('sessions linked to a line by dive and line', onLine.length);
+
     // Decided links, recorded in seed data so a re-run keeps them.
     const decided = JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8'));
     for (const group of decided.links) {
@@ -1897,7 +1975,7 @@ async function loadOne(entry, dir, apply, seed, lookup, aliases) {
         if (entry.layout === 'gulf') projects = await loadGulf(t, dir, source, lookup, entry, aliases);
         else if (entry.layout === 'archive') projects = await loadArchive(t, dir, entry, source, lookup, aliases);
         else if (entry.layout === 'cimpa') projects = await loadCimpa(t, dir, entry, source, aliases);
-        else if (entry.layout === 'tracks') projects = await loadTracks(t, dir, entry, source, lookup);
+        else if (entry.layout === 'tracks') projects = await loadTracks(t, dir, entry, source, lookup, aliases);
         else if (loaders[entry.layout]) {
             if (!entry.project) throw new Error(`a project is required for a ${entry.layout} file`);
             projects = await loaders[entry.layout](t, dir, entry.project, source, lookup);

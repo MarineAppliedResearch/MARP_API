@@ -170,6 +170,13 @@ The findings behind the structure, tested against the data, are in #393.
 - **2026-12-16** — A position's `utm_zone` is the zone its easting and northing are in, checked against
   its own latitude and longitude: CIMPA and CINMS keep zone 11 west of 120 W, NOAA 2018 zone 10 east of
   it. The CIMPA, CIAP 2014A and NOAA 2018 positions were reloaded with the corrected zone.
+- **2026-12-16** — Six of the nine surveys with observations in their own layouts load through `tracks`
+  with its observation tables: Dudek 2022, DSC A 2018, NOAA SK 2014, WSCA 2018, PRNS 2009, OCEANA 2016.
+  X/Y-only files are converted in the zone that puts them at their named sites (WSCA 11, NOAA SK and
+  PRNS 10). A session naming a line with transects inside it, and nothing finer, links to the line. 18
+  species added retired (migration 20261216180000). Held: BVI 2021 and Hawaii 2021 (their species codes
+  are their own, not MARP's: which list they belong on is open) and Church Rock 2011 (two clocks an hour
+  apart: which is UTC is open). NOAA SK 2014's VideoHabitatPrimary is not imported yet.
 
 ## Plan
 

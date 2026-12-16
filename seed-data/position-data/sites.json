@@ -1,5 +1,5 @@
 {
- "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs.",
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs. Added 2026-12-16: Dudek 2022, DSC A 2018, NOAA SK 2014 (program noaask), WSCA 2018, PRNS 2009 and OCEANA 2016. PRNS's TP-1 and DP-1 are TP1 and DP1 (0.1 and 1.2 km). NOAA SK's PL and CB are MB-PL and MB-CB: PL is Point Lobos in MBNMS 2013, 24 km away, and CB is Cordell Bank. Kept separate though near an existing site under another name: Anacapa SMR (by AI3), South Santa Rosa (by SoStRosa), PL (by PRL2), PJ (by OP20).",
  "sites": [
   {
    "program": "campa",
@@ -3188,6 +3188,262 @@
   {
    "program": "tracks",
    "code": "20220306P0001",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hilda",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hope",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Heidi",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hazel",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "South San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Southwest Santa Rosa Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "North San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "West San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Northeast Santa Cruz Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Southeast Santa Cruz Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "East Santa Cruz Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "MB-PL",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "BS",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "CP",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "MB-CB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "PJ",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "East Fish Camp",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Anacapa SMR",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "TP-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "TP-3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "DP-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-9",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WSB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SSB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WBB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "EBB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "South Santa Rosa",
    "name": null,
    "locality": null,
    "designation": null,
@@ -6763,6 +7019,244 @@
    "site": "20220306P0001",
    "label": null,
    "code": "20220306P0001",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hilda",
+   "label": null,
+   "code": "Hilda",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hope",
+   "label": null,
+   "code": "Hope",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Heidi",
+   "label": null,
+   "code": "Heidi",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hazel",
+   "label": null,
+   "code": "Hazel",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "South San Miguel Island",
+   "label": null,
+   "code": "South San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Southwest Santa Rosa Island",
+   "label": null,
+   "code": "Southwest Santa Rosa Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "North San Miguel Island",
+   "label": null,
+   "code": "North San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "West San Miguel Island",
+   "label": null,
+   "code": "West San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Northeast Santa Cruz Island",
+   "label": null,
+   "code": "Northeast Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Southeast Santa Cruz Island",
+   "label": null,
+   "code": "Southeast Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "East Santa Cruz Island",
+   "label": null,
+   "code": "East Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaask",
+   "site": "PL",
+   "label": null,
+   "code": "MB-PL",
+   "relation": "conflict"
+  },
+  {
+   "program": "noaask",
+   "site": "BS",
+   "label": null,
+   "code": "BS",
+   "relation": "same"
+  },
+  {
+   "program": "noaask",
+   "site": "CP",
+   "label": null,
+   "code": "CP",
+   "relation": "same"
+  },
+  {
+   "program": "noaask",
+   "site": "CB",
+   "label": null,
+   "code": "MB-CB",
+   "relation": "conflict"
+  },
+  {
+   "program": "noaask",
+   "site": "PJ",
+   "label": null,
+   "code": "PJ",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "East Fish Camp",
+   "label": null,
+   "code": "East Fish Camp",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Anacapa SMR",
+   "label": null,
+   "code": "Anacapa SMR",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "TP-1",
+   "label": null,
+   "code": "TP1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "TP-2",
+   "label": null,
+   "code": "TP-2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "TP-3",
+   "label": null,
+   "code": "TP-3",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-2",
+   "label": null,
+   "code": "PR-2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-6",
+   "label": null,
+   "code": "PR-6",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-7",
+   "label": null,
+   "code": "PR-7",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "DP-1",
+   "label": null,
+   "code": "DP1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "DP-2",
+   "label": null,
+   "code": "DP-2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-8",
+   "label": null,
+   "code": "PR-8",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-4",
+   "label": null,
+   "code": "PR-4",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-9",
+   "label": null,
+   "code": "PR-9",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WSB",
+   "label": null,
+   "code": "WSB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SSB",
+   "label": null,
+   "code": "SSB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WBB",
+   "label": null,
+   "code": "WBB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "EBB",
+   "label": null,
+   "code": "EBB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "South Santa Rosa",
+   "label": null,
+   "code": "South Santa Rosa",
    "relation": "same"
   }
  ]
