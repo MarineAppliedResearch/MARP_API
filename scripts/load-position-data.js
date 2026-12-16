@@ -1469,10 +1469,13 @@ class ObservationImporter {
         if (!o.project || o.dive === null || o.dive === undefined) { report.add('observations with no project or dive; skipped'); return; }
         this.done.get(o.table).add(sourceId);
 
-        const userId = await this.user(o.processor);
+        // Two people written as one ("Centoni/Nativo", NOAA SK 2014): the session is the first-named
+        // person's (decided 2026-12-16), and the row keeps the pair as the file wrote it.
+        const pair = personName(o.processor).includes('/');
+        const userId = await this.user(pair ? personName(o.processor).split('/')[0] : o.processor);
         const species = this.match(o.type, o.taxserial ?? null, o.comname ?? null);
         const extra = { ...(o.extra || {}) };
-        if (!userId && personName(o.processor)) extra.file_processor = personName(o.processor);
+        if ((!userId || pair) && personName(o.processor)) extra.file_processor = personName(o.processor);
         if (species && o.taxserial !== null && o.taxserial !== undefined && species.taxserial !== o.taxserial) extra.file_taxserial = o.taxserial;
         if (species && o.comname && loose(species.comname) !== loose(o.comname)) extra.file_commonname = o.comname;
         if (o.count !== null && o.count !== undefined && !Number.isInteger(o.count)) extra.file_count = o.count;

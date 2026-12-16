@@ -183,6 +183,8 @@ The findings behind the structure, tested against the data, are in #393.
   its LineID without the dive, in lower case (its observations write 11A and 11a). A blank position date
   continues the dive's last one. A processor with no letters ("1", a timecode) is not a person: no user,
   and the row keeps the value as `extra.file_processor`.
+- **2026-12-16** — A processor written as two people ("Centoni/Nativo") is the first-named person's; the row
+  keeps the pair as `extra.file_processor`. Surname-only first names are matched in the private processors.json.
 
 ## Plan
 
