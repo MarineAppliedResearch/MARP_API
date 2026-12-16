@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
+    timeOfDay, loose, personName, fileKey, archiveObservation,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -119,5 +120,65 @@ describe('the three 2013-2019 files', () => {
         const start = fromDateAndTime('9/14/2019', '23:50:00');
         expect(endAfter(start, fromDateAndTime('9/14/2019', '00:10:00')).toISOString()).toBe('2019-09-15T00:10:00.000Z');
         expect(endAfter(start, fromDateAndTime('9/14/2019', '23:59:00')).toISOString()).toBe('2019-09-14T23:59:00.000Z');
+    });
+});
+
+describe('the archived surveys and their observations', () => {
+    test("an Access time field is MARP's tc: the time of day, without Access's 1899 date", () => {
+        expect(timeOfDay('12/30/1899 18:15:16')).toBe('18:15:16');
+        expect(timeOfDay('12/30/1899 9:05:01')).toBe('09:05:01');
+        expect(timeOfDay('')).toBeNull();
+    });
+
+    test('CCMPA 2007 writes a snag as "Snagged" and an off as "Off Transect"', () => {
+        expect(segmentTypes('Snagged')).toEqual(['snag']);
+        expect(segmentTypes('Off Transect')).toEqual(['off']);
+    });
+
+    test("a file in the folder matches the manifest however it is spaced, and the export's own name for it", () => {
+        expect(fileKey('CAMPA 2024_Submit.accdb')).toBe(fileKey('CAMPA2024_Submit.accdb'));
+        expect(fileKey('NCMPA2014-15.mdb')).not.toBe(fileKey('NCMPA2014_15_Archived.mdb'));
+    });
+
+    test('a substrate written without a space finds the MARP habitat class with one', () => {
+        expect(loose('OffTransect')).toBe(loose('Off Transect'));
+    });
+
+    test('a processor name with a stray line break is the same person', () => {
+        expect(personName('Example\r\n')).toBe('Example');
+        expect(personName('  Ann   Example ')).toBe('Ann Example');
+    });
+
+    test('a fish row keeps its time, real UTC moment, code, count and review flags', () => {
+        // CCMPA 2007, Data_VideoFish id 85.
+        const o = archiveObservation({ tc: '12/30/1899 18:15:16', sec: '239912116', taxserial: '30', commonname: 'Olive/Yellowtail Rockfish complex',
+            speciesname: 'Sebastes serranoides or flavidus', count: '1', sex: 'U', taxreview: '0', sizereview: '0', downcamera: '0', frame: '0' },
+        { type: 'Fish' });
+        expect(o.tc).toBe('18:15:16');
+        expect(o.observedAt.toISOString()).toBe('2007-08-08T18:15:16.000Z');
+        expect(o).toMatchObject({ taxserial: 30, count: 1, sex: 'U', taxReview: '0', sizereview: 0, downcamera: '0', frame: '0' });
+        expect(o.extra.file_speciesname).toBe('Sebastes serranoides or flavidus');
+    });
+
+    test('a habitat row is a range named by its substrate', () => {
+        // CCMPA 2007, Data_VideoHabitat id 2641.
+        const o = archiveObservation({ substrate: 'Rock', btc: '12/30/1899 17:29:13', etc: '12/30/1899 17:35:19', bsec: '239909353' },
+            { type: 'Habitat', habitat: true });
+        expect(o).toMatchObject({ comname: 'Rock', taxserial: null, count: 1, tc: '17:29:13', etc: '17:35:19' });
+        expect(o.observedAt.toISOString()).toBe('2007-08-08T17:29:13.000Z');
+    });
+
+    test("an invertebrate patch's cover class is MARP's coarse size, whichever file spelled the column", () => {
+        const spec = { type: 'Habitat', patch: true };
+        expect(archiveObservation({ taxserial: '52467', invert_patch_cover: '3', bsec: '1' }, spec).coarsesize).toBe(3);
+        expect(archiveObservation({ taxserial: '52467', invert_patch_covert: '2', bsec: '1' }, spec).coarsesize).toBe(2);
+        // CIMPA 2005: the species is invertid and the cover is col.
+        expect(archiveObservation({ invertid: '157325', col: '1', sec: '1' }, spec)).toMatchObject({ taxserial: 157325, coarsesize: 1 });
+    });
+
+    test('a row with no seconds takes its time from the dive date and its time of day', () => {
+        // CCMPA 2008's second fish table has a tc but no Sec.
+        const o = archiveObservation({ tc: '12/30/1899 20:01:02', taxserial: '1', count: '2' }, { type: 'Fish' }, '10/3/2008 0:00:00');
+        expect(o.observedAt.toISOString()).toBe('2008-10-03T20:01:02.000Z');
     });
 });

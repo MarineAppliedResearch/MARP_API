@@ -18,7 +18,21 @@
  *   table. Its latitude and longitude were converted from UTM in the wrong zone and are
  *   recalculated here from its UTM coordinates (zone 10).
  *
+ * - `archive` -- CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15. Dive, line; time is `Sec`;
+ *   a CTD table; and the video observations: fish, invertebrates, habitat, invertebrate patches.
+ * - `cimpa` -- CIMPA 2005-2006 invertebrates and the CIMPA gorgonian video (2005-2014): video
+ *   observations only, one project per year.
+ *
  * A project the file names that MARP does not have is created (MBNMS 2013, OCNMS 2019).
+ *
+ * Observations read from a file become sessions and observations (one session per project,
+ * dive, line, kind and processor), each recording in `observation_imports` the file, table
+ * and row it came from. A processor who is not a MARP user becomes one, disabled, with no
+ * way to sign in.
+ *
+ * `--package <dir>` imports a whole folder's exports, as `seed-data/position-data/
+ * import-manifest.json` describes each file; that is the command for production. See
+ * `scripts/export-access-tables.ps1 -Folder`.
  *
  * The site list comes from `seed-data/position-data/sites.json`, the reviewed list in
  * which every site and label spelling found in these files maps to one site code.
@@ -36,6 +50,7 @@
  *   node scripts/load-position-data.js --layout gulf --csv <dir> [--apply]
  *   node scripts/load-position-data.js --layout mbnms|noaa|ocnms --project "<name>" --csv <dir> [--apply]
  *   node scripts/load-position-data.js --link-sessions [--apply]
+ *   node scripts/load-position-data.js --package <dir> [--only <file>] [--apply]
  *
  * `<dir>` is what the export script wrote, `source.json` included. A load links
  * sessions itself afterwards; `--link-sessions` on its own re-runs only that step.
@@ -48,6 +63,7 @@
 
 require('dotenv').config();
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const db = require('../model');
@@ -58,6 +74,8 @@ const { sequelize } = db;
 const SITES_FILE = path.join(__dirname, '..', 'seed-data', 'position-data', 'sites.json');
 /** Sessions linked to a transect by a person's decision, where dive and line cannot say. */
 const LINKS_FILE = path.join(__dirname, '..', 'seed-data', 'position-data', 'session-links.json');
+/** Every file in the biologists' folder and how it is imported (R17). */
+const MANIFEST_FILE = path.join(__dirname, '..', 'seed-data', 'position-data', 'import-manifest.json');
 
 /** Rows per INSERT for position samples. */
 const BATCH = 5000;
@@ -248,8 +266,17 @@ function utmToLatLon(easting, northing, zone) {
 /** The UTM zone a longitude falls in; CAMPA stores eastings without one. */
 const utmZone = (lon) => (lon === null ? null : Math.floor((lon + 180) / 6) + 1);
 
-/** Other spellings of a segment type. NOAA and OCNMS write "Off Transect" where the others write "Off". */
-const SEGMENT_ALIASES = { 'off transect': 'off' };
+/**
+ * The time of day in an Access time field, as MARP's `tc` writes it: `12/30/1899 18:15:16`
+ * (Access's date for a time with no date) -> `18:15:16`.
+ */
+function timeOfDay(v) {
+    const m = /(\d{1,2}):(\d{2}):(\d{2})\s*$/.exec(String(v ?? '').trim());
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}:${m[3]}` : null;
+}
+
+/** Other spellings of a segment type. NOAA, OCNMS and CCMPA write "Off Transect" where the others write "Off". */
+const SEGMENT_ALIASES = { 'off transect': 'off', snagged: 'snag' };
 
 /** `Pull/Off`, `Stop/Pull` ... one segment type per part. */
 const segmentTypes = (v) => [...new Set(String(v ?? '').split('/').map((s) => s.trim().toLowerCase())
@@ -439,7 +466,7 @@ async function upsertTransect(t, x) {
 async function insertSegments(t, transectId, types, s) {
     if (!s.start) { report.problem(`segment ${s.source} has no start time; skipped`); return; }
     for (const type of types) {
-        if (!['stop', 'pull', 'off', 'sample'].includes(type)) {
+        if (!['stop', 'pull', 'off', 'sample', 'snag'].includes(type)) {
             report.problem(`segment ${s.source}: unknown type "${type}"; skipped`);
             continue;
         }
@@ -590,7 +617,7 @@ async function loadCampa(t, dir, projectName, source, lookup) {
 
 // ----------------------------------------------------------------------------- Gulf
 
-async function loadGulf(t, dir, source, lookup) {
+async function loadGulf(t, dir, source, lookup, entry = null, aliases = {}) {
     const imp = await importId(t, source, 'gulf');
     const divesCsv = findCsv(dir, ['Dive_TCs']);
     const transectsCsv = findCsv(dir, ['Transect_TCs']);
@@ -669,6 +696,7 @@ async function loadGulf(t, dir, source, lookup) {
         });
     }
     await writer.flush();
+    await loadGulfObservations(t, dir, entry, imp, source, aliases);
     return [...projects.values()].filter(Boolean);
 }
 
@@ -924,6 +952,440 @@ async function loadOcnms(t, dir, projectName, source, lookup) {
     return [project];
 }
 
+// ----------------------------------------------------------------------------- observations
+
+/** The MARP species list each session type draws from. */
+const SPECIES_LIST = { Fish: 'Fish', Invert: 'Inverts', Habitat: 'Habitat', GULF_Fish: 'GULF_Fish', GULF_Inverts: 'GULF_Inverts' };
+
+/** A name compared loosely: case, spaces and punctuation ignored ("OffTransect" is "Off Transect"). */
+const loose = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** A person's name as written, with stray spaces and line breaks taken out. */
+const personName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+/** Observation columns, in insert order, with their PostgreSQL array types. */
+const OBSERVATION_COLUMNS = [
+    ['observation_id', 'int'], ['project_id', 'int'], ['session_id', 'int'], ['user_id', 'int'],
+    ['tc', 'varchar'], ['etc', 'varchar'], ['frame', 'varchar'], ['taxserial', 'int'], ['comname', 'varchar'],
+    ['count', 'int'], ['sex', 'varchar'], ['coarsesize', 'int'], ['note', 'varchar'], ['taxReview', 'varchar'],
+    ['downcamera', 'varchar'], ['sizereview', 'int'], ['timelog', 'varchar'], ['obsID', 'int'],
+    ['species_id', 'int'], ['observed_at', 'timestamptz'],
+];
+
+/**
+ * Turns rows read from a file into MARP sessions and observations (R19-R22).
+ *
+ * One session per project, dive, line, kind and processor. Species by code within the
+ * kind's MARP list, then by common name (codes renumbered since); the file's own code and
+ * name are kept in `observation_imports.extra` where they differ. A row already imported
+ * (same import, table and row) is skipped, so a re-run adds nothing.
+ */
+class ObservationImporter {
+    constructor(t, imp, aliases = {}) {
+        this.t = t; this.imp = imp; this.aliases = aliases;
+        this.rows = []; this.sessions = new Map(); this.done = new Map(); this.users = null; this.species = null;
+        this.unmatched = new Map();
+    }
+
+    async prepare() {
+        if (this.species) return;
+        this.species = new Map();
+        for (const s of await q(this.t, 'SELECT id, taxserial, comname, species_list FROM species WHERE species_list IS NOT NULL')) {
+            if (!this.species.has(s.species_list)) this.species.set(s.species_list, { byCode: new Map(), byName: new Map() });
+            const list = this.species.get(s.species_list);
+            list.byCode.set(s.taxserial, s);
+            if (s.comname && !list.byName.has(loose(s.comname))) list.byName.set(loose(s.comname), s);
+        }
+        this.users = new Map((await q(this.t, 'SELECT user_id, name FROM users')).map((u) => [loose(personName(u.name)), u.user_id]));
+    }
+
+    /** A processor's MARP user: an alias first, then by name; created, disabled, when MARP has none. */
+    async user(processor) {
+        let name = personName(processor);
+        if (!name) return null;
+        name = personName(this.aliases[name] ?? name);
+        const key = loose(name);
+        if (this.users.has(key)) return this.users.get(key);
+        const [row] = await q(this.t,
+            `INSERT INTO users (name, status, "createdAt", "updatedAt") VALUES (:name, 'disabled', NOW(), NOW())
+             RETURNING user_id`, { name });
+        report.add('processors added as disabled users');
+        report.problem(`processor "${name}" is not a MARP user: added, disabled, with no way to sign in`);
+        this.users.set(key, row.user_id);
+        return row.user_id;
+    }
+
+    /** A species within its list: by code, else by common name; null when MARP has neither. */
+    match(type, code, name) {
+        const list = this.species.get(SPECIES_LIST[type]);
+        const byCode = code !== null ? list?.byCode.get(code) : null;
+        if (byCode) { report.add('observations matched by species code'); return byCode; }
+        const byName = name ? list?.byName.get(loose(name)) : null;
+        if (byName) { report.add('observations matched by common name'); return byName; }
+        report.add('observations with no MARP species');
+        const k = `${type} ${code ?? '-'} ${name ?? ''}`;
+        this.unmatched.set(k, (this.unmatched.get(k) || 0) + 1);
+        return null;
+    }
+
+    /**
+     * A row's key within its table. The files' own ids are not unique -- NCMPA numbers each
+     * year's rows from 1, CIMPA each line's -- so the key is the id plus a fingerprint of the
+     * whole row, and a row repeated exactly is numbered (#2, #3). The same file always gives
+     * the same keys, whatever order it is read in.
+     */
+    rowKey(o) {
+        const print = crypto.createHash('sha1').update(JSON.stringify(o.raw ?? o)).digest('hex').slice(0, 16);
+        const base = `${o.sourceId ?? ''}:${print}`;
+        if (!this.seenRows) this.seenRows = new Map();
+        const k = `${o.table}|${base}`;
+        const n = (this.seenRows.get(k) || 0) + 1;
+        this.seenRows.set(k, n);
+        return n === 1 ? base : `${base}#${n}`;
+    }
+
+    async session(project, dive, line, type, userId) {
+        const key = [project, dive, line, type, userId].join('|');
+        if (this.sessions.has(key)) return this.sessions.get(key);
+        let [row] = await q(this.t,
+            `SELECT session_id FROM sessions WHERE project_id = :project AND dive = :dive AND line = :line AND type = :type
+                AND user_id IS NOT DISTINCT FROM :user ORDER BY session_id LIMIT 1`,
+            { project, dive, line, type, user: userId });
+        if (!row) {
+            [row] = await q(this.t,
+                `INSERT INTO sessions (project_id, user_id, created_by, dive, line, "lineId", type, "createdAt", "updatedAt")
+                 VALUES (:project, :user, :user, :dive, :line, :lineId, :type, NOW(), NOW()) RETURNING session_id`,
+                { project, user: userId, dive, line, lineId: `${dive}_${line}`, type });
+            report.add('sessions added');
+        }
+        this.sessions.set(key, row.session_id);
+        return row.session_id;
+    }
+
+    /**
+     * Queue one observation.
+     *
+     * @param {Object} o - { table, sourceId, project, dive, line, type, processor, tc, etc, taxserial,
+     *   comname, count, observedAt, ... any other observation column, extra }.
+     */
+    async add(o) {
+        if (!this.done.has(o.table)) {
+            this.done.set(o.table, new Set((await q(this.t,
+                'SELECT source_id FROM observation_imports WHERE import_id = :imp AND source_table = :table',
+                { imp: this.imp, table: o.table })).map((r) => r.source_id)));
+        }
+        report.add(`${o.type} rows read`);
+        const sourceId = this.rowKey(o);
+        if (this.done.get(o.table).has(sourceId)) { report.add('observations already present'); return; }
+        if (!o.project || o.dive === null || o.dive === undefined) { report.add('observations with no project or dive; skipped'); return; }
+        this.done.get(o.table).add(sourceId);
+
+        const userId = await this.user(o.processor);
+        const species = this.match(o.type, o.taxserial ?? null, o.comname ?? null);
+        const extra = { ...(o.extra || {}) };
+        if (species && o.taxserial !== null && o.taxserial !== undefined && species.taxserial !== o.taxserial) extra.file_taxserial = o.taxserial;
+        if (species && o.comname && loose(species.comname) !== loose(o.comname)) extra.file_commonname = o.comname;
+        if (o.count !== null && o.count !== undefined && !Number.isInteger(o.count)) extra.file_count = o.count;
+        for (const k of Object.keys(extra)) if (extra[k] === null || extra[k] === '') delete extra[k];
+
+        this.rows.push({
+            ...o,
+            project_id: o.project,
+            session_id: await this.session(o.project, String(o.dive), String(o.line ?? ''), o.type, userId),
+            user_id: userId,
+            taxserial: species ? species.taxserial : o.taxserial ?? null,
+            comname: species ? species.comname : o.comname ?? null,
+            count: o.count === null || o.count === undefined ? null : Math.round(o.count),
+            obsID: Number.isInteger(Number(o.sourceId)) ? Number(o.sourceId) : 0,
+            species_id: species ? species.id : null,
+            observed_at: o.observedAt ?? null,
+            sourceId, extra: Object.keys(extra).length ? extra : null,
+        });
+        if (this.rows.length >= BATCH) await this.flush();
+    }
+
+    async flush() {
+        if (!this.rows.length) return;
+        const ids = (await q(this.t, "SELECT nextval('observations_observation_id_seq')::int AS id FROM generate_series(1, :n)",
+            { n: this.rows.length })).map((r) => r.id);
+        this.rows.forEach((r, i) => { r.observation_id = ids[i]; });
+        const bind = OBSERVATION_COLUMNS.map(([c]) => this.rows.map((r) => (r[c] === undefined ? null : r[c])));
+        const cols = OBSERVATION_COLUMNS.map(([c]) => `"${c}"`).join(', ');
+        const arrays = OBSERVATION_COLUMNS.map(([, type], i) => `$${i + 1}::${type}[]`).join(', ');
+        await sequelize.query(
+            `INSERT INTO observations (${cols}, "createdAt", "updatedAt") SELECT *, NOW(), NOW() FROM unnest(${arrays})`,
+            { transaction: this.t, bind });
+        await sequelize.query(
+            `INSERT INTO observation_imports (observation_id, import_id, source_table, source_id, extra)
+             SELECT o, $2, t, s, e::jsonb FROM unnest($1::int[], $3::varchar[], $4::varchar[], $5::text[]) AS x(o, t, s, e)`,
+            { transaction: this.t, bind: [ids, this.imp, this.rows.map((r) => r.table), this.rows.map((r) => r.sourceId),
+                this.rows.map((r) => (r.extra ? JSON.stringify(r.extra) : null))] });
+        report.add('observations added', this.rows.length);
+        this.rows = [];
+    }
+
+    async finish() {
+        await this.flush();
+        const top = [...this.unmatched.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25);
+        for (const [k, n] of top) report.problem(`no MARP species for ${k} (${n} observations); kept the file's code and name`);
+    }
+}
+
+/**
+ * A file's observations may only be imported once per version of the file: rows are matched
+ * by import, table and row, so a re-saved file (a new checksum) would import them a second
+ * time. Such a file is reported and its observations left alone.
+ */
+async function observationsBlocked(t, source) {
+    const [row] = await q(t,
+        `SELECT i.source_sha256 FROM imports i
+          WHERE lower(regexp_replace(i.source_file, '[^A-Za-z0-9]', '', 'g')) = lower(regexp_replace(:file, '[^A-Za-z0-9]', '', 'g'))
+            AND i.source_sha256 <> :sha AND EXISTS (SELECT 1 FROM observation_imports oi WHERE oi.import_id = i.id) LIMIT 1`,
+        { file: source.source_file, sha: source.source_sha256 });
+    if (row) report.problem(`${source.source_file} has changed since its observations were imported (was ${row.source_sha256.slice(0, 12)}); its observations were not imported again`);
+    return Boolean(row);
+}
+
+/** Readings of the archived surveys' video tables, as observations. */
+const ARCHIVE_OBSERVATIONS = [
+    { csv: ['Data_VideoFish'], type: 'Fish' },
+    { csv: ['Data_VideoFish_AmyDon'], type: 'Fish' },
+    { csv: ['Data_VideoInvert'], type: 'Invert' },
+    { csv: ['Data_VideoHabitat'], type: 'Habitat', habitat: true },
+    { csv: ['Data_VideoInvertSeg'], type: 'Habitat', patch: true },
+];
+
+/**
+ * One archived-survey observation row as the importer's fields. Fields MARP has no column
+ * for go to `extra`; what the file derives from others (a per-second grid id, a fish group)
+ * is not kept.
+ */
+function archiveObservation(r, spec, date) {
+    const start = fromSec(r.sec ?? r.bsec) ?? (date && timeOfDay(r.tc) ? fromDateAndTime(date, r.tc) : null);
+    const base = {
+        tc: timeOfDay(r.tc ?? r.btc), etc: timeOfDay(r.etc), observedAt: start, note: text(r.note),
+        extra: { file_speciesname: text(r.speciesname), count0: text(r.count0), update: text(r.update) },
+    };
+    if (spec.habitat) return { ...base, comname: text(r.substrate), taxserial: null, count: 1 };
+    if (spec.patch) {
+        return { ...base, taxserial: num(r.taxserial ?? r.invertid), comname: text(r.commonname), count: 1,
+            coarsesize: num(r.invert_patch_cover ?? r.invert_patch_covert ?? r.col) };
+    }
+    return {
+        ...base, taxserial: num(r.taxserial), comname: text(r.commonname), count: num(r.count), sex: text(r.sex),
+        coarsesize: num(r.coarsesize), frame: text(r.frame), taxReview: text(r.taxreview), downcamera: text(r.downcamera ?? r.down_camera),
+        sizereview: num(r.sizereview), timelog: text(r.timelog),
+    };
+}
+
+// ----------------------------------------------------------------------------- archived surveys
+
+/**
+ * CCMPA 2007-2009, CIAP 2014A-2016E and NCMPA 2014-15 (R18): one layout, read from
+ * `Sec` (UTC seconds since 2000). NCMPA 2014 and 2015 share a file and a `Project` column.
+ */
+async function loadArchive(t, dir, entry, source, lookup, aliases) {
+    const imp = await importId(t, source, 'archive');
+    const projectName = (r) => (entry.projectColumn ? entry.projects[text(r[entry.projectColumn])] : entry.project);
+    const projectIds = new Map();
+    const project = async (r) => {
+        const name = projectName(r);
+        if (!name) { report.problem(`${entry.file}: no project for ${entry.projectColumn} "${r[entry.projectColumn]}"`); return null; }
+        if (!projectIds.has(name)) projectIds.set(name, await projectOrCreate(t, name));
+        return projectIds.get(name);
+    };
+    const key = (r) => `${projectName(r)}|${String(r.dive).trim()}`;
+    const dives = new Map();
+    const dive = async (r) => {
+        const k = key(r);
+        if (!dives.has(k)) {
+            const pid = await project(r);
+            dives.set(k, pid ? await upsertDive(t, { project: pid, dive: String(r.dive).trim(), import: imp }) : null);
+        }
+        return dives.get(k);
+    };
+
+    // Where each dive and line was. A per-line site table, where there is one, wins.
+    const diveSite = new Map(); const diveDate = new Map(); const lineSite = new Map();
+    for await (const r of readCsv(findCsv(dir, ['List_SiteDiveDate']))) {
+        diveSite.set(key(r), resolveSite(lookup, 'archive', r.site, null));
+        diveDate.set(key(r), text(r.surveydate));
+        await dive(r);
+    }
+    const perLine = findCsv(dir, ['List_SiteDiveLine']);
+    if (perLine) for await (const r of readCsv(perLine)) lineSite.set(`${key(r)}|${text(r.line)}`, resolveSite(lookup, 'archive', r.site, null));
+
+    const transects = [];
+    for await (const r of readCsv(findCsv(dir, ['List_LineTCs_All', 'List_LineTCs']))) {
+        const diveId = await dive(r);
+        if (!diveId) continue;
+        const label = text(r.line);
+        const start = fromSec(r.bsec), end = endAfter(fromSec(r.bsec), fromSec(r.esec));
+        const site = r.site !== undefined ? resolveSite(lookup, 'archive', r.site, null)
+            : lineSite.get(`${key(r)}|${label}`) ?? diveSite.get(key(r)) ?? null;
+        remember(transects, await upsertTransect(t, {
+            dive: diveId, label, kind: 'survey', site, start, end, doNotProcess: Boolean(text(r.dnp)),
+            notes: text(r.note), import: imp, source: num(r.id),
+        }), diveId, 'survey', start, end, label);
+    }
+    const stops = [];
+    for await (const r of readCsv(findCsv(dir, ['List_StopsPulls']))) {
+        stops.push({ dive: r.dive, diveId: await dive(r), types: segmentTypes(r.deviation_type), start: fromSec(r.bsec),
+            end: endAfter(fromSec(r.bsec), fromSec(r.esec)), notes: text(r.note), source: num(r.id) });
+    }
+    await placeSegments(t, transects, stops, imp);
+
+    const writer = new PositionWriter(t);
+    for await (const r of readCsv(findCsv(dir, ['Data_ROVposition']))) {
+        report.add('position rows read');
+        const lon = num(r.lon);
+        await writer.add({
+            dive_id: await dive(r), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon, utm_zone: utmZone(lon),
+            easting: num(r.x), northing: num(r.y), easting_raw: num(r.x_raw), northing_raw: num(r.y_raw), depth_m: num(r.depth),
+            heading: num(r.rov_heading), pitch: num(r.pitch), altitude_m: num(r.down_range), forward_range_m: num(r.forward_range),
+            temperature: num(r.temperature), import_id: imp,
+        });
+    }
+    await writer.flush();
+    const ctdCsv = findCsv(dir, ['Data_CTD']);
+    if (ctdCsv) {
+        const ctd = new PositionWriter(t, 'ctd_samples', CTD_COLUMNS, 'CTD readings');
+        for await (const r of readCsv(ctdCsv)) {
+            report.add('CTD rows read');
+            await ctd.add({
+                dive_id: await dive(r), recorded_at: fromSec(r.sec), temperature: num(r.temperature), conductivity: num(r.conductivity),
+                pressure: num(r.pressure), depth_m: num(r.depth), dissolved_oxygen: num(r.oxygen), oxygen_saturation: num(r.oxygensaturation),
+                oxygen_percent: num(r.oxygenpercent), salinity: num(r.salinity), import_id: imp,
+            });
+        }
+        await ctd.flush();
+    }
+
+    if (!await observationsBlocked(t, source)) {
+        const obs = new ObservationImporter(t, imp, aliases);
+        await obs.prepare();
+        for (const spec of ARCHIVE_OBSERVATIONS) {
+            const csv = findCsv(dir, spec.csv);
+            if (!csv) continue;
+            for await (const r of readCsv(csv)) {
+                await obs.add({
+                    ...archiveObservation(r, spec, diveDate.get(key(r))), table: spec.csv[0], sourceId: r.id, raw: r, type: spec.type,
+                    project: await project(r), dive: text(r.dive), line: text(r.line), processor: r.processor,
+                });
+            }
+        }
+        await obs.finish();
+    }
+    for (const pid of new Set(projectIds.values())) if (pid) await fillDiveSpans(t, pid);
+    return [...new Set(projectIds.values())].filter(Boolean);
+}
+
+/**
+ * CIMPA (R19): invertebrate video records with no positions. `CIMPAold_Invert` holds 2005 and
+ * 2006, observations and patches; `CIMPA_GORGvideo` the gorgonian survey's lines and
+ * observations, 2005-2014. Each year is its own project (`CIMPA <year>`).
+ */
+async function loadCimpa(t, dir, entry, source, aliases) {
+    const imp = await importId(t, source, 'cimpa');
+    const year = (r) => (/(\d{4})/.exec(r.surveydate ?? '') || [])[1];
+    const projectIds = new Map();
+    const project = async (r) => {
+        const y = year(r);
+        if (!y) { report.problem(`${entry.file}: a row with no survey date; skipped`); return null; }
+        const name = entry.projectByYear.replace('{year}', y);
+        if (!projectIds.has(name)) projectIds.set(name, await projectOrCreate(t, name));
+        return projectIds.get(name);
+    };
+
+    const linesCsv = findCsv(dir, ['List_LineTCs']);
+    if (linesCsv) {
+        const dives = new Map();
+        for await (const r of readCsv(linesCsv)) {
+            const pid = await project(r);
+            if (!pid) continue;
+            const dk = `${pid}|${String(r.dive).trim()}`;
+            if (!dives.has(dk)) dives.set(dk, await upsertDive(t, { project: pid, dive: String(r.dive).trim(), import: imp }));
+            const start = fromSec(r.bsec);
+            await upsertTransect(t, {
+                dive: dives.get(dk), label: text(r.line), kind: 'survey', site: null, start, end: endAfter(start, fromSec(r.esec)),
+                notes: text(r.memo), import: imp,
+            });
+        }
+    }
+
+    if (!await observationsBlocked(t, source)) {
+        const obs = new ObservationImporter(t, imp, aliases);
+        await obs.prepare();
+        const tables = [
+            { csv: 'CIMPA2005_Final_invert', type: 'Invert' }, { csv: 'CIMPA2006_Final_invert', type: 'Invert' },
+            { csv: 'CIMPA2005_Final_invertseg', type: 'Habitat', patch: true }, { csv: 'CIMPA2006_Final_invertseg', type: 'Habitat', patch: true },
+            { csv: 'VideoInvert', type: 'Invert', gorgonian: true },
+        ];
+        for (const spec of tables) {
+            const csv = findCsv(dir, [spec.csv]);
+            if (!csv) continue;
+            for await (const r of readCsv(csv)) {
+                const o = archiveObservation({ ...r, sec: r.sec ?? r.bsec }, spec, null);
+                if (spec.gorgonian) {
+                    Object.assign(o.extra, { gorgonian_condition: text(r.g_condition), associated_taxa: text(r.g_assoctax),
+                        estimated: text(r.estimated), fixed: text(r.fixed) });
+                }
+                await obs.add({
+                    ...o, table: spec.csv, sourceId: r.obsid ?? r.id, raw: r, type: spec.type, project: await project(r),
+                    dive: text(r.dive), line: text(r.line), processor: r.processor,
+                });
+            }
+        }
+        await obs.finish();
+    }
+    return [...projectIds.values()].filter(Boolean);
+}
+
+/**
+ * The Gulf file's observations, for the cruises the manifest names (R19): MARP already has
+ * the others'. Times are the file's UTC `Date_Time`; the species is the file's updated one.
+ */
+async function loadGulfObservations(t, dir, entry, imp, source, aliases) {
+    if (!entry?.observations || await observationsBlocked(t, source)) return;
+    const obs = new ObservationImporter(t, imp, aliases);
+    await obs.prepare();
+    const tables = [
+        { csv: 'Fish_Observations', key: 'fish', type: 'GULF_Fish' },
+        { csv: 'Invert_Observations', key: 'invert', type: 'GULF_Inverts' },
+        { csv: 'Substrate_Observations', key: 'substrate', type: 'Habitat' },
+    ];
+    const projects = new Map();
+    for (const spec of tables) {
+        const cruises = new Set(entry.observations[spec.key] || []);
+        if (!cruises.size) continue;
+        for await (const r of readCsv(findCsv(dir, [spec.csv]))) {
+            if (!cruises.has(String(r.cruisename).replace(/\s+/g, ''))) continue;
+            const name = gulfProjectName(r.cruisename);
+            if (!projects.has(name)) projects.set(name, await projectByName(t, name));
+            const at = fromAccessDate(r.date_time ?? r.startdate_time);
+            const o = spec.key === 'substrate'
+                ? { comname: text(r.substrate), taxserial: null, count: 1, etc: timeOfDay(r.enddate_time) }
+                : {
+                    taxserial: num(r.updated_taxserialnumber) ?? num(r.taxserialnumber), comname: text(r.updated_commonname) ?? text(r.commonname),
+                    count: num(r.individualcount), coarsesize: num(r.fishtotallength), taxReview: text(r.needs_review),
+                    note: text(r.identificationcomments),
+                    extra: {
+                        file_original_taxserial: num(r.taxserialnumber) !== num(r.updated_taxserialnumber) ? num(r.taxserialnumber) : null,
+                        file_original_commonname: text(r.commonname) !== text(r.updated_commonname) ? text(r.commonname) : null,
+                        scientificname: text(r.updated_scientificname), estimated_or_actual: text(r.estimated_or_actual),
+                        identificationdate: text(r.identificationdate), unusable_data: text(r.unusable_data),
+                    },
+                };
+            await obs.add({
+                ...o, tc: timeOfDay(r.date_time ?? r.startdate_time), observedAt: at, table: spec.csv, sourceId: r.id, raw: r, type: spec.type,
+                project: projects.get(name), dive: text(r.cruisedivenumber), line: text(r.transectnumber),
+                processor: r.identifiedby ?? r.idenitifiedby,
+            });
+        }
+    }
+    await obs.finish();
+}
+
 // ----------------------------------------------------------------------------- sessions
 
 /**
@@ -1018,6 +1480,86 @@ async function linkSessions(t, projectIds) {
 
 // ----------------------------------------------------------------------------- main
 
+/** A file name compared loosely: `CAMPA 2024_Submit.accdb` is `CAMPA2024_Submit.accdb`. */
+const fileKey = (f) => String(f).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Print the report of one load, then clear it for the next. */
+function printReport(title, applied, started) {
+    console.log(`\n=== ${title}`);
+    console.log(applied ? 'Applied.' : 'Dry run: everything below was done and then rolled back. Add --apply to keep it.');
+    for (const [k, v] of Object.entries(report.counts)) console.log(`  ${k.padEnd(52)} ${v}`);
+    if (report.problems.length) {
+        console.log('\nProblems:');
+        for (const p of report.problems) console.log(`  - ${p}`);
+    }
+    if (report.unlinked?.length) {
+        const shown = report.unlinked.slice(0, 40);
+        console.log(`\nSessions with no transect${report.unlinked.length > shown.length ? ` (first ${shown.length} of ${report.unlinked.length})` : ''}:`);
+        for (const s of shown) {
+            console.log(`  ${s.name.padEnd(12)} session ${String(s.session_id).padEnd(6)} dive ${String(s.dive).padEnd(6)} line ${String(s.line).padEnd(10)} ${s.type.padEnd(14)} ${s.observations} observations`);
+        }
+    }
+    console.log(`\n${((Date.now() - started) / 1000).toFixed(1)} s`);
+    report.counts = {}; report.problems = []; report.unlinked = null;
+}
+
+/**
+ * Load one exported file inside its own transaction, kept only with `apply`.
+ *
+ * @param {Object} entry - Its manifest entry, or the command line's equivalent.
+ * @param {string} dir - The export directory, `source.json` included.
+ */
+async function loadOne(entry, dir, apply, seed, lookup, aliases) {
+    const started = Date.now();
+    const source = JSON.parse(fs.readFileSync(path.join(dir, 'source.json'), 'utf8').replace(/^﻿/, ''));
+    const t = await sequelize.transaction();
+    try {
+        lookup.siteIds = await seedSites(t, seed);
+        let projects;
+        const loaders = { campa: loadCampa, mbnms: loadMbnms, noaa: loadNoaa, ocnms: loadOcnms };
+        if (entry.layout === 'gulf') projects = await loadGulf(t, dir, source, lookup, entry, aliases);
+        else if (entry.layout === 'archive') projects = await loadArchive(t, dir, entry, source, lookup, aliases);
+        else if (entry.layout === 'cimpa') projects = await loadCimpa(t, dir, entry, source, aliases);
+        else if (loaders[entry.layout]) {
+            if (!entry.project) throw new Error(`a project is required for a ${entry.layout} file`);
+            projects = await loaders[entry.layout](t, dir, entry.project, source, lookup);
+        } else throw new Error(`unknown layout "${entry.layout}"`);
+        await linkSessions(t, projects);
+        if (apply) await t.commit(); else await t.rollback();
+    } catch (err) {
+        await t.rollback();
+        throw err;
+    }
+    printReport(`${source.source_file} (${entry.layout})`, apply, started);
+}
+
+/**
+ * The whole folder (R17): every export in `dir` is matched to its manifest entry by file
+ * name and loaded in the manifest's order. An export the manifest does not know is reported
+ * and not loaded; a manifest file missing from the package is reported.
+ */
+async function loadPackage(dir, only, apply, seed, lookup) {
+    const manifest = JSON.parse(fs.readFileSync(MANIFEST_FILE, 'utf8'));
+    const aliasFile = path.join(dir, 'processors.json');
+    const aliases = fs.existsSync(aliasFile) ? JSON.parse(fs.readFileSync(aliasFile, 'utf8').replace(/^﻿/, '')).aliases || {} : {};
+    const exports = new Map();
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+        const src = path.join(dir, d.name, 'source.json');
+        if (!d.isDirectory() || !fs.existsSync(src)) continue;
+        const file = JSON.parse(fs.readFileSync(src, 'utf8').replace(/^﻿/, '')).source_file;
+        exports.set(fileKey(file), { dir: path.join(dir, d.name), file });
+    }
+    const known = new Set(manifest.files.map((f) => fileKey(f.file)));
+    for (const [k, e] of exports) if (!known.has(k)) console.log(`NOT IMPORTED: ${e.file} is not in the manifest (${path.relative(process.cwd(), MANIFEST_FILE)}).`);
+    for (const entry of manifest.files) {
+        if (only && fileKey(only) !== fileKey(entry.file)) continue;
+        if (entry.skip) { console.log(`skipped: ${entry.file} -- ${entry.skip}`); continue; }
+        const e = exports.get(fileKey(entry.file));
+        if (!e) { console.log(`NOT IN THIS PACKAGE: ${entry.file}`); continue; }
+        await loadOne(entry, e.dir, apply, seed, lookup, aliases);
+    }
+}
+
 async function main() {
     const args = parseArgs(process.argv.slice(2));
     const apply = Boolean(args.apply);
@@ -1026,45 +1568,22 @@ async function main() {
     const seed = JSON.parse(fs.readFileSync(SITES_FILE, 'utf8'));
     const lookup = { byKey: new Map(seed.spellings.map((s) => [`${s.program}|${s.site ?? ''}|${s.label ?? ''}`, s.code])) };
 
+    if (args.package) return loadPackage(args.package, args.only, apply, seed, lookup);
+    if (args.layout) {
+        if (!args.csv) throw new Error('--csv <export directory> is required');
+        return loadOne({ layout: args.layout, project: args.project }, args.csv, apply, seed, lookup, {});
+    }
+    if (!args['link-sessions']) throw new Error('--package <dir>, --layout ... --csv <dir>, or --link-sessions is required');
     const started = Date.now();
     const t = await sequelize.transaction();
     try {
-        let projects = [];
-        if (!args['link-sessions'] || args.layout) {
-            if (!['campa', 'gulf', 'mbnms', 'noaa', 'ocnms'].includes(args.layout)) throw new Error('--layout campa|gulf|mbnms|noaa|ocnms is required');
-            if (!args.csv) throw new Error('--csv <export directory> is required');
-            const source = JSON.parse(fs.readFileSync(path.join(args.csv, 'source.json'), 'utf8').replace(/^﻿/, ''));
-            lookup.siteIds = await seedSites(t, seed);
-            const loaders = { campa: loadCampa, mbnms: loadMbnms, noaa: loadNoaa, ocnms: loadOcnms };
-            if (args.layout === 'gulf') {
-                projects = await loadGulf(t, args.csv, source, lookup);
-            } else {
-                if (!args.project) throw new Error(`--project is required for a ${args.layout} file`);
-                projects = await loaders[args.layout](t, args.csv, args.project, source, lookup);
-            }
-        }
-        await linkSessions(t, projects);
-
-        if (apply) await t.commit();
-        else await t.rollback();
+        await linkSessions(t, []);
+        if (apply) await t.commit(); else await t.rollback();
     } catch (err) {
         await t.rollback();
         throw err;
     }
-
-    console.log(apply ? '\nApplied.' : '\nDry run: everything below was done and then rolled back. Add --apply to keep it.');
-    for (const [k, v] of Object.entries(report.counts)) console.log(`  ${k.padEnd(52)} ${v}`);
-    if (report.problems.length) {
-        console.log('\nProblems:');
-        for (const p of report.problems) console.log(`  - ${p}`);
-    }
-    if (report.unlinked?.length) {
-        console.log('\nSessions with no transect:');
-        for (const s of report.unlinked) {
-            console.log(`  ${s.name.padEnd(12)} session ${String(s.session_id).padEnd(6)} dive ${String(s.dive).padEnd(6)} line ${String(s.line).padEnd(10)} ${s.type.padEnd(14)} ${s.observations} observations`);
-        }
-    }
-    console.log(`\n${((Date.now() - started) / 1000).toFixed(1)} s`);
+    printReport('link sessions', apply, started);
 }
 
 if (require.main === module) {
@@ -1077,4 +1596,7 @@ if (require.main === module) {
         });
 }
 
-module.exports = { readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon };
+module.exports = {
+    readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
+    timeOfDay, loose, personName, fileKey, archiveObservation,
+};

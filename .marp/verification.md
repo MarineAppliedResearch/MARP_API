@@ -16,6 +16,12 @@ building turned up, recorded so it is not mistaken for this plan's results.
 | V6 | R4, R5: stored values equal the source, to the last digit | first, last and 100 random rows per file compared column by column with the export | data |
 | V7 | R6: no session is linked to a transect on another dive | query: sessions whose linked transect's dive differs from their own dive, where their dive exists | data |
 | V8 | the shipped suite is unchanged | `npm run test:core` and `npm run test:subsystems` (the new suite belongs to one group) | unit |
+| V9 | R18–R21: the archive parsing — tc, real UTC time, habitat ranges, patch cover, snag, file names, processor names | `tests/position-data-loader.test.js` (9 new tests) | unit |
+| V10 | R17: the folder export and the package import run end to end from the biologists' folder | `export-access-tables.ps1 -Folder` into a fresh folder, then `load-position-data.js --package` dry and applied | data |
+| V11 | R19, R22: observations loaded equal the files' rows, table by table, and a second `--apply` adds nothing | `observation_imports` counts per import and table vs the CSV row counts; the package re-applied | data |
+| V12 | R20: species matched by code or name, unmatched ones kept | counts per match kind; every unmatched code listed | data |
+| V13 | R19: every imported session sits on a transect of its own dive, where the file has lines | query: imported sessions with no transect, and any linked to another dive | data |
+| V14 | R23: no import data is tracked | `git ls-files` for `.marp/local`, CSVs and the processor list | repo |
 
 ## Not covered, and why
 
@@ -123,3 +129,17 @@ sessions to `TEST` and deleted `test` without an alias, run through the same che
 
 Exit code 1. The throwaway migration was deleted and the scratch database dropped afterwards.
 That refusal was shown by hand, once; the check has no automated test of its own.
+
+## Results — run 2026-12-16, the whole folder with observations
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| V9 | **pass** | `tests/position-data-loader.test.js`: 22 passed (9 new) |
+| V10 | **pass** | `export-access-tables.ps1 -Folder` exported 17 files and skipped the manifest's 4; every checksum equals the earlier exports except CAMPA 2024, re-saved 2026-12-15 14:44, whose nine tables are byte-for-byte identical to the loaded export. `--package` dry, then applied: every file loaded |
+| V11 | **pass** | 44 tables, each `file = MARP`; 526,570 observations. A second `--apply`: 0 positions, 0 CTD, no session, observation, user or project added |
+| V12 | **pass** | 447,337 by code; 40,101 by name where the code was renumbered (file's code kept in `extra`); 35,260 habitat classes by name; 3,872 with no MARP species, kept with the file's code and name: GULF `Ellisella` 52285 (3,040), squid eggs (534), `UI Jelly` (132), CIAP 2014A's asphalt and net classes (76), and a few dozen others |
+| V13 | **pass** | 0 imported sessions linked to another dive. Without a transect: CIMPA 2006's 209 (the file has no line times), CIMPA 2005's 34 and 2009's 1, and 6 others |
+| V14 | **pass** | `git ls-files`: no `.marp/local`, no export, no Access file, no processor list; no processor's name in the diff |
+| V8 | **pass** | `npm run test:core`: 282 tests passed. `project.test.js` failed its corpus guard once because this workspace's running API server was sweeping `observation_thumbnails`; with the server stopped: 5/5 |
+| V2 | **pass** | Empty scratch database: 111 migrations; `observation-imports` undone and re-applied |
+

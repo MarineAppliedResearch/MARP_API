@@ -1,0 +1,29 @@
+{
+  "about": "Every Access file in the biologists' processed-data folder, and how it is imported (MARP_API#393, R17). A file is matched by name, ignoring case, spaces and punctuation. A file listed with `skip` is not imported, for the reason given; a file not listed here is reported and not imported. The data itself is never in this repository: see scripts/import-position-folder.js.",
+  "files": [
+    { "file": "CAMPA 2024_Submit.accdb", "layout": "campa", "project": "CAMPA 2024" },
+    { "file": "CAMPA 2025 Submit.accdb", "layout": "campa", "project": "CAMPA 2025" },
+    { "file": "SALT_MERCI_Updated.accdb", "layout": "gulf",
+      "observations": { "fish": ["SALT2", "SALT3"], "invert": ["SALT2", "SALT3"], "substrate": ["SALT2"] },
+      "note": "Observations only for the cruises MARP has none of: SALT 2 and SALT 3's fish and invertebrates, and SALT 2's substrate. MARP already has the rest." },
+    { "file": "MBNMS2013.mdb", "layout": "mbnms", "project": "MBNMS 2013" },
+    { "file": "NOAA_EXPRESS_2018_Submit.mdb", "layout": "noaa", "project": "NOAA Express 2018" },
+    { "file": "OCNMS_2019_submit.mdb", "layout": "ocnms", "project": "OCNMS 2019" },
+    { "file": "CCMPA2007_Archivedx.mdb", "layout": "archive", "project": "CCMPA 2007" },
+    { "file": "CCMPA2008_Archivedx.mdb", "layout": "archive", "project": "CCMPA 2008" },
+    { "file": "CCMPA2009_Archivedx.mdb", "layout": "archive", "project": "CCMPA 2009" },
+    { "file": "CIAP2014A_Archivedx.mdb", "layout": "archive", "project": "CIAP 2014A" },
+    { "file": "CIAP2014B_Archivedx.mdb", "layout": "archive", "project": "CIAP 2014B" },
+    { "file": "CIAP2014C_Archivedx.mdb", "layout": "archive", "project": "CIAP 2014C" },
+    { "file": "CIAP2015D_Archivedx.mdb", "layout": "archive", "project": "CIAP 2015D" },
+    { "file": "CIAP2016E_Archivedx.mdb", "layout": "archive", "project": "CIAP 2016E" },
+    { "file": "NCMPA2014-15.mdb", "layout": "archive", "projectColumn": "project",
+      "projects": { "NCMPA2014": "NCMPA 2014", "NCMPA2015": "NCMPA 2015" } },
+    { "file": "CIMPAold_Invert.accdb", "layout": "cimpa", "projectByYear": "CIMPA {year}" },
+    { "file": "CIMPA_GORGvideo.mdb", "layout": "cimpa", "projectByYear": "CIMPA {year}" },
+    { "file": "NCMPA2014_15_Archived.mdb", "skip": "An earlier copy of NCMPA2014-15.mdb." },
+    { "file": "CIAP_PositionCTD_Data_All.accdb", "skip": "CIAP 2014A-2016E's positions and CTD combined; imported from the five files themselves." },
+    { "file": "CIAP_Video_Data_All.accdb", "skip": "CIAP 2014A-2016E's video observations combined; imported from the five files themselves." },
+    { "file": "CIAP_Ana_Hab_Bio_with_cruise_info.accdb", "skip": "An analysis built from the CIAP files, not a record of its own." }
+  ]
+}

@@ -56,6 +56,26 @@ The findings behind the structure, tested against the data, are in #393.
   coordinates in zone 10. The file's values stay recoverable from the stored easting and northing, and the
   correction is written on the import.
 
+- **R17** — *Asked for 2026-12-15.* Every Access file in the biologists' folder imports through one
+  command, driven by a checked-in manifest that names each file's layout and project(s), or why it is
+  skipped. A file the manifest does not know is reported, never guessed at; a file whose checksum has
+  changed since it was imported is reported.
+- **R18** — The archived surveys load their positions, CTD, lines, stops and pulls and sites into the same
+  tables: CCMPA 2007, 2008, 2009; CIAP 2014A, 2014B, 2014C, 2015D, 2016E; NCMPA 2014 and 2015 (one file,
+  split by its `Project` column).
+- **R19** — *Asked for 2026-12-15: "import all observations as well! that is kinda the point".* Their
+  observations load as MARP sessions and observations: fish, invertebrates, habitat, and invertebrate
+  patches. One session per project, dive, line, kind and processor, linked to its transect. Also CIMPA
+  2005 and 2006 invertebrates, the CIMPA gorgonian video (2005-2014), SALT 2 and SALT 3's fish and
+  invertebrates and SALT 2's substrate, from the Gulf file; nothing MARP already has.
+- **R20** — An observation's species is matched by its code in its kind's MARP species list, then by
+  common name in that list (codes renumbered since); one still unmatched keeps the file's code and name
+  with no species link. The file's own code is kept either way.
+- **R21** — Each observation's real time is stored (`observed_at`, UTC) from the file's seconds.
+- **R22** — Each observation records the file and source row it came from, and a second run adds nothing.
+- **R23** — The import data is never published: no data in a commit or a GitHub release. Production gets
+  the export copied to the server privately and runs the same command.
+
 ## Open assumptions
 
 - [x] **A1 · database/schema · blocking** — One structure for both programs — answered
@@ -105,6 +125,16 @@ The findings behind the structure, tested against the data, are in #393.
   Recorded in `seed-data/position-data/session-links.json`, which the loader applies on every
   run. 1,993 of their 1,997 observations fall inside the transit's window; the other 4 sit
   seconds outside its edges.
+- **2026-12-15** — Processors who are not MARP users become MARP users, disabled, with no password and no
+  login, so who recorded what stays queryable. A name differing only in case or spacing is the same
+  person; a misspelling of a MARP user is merged by a list that travels with the private export
+  (`processors.json`), so no one's name is written into this repository.
+- **2026-12-15** — Habitat recorded in a different scheme is not imported: CIAP and NCMPA's primary,
+  secondary and rugosity tables. Habitat in MARP's own substrate classes is.
+- **2026-12-15** — CIMPA's invertebrate and gorgonian records go into one project per year, `CIMPA <year>`.
+- **2026-12-15** — The derived tables are not imported: `*1sec`, `Data_ROVanalysis*`, summaries and map
+  tables, and the roll-up files (`CIAP_PositionCTD_Data_All`, `CIAP_Ana_Hab_Bio_with_cruise_info`,
+  `CIAP_Video_Data_All`) and the duplicate `NCMPA2014_15_Archived`.
 
 ## Plan
 
@@ -115,6 +145,15 @@ The findings behind the structure, tested against the data, are in #393.
    rounds to the display format).
 5. `scripts/load-position-data.js`: CSV → the tables, dry by default.
 6. Load all three files into this workspace's database; compare counts.
+7. *(R17-R23)* `seed-data/position-data/import-manifest.json`: every file in the folder, its layout and
+   project, or why it is skipped. `export-access-tables.ps1 -Folder` exports what the manifest imports;
+   `load-position-data.js --package <dir>` imports it, one transaction per file.
+8. Migration: `observation_imports` (file, table and row of each imported observation, and what the
+   file records that MARP has no column for); `snag` as a segment type.
+9. Layouts `archive` and `cimpa`; the Gulf file's SALT 2/3 observations. Load into this workspace's
+   database; compare counts table by table.
+10. Production: run the folder export on a machine with Access, copy the package to the server
+    privately, and run `--package` there after the migrations. No data in git; no release.
 
 ## Acceptance criteria
 
@@ -129,6 +168,12 @@ Written at G3.
 
 ## Status
 
+- **Whole folder with observations (R17-R23), 2026-12-16:** loaded into this workspace's database with
+  `--package`. 16 files imported, 4 skipped as the manifest says. 526,570 observations in 16 projects
+  (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014 and 2015, CIMPA 2005, 2006, 2009 and 2014, and SALT 2
+  and 3's observations); 4,316 sessions, all but 254 on a transect of their own dive; 20 processors added
+  as disabled users. 1,373,085 more position seconds and 1,677,602 CTD seconds. Not imported, reported instead: 3,872
+  observations whose species MARP's lists lack, kept with the file's code and name.
 - **Gate:** implementing R10–R16 (the experimental map, and three more files). R1–R9 verified — results in `.marp/verification.md`.
 - **Three more files (R13–R16), 2026-12-15:** loaded into this workspace's database. MBNMS 2013: 12 dives, 14
   transects, 100,211 positions, 122,654 CTD. NOAA Express 2018: 37 dives, 35 lines, 150 transects (all inside

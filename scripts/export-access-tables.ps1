@@ -21,14 +21,42 @@
 .EXAMPLE
     powershell -NoProfile -File scripts\export-access-tables.ps1 -Database "D:\data\CAMPA 2024_Submit.accdb" -Out .marp\local\position-data\campa2024
 
+.EXAMPLE
+    powershell -NoProfile -File scripts\export-access-tables.ps1 -Folder "D:\data\final data" -Out .marp\local\position-data
+
+    Every file the import manifest (seed-data\position-data\import-manifest.json) imports,
+    one folder each under -Out: the package scripts/load-position-data.js --package reads.
+    A file the manifest skips is not exported; one it does not know is reported.
+
+    The package is the biologists' data. Copy it to a server privately; never commit it or
+    attach it to a release (MARP_API#393, R23).
+
 .NOTES
     Refs MarineAppliedResearch/MARP_API#393.
 #>
 param(
-    [Parameter(Mandatory = $true)] [string]$Database,
+    [Parameter(Mandatory = $true, ParameterSetName = 'One')] [string]$Database,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Folder')] [string]$Folder,
     [Parameter(Mandatory = $true)] [string]$Out
 )
 $ErrorActionPreference = 'Stop'
+
+if ($PSCmdlet.ParameterSetName -eq 'Folder') {
+    # A file name compared loosely, as the loader compares it.
+    function Get-FileKey([string]$name) { ($name.ToLower() -replace '[^a-z0-9]', '') }
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\seed-data\position-data\import-manifest.json') | ConvertFrom-Json
+    $entries = @{}
+    foreach ($e in $manifest.files) { $entries[(Get-FileKey $e.file)] = $e }
+    foreach ($f in Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Extension -in '.mdb', '.accdb' }) {
+        $e = $entries[(Get-FileKey $f.Name)]
+        if (-not $e) { Write-Output "NOT EXPORTED: $($f.Name) is not in the import manifest"; continue }
+        if ($e.skip) { Write-Output "skipped: $($f.Name) -- $($e.skip)"; continue }
+        $dir = Join-Path $Out (Get-FileKey $f.BaseName)
+        & $PSCommandPath -Database $f.FullName -Out $dir
+        if (-not $?) { throw "export of $($f.Name) failed" }
+    }
+    return
+}
 
 $source = (Resolve-Path -LiteralPath $Database).Path
 New-Item -ItemType Directory -Force -Path $Out | Out-Null

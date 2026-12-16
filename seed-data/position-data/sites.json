@@ -1,5 +1,5 @@
 {
- "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known).",
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used.",
  "sites": [
   {
    "program": "campa",
@@ -1413,6 +1413,934 @@
    "program": "ocnms",
    "code": "South Rainbow Ridge",
    "name": "South Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AB1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "Active Dump Site",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA-BF1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CB1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CP2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CP3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CP4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CR",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "DP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "EU2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "EU3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "FR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MK1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MK3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "NR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "NY1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PB5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC9",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PG1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PG2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PIE1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PIE2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL10",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL15",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PR9",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PRL1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSG3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSG4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PVP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PVP3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "RR3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "RR4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SB3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SB5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBK1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBK2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBR4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SC3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SG1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SG2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SL3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SL4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SP3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SQ3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA-SR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "ST1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TM3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TO1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TO2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TO3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TP1",
+   "name": null,
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2922,6 +3850,1224 @@
    "site": "South Rainbow Ridge",
    "label": null,
    "code": "South Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AB1",
+   "label": null,
+   "code": "AB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AB2",
+   "label": null,
+   "code": "AB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "Active Dump Site",
+   "label": null,
+   "code": "Active Dump Site",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI1",
+   "label": null,
+   "code": "AI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI3",
+   "label": null,
+   "code": "AI3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI4",
+   "label": null,
+   "code": "AI4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI5",
+   "label": null,
+   "code": "AI5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AN-1",
+   "label": null,
+   "code": "AN1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AN1",
+   "label": null,
+   "code": "AN1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AN2",
+   "label": null,
+   "code": "AN2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AS-1",
+   "label": null,
+   "code": "AS1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-2",
+   "label": null,
+   "code": "AS2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-2/AS-3",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "AS-3",
+   "label": null,
+   "code": "AS3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-4",
+   "label": null,
+   "code": "AS4",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-5",
+   "label": null,
+   "code": "AS5",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-5/PS-5",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "AS1",
+   "label": null,
+   "code": "AS1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AS1/AS2",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "AS2",
+   "label": null,
+   "code": "AS2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AS4",
+   "label": null,
+   "code": "AS4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB1",
+   "label": null,
+   "code": "BB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB2",
+   "label": null,
+   "code": "BB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB3",
+   "label": null,
+   "code": "BB3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB4",
+   "label": null,
+   "code": "BB4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB5",
+   "label": null,
+   "code": "BB5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC1",
+   "label": null,
+   "code": "BC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC2",
+   "label": null,
+   "code": "BC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC3",
+   "label": null,
+   "code": "BC3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC4",
+   "label": null,
+   "code": "BC4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC5",
+   "label": null,
+   "code": "BC5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC6",
+   "label": null,
+   "code": "BC6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC7",
+   "label": null,
+   "code": "BC7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BF1",
+   "label": null,
+   "code": "CA-BF1",
+   "relation": "conflict"
+  },
+  {
+   "program": "archive",
+   "site": "CA1",
+   "label": null,
+   "code": "CA1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CA2",
+   "label": null,
+   "code": "CA2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CA3",
+   "label": null,
+   "code": "CA3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CB-1",
+   "label": null,
+   "code": "CB1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "CB-2",
+   "label": null,
+   "code": "CB2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "CB1",
+   "label": null,
+   "code": "CB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CB2",
+   "label": null,
+   "code": "CB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CC1",
+   "label": null,
+   "code": "CC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CC2",
+   "label": null,
+   "code": "CC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI1",
+   "label": null,
+   "code": "CI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI2",
+   "label": null,
+   "code": "CI2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI3",
+   "label": null,
+   "code": "CI3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI4",
+   "label": null,
+   "code": "CI4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI5",
+   "label": null,
+   "code": "CI5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CP2",
+   "label": null,
+   "code": "CP2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CP3",
+   "label": null,
+   "code": "CP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CP4",
+   "label": null,
+   "code": "CP4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CR",
+   "label": null,
+   "code": "CR",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "DP1",
+   "label": null,
+   "code": "DP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "EU2",
+   "label": null,
+   "code": "EU2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "EU3",
+   "label": null,
+   "code": "EU3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI1",
+   "label": null,
+   "code": "FI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI3",
+   "label": null,
+   "code": "FI3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI5",
+   "label": null,
+   "code": "FI5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI6",
+   "label": null,
+   "code": "FI6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FR1",
+   "label": null,
+   "code": "FR1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB1",
+   "label": null,
+   "code": "MB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB2",
+   "label": null,
+   "code": "MB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB3",
+   "label": null,
+   "code": "MB3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB4",
+   "label": null,
+   "code": "MB4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MC1",
+   "label": null,
+   "code": "MC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MC2",
+   "label": null,
+   "code": "MC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MK1",
+   "label": null,
+   "code": "MK1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MK3",
+   "label": null,
+   "code": "MK3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MN1",
+   "label": null,
+   "code": "MN1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MN2",
+   "label": null,
+   "code": "MN2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MN3",
+   "label": null,
+   "code": "MN3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "NR1",
+   "label": null,
+   "code": "NR1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "NY1",
+   "label": null,
+   "code": "NY1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PA1",
+   "label": null,
+   "code": "PA1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PA2",
+   "label": null,
+   "code": "PA2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PB-2",
+   "label": null,
+   "code": "PB2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PB-5",
+   "label": null,
+   "code": "PB5",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PB2",
+   "label": null,
+   "code": "PB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PB5",
+   "label": null,
+   "code": "PB5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC3",
+   "label": null,
+   "code": "PC3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC5",
+   "label": null,
+   "code": "PC5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC6",
+   "label": null,
+   "code": "PC6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC7",
+   "label": null,
+   "code": "PC7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC8",
+   "label": null,
+   "code": "PC8",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC9",
+   "label": null,
+   "code": "PC9",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD1",
+   "label": null,
+   "code": "PD1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD2",
+   "label": null,
+   "code": "PD2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD5",
+   "label": null,
+   "code": "PD5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD6",
+   "label": null,
+   "code": "PD6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PG-1",
+   "label": null,
+   "code": "PG1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PG-1/PG-2",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "PG-2",
+   "label": null,
+   "code": "PG2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PG1",
+   "label": null,
+   "code": "PG1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PG1/PG2",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "PG2",
+   "label": null,
+   "code": "PG2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PIE1",
+   "label": null,
+   "code": "PIE1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PIE2",
+   "label": null,
+   "code": "PIE2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL-1",
+   "label": null,
+   "code": "PL1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-10",
+   "label": null,
+   "code": "PL10",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-11",
+   "label": null,
+   "code": "PL11",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-15",
+   "label": null,
+   "code": "PL15",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-4",
+   "label": null,
+   "code": "PL4",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-6",
+   "label": null,
+   "code": "PL6",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-7",
+   "label": null,
+   "code": "PL7",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-7/PL-8",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "PL-8",
+   "label": null,
+   "code": "PL8",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL1",
+   "label": null,
+   "code": "PL1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL11",
+   "label": null,
+   "code": "PL11",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL4",
+   "label": null,
+   "code": "PL4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL7",
+   "label": null,
+   "code": "PL7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PP1",
+   "label": null,
+   "code": "PP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PP2",
+   "label": null,
+   "code": "PP2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PP3",
+   "label": null,
+   "code": "PP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PR9",
+   "label": null,
+   "code": "PR9",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PRL1",
+   "label": null,
+   "code": "PRL1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PRL2",
+   "label": null,
+   "code": "PRL2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PRL3",
+   "label": null,
+   "code": "PRL3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PS-2",
+   "label": null,
+   "code": "PS2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PS-5",
+   "label": null,
+   "code": "PS5",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PS2",
+   "label": null,
+   "code": "PS2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PS3",
+   "label": null,
+   "code": "PS3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PS5",
+   "label": null,
+   "code": "PS5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG1",
+   "label": null,
+   "code": "PSG1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG2",
+   "label": null,
+   "code": "PSG2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG3",
+   "label": null,
+   "code": "PSG3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG4",
+   "label": null,
+   "code": "PSG4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PVP1",
+   "label": null,
+   "code": "PVP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PVP3",
+   "label": null,
+   "code": "PVP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR1",
+   "label": null,
+   "code": "RR1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR2",
+   "label": null,
+   "code": "RR2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR3",
+   "label": null,
+   "code": "RR3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR4",
+   "label": null,
+   "code": "RR4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SB2",
+   "label": null,
+   "code": "SB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SB3",
+   "label": null,
+   "code": "SB3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SB5",
+   "label": null,
+   "code": "SB5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI1",
+   "label": null,
+   "code": "SBI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI4",
+   "label": null,
+   "code": "SBI4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI6",
+   "label": null,
+   "code": "SBI6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI7",
+   "label": null,
+   "code": "SBI7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBK1",
+   "label": null,
+   "code": "SBK1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBK2",
+   "label": null,
+   "code": "SBK2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBR4",
+   "label": null,
+   "code": "SBR4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SC1",
+   "label": null,
+   "code": "SC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SC2",
+   "label": null,
+   "code": "SC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SC3",
+   "label": null,
+   "code": "SC3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SG1",
+   "label": null,
+   "code": "SG1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SG2",
+   "label": null,
+   "code": "SG2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL-2",
+   "label": null,
+   "code": "SL2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "SL1",
+   "label": null,
+   "code": "SL1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL2",
+   "label": null,
+   "code": "SL2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL3",
+   "label": null,
+   "code": "SL3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL4",
+   "label": null,
+   "code": "SL4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ1",
+   "label": null,
+   "code": "SLJ1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ2",
+   "label": null,
+   "code": "SLJ2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ3",
+   "label": null,
+   "code": "SLJ3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ4",
+   "label": null,
+   "code": "SLJ4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ5",
+   "label": null,
+   "code": "SLJ5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SP1",
+   "label": null,
+   "code": "SP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SP3",
+   "label": null,
+   "code": "SP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SQ3",
+   "label": null,
+   "code": "SQ3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SR1",
+   "label": null,
+   "code": "CA-SR1",
+   "relation": "conflict"
+  },
+  {
+   "program": "archive",
+   "site": "ST1",
+   "label": null,
+   "code": "ST1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW2",
+   "label": null,
+   "code": "SW2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW3",
+   "label": null,
+   "code": "SW3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW4",
+   "label": null,
+   "code": "SW4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW6",
+   "label": null,
+   "code": "SW6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW7",
+   "label": null,
+   "code": "SW7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TM1",
+   "label": null,
+   "code": "TM1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TM2",
+   "label": null,
+   "code": "TM2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TM3",
+   "label": null,
+   "code": "TM3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TO1",
+   "label": null,
+   "code": "TO1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TO2",
+   "label": null,
+   "code": "TO2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TO3",
+   "label": null,
+   "code": "TO3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TP1",
+   "label": null,
+   "code": "TP1",
    "relation": "same"
   }
  ]
