@@ -269,6 +269,24 @@ function utmToLatLon(easting, northing, zone) {
 const utmZone = (lon) => (lon === null ? null : Math.floor((lon + 180) / 6) + 1);
 
 /**
+ * The zone a row's easting and northing are actually in. A survey keeps one zone across a
+ * boundary -- CIMPA and CINMS write zone 11 west of 120 W, NOAA Express 2018 zone 10 east of
+ * it -- so the zone the longitude falls in is wrong there. The neighbouring zone whose
+ * conversion lands within 50 m of the row's own latitude and longitude is the one; with
+ * nothing to check against, the longitude's zone.
+ */
+function utmZoneOf(easting, northing, lat, lon) {
+    const own = utmZone(lon);
+    if (own === null || easting === null || northing === null || lat === null) return own;
+    const off = (z) => {
+        const p = utmToLatLon(easting, northing, z);
+        return p ? Math.hypot((p.lat - lat) * 111320, (p.lon - lon) * 111320 * Math.cos(lat * Math.PI / 180)) : Infinity;
+    };
+    if (off(own) < 50) return own;
+    return [own - 1, own + 1].find((z) => off(z) < 50) ?? own;
+}
+
+/**
  * The time of day in an Access time field, as MARP's `tc` writes it: `12/30/1899 18:15:16`
  * (Access's date for a time with no date) -> `18:15:16`.
  */
@@ -593,7 +611,7 @@ async function loadCampa(t, dir, projectName, source, lookup) {
         const lon = num(r.lon);
         await writer.add({
             dive_id: await dive(r.dive), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon,
-            utm_zone: utmZone(lon), easting: num(r.x), northing: num(r.y), depth_m: num(r.depth),
+            utm_zone: utmZoneOf(num(r.x), num(r.y), num(r.lat), lon), easting: num(r.x), northing: num(r.y), depth_m: num(r.depth),
             heading: num(r.heading), pitch: num(r.pitch), altitude_m: num(r.down_range),
             forward_range_m: num(r.forward_range), temperature: num(r.temperature),
             conductivity: num(r.conductivity), total_dissolved_solids: num(r.tds), salinity: num(r.salinity),
@@ -776,7 +794,7 @@ async function loadMbnms(t, dir, projectName, source, lookup) {
         report.add('position rows read');
         const lon = num(r.lon);
         await writer.add({
-            dive_id: await dive(r.dive), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon, utm_zone: utmZone(lon),
+            dive_id: await dive(r.dive), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon, utm_zone: utmZoneOf(num(r.x), num(r.y), num(r.lat), lon),
             easting: num(r.x), northing: num(r.y), depth_m: num(r.depth), heading: num(r.heading), pitch: num(r.pitch),
             altitude_m: num(r.altimeter_down), forward_range_m: num(r.range), temperature: num(r.temperature), import_id: imp,
         });
@@ -843,7 +861,7 @@ async function loadNoaa(t, dir, projectName, source, lookup) {
         const lon = num(r.longitude);
         await writer.add({
             dive_id: await dive(r.dive), recorded_at: fromDateAndTime(r.date, r.tc), latitude: num(r.lattitude), longitude: lon,
-            utm_zone: utmZone(lon), easting: num(r.x), northing: num(r.y), depth_m: num(r.depth), heading: num(r.heading),
+            utm_zone: utmZoneOf(num(r.x), num(r.y), num(r.lattitude), lon), easting: num(r.x), northing: num(r.y), depth_m: num(r.depth), heading: num(r.heading),
             pitch: num(r.pitch), altitude_m: num(r.down_range), forward_range_m: num(r.forward_range),
             temperature: num(r.temperature), import_id: imp,
         });
@@ -1256,7 +1274,7 @@ async function loadArchive(t, dir, entry, source, lookup, aliases) {
         report.add('position rows read');
         const lon = num(r.lon);
         await writer.add({
-            dive_id: await dive(r), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon, utm_zone: utmZone(lon),
+            dive_id: await dive(r), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon, utm_zone: utmZoneOf(num(r.x), num(r.y), num(r.lat), lon),
             easting: num(r.x), northing: num(r.y), easting_raw: num(r.x_raw), northing_raw: num(r.y_raw), depth_m: num(r.depth),
             heading: num(r.rov_heading), pitch: num(r.pitch), altitude_m: num(r.down_range), forward_range_m: num(r.forward_range),
             temperature: num(r.temperature), import_id: imp,
@@ -1697,5 +1715,5 @@ if (require.main === module) {
 
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
 };

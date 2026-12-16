@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -108,6 +108,17 @@ describe('the three 2013-2019 files', () => {
         const fixed = utmToLatLon(x, y, 10);
         expect(fixed.lon).toBeCloseTo(-125.035, 3);
         expect(fixed.lat).toBeCloseTo(48.130, 3);
+    });
+
+    test("a row's UTM zone is the one its easting and northing are in, not its longitude's", () => {
+        // CIMPA 2005, west of 120 W (zone 10 by longitude): its X/Y are zone 11.
+        expect(utmZoneOf(193277.708095238, 3775533.99238095, 34.0756703019405, -120.323632012518)).toBe(11);
+        // NOAA Express 2018, east of 120 W (zone 11 by longitude): its X/Y are zone 10.
+        expect(utmZoneOf(795716.923326118, 3757939.98923665, 33.9204063971071, -119.801404857869)).toBe(10);
+        // CAMPA 2025, well inside zone 10: the longitude's zone.
+        expect(utmZoneOf(383113.0243, 4635405.347, 41.86192942, -124.408322)).toBe(10);
+        // Nothing to check against: the longitude's zone.
+        expect(utmZoneOf(null, null, 34.07, -120.32)).toBe(10);
     });
 
     test('a date column and a time-of-day column make one UTC moment', () => {
