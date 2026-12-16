@@ -1354,7 +1354,49 @@ async function loadCimpa(t, dir, entry, source, aliases) {
         }
         await obs.finish();
     }
-    return [...projectIds.values()].filter(Boolean);
+    const projects = [...projectIds.values()].filter(Boolean);
+    await linesFromObservations(t, projects, imp);
+    for (const pid of projects) await fillDiveSpans(t, pid);
+    return projects;
+}
+
+/** The note on a transect built from its observations: how a re-run tells it from a recorded one. */
+const FROM_OBSERVATIONS = 'No line record in the file: start and end are the first and last observation on this line.';
+
+/**
+ * A line the observations name and the file does not record becomes a transect (and its
+ * dive, if MARP has none), running from the line's first observation to its last. CIMPA
+ * 2006 has no line records at all and 2005's are incomplete, but every observation names
+ * its dive and line: a line number is a transect. A recorded line always wins -- a line the
+ * gorgonian file records later replaces the one built here.
+ */
+async function linesFromObservations(t, projects, imp) {
+    if (!projects.length) return;
+    const lines = await q(t,
+        `SELECT s.project_id, s.dive, s.line, MIN(o.observed_at) AS start, MAX(o.observed_at) AS "end"
+           FROM sessions s JOIN observations o ON o.session_id = s.session_id
+          WHERE s.project_id IN (:projects) AND s.type <> 'MarineDebris'
+            AND NULLIF(trim(s.dive), '') IS NOT NULL AND NULLIF(trim(s.line), '') IS NOT NULL
+            AND o.observed_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM transects x JOIN dives d ON d.id = x.dive_id
+                             WHERE d.project_id = s.project_id AND d.dive_number = s.dive AND x.label = s.line
+                               AND x.kind <> 'line' AND x.notes IS DISTINCT FROM :marker)
+          GROUP BY 1, 2, 3 ORDER BY 1, 2, 4`,
+        { projects, marker: FROM_OBSERVATIONS });
+    const dives = new Map();
+    for (const l of lines) {
+        const dk = `${l.project_id}|${l.dive}`;
+        if (!dives.has(dk)) {
+            // An existing dive keeps its own import; only a dive no file recorded is added.
+            const [d] = await q(t, 'SELECT id FROM dives WHERE project_id = :p AND dive_number = :n', { p: l.project_id, n: l.dive });
+            dives.set(dk, d ? d.id : await upsertDive(t, { project: l.project_id, dive: l.dive, import: imp }));
+        }
+        await upsertTransect(t, {
+            dive: dives.get(dk), label: l.line, kind: 'survey', site: null, start: l.start, end: l.end,
+            notes: FROM_OBSERVATIONS, import: imp,
+        });
+        report.add('transects built from observations');
+    }
 }
 
 /**

@@ -144,6 +144,10 @@ The findings behind the structure, tested against the data, are in #393.
   (106 adults, 82371 eggs, the other way round from MARP).
 - **2026-12-16** — CCMPA 2007's surname-only processor is the earlier of the two people with that
   surname; recorded in the private `processors.json`.
+- **2026-12-16** — A line number is a transect. Where the observations name a dive and line the file
+  has no record of (all of CIMPA 2006, part of 2005), the `cimpa` loader builds the transect, and the
+  dive if MARP has none, running from the line's first observation to its last; its note says so. A
+  recorded line always replaces one built this way.
 
 ## Plan
 
@@ -180,10 +184,11 @@ Written at G3.
 - **Species, 2026-12-16:** 10 species added retired (7 Habitat, 2 Inverts, 1 GULF_Inverts) and
   `--rematch` run: 3,869 of the 3,872 unmatched observations now have a species, and NCMPA's 35 adult
   market squid moved off the eggs. Left: 3 fish rows with no name and a code that is not a fish.
-- **Sessions without a transect, 2026-12-16:** 250 imported sessions. CIMPA 2006's 209 and CIMPA
-  2005's 34 carry dive, line and time on every observation, but the file has no record of those
-  lines (none at all for 2006). The other 7 (81 observations) name a line their dive does not have.
-  Open: whether to make the missing lines from the observations.
+- **Sessions without a transect, 2026-12-16:** 250 imported sessions, now 6. CIMPA lines built from
+  the observations: 31 in 2005, 158 in 2006 (28 dives added), 1 in 2009 (a single observation); every
+  CIMPA session is linked, and a second run adds nothing. Verified on this database only: the loader
+  has no database-tier test. Left: 6 sessions (80 observations) in CCMPA 2008, CIAP 2015D and 2016E
+  naming a line their dive's record does not have, and SALT 2's 2 rows with no line.
 - **Whole folder with observations (R17-R23), 2026-12-16:** loaded into this workspace's database with
   `--package`. 16 files imported, 4 skipped as the manifest says. 526,570 observations in 16 projects
   (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014 and 2015, CIMPA 2005, 2006, 2009 and 2014, and SALT 2
