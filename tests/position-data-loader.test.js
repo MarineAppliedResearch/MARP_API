@@ -17,7 +17,7 @@ const path = require('path');
 const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
-    realSec, DayRollover, ontoDive, span,
+    realSec, DayRollover, ontoDive, span, isTransitLabel,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -237,6 +237,13 @@ describe('the position-only surveys (tracks)', () => {
         expect(ontoDive(new Date('2011-08-28T12:00:00Z'), recorded).toISOString()).toBe('2011-08-28T12:00:00.000Z');
         // A dive with no recorded seconds: unchanged.
         expect(ontoDive(new Date('2011-08-28T01:00:00Z'), undefined).toISOString()).toBe('2011-08-28T01:00:00.000Z');
+    });
+
+    test('a label is a transit when it is a bare t or a line number followed by t, and not a transect starting with T', () => {
+        // GFNMS 2012's "6t", "48t" and "t"; MBNMS 2012's "IP_3t4".
+        for (const l of ['t', 'T', '6t', '48t', 'IP_3t4']) expect(isTransitLabel(l)).toBe(true);
+        // Hawaii 2021's transects are T1, T2 ...: they were once read as transits, and lost their sites.
+        for (const l of ['T1', 'T-1', 'BS1', 'PT1', 'SS-A3-b', '', null]) expect(isTransitLabel(l)).toBe(false);
     });
 
     test("a line's span prefers its seconds, and its end is after its start", () => {

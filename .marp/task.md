@@ -177,6 +177,10 @@ The findings behind the structure, tested against the data, are in #393.
   species added retired (migration 20261216180000). Held: BVI 2021 and Hawaii 2021 (their species codes
   are their own, not MARP's: which list they belong on is open) and Church Rock 2011 (two clocks an hour
   apart: which is UTC is open). NOAA SK 2014's VideoHabitatPrimary is not imported yet.
+- **2026-12-16** — Hawaii 2021 and BVI 2021 number their species with codes of their own, so each region
+  has lists of its own, as the Gulf does: HAWAII_Fish, HAWAII_Inverts, HAWAII_Habitat, BVI_Inverts,
+  BVI_Habitat (migration 20261216190000), built from what the files record, active. Their sessions are
+  typed by those names, which resolve to the lists with no code change (#223).
 
 ## Plan
 

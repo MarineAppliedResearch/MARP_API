@@ -1004,6 +1004,12 @@ const TRACK_OBSERVATIONS = [
     { type: 'Habitat', patch: true, csv: ['Data_VideoInvertSeg'] },
 ];
 
+/**
+ * A leg between two lines, by its label: a bare t, or a line number followed by t ("6t",
+ * MBNMS 2012's "IP_3t4"). Not a transect that happens to begin with T ("T1").
+ */
+const isTransitLabel = (label) => /^t$|\dt\d*$/i.test(String(label ?? ''));
+
 /** The first of several column spellings a row has a value in. */
 const pick = (r, ...keys) => { for (const k of keys) { const v = text(r[k]); if (v !== null) return v; } return null; };
 
@@ -1198,7 +1204,7 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
         const s = timesOf(r, key);
         const station = text(r.station);
         // A leg between lines ends in t (MBNMS 2012's "IP_3t4", GFNMS 2012's "6t" and "t"), and has no site.
-        const transit = /(^|\d)t\d*$/i.test(label) || /transit/i.test(text(r.memo) ?? text(r.note) ?? '');
+        const transit = isTransitLabel(label) || /transit/i.test(text(r.memo) ?? text(r.note) ?? '');
         await transect({
             dive: await dive(key), diveNumber: key, label: station ? `${station}_${label}` : label, kind: transit ? 'transit' : lineKind,
             // OSUWE 2012's station is its site code; where it is one, it places a line its dive cannot.
@@ -1270,7 +1276,8 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
                 };
                 const o = archiveObservation(row, spec, null);
                 await obs.add({
-                    ...o, observedAt: momentOf(r, key), table, sourceId: r.obsid ?? r.id, raw: r, type: spec.type,
+                    // A region with lists of its own types its sessions by them (Hawaii, BVI).
+                    ...o, observedAt: momentOf(r, key), table, sourceId: r.obsid ?? r.id, raw: r, type: entry.speciesLists?.[spec.type] ?? spec.type,
                     project, dive: key || null, line: text(r.line) ?? text(r.transect), processor: r.processor ?? r.processor_name,
                 });
             }
@@ -1376,8 +1383,10 @@ class ObservationImporter {
 
     /** A species within its list: by code, else by common name; null when MARP has neither. */
     match(type, code, name) {
-        const list = this.species.get(SPECIES_LIST[type]);
-        const alias = name ? SPECIES_ALIASES[SPECIES_LIST[type]]?.[personName(name)] : null;
+        // A session type that is itself a list's name reads against that list (HAWAII_Fish).
+        const listName = SPECIES_LIST[type] ?? type;
+        const list = this.species.get(listName);
+        const alias = name ? SPECIES_ALIASES[listName]?.[personName(name)] : null;
         const byAlias = alias ? list?.byName.get(loose(alias)) : null;
         if (byAlias) { report.add('observations matched by a named alias'); return byAlias; }
         const byCode = code !== null ? list?.byCode.get(code) : null;
@@ -2055,5 +2064,5 @@ if (require.main === module) {
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
-    realSec, DayRollover, span, ontoDive,
+    realSec, DayRollover, span, ontoDive, isTransitLabel,
 };

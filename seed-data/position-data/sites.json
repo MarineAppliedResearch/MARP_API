@@ -1,5 +1,5 @@
 {
- "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs. Added 2026-12-16: Dudek 2022, DSC A 2018, NOAA SK 2014 (program noaask), WSCA 2018, PRNS 2009 and OCEANA 2016. PRNS's TP-1 and DP-1 are TP1 and DP1 (0.1 and 1.2 km). NOAA SK's PL and CB are MB-PL and MB-CB: PL is Point Lobos in MBNMS 2013, 24 km away, and CB is Cordell Bank. Kept separate though near an existing site under another name: Anacapa SMR (by AI3), South Santa Rosa (by SoStRosa), PL (by PRL2), PJ (by OP20).",
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs. Added 2026-12-16: Dudek 2022, DSC A 2018, NOAA SK 2014 (program noaask), WSCA 2018, PRNS 2009 and OCEANA 2016. PRNS's TP-1 and DP-1 are TP1 and DP1 (0.1 and 1.2 km). NOAA SK's PL and CB are MB-PL and MB-CB: PL is Point Lobos in MBNMS 2013, 24 km away, and CB is Cordell Bank. Kept separate though near an existing site under another name: Anacapa SMR (by AI3), South Santa Rosa (by SoStRosa), PL (by PRL2), PJ (by OP20). Added 2026-12-16: Hawaii 2021's and BVI 2021's sites, each its own (nothing else in MARP is near them).",
  "sites": [
   {
    "program": "campa",
@@ -3444,6 +3444,126 @@
   {
    "program": "tracks",
    "code": "South Santa Rosa",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Kihei",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Lanai",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Maalea Bay",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Molokai",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Olowalu",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Stonewall",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Tunnel",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Cooper's Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Eustatia Reef",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Ginger Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Great Dog",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hermans Reef",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Key Bay",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Mountain Point",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Tortola",
    "name": null,
    "locality": null,
    "designation": null,
@@ -7257,6 +7377,111 @@
    "site": "South Santa Rosa",
    "label": null,
    "code": "South Santa Rosa",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Kihei",
+   "label": null,
+   "code": "Kihei",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Lanai",
+   "label": null,
+   "code": "Lanai",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Maalea Bay",
+   "label": null,
+   "code": "Maalea Bay",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Molokai",
+   "label": null,
+   "code": "Molokai",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Olowalu",
+   "label": null,
+   "code": "Olowalu",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Stonewall",
+   "label": null,
+   "code": "Stonewall",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Tunnel",
+   "label": null,
+   "code": "Tunnel",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Cooper's Island",
+   "label": null,
+   "code": "Cooper's Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Eustatia Reef",
+   "label": null,
+   "code": "Eustatia Reef",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Ginger Island",
+   "label": null,
+   "code": "Ginger Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Great Dog",
+   "label": null,
+   "code": "Great Dog",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hermans Reef",
+   "label": null,
+   "code": "Hermans Reef",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Key Bay",
+   "label": null,
+   "code": "Key Bay",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Mountain Point",
+   "label": null,
+   "code": "Mountain Point",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Tortola",
+   "label": null,
+   "code": "Tortola",
    "relation": "same"
   }
  ]
