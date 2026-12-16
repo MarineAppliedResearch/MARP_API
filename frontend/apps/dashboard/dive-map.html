@@ -75,6 +75,7 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/apps/dashboard/mpa-at.js"></script>
   <script>
     'use strict';
 
@@ -128,18 +129,23 @@
     });
     const relief = new NoaaRelief('', { opacity: 0.55, maxZoom: MAX_ZOOM, attribution: 'Relief &copy; NOAA NCEI' });
 
-    // California MPAs: CDFW's official boundaries [ds582], fetched the first time the layer is shown.
+    // California MPAs: CDFW's official boundaries [ds582], fetched once: for the layer, and to
+    // place the sites no file gave a designation.
     const MPA_URL = 'https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query'
       + '?where=1%3D1&outFields=NAME,FULLNAME,Type,Study_Regi,Area_sq_mi&outSR=4326&maxAllowableOffset=0.0002&geometryPrecision=5&f=geojson';
     const MPA_COLOUR = { SMR: '#ef4444', FMR: '#b91c1c', SMCA: '#f59e0b', FMCA: '#d97706', 'SMCA (No-Take)': '#f97316',
       SMP: '#a78bfa', SMRMA: '#22c55e', 'Special Closure': '#64748b' };
     const mpaLayer = L.featureGroup();
     let mpaLoaded = false;
+    let mpaBoundaries = null;
+    const loadMpaBoundaries = () => (mpaBoundaries = mpaBoundaries
+      || fetch(MPA_URL).then((r) => { if (!r.ok) throw new Error(`MPA boundaries failed (${r.status})`); return r.json(); })
+        .catch((e) => { mpaBoundaries = null; throw e; }));
     mpaLayer.on('add', async () => {
       if (mpaLoaded) return;
       mpaLoaded = true;
       try {
-        const fc = await fetch(MPA_URL).then((r) => { if (!r.ok) throw new Error(`MPA boundaries failed (${r.status})`); return r.json(); });
+        const fc = await loadMpaBoundaries();
         L.geoJSON(fc, {
           style: (f) => ({ color: MPA_COLOUR[f.properties.Type] || '#e2e8f0', weight: 1.5, fillOpacity: 0.15 }),
           onEachFeature: (f, layer) => layer.bindPopup(
@@ -325,6 +331,8 @@
         + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%"></span>MPA site '
         + '<span class="swatch ms-2" style="background:#fbbf24;border-radius:50%"></span>reference '
         + '<span class="swatch ms-2" style="background:#94a3b8;border-radius:50%"></span>other</div>'
+        + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%;box-shadow:0 0 0 2px #f8fafc"></span>'
+        + 'no designation recorded, inside an MPA by CDFW boundary</div>'
         + '<div class="mt-1">MPAs: <span class="swatch" style="background:#ef4444"></span>SMR '
         + '<span class="swatch ms-1" style="background:#f59e0b"></span>SMCA '
         + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
@@ -410,6 +418,7 @@
       const colour = new Map();
       ids.forEach((id, pi) => projectData.get(id).dives.forEach((d, di) => colour.set(d.id, colourOf(many ? pi : di))));
       setDepthRange(ids.flatMap((id) => projectData.get(id).tracks.features.filter((f) => f.properties.kind === 'dive')));
+      const undesignated = [];
 
       for (const id of ids) {
         const projectName = projects.find((p) => p.projectId === id)?.name || '';
@@ -428,18 +437,21 @@
             drawDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
               .setContent(`${title}${readingAt(f, e.latlng)}${open}`).openOn(map));
           } else if (p.kind === 'site') {
-            L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], {
+            const [lon, lat] = f.geometry.coordinates;
+            const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
+            const tail = `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`;
+            const marker = L.circleMarker([lat, lon], {
               radius: 7, weight: 2, color: '#0b1220', fillOpacity: 0.95, fillColor: SITE_COLOUR[p.designation] || '#94a3b8',
             }).bindTooltip(`${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''} — ${esc(projectName)}`)
-              .bindPopup(`<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`
-                + `<div>${esc(p.designation || 'no designation')}${p.protectionType ? ' · ' + esc(p.protectionType) : ''}</div>`
-                + `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`)
+              .bindPopup(head + `<div>${esc(p.designation || 'no designation')}${p.protectionType ? ' · ' + esc(p.protectionType) : ''}</div>` + tail)
               .addTo(siteLayer);
+            if (!p.designation) undesignated.push({ marker, lon, lat, head, tail });
           }
         }
       }
       const bounds = diveLayer.getBounds();
       if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
+      placeByBoundary(undesignated);
 
       const seconds = dives.reduce((n, d) => n + d.seconds, 0);
       $('projectInfo').textContent = `${ids.length} project(s) · ${dives.length} dives · ${dives.reduce((n, d) => n + d.transects.length, 0)} transects · `
@@ -454,6 +466,26 @@
             <div class="transects" hidden></div>
           </div>`).join('');
       }).join('');
+    }
+
+    /**
+     * A site no file gave a designation, coloured by the CDFW MPA it sits inside today -- with a
+     * white ring, because a boundary is not a recorded designation: it says nothing of when the
+     * MPA was made, and cannot tell a reference site from any other.
+     */
+    function placeByBoundary(sites) {
+      if (!sites.length) return;
+      loadMpaBoundaries().then((fc) => {
+        for (const s of sites) {
+          if (!siteLayer.hasLayer(s.marker)) continue;   // a later selection has redrawn the map
+          const mpa = mpaAt(s.lon, s.lat, fc);
+          if (!mpa) continue;
+          const m = mpa.properties;
+          s.marker.setStyle({ fillColor: SITE_COLOUR.MPA, color: '#f8fafc' });
+          s.marker.setPopupContent(s.head + '<div>no designation recorded</div>'
+            + `<div>inside ${esc(m.FULLNAME || m.NAME)} (${esc(m.Type)}) by CDFW's boundary today</div>` + s.tail);
+        }
+      }).catch(showError);
     }
 
     /** Draw one dive's track at a finer step, with each transect over it. */

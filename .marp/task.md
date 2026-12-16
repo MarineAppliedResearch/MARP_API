@@ -148,6 +148,9 @@ The findings behind the structure, tested against the data, are in #393.
   has no record of (all of CIMPA 2006, part of 2005), the `cimpa` loader builds the transect, and the
   dive if MARP has none, running from the line's first observation to its last; its note says so. A
   recorded line always replaces one built this way.
+- **2026-12-16** — Only CAMPA's files record a site's MPA/reference designation. On the Dive map a site
+  with none is coloured MPA, with a white ring, when it sits inside a CDFW MPA boundary; nothing is
+  stored. A boundary is today's, and cannot identify a reference site, so the record stays empty.
 
 ## Plan
 

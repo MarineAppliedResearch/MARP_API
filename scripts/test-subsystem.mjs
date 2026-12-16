@@ -275,6 +275,9 @@ const SUBSYSTEMS = {
             // clock, the dates, the quoting. Here because it is about getting
             // survey data into the schema without changing what it says.
             'position-data-loader',
+            // #393: the Dive map's MPA lookup, which places a site with no recorded
+            // designation by CDFW's boundaries. Beside the loader for the same reason.
+            'dive-map-mpa',
             // #152: the public entry pages, read off disk. Here rather than in
             // an entry group of its own -- one suite does not need a group, and
             // this is the same kind of check as `schema`: an invariant about
