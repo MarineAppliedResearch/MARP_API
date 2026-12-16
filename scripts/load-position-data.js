@@ -1097,6 +1097,14 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
         if (!r) recorded.set(key, { min: at, max: at });
         else { if (at < r.min) r.min = at; if (at > r.max) r.max = at; }
     };
+    // A row's line. Church Rock 2011's line column is coarser than its LineID ("149_6b"), which is
+    // what its observations use, and they write it in either case: such a file names its line by
+    // LineID without the dive, in lower case.
+    const lineOf = (r, key) => {
+        const raw = entry.lineLabel === 'lineid' && text(r.lineid)
+            ? text(r.lineid).replace(new RegExp(`^${key}_`), '') : text(r.line) ?? text(r.transect);
+        return raw && entry.lineCase === 'lower' ? raw.toLowerCase() : raw;
+    };
     const transect = async (x) => {
         const k = `${x.dive}|${x.kind}|${x.label}`;
         if (labels.has(k)) report.problem(`dive ${x.diveNumber}: two ${x.kind} records labelled "${x.label}"; the later one kept`);
@@ -1143,12 +1151,15 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
     // the lines, transects and stops that give only a time of day.
     const writer = new PositionWriter(t);
     const clock = new DayRollover();
+    const lastDate = new Map();   // a blank date continues the dive's last one (Church Rock 2011)
     for await (const r of readCsv(tables.positions)) {
         report.add('position rows read');
         const key = String(r.dive ?? '').trim();
-        const at = realSec(r.sec ?? r.second) ?? clock.at(key, pick(r, 'date_utc', 'date', 'surveydate', 'date_') ?? dateOf.get(key), r.tc);
+        const date = pick(r, 'date_utc', 'date', 'surveydate', 'date_') ?? lastDate.get(key) ?? dateOf.get(key);
+        if (date) lastDate.set(key, date);
+        const at = realSec(r.sec ?? r.second) ?? clock.at(key, date, r.tc);
         seen(key, at);
-        const line = text(r.line ?? r.transect);
+        const line = lineOf(r, key);
         if (line && at) seen(`${key}\u0000${line}`, at);
         // BVI and Hawaii 2021 were towed (BATFish): their position columns say so.
         let lat = num(r.lat ?? r.latitude ?? r.lattitude ?? r.batfish_lat), lon = num(r.lon ?? r.long ?? r.longitude ?? r.batfish_lon);
@@ -1278,7 +1289,7 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
                 await obs.add({
                     // A region with lists of its own types its sessions by them (Hawaii, BVI).
                     ...o, observedAt: momentOf(r, key), table, sourceId: r.obsid ?? r.id, raw: r, type: entry.speciesLists?.[spec.type] ?? spec.type,
-                    project, dive: key || null, line: text(r.line) ?? text(r.transect), processor: r.processor ?? r.processor_name,
+                    project, dive: key || null, line: lineOf(r, key), processor: r.processor ?? r.processor_name,
                 });
             }
         }
@@ -1369,6 +1380,13 @@ class ObservationImporter {
     async user(processor) {
         let name = personName(processor);
         if (!name) return null;
+        // A processor with no letters is not a person (Church Rock 2011 writes "1"): no user, and
+        // the row keeps what the file wrote (`extra.file_processor`).
+        if (!/[a-z]/i.test(name)) {
+            if (!this.notPeople) this.notPeople = new Set();
+            if (!this.notPeople.has(name)) { this.notPeople.add(name); report.problem(`processor "${name}" is not a name: no user, kept on the rows`); }
+            return null;
+        }
         name = personName(this.aliases[name] ?? name);
         const key = loose(name);
         if (this.users.has(key)) return this.users.get(key);
@@ -1454,6 +1472,7 @@ class ObservationImporter {
         const userId = await this.user(o.processor);
         const species = this.match(o.type, o.taxserial ?? null, o.comname ?? null);
         const extra = { ...(o.extra || {}) };
+        if (!userId && personName(o.processor)) extra.file_processor = personName(o.processor);
         if (species && o.taxserial !== null && o.taxserial !== undefined && species.taxserial !== o.taxserial) extra.file_taxserial = o.taxserial;
         if (species && o.comname && loose(species.comname) !== loose(o.comname)) extra.file_commonname = o.comname;
         if (o.count !== null && o.count !== undefined && !Number.isInteger(o.count)) extra.file_count = o.count;
