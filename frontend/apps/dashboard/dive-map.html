@@ -34,6 +34,47 @@
     .legend { background: rgba(10,20,35,.85); color: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-size: .8rem; line-height: 1.5; }
     .legend i { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
     .leaflet-popup-content { font-size: .85rem; }
+    /* On a desktop the panel sits beside the map; the phone-only controls are hidden. */
+    .sheet-handle, .key-toggle { display: none; }
+
+    /*
+     * A phone: the map fills the screen and the panel is a sheet over its bottom edge, collapsed
+     * to a handle until tapped. The layer list folds into a button and the colour key opens from
+     * one, so the map is not covered by default.
+     */
+    @media (max-width: 768px) {
+      .navbar .badge, .nav-text { display: none; }
+      html, body { overflow: hidden; }
+      .layout { display: block; position: relative; }
+      #map { position: absolute; inset: 0; }
+      .side {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 1100;
+        width: 100%; max-width: none; height: 70vh; padding: 0 12px 12px;
+        border-right: 0; border-top: 1px solid rgba(255,255,255,.12); border-radius: 14px 14px 0 0;
+        box-shadow: 0 -6px 18px rgba(0,0,0,.45);
+        transform: translateY(calc(100% - 56px)); transition: transform .25s ease;
+      }
+      .side.open { transform: none; }
+      .sheet-handle {
+        display: flex; align-items: center; gap: 8px; width: calc(100% + 24px); margin: 0 -12px 8px; height: 56px;
+        padding: 6px 14px 0; position: sticky; top: 0; z-index: 2; background: var(--panel); color: var(--text);
+        border: 0; border-radius: 14px 14px 0 0; text-align: left; font-size: .95rem;
+      }
+      .sheet-handle::before {
+        content: ''; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px;
+        border-radius: 2px; background: rgba(255,255,255,.3);
+      }
+      .sheet-handle #sheetSummary { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .side.open .sheet-handle .bi-chevron-up { transform: rotate(180deg); }
+      .leaflet-bottom { bottom: 56px; }
+      .dive { padding: 10px; }
+      .transect { padding: 9px 0 9px 16px; font-size: .9rem; }
+      #projectList label { padding: 6px 0 !important; }
+      .key-toggle { display: block; }
+      .map-key { display: none; }
+      body.key-open .map-key { display: block; max-height: 45vh; overflow-y: auto; }
+      .legend { font-size: .72rem; }
+    }
   </style>
 </head>
 <body>
@@ -44,7 +85,7 @@
         <span>Dive map</span> <span class="badge bg-dark ms-1">experimental</span>
       </a>
       <div class="d-flex align-items-center gap-2">
-        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="nav-text"> Dashboard</span></a>
         <div class="account" data-account data-account-signed-out="show">
           <button class="account__button" type="button" data-account-button data-account-nobody="yes"
                   aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
@@ -62,6 +103,9 @@
 
   <div class="layout">
     <aside class="side">
+      <button type="button" class="sheet-handle" id="sheetHandle" aria-expanded="false" aria-controls="diveList">
+        <i class="bi bi-list"></i><span id="sheetSummary">Projects and dives</span><i class="bi bi-chevron-up"></i>
+      </button>
       <div class="d-flex justify-content-between align-items-center mb-1">
         <span class="form-label small mb-0">Projects</span>
         <span><button class="btn btn-link btn-sm p-0 me-2" type="button" id="selectAll">All</button><button class="btn btn-link btn-sm p-0" type="button" id="selectNone">None</button></span>
@@ -82,6 +126,22 @@
 
     // ---- small helpers -------------------------------------------------------------
     const $ = (id) => document.getElementById(id);
+    // A phone gets the panel as a sheet over the map (see the stylesheet); the same width as there.
+    const phone = window.matchMedia('(max-width: 768px)');
+
+    /*
+     * The sheet. Collapsed it is a handle saying what is selected or open; a tap slides the list
+     * up. Opening a dive, a site, a project or a transect drops it again, to show the map.
+     */
+    let baseSummary = 'Projects and dives';
+    function setSheet(open) {
+      document.querySelector('.side').classList.toggle('open', open);
+      $('sheetHandle').setAttribute('aria-expanded', String(open));
+    }
+    function sheetShowsMap() { if (phone.matches) setSheet(false); }
+    function setSheetSummary(text) { $('sheetSummary').textContent = text; }
+    // A popup opened near the bottom would sit under the sheet's handle: pan it clear of it.
+    if (phone.matches) L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, 10], autoPanPaddingBottomRight: [10, 72] });
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const utc = (t) => (t ? new Date(t).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—');
     const mins = (a, b) => (a && b ? Math.round((new Date(b) - new Date(a)) / 60000) + ' min' : '');
@@ -338,12 +398,13 @@
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
         'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Sites': siteLayer,
         'Observations (zoom in)': obsLayer },
-      { collapsed: false }).addTo(map);
+      // Folded into a button on a phone, where the open list would cover most of the map.
+      { collapsed: phone.matches }).addTo(map);
     L.control.scale({ imperial: false }).addTo(map);
 
     const legend = L.control({ position: 'bottomright' });
     legend.onAdd = () => {
-      const d = L.DomUtil.create('div', 'legend');
+      const d = L.DomUtil.create('div', 'legend map-key');
       d.innerHTML = '<div><i style="background:#22d3ee;height:2px"></i>dive track (one colour per dive)</div>'
         + '<div><i style="background:#fde047"></i>survey transect</div>'
         + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 4px,transparent 4px 7px)"></i>transit</div>'
@@ -370,6 +431,17 @@
       return d;
     };
     legend.addTo(map);
+    // On a phone the key would cover the map, so it opens from a button (hidden on a desktop).
+    const keyToggle = L.control({ position: 'topright' });
+    keyToggle.onAdd = () => {
+      const b = L.DomUtil.create('button', 'btn btn-sm btn-dark key-toggle');
+      b.type = 'button';
+      b.innerHTML = '<i class="bi bi-palette"></i> Key';
+      L.DomEvent.disableClickPropagation(b);
+      b.addEventListener('click', () => document.body.classList.toggle('key-open'));
+      return b;
+    };
+    keyToggle.addTo(map);
 
     /**
      * Where the ROV was at the vertex nearest a click on a line. Each line carries its
@@ -478,6 +550,8 @@
       refreshDepthRange();
 
       const seconds = dives.reduce((n, d) => n + d.seconds, 0);
+      baseSummary = `${ids.length === 1 ? projects.find((p) => p.projectId === ids[0])?.name : `${ids.length} projects`} · ${dives.length} dives`;
+      setSheetSummary(baseSummary);
       $('projectInfo').textContent = `${ids.length} project(s) · ${dives.length} dives · ${dives.reduce((n, d) => n + d.transects.length, 0)} transects · `
         + `${seconds.toLocaleString()} recorded seconds · tracks drawn every 30 s`;
       $('diveList').innerHTML = ids.map((id, pi) => {
@@ -548,6 +622,7 @@
     /** Zoom to a transect's layer and open its popup at its first point. */
     function showTransect(layer) {
       if (!layer) return;
+      sheetShowsMap();
       map.fitBounds(layer.getBounds().pad(0.3));
       // The handler is on the GeoJSON group, so fire there, at the transect's first point.
       let first = null; layer.eachLayer((l) => { first = first || l.getLatLngs()[0]; });
@@ -564,6 +639,7 @@
       activeDiveTrack = null;
       scope = null;
       document.getElementById('scopeBox')?.remove();
+      setSheetSummary(baseSummary);
     }
 
     // ---- a site's or a project's transects, opened as a dive is ---------------------------
@@ -572,6 +648,8 @@
     let scope = null;   // { q, title, tracks: Map(transectId -> feature), box }
     async function openScope(projectIds, siteCode, title) {
       closeOpen();
+      sheetShowsMap();
+      setSheetSummary(title);
       activeDiveId = null;
       document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
@@ -620,7 +698,9 @@
         e.stopPropagation();
         showTransect(byId.get(Number(el.dataset.scopeTransect)));
       }));
-      box.scrollIntoView({ block: 'start' });
+      // Scroll the panel to it, not the page: on a phone the page must stay where it is.
+      const side = document.querySelector('.side');
+      side.scrollTop += box.getBoundingClientRect().top - side.getBoundingClientRect().top - (phone.matches ? 64 : 0);
 
       const b = transectLayer.getBounds();
       if (b.isValid()) map.fitBounds(b.pad(0.15));
@@ -661,6 +741,7 @@
       transectLayer.clearLayers();
 
       const d = dives.find((x) => x.id === diveId);
+      sheetShowsMap();
       diveObservations = [];
       renderObservations();
       const [fc, observations] = await Promise.all([
@@ -670,6 +751,7 @@
       diveObservations = observations;
       obsDrawn = false;
       closeOpen();
+      setSheetSummary(`Dive ${d.diveNumber} · ${d.projectName}`);
       activeDiveDepth = L.featureGroup().addTo(depthLayer);
       const diveFeature = fc.features.find((f) => f.properties.kind === 'dive');
       activeDiveTrack = diveFeature || null;
@@ -719,6 +801,8 @@
         openScope(shownIds, st.dataset.openSite, `Site ${st.dataset.openSite}`).catch(showError);
       });
     });
+
+    $('sheetHandle').addEventListener('click', () => setSheet(!document.querySelector('.side').classList.contains('open')));
 
     loadProjects().catch(showError);
   </script>
