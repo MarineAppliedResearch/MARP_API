@@ -17,6 +17,7 @@ const path = require('path');
 const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
+    realSec, DayRollover, ontoDive, span,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -203,5 +204,46 @@ describe('the archived surveys and their observations', () => {
         // CCMPA 2008's second fish table has a tc but no Sec.
         const o = archiveObservation({ tc: '12/30/1899 20:01:02', taxserial: '1', count: '2' }, { type: 'Fish' }, '10/3/2008 0:00:00');
         expect(o.observedAt.toISOString()).toBe('2008-10-03T20:01:02.000Z');
+    });
+});
+
+describe('the position-only surveys (tracks)', () => {
+    test('seconds since 2000 are a moment; seconds since midnight in the same column are not', () => {
+        // SCI 2012's stop list: Bsec 406490811 with BTC 18:06:51 on 11/17/2012.
+        expect(realSec('406490811').toISOString()).toBe('2012-11-17T18:06:51.000Z');
+        // OSUWE 2011 and SCMPA 2011 count from midnight: January 2000 is not a survey date.
+        expect(realSec('64546')).toBeNull();
+        expect(realSec('')).toBeNull();
+    });
+
+    test('a dive that runs past midnight under one date goes on to the next day', () => {
+        // OSUWE 2011 dive 9: 23:59:59 then 00:00:00, both dated 9/1/2011.
+        const clock = new DayRollover();
+        expect(clock.at('9', '9/1/2011 0:00:00', '12/30/1899 23:59:59').toISOString()).toBe('2011-09-01T23:59:59.000Z');
+        expect(clock.at('9', '9/1/2011 0:00:00', '12/30/1899 0:00:00').toISOString()).toBe('2011-09-02T00:00:00.000Z');
+        // Out-of-order rows within the same day are not moved.
+        expect(clock.at('9', '9/1/2011 0:00:00', '12/30/1899 23:58:00').toISOString()).toBe('2011-09-01T23:58:00.000Z');
+        // Another dive keeps its own clock.
+        expect(clock.at('10', '9/1/2011 0:00:00', '12/30/1899 0:00:05').toISOString()).toBe('2011-09-01T00:00:05.000Z');
+    });
+
+    test('a time of day under a local date moves to the day its dive was recorded on', () => {
+        const recorded = { min: new Date('2011-08-29T00:10:00Z'), max: new Date('2011-08-29T03:00:00Z') };
+        // 01:00 read against the local date 8/28 is 25 hours early: it belongs on the 29th.
+        expect(ontoDive(new Date('2011-08-28T01:00:00Z'), recorded).toISOString()).toBe('2011-08-29T01:00:00.000Z');
+        // Already inside the dive: unchanged.
+        expect(ontoDive(new Date('2011-08-29T02:00:00Z'), recorded).toISOString()).toBe('2011-08-29T02:00:00.000Z');
+        // Nowhere near the dive on any day: unchanged, for the loader to report.
+        expect(ontoDive(new Date('2011-08-28T12:00:00Z'), recorded).toISOString()).toBe('2011-08-28T12:00:00.000Z');
+        // A dive with no recorded seconds: unchanged.
+        expect(ontoDive(new Date('2011-08-28T01:00:00Z'), undefined).toISOString()).toBe('2011-08-28T01:00:00.000Z');
+    });
+
+    test("a line's span prefers its seconds, and its end is after its start", () => {
+        expect(span({ bsec: '406490811', esec: '406490994', btc: '12/30/1899 1:00:00', bdate: '1/1/2010' }).end.toISOString())
+            .toBe('2012-11-17T18:09:54.000Z');
+        const s = span({ bdate: '8/28/2011', btc: '12/30/1899 23:50:00', etc: '12/30/1899 0:10:00' });
+        expect(s.start.toISOString()).toBe('2011-08-28T23:50:00.000Z');
+        expect(s.end.toISOString()).toBe('2011-08-29T00:10:00.000Z');
     });
 });

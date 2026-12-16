@@ -159,6 +159,17 @@ The findings behind the structure, tested against the data, are in #393.
   is an earlier copy of 2005/2006's invertebrates and stays skipped; `CIMPA_GORGvideo` (a gorgonian-only
   second pass over the same lines) is not imported: the archives' gorgonians are the record. UI carpet
   worm joins the Habitat list (patches), by migration.
+- **2026-12-16** — The 20 position-only surveys load through a new `tracks` layout: one header-driven
+  reader for their dives, lines, transects, stops, positions and CTD. Time is a file's seconds since
+  2000 where it has them (OSUWE 2011 and SCMPA 2011 count from midnight instead); otherwise date and time
+  of day, a dive running past midnight rolling to the next day, and a line or stop given only a time of
+  day placed on the day its dive's positions were recorded. SCMPA 2011 has X/Y only, converted in zone
+  11. A file with no line times builds each line from the positions that name it. Labels ending in t are
+  transits. Site spellings reviewed by position into `sites.json` (see its notes for the renamed
+  clashes: CI-AN1, CA-RB, CA-CB, OR-SC). Project Recover 2022 is held: local or UTC time is not settled.
+- **2026-12-16** — A position's `utm_zone` is the zone its easting and northing are in, checked against
+  its own latitude and longitude: CIMPA and CINMS keep zone 11 west of 120 W, NOAA 2018 zone 10 east of
+  it. The CIMPA, CIAP 2014A and NOAA 2018 positions were reloaded with the corrected zone.
 
 ## Plan
 

@@ -972,6 +972,259 @@ async function loadOcnms(t, dir, projectName, source, lookup) {
     return [project];
 }
 
+// ----------------------------------------------------------------------------- tracks
+
+/**
+ * `tracks` -- surveys delivered as positions, dives, lines and stops with no video
+ * observations (CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012,
+ * SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, OSUWE 2011-2012, Gulf Stream 2022). One reader
+ * for all of them: each table is found by any of the names these files give it, and each
+ * value by any of the column spellings they use.
+ */
+const TRACK_TABLES = {
+    positions: ['Data_ROVposition', 'ROV_Position', 'ROVdata_Final', 'ROVdata', 'Position_Analysis', 'ROV_PositionAnalysis', 'ROVtrackline_Final'],
+    dives: ['List_DiveTCs', 'Date_Dive', 'Dive_TCs', 'List_of_Dive_TCs', 'List_DiveInfo', 'List_DiveDate', 'List_SiteDiveDate'],
+    lines: ['List_LineTCs'],
+    transects: ['List_TransectTCs', 'Transect_Tcs', 'List_of_Transect_TCs', 'List_TransectID'],
+    siteLines: ['List_SiteDiveLine'],
+    stops: ['List_StopsPulls', 'Stops_Pulls'],
+    ctd: ['Data_CTD', 'CTD'],
+};
+
+/** The first of several column spellings a row has a value in. */
+const pick = (r, ...keys) => { for (const k of keys) { const v = text(r[k]); if (v !== null) return v; } return null; };
+
+/**
+ * Seconds since 2000 where the file counts that way. OSUWE 2011 and SCMPA 2011 write seconds
+ * since midnight in the same column, which would read as January 2000; those rows fall back
+ * to their date and time of day.
+ */
+const realSec = (v) => { const t = fromSec(v); return t && t.getUTCFullYear() > 2000 ? t : null; };
+
+/**
+ * A row's moment: its seconds, else its date and time of day. A dive that runs past
+ * midnight keeps its start date in these files, so a time more than twelve hours earlier
+ * than the dive has already reached is the next day.
+ */
+class DayRollover {
+    constructor() { this.latest = new Map(); }
+    at(dive, date, tc) {
+        let t = fromDateAndTime(date, tc);
+        if (!t) return null;
+        const last = this.latest.get(dive);
+        while (last && t.getTime() < last.getTime() - 12 * 3600000) t = new Date(t.getTime() + 86400000);
+        if (!last || t > last) this.latest.set(dive, t);
+        return t;
+    }
+}
+
+/**
+ * A row's begin and end: seconds, else date and time of day, the end after the begin.
+ * `place`, given a moment read from a date and time of day, may move it to the day its dive
+ * was recorded on: these files' dates are sometimes the local date beside a UTC time.
+ */
+function span(r, place = (t) => t) {
+    const date = pick(r, 'bdate', 'b_date', 'begindate', 'date', 'surveydate', 'local_date', 'date_');
+    const start = realSec(r.bsec) ?? place(fromDateAndTime(date, r.btc));
+    const end = realSec(r.esec) ?? place(fromDateAndTime(pick(r, 'edate', 'e_date', 'enddate') ?? date, r.etc));
+    return { start, end: endAfter(start, end) };
+}
+
+/**
+ * Move a moment read from a date and a time of day onto the day its dive was recorded: the
+ * day before, the day itself or the day after, whichever puts it inside the dive's recorded
+ * seconds (with an hour's margin). Unchanged when none does, or the dive has no seconds.
+ *
+ * @param {Date|null} t
+ * @param {{min: Date, max: Date}|undefined} recorded - The dive's first and last second.
+ * @returns {Date|null}
+ */
+function ontoDive(t, recorded) {
+    if (!t || !recorded) return t;
+    const hour = 3600000;
+    for (const shift of [0, -86400000, 86400000]) {
+        const c = t.getTime() + shift;
+        if (c >= recorded.min.getTime() - hour && c <= recorded.max.getTime() + hour) return shift ? new Date(c) : t;
+    }
+    return t;
+}
+
+/** The note on a transect built from the positions that name its line. */
+const FROM_POSITIONS = 'No line record in the file: start and end are the first and last second the positions name this line.';
+
+async function loadTracks(t, dir, entry, source, lookup) {
+    const project = await projectOrCreate(t, entry.project);
+    const imp = await importId(t, source, 'tracks');
+    const tables = Object.fromEntries(Object.entries(TRACK_TABLES).map(([k, names]) => [k, findCsv(dir, names)]));
+    if (!tables.positions) throw new Error(`${entry.file}: no position table`);
+    // A family of surveys can read its site codes separately (OSUWE's SC is not SCI 2012's).
+    const program = entry.siteProgram ?? 'tracks';
+    const site = (code) => (text(code) ? resolveSite(lookup, program, text(code), null) : null);
+    const dives = new Map(); const siteOf = new Map(); const dateOf = new Map(); const transects = []; const labels = new Set();
+    const recorded = new Map();   // dive number -> its first and last recorded second
+    const dive = async (n, extra = {}) => {
+        const key = String(n ?? '').trim();
+        if (!key) return null;
+        if (!dives.has(key) || Object.keys(extra).length) dives.set(key, await upsertDive(t, { project, dive: key, import: imp, ...extra }));
+        return dives.get(key);
+    };
+    const seen = (key, at) => {
+        if (!at) return;
+        const r = recorded.get(key);
+        if (!r) recorded.set(key, { min: at, max: at });
+        else { if (at < r.min) r.min = at; if (at > r.max) r.max = at; }
+    };
+    const transect = async (x) => {
+        const k = `${x.dive}|${x.kind}|${x.label}`;
+        if (labels.has(k)) report.problem(`dive ${x.diveNumber}: two ${x.kind} records labelled "${x.label}"; the later one kept`);
+        labels.add(k);
+        return remember(transects, await upsertTransect(t, x), x.dive, x.kind, x.start, x.end, x.label);
+    };
+
+    // Dives: their site and date. A dive's times come from its own seconds where it has them,
+    // and otherwise from its positions and transects (fillDiveSpans) -- a "Local Date" with a
+    // UTC time of day can name the wrong day.
+    if (tables.dives) for await (const r of readCsv(tables.dives)) {
+        const key = String(r.dive ?? '').trim();
+        if (!key) continue;
+        siteOf.set(key, site(pick(r, 'site', 'siteid')));
+        dateOf.set(key, pick(r, 'bdate', 'begindate', 'surveydate', 'date', 'date_', 'local_date'));
+        await dive(key, { start: realSec(r.bsec), end: realSec(r.esec), notes: text(r.note) });
+    }
+
+    // Positions first: they are the record of when each dive was in the water, which places
+    // the lines, transects and stops that give only a time of day.
+    const writer = new PositionWriter(t);
+    const clock = new DayRollover();
+    for await (const r of readCsv(tables.positions)) {
+        report.add('position rows read');
+        const key = String(r.dive ?? '').trim();
+        const at = realSec(r.sec) ?? clock.at(key, pick(r, 'date_utc', 'date', 'surveydate', 'date_') ?? dateOf.get(key), r.tc);
+        seen(key, at);
+        const line = text(r.line);
+        if (line && at) seen(`${key}\u0000${line}`, at);
+        let lat = num(r.lat ?? r.latitude ?? r.lattitude), lon = num(r.lon ?? r.long ?? r.longitude);
+        const x = num(r.x), y = num(r.y);
+        if ((lat === null || lon === null) && entry.utmZone && x !== null && y !== null) {
+            const p = utmToLatLon(x, y, entry.utmZone);
+            lat = p.lat; lon = p.lon;
+            report.add(`positions converted from UTM zone ${entry.utmZone}`);
+        }
+        await writer.add({
+            dive_id: await dive(key), recorded_at: at, latitude: lat, longitude: lon,
+            utm_zone: entry.utmZone ?? utmZoneOf(x, y, lat, lon), easting: x, northing: y,
+            depth_m: num(r.depth ?? r.depthrov), heading: num(r.heading ?? r.rov_heading), pitch: num(r.pitch ?? r.pich),
+            roll: num(r.roll), camera_tilt: num(r.cameratilt ?? r.tilt), altitude_m: num(r.altimeter_down ?? r.down_range ?? r.range_down),
+            forward_range_m: num(r.range ?? r.forward_range ?? r.range_forward),
+            temperature: num(r.temperature ?? r.temp_degc ?? r.ctd_temperature ?? r.ctd_temp),
+            conductivity: num(r.conductivity_secpermeter ?? r.ctd_conductivity), salinity: num(r.salinity_psu ?? r.ctd_salinity),
+            dissolved_oxygen: num(r.ctd_oxygen), o2_saturation: num(r.ctd_oxygensaturation), import_id: imp, source_id: num(r.id),
+        });
+    }
+    await writer.flush();
+
+    if (tables.ctd) {
+        const ctd = new PositionWriter(t, 'ctd_samples', CTD_COLUMNS, 'CTD readings');
+        const ctdClock = new DayRollover();
+        for await (const r of readCsv(tables.ctd)) {
+            report.add('CTD rows read');
+            const key = String(r.dive ?? '').trim();
+            await ctd.add({
+                dive_id: await dive(key), recorded_at: realSec(r.sec) ?? ctdClock.at(key, pick(r, 'date') ?? dateOf.get(key), r.tc),
+                temperature: num(r.temperature ?? r.temp_degc), conductivity: num(r.conductivity ?? r.conductivity_secpermeter),
+                pressure: num(r.pressure ?? r.pressure_db), depth_m: num(r.depth ?? r.depth_m),
+                dissolved_oxygen: num(r.oxygen ?? r.oxygensbe_ml_l), oxygen_percent: num(r.oxygenpercent ?? r.percentoxygen ?? r.oxygensbe),
+                oxygen_saturation: num(r.oxygensaturation ?? r.oxygensaturation_ml_l), salinity: num(r.salinity ?? r.salinity_psu),
+                import_id: imp, source_id: num(r.id),
+            });
+        }
+        await ctd.flush();
+    }
+
+    // Sites per line. A dive with one site in this list lends it to the lines the list leaves
+    // out (SCMPA 2011), and a list that names no lines is a site per dive (OSUWE 2012).
+    const lineSite = new Map(); const diveSites = new Map();
+    if (tables.siteLines) for await (const r of readCsv(tables.siteLines)) {
+        const key = String(r.dive).trim();
+        const line = text(r.line) ?? text(r.transect) ?? text(r.lineid);
+        const id = site(r.site);
+        if (line) lineSite.set(`${key}|${line}`, id);
+        if (!diveSites.has(key)) diveSites.set(key, new Set());
+        diveSites.get(key).add(id);
+    }
+    for (const [key, ids] of diveSites) if (ids.size === 1 && !siteOf.get(key)) siteOf.set(key, [...ids][0]);
+    const timesOf = (r, key) => span({ ...r, date: r.date ?? dateOf.get(key) }, (at) => ontoDive(at, recorded.get(key)));
+
+    // Lines are surveys, unless the file also has transects: then the transects are the
+    // surveys and each sits inside the line running at its start.
+    const lineKind = tables.transects ? 'line' : 'survey';
+    if (tables.lines) for await (const r of readCsv(tables.lines)) {
+        const key = String(r.dive ?? '').trim();
+        const label = text(r.line) ?? text(r.lineid);
+        if (!key || !label) { report.problem(`a line with no dive or name (${JSON.stringify(r).slice(0, 80)}); skipped`); continue; }
+        const s = timesOf(r, key);
+        const station = text(r.station);
+        // A leg between lines ends in t (MBNMS 2012's "IP_3t4", GFNMS 2012's "6t" and "t"), and has no site.
+        const transit = /(^|\d)t\d*$/i.test(label) || /transit/i.test(text(r.memo) ?? text(r.note) ?? '');
+        await transect({
+            dive: await dive(key), diveNumber: key, label: station ? `${station}_${label}` : label, kind: transit ? 'transit' : lineKind,
+            // OSUWE 2012's station is its site code; where it is one, it places a line its dive cannot.
+            site: transit ? null : site(r.site) ?? lineSite.get(`${key}|${label}`)
+                ?? (station && lookup.byKey.has(`${program}|${station}|`) ? site(station) : null) ?? siteOf.get(key) ?? null,
+            start: s.start, end: s.end,
+            notes: text(r.memo) ?? text(r.note), import: imp, source: num(r.id),
+        });
+    }
+    if (tables.transects) for await (const r of readCsv(tables.transects)) {
+        const key = String(r.dive ?? '').trim();
+        // CINMS 2016 names its transects in the Line column ("SS-A3-b").
+        const label = pick(r, 'transect', 'transectid', 'transect_sample', 'lineid', 'line');
+        if (!key || !label) { report.problem(`a transect with no dive or name (${JSON.stringify(r).slice(0, 80)}); skipped`); continue; }
+        const s = timesOf(r, key);
+        const diveId = await dive(key);
+        const parent = transects.find((x) => x.kind === 'line' && x.diveId === diveId && x.start && s.start && x.start <= s.start && s.start <= x.end);
+        await transect({
+            dive: diveId, diveNumber: key, label, kind: 'survey', site: site(r.site) ?? siteOf.get(key) ?? null,
+            start: s.start, end: s.end, notes: text(r.note), import: imp, source: num(r.id), parent: parent?.id ?? null,
+        });
+    }
+    // A file with no line times whose positions name their line (SCMPA 2011): each line is a
+    // transect, from the first to the last second the positions give it. A line number is a
+    // transect (decided 2026-12-16).
+    if (!tables.lines && !tables.transects) {
+        for (const [k, span] of recorded) {
+            const [key, line] = k.split('\u0000');
+            if (line === undefined) continue;
+            await transect({
+                dive: await dive(key), diveNumber: key, label: line, kind: 'survey',
+                site: lineSite.get(`${key}|${line}`) ?? siteOf.get(key) ?? null, start: span.min, end: span.max,
+                notes: FROM_POSITIONS, import: imp,
+            });
+            report.add('transects built from positions');
+        }
+    }
+    const stops = [];
+    if (tables.stops) for await (const r of readCsv(tables.stops)) {
+        const key = String(r.dive ?? '').trim();
+        const s = timesOf(r, key);
+        stops.push({ dive: key, diveId: await dive(key), types: segmentTypes(r.type), start: s.start, end: s.end, notes: text(r.note), source: num(r.id) });
+    }
+    await placeSegments(t, transects, stops, imp);
+    await fillDiveSpans(t, project);
+
+    // A transect that does not sit inside its dive's positions has been given the wrong day
+    // or the wrong dive; say so rather than guess.
+    const outside = await q(t,
+        `SELECT d.dive_number, x.label, x.start_utc FROM transects x JOIN dives d ON d.id = x.dive_id
+          WHERE d.project_id = :project AND x.start_utc IS NOT NULL
+            AND EXISTS (SELECT 1 FROM position_samples p WHERE p.dive_id = d.id)
+            AND NOT EXISTS (SELECT 1 FROM position_samples p WHERE p.dive_id = d.id
+                             AND p.recorded_at BETWEEN x.start_utc - interval '1 hour' AND x.start_utc + interval '1 hour')`,
+        { project });
+    for (const o of outside) report.problem(`dive ${o.dive_number} transect ${o.label} starts ${o.start_utc.toISOString()}, with no position within an hour of it`);
+    return [project];
+}
+
 // ----------------------------------------------------------------------------- observations
 
 /** The MARP species list each session type draws from. */
@@ -1637,6 +1890,7 @@ async function loadOne(entry, dir, apply, seed, lookup, aliases) {
         if (entry.layout === 'gulf') projects = await loadGulf(t, dir, source, lookup, entry, aliases);
         else if (entry.layout === 'archive') projects = await loadArchive(t, dir, entry, source, lookup, aliases);
         else if (entry.layout === 'cimpa') projects = await loadCimpa(t, dir, entry, source, aliases);
+        else if (entry.layout === 'tracks') projects = await loadTracks(t, dir, entry, source, lookup);
         else if (loaders[entry.layout]) {
             if (!entry.project) throw new Error(`a project is required for a ${entry.layout} file`);
             projects = await loaders[entry.layout](t, dir, entry.project, source, lookup);
@@ -1716,4 +1970,5 @@ if (require.main === module) {
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
+    realSec, DayRollover, span, ontoDive,
 };
