@@ -191,6 +191,10 @@ The findings behind the structure, tested against the data, are in #393.
   observations, mapped to the debris list by note (the note kept), their dive from site and line. Its still
   photos go to a new `still_photos` table: size and area as columns, the survey's counts as jsonb
   (migration 20261216200000).
+- **2026-12-16** — The Dive map opens a site or a project as it opens a dive: every transect, from its own
+  dive's track, listed by project and dive, with observations when zoomed in. GET
+  /api/v2/position/transects/track (projects, optional site) and /transects/observations (the same, in a
+  box of at most a degree: only what is placed inside it). Depth colours follow what is in view.
 
 ## Plan
 

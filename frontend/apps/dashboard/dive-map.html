@@ -184,7 +184,7 @@
       drawDepthLine(feature, layer, weight, onClick);
     }
     function refreshDepthRange() {
-      const focus = activeDiveTrack ? [activeDiveTrack] : depthLines.map((x) => x.feature);
+      const focus = activeDiveTrack ? [activeDiveTrack] : scope ? [...scope.tracks.values()] : depthLines.map((x) => x.feature);
       const bounds = map.getBounds();
       const r = depthRangeOf(focus, (lat, lon) => bounds.contains([lat, lon]));
       if (!r) return;
@@ -225,7 +225,7 @@
     function depthLegendBody() {
       const el = document.getElementById('depthLegend');
       if (!el) return;
-      el.innerHTML = `<div><strong>ROV depth</strong> <span class="muted">${activeDiveTrack ? 'this dive' : 'all tracks'}${depthInView ? ', in view' : ''}</span></div>`
+      el.innerHTML = `<div><strong>ROV depth</strong> <span class="muted">${activeDiveTrack ? 'this dive' : scope ? (scope.siteCode ? 'this site' : 'this project') : 'all tracks'}${depthInView ? ', in view' : ''}</span></div>`
         + `<div style="height:10px;width:180px;background:linear-gradient(90deg,${VIRIDIS.join(',')})"></div>`
         + `<div class="d-flex justify-content-between"><span>${depthRange.min.toFixed(0)} m</span><span>${depthRange.max.toFixed(0)} m</span></div>`;
     }
@@ -251,8 +251,9 @@
     /** The track from a range's start to its end: its two ends, and every track point between. */
     function rangeLine(o) {
       const pts = [[o.lat, o.lon]];
-      if (activeDiveTrack) {
-        const c = activeDiveTrack.geometry.coordinates, t = activeDiveTrack.properties.times;
+      const track = activeDiveTrack || scope?.tracks.get(o.transectId);
+      if (track) {
+        const c = track.geometry.coordinates, t = track.properties.times;
         const a = new Date(o.observedUtc).getTime(), b = new Date(o.endUtc).getTime();
         for (let i = 0; i < c.length; i++) {
           const ti = new Date(t[i]).getTime();
@@ -299,7 +300,8 @@
       const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
       if (!want) {
         obsLayer.clearLayers(); obsDrawn = false;
-        if (hint) hint.textContent = diveObservations.length ? `Zoom in to see ${placed.length.toLocaleString()} observations on this dive.` : '';
+        if (hint) hint.textContent = scope ? 'Zoom in to see the observations in view.'
+          : diveObservations.length ? `Zoom in to see ${placed.length.toLocaleString()} observations on this dive.` : '';
         return;
       }
       if (obsDrawn && !force) return;
@@ -389,6 +391,7 @@
     // ---- state ---------------------------------------------------------------------
     let dives = [];          // this project's dives, with transects
     let activeDiveId = null;
+    let shownIds = [];       // the projects drawn, which a site's transects are looked for in
     let activeDiveDepth = null;  // the open dive's fine depth line, inside depthLayer
 
     let projects = [];                // every project that has dives
@@ -429,7 +432,7 @@
     function render(ids) {
       diveLayer.clearLayers(); transectLayer.clearLayers(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null;
-      depthLines.length = 0;
+      depthLines.length = 0; scope = null; shownIds = ids;
       dives = [];
       if (!ids.length) return;
 
@@ -458,7 +461,8 @@
           } else if (p.kind === 'site') {
             const [lon, lat] = f.geometry.coordinates;
             const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
-            const tail = `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`;
+            const tail = `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`
+              + `<div class="mt-1"><a href="#" data-open-site="${esc(p.code)}">Show this site's transects</a></div>`;
             const marker = L.circleMarker([lat, lon], {
               radius: 7, weight: 2, color: '#0b1220', fillOpacity: 0.95, fillColor: SITE_COLOUR[p.designation] || '#94a3b8',
             }).bindTooltip(`${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''} — ${esc(projectName)}`)
@@ -478,7 +482,8 @@
         + `${seconds.toLocaleString()} recorded seconds · tracks drawn every 30 s`;
       $('diveList').innerHTML = ids.map((id, pi) => {
         const name = projects.find((p) => p.projectId === id)?.name || '';
-        return `<div class="mt-2 mb-1">${many ? `<span class="swatch" style="background:${colourOf(pi)}"></span>` : ''}<strong>${esc(name)}</strong></div>`
+        return `<div class="mt-2 mb-1">${many ? `<span class="swatch" style="background:${colourOf(pi)}"></span>` : ''}<strong>${esc(name)}</strong>`
+          + ` <a href="#" class="small ms-1" data-open-project="${id}" data-name="${esc(name)}">all transects</a></div>`
           + projectData.get(id).dives.map((d) => `
           <div class="dive" data-dive="${d.id}">
             <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
@@ -508,6 +513,141 @@
       }).catch(showError);
     }
 
+    /**
+     * Draw transects (and a dive's own line) onto the transect layer, each clickable for what it
+     * is and where the ROV was. With `named`, a transect's popup also says its project and dive,
+     * as it must when a site or a project is open rather than one dive.
+     *
+     * @returns {Map<number, Object>} transect id -> its layer.
+     */
+    function drawTransectFeatures(features, named = false) {
+      const byId = new Map();
+      for (const f of features) {
+        const p = f.properties;
+        const isDive = p.kind === 'dive';
+        // A line is the longer pass a set of transects sits inside (NOAA Express, OCNMS): a wide, faint band under them.
+        const isLine = p.transectKind === 'line';
+        const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : '#fde047');
+        const layer = L.geoJSON(f, { style: {
+          color: colour, weight: isDive ? 2 : isLine ? 14 : 5, opacity: isDive ? 0.7 : isLine ? 0.3 : 0.95,
+          dashArray: p.transectKind === 'transit' ? '6 6' : null,
+        } }).on('click', (e) => {
+          const head = isDive
+            ? `<strong>Dive ${esc(p.diveNumber)}</strong>`
+            : (named ? `<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>` : '')
+              + `<strong>${isLine ? 'Line' : 'Transect'} ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}${p.siteName && p.siteName !== p.siteCode ? ' (' + esc(p.siteName) + ')' : ''}`
+              + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
+              + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
+          L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)).openOn(map);
+        }).addTo(transectLayer);
+        if (!isDive) byId.set(p.transectId, layer);
+      }
+      return byId;
+    }
+
+    /** Zoom to a transect's layer and open its popup at its first point. */
+    function showTransect(layer) {
+      if (!layer) return;
+      map.fitBounds(layer.getBounds().pad(0.3));
+      // The handler is on the GeoJSON group, so fire there, at the transect's first point.
+      let first = null; layer.eachLayer((l) => { first = first || l.getLatLngs()[0]; });
+      if (first) layer.fire('click', { latlng: first });
+    }
+
+    /** Forget whatever dive, site or project is open: its depth lines, its track, its panel. */
+    function closeOpen() {
+      if (activeDiveDepth) {
+        depthLayer.removeLayer(activeDiveDepth);
+        for (let i = depthLines.length - 1; i >= 0; i--) if (depthLines[i].group === activeDiveDepth) depthLines.splice(i, 1);
+        activeDiveDepth = null;
+      }
+      activeDiveTrack = null;
+      scope = null;
+      document.getElementById('scopeBox')?.remove();
+    }
+
+    // ---- a site's or a project's transects, opened as a dive is ---------------------------
+    // Everything at once would be hundreds of thousands of observations, so a scope asks for
+    // the observations in view, once zoomed in, and again only when the view leaves what it has.
+    let scope = null;   // { q, title, tracks: Map(transectId -> feature), box }
+    async function openScope(projectIds, siteCode, title) {
+      closeOpen();
+      activeDiveId = null;
+      document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
+      diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
+      transectLayer.clearLayers();
+      diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
+      const q = `project=${projectIds.join(',')}${siteCode ? `&site=${encodeURIComponent(siteCode)}` : ''}`;
+      const fc = await getJson(`/api/v2/position/transects/track?${q}&step=5`);
+      const s = { q, title, siteCode, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
+      scope = s;
+
+      activeDiveDepth = L.featureGroup().addTo(depthLayer);
+      for (const f of fc.features) {
+        addDepthLine(f, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
+          .setContent(`<div class="muted">${esc(f.properties.projectName)} · dive ${esc(f.properties.diveNumber)}</div>`
+            + `<strong>Transect ${esc(f.properties.label)}</strong>${readingAt(f, e.latlng)}`).openOn(map));
+      }
+      const byId = drawTransectFeatures(fc.features, true);
+
+      // The panel: every transect, by project and dive; a click goes to it.
+      const groups = new Map();
+      for (const t of fc.transects) {
+        const k = `${t.projectName} · dive ${t.diveNumber}`;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(t);
+      }
+      const projectsIn = new Set(fc.transects.map((t) => t.projectId)).size;
+      $('diveList').insertAdjacentHTML('afterbegin', `<div class="dive active" id="scopeBox" style="cursor:default">
+          <div class="d-flex justify-content-between"><strong>${esc(title)}</strong>
+            <a href="#" class="small" data-close-scope>close</a></div>
+          <div class="muted">${fc.transects.length} transect(s) in ${groups.size} dive(s) of ${projectsIn} project(s)</div>
+          ${[...groups].map(([k, ts]) => `<div class="mt-1 small"><strong>${esc(k)}</strong></div>`
+            + ts.map((t) => `<div class="transect" data-scope-transect="${t.id}">
+                <i class="bi bi-arrow-right-short"></i>${esc(t.label)} · ${esc(t.siteCode || 'no site')}
+                ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
+                ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
+                <span class="muted">${mins(t.startUtc, t.endUtc)} · ${t.sessions} session(s)${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
+          <div class="muted mt-1" id="obsHint"></div></div>`);
+      const box = document.getElementById('scopeBox');
+      box.querySelector('[data-close-scope]').addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        closeOpen(); transectLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+        diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
+        refreshDepthRange();
+      });
+      box.querySelectorAll('[data-scope-transect]').forEach((el) => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showTransect(byId.get(Number(el.dataset.scopeTransect)));
+      }));
+      box.scrollIntoView({ block: 'start' });
+
+      const b = transectLayer.getBounds();
+      if (b.isValid()) map.fitBounds(b.pad(0.15));
+      refreshDepthRange();
+      renderObservations();
+      await loadScopeObservations();
+    }
+
+    /** The observations in view for the open site or project, once zoomed in close enough to draw them. */
+    async function loadScopeObservations() {
+      const s = scope;
+      if (!s || map.getZoom() < OBS_ZOOM) return;
+      const view = map.getBounds();
+      if (s.box && s.box.contains(view)) return;
+      const box = view.pad(0.25);
+      const hint = document.getElementById('obsHint');
+      if (hint) hint.textContent = 'Loading the observations in view…';
+      const rows = await getJson(`/api/v2/position/transects/observations?${s.q}`
+        + `&bbox=${box.getWest().toFixed(6)},${box.getSouth().toFixed(6)},${box.getEast().toFixed(6)},${box.getNorth().toFixed(6)}`);
+      if (scope !== s) return;   // another site, project or dive was opened meanwhile
+      s.box = box;
+      diveObservations = rows;
+      obsDrawn = false;
+      renderObservations(true);
+    }
+    map.on('moveend', () => { if (scope) loadScopeObservations().catch(showError); });
+
     /** Draw one dive's track at a finer step, with each transect over it. */
     async function openDive(diveId) {
       diveId = Number(diveId);
@@ -529,36 +669,14 @@
       ]);
       diveObservations = observations;
       obsDrawn = false;
-      if (activeDiveDepth) {
-        depthLayer.removeLayer(activeDiveDepth);
-        for (let i = depthLines.length - 1; i >= 0; i--) if (depthLines[i].group === activeDiveDepth) depthLines.splice(i, 1);
-      }
+      closeOpen();
       activeDiveDepth = L.featureGroup().addTo(depthLayer);
       const diveFeature = fc.features.find((f) => f.properties.kind === 'dive');
       activeDiveTrack = diveFeature || null;
       if (diveFeature) addDepthLine(diveFeature, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
         .setContent(`<strong>Dive ${esc(d.diveNumber)}</strong>${readingAt(diveFeature, e.latlng)}`).openOn(map));
       refreshDepthRange();
-      const byId = new Map();
-      for (const f of fc.features) {
-        const p = f.properties;
-        const isDive = p.kind === 'dive';
-        // A line is the longer pass a set of transects sits inside (NOAA Express, OCNMS): a wide, faint band under them.
-        const isLine = p.transectKind === 'line';
-        const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : '#fde047');
-        const layer = L.geoJSON(f, { style: {
-          color: colour, weight: isDive ? 2 : isLine ? 14 : 5, opacity: isDive ? 0.7 : isLine ? 0.3 : 0.95,
-          dashArray: p.transectKind === 'transit' ? '6 6' : null,
-        } }).on('click', (e) => {
-          const head = isDive
-            ? `<strong>Dive ${esc(p.diveNumber)}</strong>`
-            : `<strong>${isLine ? 'Line' : 'Transect'} ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}${p.siteName && p.siteName !== p.siteCode ? ' (' + esc(p.siteName) + ')' : ''}`
-              + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
-              + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
-          L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)).openOn(map);
-        }).addTo(transectLayer);
-        if (!isDive) byId.set(p.transectId, layer);
-      }
+      const byId = drawTransectFeatures(fc.features);
       const b = transectLayer.getBounds();
       if (b.isValid()) map.fitBounds(b.pad(0.15));
 
@@ -575,13 +693,7 @@
       renderObservations();
       box.querySelectorAll('.transect').forEach((el) => el.addEventListener('click', (e) => {
         e.stopPropagation();
-        const layer = byId.get(Number(el.dataset.transect));
-        if (layer) {
-          map.fitBounds(layer.getBounds().pad(0.3));
-          // The handler is on the GeoJSON group, so fire there, at the transect's first point.
-          let first = null; layer.eachLayer((l) => { first = first || l.getLatLngs()[0]; });
-          if (first) layer.fire('click', { latlng: first });
-        }
+        showTransect(byId.get(Number(el.dataset.transect)));
       }));
     }
 
@@ -589,6 +701,9 @@
     $('selectAll').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = true; }); applySelection().catch(showError); });
     $('selectNone').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = false; }); applySelection().catch(showError); });
     $('diveList').addEventListener('click', (e) => {
+      const p = e.target.closest('[data-open-project]');
+      if (p) { e.preventDefault(); openScope([Number(p.dataset.openProject)], null, `${p.dataset.name}: all transects`).catch(showError); return; }
+      if (e.target.closest('#scopeBox')) return;
       const el = e.target.closest('.dive');
       if (el && Number(el.dataset.dive) !== activeDiveId) openDive(el.dataset.dive).catch(showError);
     });
@@ -598,6 +713,11 @@
       if (v) v.addEventListener('click', (ev) => openVideo(ev, Number(v.dataset.openVideo)));
       const a = e.popup.getElement().querySelector('[data-open-dive]');
       if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup(); openDive(a.dataset.openDive).catch(showError); });
+      const st = e.popup.getElement().querySelector('[data-open-site]');
+      if (st) st.addEventListener('click', (ev) => {
+        ev.preventDefault(); map.closePopup();
+        openScope(shownIds, st.dataset.openSite, `Site ${st.dataset.openSite}`).catch(showError);
+      });
     });
 
     loadProjects().catch(showError);

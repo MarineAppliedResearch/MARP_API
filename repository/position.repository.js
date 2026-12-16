@@ -209,6 +209,19 @@ const clockOf = (column) => `CASE
 async function diveObservations(diveId) {
     const [dive] = await select('SELECT id FROM dives WHERE id = :diveId', { diveId });
     if (!dive) return null;
+    return observationsOn('x.dive_id = :diveId', { diveId });
+}
+
+/**
+ * The observations on some transects, placed as {@link diveObservations} places them.
+ *
+ * @param {string} where - SQL condition on `x` (transects).
+ * @param {Object} replacements
+ * @param {Object} [box] - Only observations placed inside it (either end of a habitat range).
+ * @returns {Promise<Array<Object>>}
+ */
+async function observationsOn(where, replacements, box = null) {
+    const inBox = (a) => `(${a}.latitude BETWEEN :south AND :north AND ${a}.longitude BETWEEN :west AND :east)`;
     const day = `date_trunc('day', x.start_utc AT TIME ZONE 'UTC')`;
     const startTod = `(x.start_utc AT TIME ZONE 'UTC')::time`;
     const position = (at) => `LEFT JOIN LATERAL (
@@ -219,7 +232,7 @@ async function diveObservations(diveId) {
     return select(`
         WITH raw AS (
             SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific,
-                   se.type AS "sessionType", x.label AS transect, x.dive_id,
+                   se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
                      + CASE WHEN o.tc ~ '^\\d{2}:' AND o.tc::time < ${startTod} THEN interval '1 day' ELSE interval '0' END AS t0,
                    ${day} + ${clockOf('o.etc')}
@@ -228,19 +241,90 @@ async function diveObservations(diveId) {
               JOIN sessions se ON se.transect_id = x.id
               JOIN observations o ON o.session_id = se.session_id
               LEFT JOIN species sp ON sp.id = o.species_id
-             WHERE x.dive_id = :diveId),
+             WHERE ${where}),
         obs AS (
             SELECT raw.*, t0 AT TIME ZONE 'UTC' AS observed,
                    CASE WHEN t1 >= t0 THEN t1 AT TIME ZONE 'UTC' END AS ended
               FROM raw WHERE t0 IS NOT NULL)
         SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific,
-               obs."sessionType", obs.transect, obs.observed AS "observedUtc", obs.ended AS "endUtc",
+               obs."sessionType", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
+               obs.observed AS "observedUtc", obs.ended AS "endUtc",
                p.latitude AS lat, p.longitude AS lon, p.depth_m AS depth, p.altitude_m AS altitude,
                e.latitude AS "endLat", e.longitude AS "endLon", e.depth_m AS "endDepth"
           FROM obs
           ${position('observed')} p ON true
           ${position('ended')} e ON obs.ended IS NOT NULL
-         ORDER BY obs.observed, obs.observation_id`, { diveId });
+         ${box ? `WHERE ${inBox('p')} OR ${inBox('e')}` : ''}
+         ORDER BY obs.observed, obs.observation_id`, { ...replacements, ...(box || {}) });
 }
 
-module.exports = { listProjects, listDives, diveTrack, projectTracks, diveObservations };
+/**
+ * The transects of some projects, or of one site within them -- what the map opens when a
+ * site or a project is clicked, as it opens a dive. Only transects with times.
+ *
+ * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
+ * @returns {Promise<Array<Object>>}
+ */
+async function scopeTransects({ projectIds, siteCode }) {
+    return select(`
+        SELECT x.id, x.dive_id AS "diveId", d.dive_number AS "diveNumber", d.project_id AS "projectId", p.name AS "projectName",
+               x.label, x.kind, x.start_utc AS "startUtc", x.end_utc AS "endUtc", x.do_not_process AS "doNotProcess",
+               s.code AS "siteCode", s.name AS "siteName", s.designation,
+               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions
+          FROM transects x
+          JOIN dives d ON d.id = x.dive_id
+          JOIN projects p ON p.project_id = d.project_id
+          LEFT JOIN sites s ON s.id = x.site_id
+         WHERE d.project_id IN (:projectIds) AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
+           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
+         ORDER BY p.name, ${DIVE_ORDER}, x.start_utc, x.kind <> 'line'`, { projectIds, siteCode: siteCode ?? null });
+}
+
+/**
+ * Every transect in a scope as a line from its dive's points, with the transects listed.
+ *
+ * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
+ * @param {number} step
+ * @returns {Promise<Object|null>} A FeatureCollection with `transects`, or null when the scope has none.
+ */
+async function scopeTrack(scope, step) {
+    const transects = await scopeTransects(scope);
+    if (!transects.length) return null;
+    const pts = await points([...new Set(transects.map((x) => x.diveId))], step);
+    const byDive = new Map();
+    for (const p of pts) {
+        if (!byDive.has(p.diveId)) byDive.set(p.diveId, []);
+        byDive.get(p.diveId).push(p);
+    }
+    const features = transects.map((x) => line(
+        (byDive.get(x.diveId) || []).filter((p) => p.t >= x.startUtc && p.t <= x.endUtc),
+        { kind: 'transect', transectId: x.id, label: x.label, transectKind: x.kind, diveId: x.diveId, diveNumber: x.diveNumber,
+            projectId: x.projectId, projectName: x.projectName, siteCode: x.siteCode, siteName: x.siteName,
+            designation: x.designation, doNotProcess: x.doNotProcess, startUtc: x.startUtc, endUtc: x.endUtc }));
+    return { type: 'FeatureCollection', step, transects, features: features.filter(Boolean) };
+}
+
+/**
+ * The observations on a scope's transects that pass through a box. The box keeps a whole
+ * project's worth from being placed at once: the map asks only for what is in view.
+ *
+ * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
+ * @param {{west: number, south: number, east: number, north: number}} box
+ * @returns {Promise<Array<Object>>}
+ */
+async function scopeObservations({ projectIds, siteCode }, box) {
+    const ids = (await select(`
+        SELECT x.id FROM transects x
+          JOIN dives d ON d.id = x.dive_id
+          LEFT JOIN sites s ON s.id = x.site_id
+         WHERE d.project_id IN (:projectIds) AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
+           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
+           AND EXISTS (SELECT 1 FROM position_samples ps
+                        WHERE ps.dive_id = x.dive_id AND ps.recorded_at BETWEEN x.start_utc AND x.end_utc
+                          AND ps.latitude BETWEEN :south AND :north AND ps.longitude BETWEEN :west AND :east)`,
+        { projectIds, siteCode: siteCode ?? null, ...box })).map((r) => r.id);
+    if (!ids.length) return [];
+    return observationsOn('x.id IN (:ids)', { ids }, box);
+}
+
+module.exports = { listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations };
