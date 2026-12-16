@@ -151,6 +151,9 @@ The findings behind the structure, tested against the data, are in #393.
 - **2026-12-16** — Only CAMPA's files record a site's MPA/reference designation. On the Dive map a site
   with none is coloured MPA, with a white ring, when it sits inside a CDFW MPA boundary; nothing is
   stored. A boundary is today's, and cannot identify a reference site, so the record stays empty.
+- **2026-12-16** — CIMPA is not imported: its files have no position data (106 dives, 79,869
+  observations, 2005-2014). Both files are `skip` in the manifest and were removed from this workspace's
+  database. The `cimpa` layout stays, for when the CIMPA Nav Processing databases are found.
 
 ## Plan
 
