@@ -50,7 +50,7 @@
     { "file": "OSUWE2011FinalData.accdb", "layout": "tracks", "project": "OSUWE 2011", "siteProgram": "osuwe" },
     { "file": "OSUWE2012archived.mdb", "layout": "tracks", "project": "OSUWE 2012", "siteProgram": "osuwe" },
     { "file": "Gulf Stream 2022_Submit.accdb", "layout": "tracks", "project": "Gulf Stream 2022" },
-    { "file": "Project Recover 2022_Submit.accdb", "layout": "tracks", "project": "Project Recover 2022", "skip": "Held: its times run 13:00-22:30 in the Mariana Islands (UTC+10); whether they are UTC or local is not settled" },
+    { "file": "Project Recover 2022_Submit.accdb", "layout": "tracks", "project": "Project Recover 2022", "note": "Times are UTC (decided 2026-12-16), though the dives are in the Mariana Islands (UTC+10)" },
     { "file": "2012ROVsurvey.mdb", "skip": "The same data as OSUWE2012archived.mdb (same rows, lines and stops)." },
     { "file": "NCCMPA2011.mdb", "skip": "The same data as NCCMPA2011_Archivedx.mdb, which is imported." },
     { "file": "NCMPA2014_15_Archived.mdb", "skip": "An earlier copy of NCMPA2014-15.mdb." },

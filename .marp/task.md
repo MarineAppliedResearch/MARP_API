@@ -166,7 +166,7 @@ The findings behind the structure, tested against the data, are in #393.
   day placed on the day its dive's positions were recorded. SCMPA 2011 has X/Y only, converted in zone
   11. A file with no line times builds each line from the positions that name it. Labels ending in t are
   transits. Site spellings reviewed by position into `sites.json` (see its notes for the renamed
-  clashes: CI-AN1, CA-RB, CA-CB, OR-SC). Project Recover 2022 is held: local or UTC time is not settled.
+  clashes: CI-AN1, CA-RB, CA-CB, OR-SC). Project Recover 2022's times are UTC (decided), though it is in the Mariana Islands. A dive takes its site only where no transect says where it was.
 - **2026-12-16** — A position's `utm_zone` is the zone its easting and northing are in, checked against
   its own latitude and longitude: CIMPA and CINMS keep zone 11 west of 120 W, NOAA 2018 zone 10 east of
   it. The CIMPA, CIAP 2014A and NOAA 2018 positions were reloaded with the corrected zone.

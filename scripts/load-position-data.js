@@ -1210,6 +1210,13 @@ async function loadTracks(t, dir, entry, source, lookup) {
         stops.push({ dive: key, diveId: await dive(key), types: segmentTypes(r.type), start: s.start, end: s.end, notes: text(r.note), source: num(r.id) });
     }
     await placeSegments(t, transects, stops, imp);
+    // A dive's own site only where no transect says where it was (Project Recover 2022 has no lines).
+    for (const [key, siteId] of siteOf) {
+        const diveId = dives.get(key);
+        if (siteId && diveId && !transects.some((x) => x.diveId === diveId)) {
+            await q(t, 'UPDATE dives SET site_id = :siteId WHERE id = :diveId RETURNING id', { siteId, diveId });
+        }
+    }
     await fillDiveSpans(t, project);
 
     // A transect that does not sit inside its dive's positions has been given the wrong day
