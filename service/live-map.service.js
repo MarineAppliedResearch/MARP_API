@@ -2,6 +2,12 @@
  * The Dive map's live view (#393): where each piece a GPU worker is processing has got to,
  * placed where the ROV was at that frame, and every observation as soon as it is written.
  *
+ * **Two sources.** A worker that reports live sends, about once a second, the frame it has
+ * reached, the animals it is tracking, the habitat stretches still growing and the rows it has
+ * finished; {@link LiveMapService#publish} passes each report to the open maps as it arrives,
+ * with the ROV's track ahead of it so the map can move it smoothly. Everything else -- an older
+ * worker, and observations written any other way -- is read on the timer below.
+ *
  * **Read on a timer, not announced by the writers.** The worker's heartbeat already writes
  * its frame every ten seconds, and observations are written by whichever ingest made them.
  * Reading both here means neither writer knows the map exists, and nothing is missed because
@@ -38,6 +44,20 @@ const CLOCK_TTL_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ASSUMED_FPS = 25;
 
+/** What a map is told about a piece, whichever source it came from. */
+const identity = (row) => ({
+    attemptId: row.attemptId, jobId: row.jobId, state: row.state, worker: row.worker, slot: row.slot,
+    jobName: row.jobName, modelId: row.modelId, modelName: row.modelName, sessionType: row.sessionType,
+    projectId: row.projectId, projectName: row.projectName, diveId: row.diveId, diveNumber: row.diveNumber,
+    transectId: row.transectId, transect: row.transect, siteCode: row.siteCode,
+    startFrame: row.startFrame, endFrame: row.endFrame, heartbeatAt: row.heartbeatAt,
+});
+
+/** How long a live report's piece is kept: its transect and clock, looked up once. */
+const PIECE_TTL_MS = 60 * 1000;
+/** How far ahead of the ROV its track is sent, so the map can keep moving between reports. */
+const AHEAD_MS = 40 * 1000;
+
 /** Milliseconds into a moment's UTC day. */
 const msOfDay = (date) => ((date.getTime() % DAY_MS) + DAY_MS) % DAY_MS;
 
@@ -67,6 +87,89 @@ class LiveMapService {
         this.marks = [];            // the highest id seen at each recent tick, newest last
         this.sent = new Map();      // observation id -> the tick it was sent on
         this.tickCount = 0;
+        this.pieces = new Map();    // attempt -> { row, clock, at }, for live reports
+    }
+
+    /**
+     * Pass one live report to the open maps (#393): the ROV at the frame reached, with its
+     * track ahead; each animal being tracked, where the ROV was when it was first seen; each
+     * habitat stretch still growing, along the track; and the observations just written.
+     *
+     * @async
+     * @param {number} attemptId
+     * @param {{frame: number, tracks: Array, growing: Array, observationIds: Array<number>}} report
+     */
+    async publish(attemptId, report) {
+        // Sent here, so the timer does not send them again.
+        for (const id of report.observationIds) this.sent.set(id, this.tickCount);
+        if (!this.clients.size) return;
+
+        const piece = await this.pieceFor(attemptId);
+        let message = null;
+        if (piece?.clock.start) {
+            const { row, clock } = piece;
+            const at = this.utcAt(row, clock, report.frame);
+            const [here, ahead] = await Promise.all([
+                positionRepository.positionAt(row.diveId, at),
+                positionRepository.positionsBetween(row.diveId, new Date(at.getTime() - 3000), new Date(at.getTime() + AHEAD_MS)),
+            ]);
+            const tracks = [];
+            for (const t of report.tracks.slice(0, 50)) {
+                if (!Number.isInteger(t.first_frame)) continue;
+                const p = await positionRepository.positionAt(row.diveId, this.utcAt(row, clock, t.first_frame));
+                if (p) tracks.push({ trackId: t.track_id, comname: String(t.comname ?? ''), lat: p.lat, lon: p.lon });
+            }
+            const growing = [];
+            for (const g of report.growing.slice(0, 50)) {
+                if (!Number.isInteger(g.start_frame) || !Number.isInteger(g.end_frame)) continue;
+                const points = await positionRepository.positionsBetween(row.diveId,
+                    this.utcAt(row, clock, g.start_frame), this.utcAt(row, clock, g.end_frame + 1));
+                if (points.length) {
+                    growing.push({ substrate: String(g.substrate ?? ''), startFrame: g.start_frame, points: points.map((p) => [p.lat, p.lon]) });
+                }
+            }
+            message = {
+                at: new Date().toISOString(),
+                piece: {
+                    ...identity(row), frame: report.frame, fps: clock.fps, atUtc: at.toISOString(),
+                    lat: here?.lat ?? null, lon: here?.lon ?? null, depth: here?.depth ?? null,
+                    path: ahead.map((p) => [new Date(p.t).getTime(), p.lat, p.lon]),
+                },
+                tracks,
+                growing,
+            };
+        }
+        for (const client of [...this.clients]) {
+            if (message && this.shows(client.view, message.piece)) this.send(client, 'live', message);
+            if (report.observationIds.length) {
+                const found = await positionRepository.observationsAmong(report.observationIds, client.view, client.view.filters);
+                if (found.length) this.send(client, 'observations', found);
+            }
+        }
+    }
+
+    /** A live report's piece -- its transect and clock -- looked up once a minute. */
+    async pieceFor(attemptId) {
+        const held = this.pieces.get(attemptId);
+        if (held && Date.now() - held.at < PIECE_TTL_MS) return held.value;
+        const [row] = await positionRepository.runningPieces(attemptId);
+        const value = row ? { row, clock: await this.clockForPiece(row) } : null;
+        this.pieces.set(attemptId, { value, at: Date.now() });
+        if (this.pieces.size > 64) this.pieces.delete(this.pieces.keys().next().value);
+        return value;
+    }
+
+    /** A piece's clock: its video's start and frame rate, or why it has none. */
+    async clockForPiece(row) {
+        const name = row.sourceName || await this.nameOf(row.itemId);
+        const start = name ? await this.clockOf(name) : null;
+        if (!start) return { start: null, unplaced: 'its video has no clock set' };
+        return { start, fps: row.itemId ? await this.rateOf(row.itemId) : ASSUMED_FPS };
+    }
+
+    /** The moment of a frame of a piece's video, on its transect. */
+    utcAt(row, clock, frame) {
+        return onTransect(clockAt(clock.start, (frame / clock.fps) * 1000).actualMs, new Date(row.transectStart));
     }
 
     /**
@@ -180,11 +283,7 @@ class LiveMapService {
         const out = [];
         for (const row of rows) {
             const piece = {
-                attemptId: row.attemptId, jobId: row.jobId, state: row.state, worker: row.worker, slot: row.slot,
-                jobName: row.jobName, modelId: row.modelId, modelName: row.modelName,
-                projectId: row.projectId, projectName: row.projectName, diveId: row.diveId, diveNumber: row.diveNumber,
-                transectId: row.transectId, transect: row.transect, siteCode: row.siteCode,
-                startFrame: row.startFrame, endFrame: row.endFrame, heartbeatAt: row.heartbeatAt,
+                ...identity(row),
                 frame: null, fps: null, atUtc: null, lat: null, lon: null, depth: null, unplaced: null,
             };
             out.push(piece);
@@ -193,11 +292,10 @@ class LiveMapService {
             const length = row.endFrame === null ? Infinity : row.endFrame - row.startFrame;
             piece.frame = row.startFrame + Math.min(Math.max(done, 0), length);
             try {
-                const name = row.sourceName || await this.nameOf(row.itemId);
-                const start = name ? await this.clockOf(name) : null;
-                if (!start) { piece.unplaced = 'its video has no clock set'; continue; }
-                piece.fps = row.itemId ? await this.rateOf(row.itemId) : ASSUMED_FPS;
-                const at = onTransect(clockAt(start, (piece.frame / piece.fps) * 1000).actualMs, new Date(row.transectStart));
+                const clock = await this.clockForPiece(row);
+                if (!clock.start) { piece.unplaced = clock.unplaced; continue; }
+                piece.fps = clock.fps;
+                const at = this.utcAt(row, clock, piece.frame);
                 piece.atUtc = at.toISOString();
                 const p = await positionRepository.positionAt(row.diveId, at);
                 if (!p) { piece.unplaced = 'the ROV has no position at that moment'; continue; }

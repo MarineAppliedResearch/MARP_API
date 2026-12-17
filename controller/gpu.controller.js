@@ -82,6 +82,11 @@ class GpuController {
      * @param {Object} body - Result request body.
      * @returns {Promise<Object>} The idempotent ack.
      */
+    async recordLive(attemptId, body) {
+        logger.info('Controller: recordLive');
+        return gpuService.recordLive(attemptId, body);
+    }
+
     async recordResult(attemptId, body) {
         logger.info('Controller: recordResult');
         return gpuService.recordResult(attemptId, body);

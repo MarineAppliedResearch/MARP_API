@@ -1179,11 +1179,16 @@
      */
     const live = (() => {
       const rovLayer = L.layerGroup().addTo(map);
+      const provLayer = L.layerGroup().addTo(map);
       const obsNew = L.featureGroup().addTo(map);
       const pingLayer = L.layerGroup().addTo(map);
-      const rovs = new Map();   // attemptId -> { marker, trail, from, to, started }
-      let source = null, query = null, on = false, following = true, seen = 0, since = null, pieces = [], connected = false;
+      // attemptId -> { marker, trail, piece, liveAt, motion, from, to, started }
+      const rovs = new Map();
+      const tracked = new Map();   // 'attempt:track' -> marker, an animal being tracked
+      const growing = new Map();   // 'attempt:substrate:start' -> line, a habitat stretch still growing
+      let source = null, query = null, on = false, following = true, seen = 0, since = null, connected = false;
       let firstView = true;   // the first ROVs placed are zoomed to; after that the view only follows
+      let unplaced = [];      // pieces running that cannot be put on the map, with why
 
       const panel = L.control({ position: 'bottomleft' });
       panel.onAdd = () => {
@@ -1199,6 +1204,7 @@
         return d;
       };
       const modelColour = (id) => colourOf(Number(id) || 0);
+      const isLive = (r) => r.liveAt && performance.now() - r.liveAt < 15000;
 
       /** What the map shows, as the stream's parameters. */
       function wanted() {
@@ -1222,6 +1228,7 @@
         source.addEventListener('open', () => { connected = true; draw(); });
         source.addEventListener('error', () => { connected = false; draw(); });
         source.addEventListener('processing', (e) => { connected = true; place(JSON.parse(e.data).pieces); });
+        source.addEventListener('live', (e) => { connected = true; report(JSON.parse(e.data)); });
         source.addEventListener('observations', (e) => arrived(JSON.parse(e.data)));
       }
 
@@ -1239,68 +1246,199 @@
         source?.close(); source = null;
         $('liveButton').setAttribute('aria-pressed', 'false');
         panel.remove();
-        rovLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); rovs.clear(); pieces = [];
+        rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers();
+        rovs.clear(); tracked.clear(); growing.clear();
       }
 
-      /** Move each ROV to its piece's frame, add the new ones, take away the finished. */
+      /** The marker and trail for a piece, made the first time it is heard of. */
+      function rovFor(p, at) {
+        let r = rovs.get(p.attemptId);
+        if (r) return r;
+        const colour = modelColour(p.modelId);
+        const marker = L.marker(at, {
+          icon: L.divIcon({ className: 'live-rov', iconSize: [0, 0],
+            html: `<span class="halo" style="background:${colour}"></span><span class="dot" style="background:${colour}"></span>`
+              + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
+          zIndexOffset: 1000,
+        }).addTo(rovLayer);
+        const trail = L.polyline([at], { color: colour, weight: 4, opacity: 0.9 }).addTo(rovLayer);
+        r = { marker, trail, piece: p, liveAt: 0, motion: null, from: at, to: at, started: performance.now() };
+        rovs.set(p.attemptId, r);
+        return r;
+      }
+
+      function tooltip(r) {
+        const p = r.piece;
+        r.marker.unbindTooltip().bindTooltip(`${esc(p.jobName || '')}<br>${esc(p.projectName)} · dive ${esc(p.diveNumber)} · transect ${esc(p.transect)}`
+          + `<br>${utc(p.atUtc)} · frame ${p.frame} · depth ${num(p.depth, ' m')}<br>${esc(p.worker)} slot ${p.slot}`);
+      }
+
+      /**
+       * The timer's list of every piece running. Pieces whose worker reports live are moved
+       * by those reports, not by this; the rest move from one heartbeat to the next. A piece
+       * no longer listed has finished, and goes with its marks.
+       */
       function place(list) {
-        pieces = list;
         const now = performance.now();
+        unplaced = list.filter((p) => p.lat === null && !rovs.has(p.attemptId));
         for (const p of list) {
-          if (p.lat === null) continue;
+          if (p.lat === null) { const r = rovs.get(p.attemptId); if (r) r.piece = { ...r.piece, unplaced: p.unplaced }; continue; }
           const at = L.latLng(p.lat, p.lon);
-          let r = rovs.get(p.attemptId);
-          if (!r) {
-            const colour = modelColour(p.modelId);
-            const marker = L.marker(at, {
-              icon: L.divIcon({ className: 'live-rov', iconSize: [0, 0],
-                html: `<span class="halo" style="background:${colour}"></span><span class="dot" style="background:${colour}"></span>`
-                  + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
-              zIndexOffset: 1000,
-            }).addTo(rovLayer);
-            const trail = L.polyline([at], { color: colour, weight: 4, opacity: 0.9 }).addTo(rovLayer);
-            r = { marker, trail, from: at, to: at, started: now };
-            rovs.set(p.attemptId, r);
-          } else if (!r.to.equals(at)) {
-            r.from = r.marker.getLatLng(); r.to = at; r.started = now;
-            r.trail.addLatLng(at);
-          }
-          r.marker.unbindTooltip().bindTooltip(`${esc(p.jobName || '')}<br>${esc(p.projectName)} · dive ${esc(p.diveNumber)} · transect ${esc(p.transect)}`
-            + `<br>${utc(p.atUtc)} · frame ${p.frame} · depth ${num(p.depth, ' m')}<br>${esc(p.worker)} slot ${p.slot}`);
+          const r = rovFor(p, at);
+          if (isLive(r)) continue;
+          r.piece = p;
+          if (!r.to.equals(at)) { r.from = r.marker.getLatLng(); r.to = at; r.started = now; r.trail.addLatLng(at); }
+          tooltip(r);
         }
         const running = new Set(list.map((p) => p.attemptId));
-        for (const [id, r] of rovs) if (!running.has(id)) { rovLayer.removeLayer(r.marker); rovLayer.removeLayer(r.trail); rovs.delete(id); }
+        for (const [id, r] of rovs) {
+          if (running.has(id)) continue;
+          rovLayer.removeLayer(r.marker); rovLayer.removeLayer(r.trail); rovs.delete(id);
+          clearMarks(id, new Set(), new Set());
+        }
         draw();
+        afterPlacing();
+      }
+
+      /**
+       * A live report: where the piece has got to, with its track ahead. The ROV keeps moving
+       * along that track at the speed the video is being processed, measured from report to
+       * report, and eases faster or slower to meet each new one rather than jumping.
+       */
+      function report(m) {
+        const p = m.piece, now = performance.now();
+        if (p.lat === null) return;
+        const reported = Date.parse(p.atUtc);
+        const r = rovFor(p, L.latLng(p.lat, p.lon));
+        r.piece = { ...p, tracking: m.tracks.length };
+        r.liveAt = now;
+        const mo = r.motion || (r.motion = { path: [], anchorUtc: reported, anchorWall: now, rate: 0, baseRate: 0, settleAt: 0, lastUtc: null, lastWall: null });
+        // The track ahead, merged by time, so the ROV has somewhere to go until the next report.
+        const byTime = new Map(mo.path.map((q) => [q[0], q]));
+        for (const q of p.path) byTime.set(q[0], q);
+        mo.path = [...byTime.values()].sort((a, b) => a[0] - b[0]).slice(-240);
+        // Video milliseconds per wall millisecond, smoothed over reports.
+        if (mo.lastWall !== null && now > mo.lastWall && reported >= mo.lastUtc) {
+          const measured = Math.min(10, (reported - mo.lastUtc) / (now - mo.lastWall));
+          mo.baseRate = mo.baseRate ? 0.7 * mo.baseRate + 0.3 * measured : measured;
+        }
+        mo.lastUtc = reported; mo.lastWall = now;
+        // Ease towards the report over two seconds: faster when behind, slower when ahead.
+        const estimate = estimateOf(mo, now);
+        const behind = reported - estimate;
+        mo.anchorUtc = Math.abs(behind) > 20000 ? reported : estimate;
+        mo.anchorWall = now;
+        mo.rate = Math.max(0, mo.baseRate + (Math.abs(behind) > 20000 ? 0 : behind / 2000));
+        mo.settleAt = now + 2000;
+        tooltip(r);
+        marks(p, m.tracks, m.growing);
+        draw();
+        afterPlacing();
+      }
+
+      /** Where in the video the ROV is now, by its last anchor and speed. */
+      function estimateOf(mo, now) {
+        if (now > mo.settleAt && mo.settleAt) {
+          // The easing is over: carry on from where it got to, at the measured speed.
+          mo.anchorUtc += mo.rate * (mo.settleAt - mo.anchorWall);
+          mo.anchorWall = mo.settleAt;
+          mo.rate = mo.baseRate;
+          mo.settleAt = 0;
+        }
+        return mo.anchorUtc + mo.rate * (now - mo.anchorWall);
+      }
+
+      /** The ROV's position at a moment, along its track. */
+      function along(path, t) {
+        if (!path.length) return null;
+        if (t <= path[0][0]) return L.latLng(path[0][1], path[0][2]);
+        for (let i = 1; i < path.length; i++) {
+          if (t <= path[i][0]) {
+            const a = path[i - 1], b = path[i], k = (t - a[0]) / Math.max(1, b[0] - a[0]);
+            return L.latLng(a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+          }
+        }
+        const z = path[path.length - 1];
+        return L.latLng(z[1], z[2]);
+      }
+
+      /** Faded marks for what is not finished yet: each animal being tracked, each stretch growing. */
+      function marks(p, tracks, stretches) {
+        const keepTracks = new Set(), keepStretches = new Set();
+        const colour = OBS_COLOUR(p.sessionType);
+        for (const t of tracks) {
+          const key = `${p.attemptId}:${t.trackId}`;
+          keepTracks.add(key);
+          if (tracked.has(key)) continue;
+          tracked.set(key, L.circleMarker([t.lat, t.lon], { radius: 7, weight: 2, color: colour, opacity: 0.7, fillOpacity: 0.15, dashArray: '3 3' })
+            .bindTooltip(`tracking: ${esc(t.comname)}`).addTo(provLayer));
+          ping(t.lat, t.lon, colour, 0.5);
+        }
+        for (const g of stretches) {
+          const key = `${p.attemptId}:${g.substrate}:${g.startFrame}`;
+          keepStretches.add(key);
+          const pts = g.points.map(([a, b]) => [a, b]);
+          if (growing.has(key)) growing.get(key).setLatLngs(pts);
+          else growing.set(key, L.polyline(pts, { color: habitatColour(g.substrate), weight: 18, opacity: 0.25, lineCap: 'butt' })
+            .bindTooltip(`${esc(g.substrate)}, still growing`).addTo(provLayer));
+        }
+        clearMarks(p.attemptId, keepTracks, keepStretches);
+      }
+
+      /** Take away a piece's marks that are no longer reported: finished, or dropped. */
+      function clearMarks(attemptId, keepTracks, keepStretches) {
+        for (const [key, layer] of tracked) if (key.startsWith(`${attemptId}:`) && !keepTracks.has(key)) { provLayer.removeLayer(layer); tracked.delete(key); }
+        for (const [key, layer] of growing) if (key.startsWith(`${attemptId}:`) && !keepStretches.has(key)) { provLayer.removeLayer(layer); growing.delete(key); }
+      }
+
+      function ping(lat, lon, colour, opacity = 1) {
+        const ring = L.marker([lat, lon], { interactive: false, keyboard: false,
+          icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="live-ping" style="color:${colour};opacity:${opacity}"></span>` }) }).addTo(pingLayer);
+        setTimeout(() => pingLayer.removeLayer(ring), 2000);
+      }
+
+      function afterPlacing() {
         keepInView(firstView);
         if (rovs.size) firstView = false;
       }
 
-      /** Glide each marker towards its new place over the time to the next report. */
+      /** Move every marker: a live piece along its track, any other towards its last heartbeat. */
       const GLIDE_MS = 2500;
-      (function glide() {
+      (function animate() {
         const now = performance.now();
         for (const r of rovs.values()) {
-          const k = Math.min(1, (now - r.started) / GLIDE_MS);
-          if (k < 1 || !r.marker.getLatLng().equals(r.to)) {
-            r.marker.setLatLng([r.from.lat + (r.to.lat - r.from.lat) * k, r.from.lng + (r.to.lng - r.from.lng) * k]);
+          if (r.motion && isLive(r)) {
+            const at = along(r.motion.path, estimateOf(r.motion, now));
+            if (at && !at.equals(r.marker.getLatLng())) {
+              r.marker.setLatLng(at);
+              const last = r.trail.getLatLngs().at(-1);
+              if (!last || last.distanceTo(at) > 0.5) r.trail.addLatLng(at);
+            }
+          } else {
+            const k = Math.min(1, (now - r.started) / GLIDE_MS);
+            if (k < 1 || !r.marker.getLatLng().equals(r.to)) {
+              r.marker.setLatLng([r.from.lat + (r.to.lat - r.from.lat) * k, r.from.lng + (r.to.lng - r.from.lng) * k]);
+            }
           }
         }
-        requestAnimationFrame(glide);
+        requestAnimationFrame(animate);
       })();
 
-      /** Keep every placed ROV in view, moving only when one is near the edge or out of sight. */
+      /** Keep every ROV in view, moving only when one is near the edge or out of sight. */
+      let keepTimer = 0;
       function keepInView(force) {
         if (!following) return;
-        const placed = [...rovs.values()].map((r) => r.to);
+        const placed = [...rovs.values()].map((r) => r.marker.getLatLng());
         if (!placed.length) return;
         const b = L.latLngBounds(placed);
-        const inner = map.getBounds().pad(-0.2);
-        if (!force && inner.contains(b)) return;
+        if (!force && map.getBounds().pad(-0.2).contains(b)) return;
         // At this zoom when they all fit, so watching closely stays close; zoomed out to fit when not.
         const fits = map.getBoundsZoom(b.pad(0.5)) >= map.getZoom();
         if (fits && !(force && map.getZoom() < 15)) map.panTo(b.getCenter());
         else map.fitBounds(b.pad(0.5), { maxZoom: 18 });
       }
+      // A ROV moving between reports can reach the edge, so the view is checked as it moves too.
+      setInterval(() => { if (on && ++keepTimer % 2 === 0) keepInView(false); }, 500);
 
       /** New observations: drawn at once, whatever the zoom, each with a ring where it landed. */
       function arrived(rows) {
@@ -1308,10 +1446,7 @@
           seen += 1;
           if (o.lat === null) continue;
           drawObservation(o, obsNew);
-          const colour = isHabitat(o) ? habitatColour(o.comname) : OBS_COLOUR(o.sessionType);
-          const ring = L.marker([o.lat, o.lon], { interactive: false, keyboard: false,
-            icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="live-ping" style="color:${colour}"></span>` }) }).addTo(pingLayer);
-          setTimeout(() => pingLayer.removeLayer(ring), 2000);
+          ping(o.lat, o.lon, isHabitat(o) ? habitatColour(o.comname) : OBS_COLOUR(o.sessionType));
         }
         draw();
       }
@@ -1319,16 +1454,18 @@
       function draw() {
         const d = document.querySelector('.live-panel');
         if (!d) return;
-        const placed = pieces.filter((p) => p.lat !== null), unplaced = pieces.filter((p) => p.lat === null);
+        const list = [...rovs.values()].map((r) => r.piece);
+        const percent = (p) => Math.round(100 * (p.frame - p.startFrame) / Math.max(1, p.endFrame - p.startFrame));
         d.innerHTML = `<div class="d-flex justify-content-between"><strong><i class="bi bi-broadcast"></i> Live</strong>`
           + `<span class="${connected ? '' : 'text-warning'}">${connected ? 'connected' : 'connecting…'}</span></div>`
           + `<div class="muted">${scope ? esc(scope.title) : query ? 'the ticked projects' : 'every project'}</div>`
           + `<label class="d-flex gap-2 align-items-center my-1"><input type="checkbox" class="form-check-input mt-0" id="liveFollow"${following ? ' checked' : ''}> Follow the ROV</label>`
-          + (pieces.length ? '' : '<div class="muted">Nothing is being processed here right now.</div>')
-          + placed.map((p) => `<div class="live-piece" data-live-piece="${p.attemptId}">`
+          + (list.length || unplaced.length ? '' : '<div class="muted">Nothing is being processed here right now.</div>')
+          + list.map((p) => `<div class="live-piece" data-live-piece="${p.attemptId}">`
             + `<span class="swatch" style="background:${modelColour(p.modelId)};border-radius:50%"></span>`
             + `${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
-            + `<div class="muted ps-3">${utc(p.atUtc).slice(11)} · ${Math.round(100 * (p.frame - p.startFrame) / Math.max(1, p.endFrame - p.startFrame))}% of this piece</div></div>`).join('')
+            + `<div class="muted ps-3">${p.atUtc ? utc(p.atUtc).slice(11) + ' · ' : ''}${p.frame !== null ? percent(p) + '% of this piece' : esc(p.unplaced || '')}`
+            + `${isLive(rovs.get(p.attemptId)) ? ` · live${p.tracking ? `, tracking ${p.tracking}` : ''}` : ''}</div></div>`).join('')
           + unplaced.map((p) => `<div class="muted">${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}: not on the map, ${esc(p.unplaced)}</div>`).join('')
           + `<div class="mt-1">${seen.toLocaleString()} new observation(s) since ${since ? since.toTimeString().slice(0, 5) : ''}</div>`;
       }

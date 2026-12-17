@@ -1,7 +1,7 @@
 ---
 task: MarineAppliedResearch/MARP_API#393
 repos: [MARP_API, marp-inference-worker]
-status: designing
+status: implementing
 needs: []
 ---
 
@@ -55,7 +55,7 @@ and the ROV moves smoothly at the speed the video is actually being processed.
   moves it along the dive's track at the reported speed between reports, easing faster or
   slower when a report shows it ahead or behind.
 - **Old workers keep working.** A worker that does not send live reports is ingested at the
-  end exactly as now. The worker says in its capabilities that it reports live.
+  end exactly as now; a worker meeting an older MARP (404) sends its results at the end.
 
 ## Requirements
 
@@ -72,22 +72,31 @@ and the ROV moves smoothly at the speed the video is actually being processed.
 
 ## Open assumptions
 
-- [ ] **blocking · data meaning · destructive operations** — A piece that fails or is taken
+- [x] **blocking · data meaning · destructive operations** — A piece that fails or is taken
   back after its live reports wrote observations. Proposed: keep them, and resume the retry
   from the last frame reported, as a stopped piece resumes now. The alternative is to remove
   them and run the whole piece again. Keeping loses no work but cuts any animal on screen at
   the failure into two observations; removing them deletes rows that may already have been
   looked at.
-- [ ] **blocking · product/UI** — Show provisional marks (an animal while it is being tracked,
+- [x] **blocking · product/UI** — Show provisional marks (an animal while it is being tracked,
   a habitat stretch while it is growing), knowing some vanish or change when finished: a
   track shorter than the minimum is dropped, a short habitat run is dropped or bridged.
   Proposed: show them faded.
-- [ ] **blocking · behavioural** — An animal becomes an observation about 10 s of video after
+- [x] **blocking · behavioural** — An animal becomes an observation about 10 s of video after
   it was last seen, because that is when its track ends. Proposed: leave the tracker's rule
   alone and rely on the provisional mark for the instant feedback. Shortening `track_buffer`
   would make observations arrive sooner but split one animal into several.
-- [ ] **cross-repository integration** — Worker work goes on its own branch off the worker's
+- [x] **cross-repository integration** — Worker work goes on its own branch off the worker's
   develop, not on `287-habitat-rules-reach-the-engine`, which holds the habitat rules fix.
+
+## Decisions
+
+- 2026-12-17, settled: all three proposals. A failed piece keeps its live rows and resumes
+  from its `live_through_frame`; provisional marks are shown faded; the tracker's 10-second
+  rule stays. Worker work is on `393-live-observations` off the worker's develop.
+- Found while building: a piece whose every frame arrived live but which failed at the end
+  (its results file, say) is marked succeeded rather than run again, because running it again
+  would write every row twice and nothing is missing.
 
 ## Plan
 

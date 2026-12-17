@@ -440,9 +440,10 @@ async function observationsAmong(ids, { projectIds, siteCode }, filters = {}) {
  * clock, and where the transect is. The frame is the worker's last heartbeat, every ten seconds.
  * Placing it is {@link module:service/live-map}'s, because the clock is the video's.
  *
+ * @param {number} [attemptId] - Only this attempt.
  * @returns {Promise<Array<Object>>}
  */
-async function runningPieces() {
+async function runningPieces(attemptId = null) {
     const id = (path) => `CASE WHEN j.spec#>>'{${path}}' ~ '^\\d+$' THEN (j.spec#>>'{${path}}')::int END`;
     return select(`
         SELECT a.id AS "attemptId", a.job_id AS "jobId", a.state, a.progress_done AS done, a.progress_unit AS unit,
@@ -452,7 +453,7 @@ async function runningPieces() {
                m.id AS "modelId", COALESCE(m.name, j.spec#>>'{model,name}') AS "modelName",
                x.id AS "transectId", x.label AS transect, x.start_utc AS "transectStart", x.end_utc AS "transectEnd",
                x.dive_id AS "diveId", d.dive_number AS "diveNumber", d.project_id AS "projectId", p.name AS "projectName",
-               s.code AS "siteCode"
+               s.code AS "siteCode", se.type AS "sessionType"
           FROM gpu_job_attempts a
           JOIN gpu_jobs j ON j.id = a.job_id
           JOIN gpu_workers w ON w.id = a.worker_id
@@ -463,7 +464,24 @@ async function runningPieces() {
           LEFT JOIN sites s ON s.id = x.site_id
           LEFT JOIN ml_models m ON m.id = ${id('model,ml_model_id')}
          WHERE a.state IN ('preparing', 'running', 'uploading') AND j.kind IN ('inference', 'tracking')
-         ORDER BY x.id, ${id('range,start_frame')}, a.id`);
+           AND (CAST(:attemptId AS int) IS NULL OR a.id = :attemptId)
+         ORDER BY x.id, ${id('range,start_frame')}, a.id`, { attemptId });
+}
+
+/**
+ * Where the ROV went between two moments of a dive, a reading a second, oldest first.
+ *
+ * @param {number} diveId
+ * @param {Date} from
+ * @param {Date} to
+ * @returns {Promise<Array<{t: string, lat: number, lon: number}>>}
+ */
+async function positionsBetween(diveId, from, to) {
+    return select(`
+        SELECT recorded_at AS t, latitude AS lat, longitude AS lon FROM position_samples
+         WHERE dive_id = :diveId AND latitude IS NOT NULL
+           AND recorded_at BETWEEN CAST(:from AS timestamptz) AND CAST(:to AS timestamptz)
+         ORDER BY recorded_at`, { diveId, from: from.toISOString(), to: to.toISOString() });
 }
 
 /**
@@ -524,5 +542,5 @@ async function queryOptions() {
 
 module.exports = {
     listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions,
-    observationsAmong, runningPieces, positionAt, newestObservationId, observationIdsAfter,
+    observationsAmong, runningPieces, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
 };
