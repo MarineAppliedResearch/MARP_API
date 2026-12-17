@@ -48,6 +48,8 @@
       line-height: 1.45; width: 300px; max-width: calc(100vw - 30px); max-height: 40vh; overflow-y: auto; }
     .live-panel.folded { width: auto; padding: 6px 10px; }
     .live-panel .live-head { cursor: pointer; user-select: none; }
+    .live-line-label { background: rgba(10,20,35,.85); color: #f8fafc; border: 0; font-weight: 600; font-size: .72rem; }
+    .live-line-label::before { display: none; }
     .live-panel .live-piece { cursor: pointer; padding: 2px 0; }
     .live-panel .live-piece:hover { color: var(--accent); }
     .live-rov { position: relative; }
@@ -411,6 +413,7 @@
     const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
     let diveObservations = [];
     let activeDiveTrack = null;   // the open dive's fine track feature, for habitat ranges
+    let activeTransects = new Map();  // the open dive's transect features, by id, for the live view
     // Habitat is a range along the track, coloured by what was recorded.
     const HABITAT_COLOUR = {
       Rock: '#ef4444', Boulder: '#f97316', Cobble: '#eab308', Gravel: '#a3e635', Sand: '#fde68a', Mud: '#92400e',
@@ -646,7 +649,7 @@
 
     function render(ids) {
       diveLayer.clearLayers(); transectLayer.clearLayers(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
-      $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null;
+      $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
       depthLines.length = 0; scope = null; shownIds = ids;
       dives = [];
       if (!ids.length) return;
@@ -780,6 +783,7 @@
         activeDiveDepth = null;
       }
       activeDiveTrack = null;
+      activeTransects = new Map();
       scope = null;
       hitLayer.clearLayers();
       document.getElementById('scopeBox')?.remove();
@@ -1121,6 +1125,7 @@
         .setContent(`<strong>Dive ${esc(d.diveNumber)}</strong>${readingAt(diveFeature, e.latlng)}`).openOn(map));
       refreshDepthRange();
       const byId = drawTransectFeatures(fc.features);
+      activeTransects = new Map(fc.features.filter((f) => f.properties.kind !== 'dive').map((f) => [f.properties.transectId, f]));
       const b = transectLayer.getBounds();
       if (b.isValid()) map.fitBounds(b.pad(0.15));
 
@@ -1180,6 +1185,12 @@
      * Follow keeps every ROV in view, and lets go when the map is dragged.
      */
     const live = (() => {
+      // Two panes of their own. The line being processed goes under everything, so it does not
+      // wash out the observations on it; what each run has done goes over them, or they hid it.
+      map.createPane('liveLines').style.zIndex = 350;
+      map.createPane('liveDone').style.zIndex = 450;
+      // Under the ROVs: the whole line each run is on, so where it is along it shows.
+      const lineLayer = L.layerGroup().addTo(map);
       const rovLayer = L.layerGroup().addTo(map);
       const provLayer = L.layerGroup().addTo(map);
       const obsNew = L.featureGroup().addTo(map);
@@ -1193,6 +1204,10 @@
       let unplaced = [];      // pieces running that cannot be put on the map, with why
       // Folded to its header line: on a phone the open panel covered much of the map.
       let folded = false;
+      // The dives being processed, last time they were looked at: a new one is opened, once,
+      // so the map shows its whole track and every transect rather than only the ROV.
+      let runningKey = '', opening = null;
+      const lines = new Map();   // transectId -> the highlighted line
 
       const panel = L.control({ position: 'bottomleft' });
       panel.onAdd = () => {
@@ -1238,7 +1253,7 @@
       }
 
       function start() {
-        on = true; seen = 0; since = new Date(); firstView = true;
+        on = true; seen = 0; since = new Date(); firstView = true; runningKey = '';
         folded = phone.matches;   // a phone starts folded, so the map stays clear
         $('liveButton').setAttribute('aria-pressed', 'true');
         panel.addTo(map);
@@ -1252,8 +1267,8 @@
         source?.close(); source = null;
         $('liveButton').setAttribute('aria-pressed', 'false');
         panel.remove();
-        rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers();
-        rovs.clear(); tracked.clear(); growing.clear();
+        rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); lineLayer.clearLayers();
+        rovs.clear(); tracked.clear(); growing.clear(); lines.clear();
       }
 
       /** The marker and trail for a piece, made the first time it is heard of. */
@@ -1267,10 +1282,89 @@
               + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
           zIndexOffset: 1000,
         }).addTo(rovLayer);
-        const trail = L.polyline([at], { color: colour, weight: 4, opacity: 0.9 }).addTo(rovLayer);
+        const trail = L.polyline([at], { color: colour, weight: 6, opacity: 0.95, pane: 'liveDone' }).addTo(rovLayer);
         r = { marker, trail, piece: p, liveAt: 0, motion: null, from: at, to: at, started: performance.now() };
         rovs.set(p.attemptId, r);
         return r;
+      }
+
+      /**
+       * A piece on the dive clock: the moment of its first frame, of the frame it has reached,
+       * and of its last, by its video's frame rate. Null until it has been placed.
+       */
+      function spanOf(p) {
+        if (!p.atUtc || !p.fps || p.frame === null || p.frame === undefined) return null;
+        const at = Date.parse(p.atUtc);
+        return { from: at - (p.frame - p.startFrame) / p.fps * 1000, at,
+          to: p.endFrame === null ? null : at + (p.endFrame - p.frame) / p.fps * 1000 };
+      }
+
+      /** The open dive's track between two moments, oldest first. */
+      function trackBetween(from, to) {
+        if (!activeDiveTrack) return [];
+        const c = activeDiveTrack.geometry.coordinates, t = activeDiveTrack.properties.times, out = [];
+        for (let i = 0; i < c.length; i++) {
+          const ti = Date.parse(t[i]);
+          if (ti >= from && ti <= to) out.push(L.latLng(c[i][1], c[i][0]));
+        }
+        return out;
+      }
+
+      /** Redraw what a piece has done: the track from its first frame to where the ROV is now. */
+      function redrawDone(r) {
+        const span = spanOf(r.piece);
+        if (!span || r.piece.diveId !== activeDiveId) return;
+        const done = trackBetween(span.from, span.at);
+        r.trail.setLatLngs([...done, r.marker.getLatLng()]);
+      }
+
+      /** How far along its transect a piece is, by time, as a whole percentage. Null if unknown. */
+      function alongLine(p) {
+        const f = activeTransects.get(p.transectId);
+        if (!f || !p.atUtc) return null;
+        const a = Date.parse(f.properties.startUtc), b = Date.parse(f.properties.endUtc);
+        if (!(b > a)) return null;
+        return Math.round(100 * Math.min(1, Math.max(0, (Date.parse(p.atUtc) - a) / (b - a))));
+      }
+
+      /** Each transect being processed, drawn whole and wide under the ROVs, and labelled. */
+      function drawLines() {
+        const want = new Set([...rovs.values()].map((r) => r.piece.transectId).filter((id) => activeTransects.has(id)));
+        if ([...lines.keys()].some((id) => !want.has(id))) { lineLayer.clearLayers(); lines.clear(); }
+        for (const id of want) {
+          if (lines.has(id)) continue;
+          const f = activeTransects.get(id);
+          const pts = f.geometry.coordinates.map((c) => [c[1], c[0]]);
+          const layer = L.polyline(pts, { color: '#f8fafc', weight: 16, opacity: 0.3, lineCap: 'round', interactive: false, pane: 'liveLines' })
+            .addTo(lineLayer);
+          // Labelled at its start, not its middle, where it covered the ROVs halfway along.
+          L.tooltip({ permanent: true, direction: 'top', offset: [0, -8], className: 'live-line-label' })
+            .setLatLng(pts[0]).setContent(`Transect ${esc(f.properties.label)} · start`).addTo(lineLayer);
+          lines.set(id, layer);
+        }
+        for (const r of rovs.values()) redrawDone(r);
+      }
+
+      /**
+       * Open the dive a run is on, the way choosing it in the list does: its whole track, every
+       * transect, and the observations already on it. Only when a dive starts being processed,
+       * so a dive opened by hand afterwards is left alone, and never over an open site or query.
+       */
+      function showRunningDive() {
+        const running = [...new Set([...rovs.values()].map((r) => r.piece.diveId).filter(Boolean))];
+        const key = running.join(',');
+        if (opening || key === runningKey) return;
+        runningKey = key;
+        if (!running.length || scope) return;
+        if (running.includes(activeDiveId)) { drawLines(); return; }
+        const p = [...rovs.values()].find((r) => r.piece.diveId === running[0]).piece;
+        opening = (async () => {
+          if (!shownIds.includes(p.projectId)) {
+            const box = $('projectList').querySelector(`input[value="${p.projectId}"]`);
+            if (box) { box.checked = true; await applySelection(); }
+          }
+          if (dives.some((d) => d.id === p.diveId)) await openDive(p.diveId);
+        })().catch(showError).finally(() => { opening = null; drawLines(); keepInView(true); draw(); });
       }
 
       function tooltip(r) {
@@ -1294,6 +1388,7 @@
           if (isLive(r)) continue;
           r.piece = p;
           if (!r.to.equals(at)) { r.from = r.marker.getLatLng(); r.to = at; r.started = now; r.trail.addLatLng(at); }
+          redrawDone(r);
           tooltip(r);
         }
         const running = new Set(list.map((p) => p.attemptId));
@@ -1302,6 +1397,8 @@
           rovLayer.removeLayer(r.marker); rovLayer.removeLayer(r.trail); rovs.delete(id);
           clearMarks(id, new Set(), new Set());
         }
+        drawLines();
+        showRunningDive();
         draw();
         afterPlacing();
       }
@@ -1336,8 +1433,10 @@
         mo.anchorWall = now;
         mo.rate = Math.max(0, mo.baseRate + (Math.abs(behind) > 20000 ? 0 : behind / 2000));
         mo.settleAt = now + 2000;
+        if (!r.motion.reset) { redrawDone(r); r.motion.reset = true; }
         tooltip(r);
         marks(p, m.tracks, m.growing);
+        showRunningDive();
         draw();
         afterPlacing();
       }
@@ -1437,11 +1536,14 @@
         const placed = [...rovs.values()].map((r) => r.marker.getLatLng());
         if (!placed.length) return;
         const b = L.latLngBounds(placed);
-        if (!force && map.getBounds().pad(-0.2).contains(b)) return;
-        // At this zoom when they all fit, so watching closely stays close; zoomed out to fit when not.
-        const fits = map.getBoundsZoom(b.pad(0.5)) >= map.getZoom();
-        if (fits && !(force && map.getZoom() < 15)) map.panTo(b.getCenter());
-        else map.fitBounds(b.pad(0.5), { maxZoom: 18 });
+        // Everything worth seeing: the ROVs and the whole of each line being processed.
+        const all = L.latLngBounds(placed);
+        for (const layer of lines.values()) all.extend(layer.getBounds());
+        if (force) { map.fitBounds(all.pad(0.15), { maxZoom: 18 }); return; }
+        if (map.getBounds().pad(-0.2).contains(b)) return;
+        // Pan along at this zoom when the ROVs fit, so a closer look stays close; else frame it all again.
+        if (map.getBoundsZoom(b.pad(0.5)) >= map.getZoom()) map.panTo(b.getCenter());
+        else map.fitBounds(all.pad(0.15), { maxZoom: 18 });
       }
       // A ROV moving between reports can reach the edge, so the view is checked as it moves too.
       setInterval(() => { if (on && ++keepTimer % 2 === 0) keepInView(false); }, 500);
@@ -1477,6 +1579,7 @@
             + `<span class="swatch" style="background:${modelColour(p.modelId)};border-radius:50%"></span>`
             + `${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
             + `<div class="muted ps-3">${p.atUtc ? utc(p.atUtc).slice(11) + ' · ' : ''}${p.frame !== null ? percent(p) + '% of this piece' : esc(p.unplaced || '')}`
+            + `${alongLine(p) !== null ? ` · ${alongLine(p)}% along the line` : ''}`
             + `${isLive(rovs.get(p.attemptId)) ? ` · live${p.tracking ? `, tracking ${p.tracking}` : ''}` : ''}</div></div>`).join('')
           + unplaced.map((p) => `<div class="muted">${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}: not on the map, ${esc(p.unplaced)}</div>`).join('')
           + `<div class="mt-1">${seen.toLocaleString()} new observation(s) since ${since ? since.toTimeString().slice(0, 5) : ''}</div>`;
