@@ -41,6 +41,25 @@ function requirePermission(key) {
     };
 }
 
+/**
+ * Build Express middleware that requires a signed-in user or a valid bearer token,
+ * holding any permissions or none. For reads with nothing to protect but that should
+ * still not be anonymous -- an application asking for its latest version (#261) --
+ * so a token issued before the route existed works without a re-grant.
+ *
+ * @returns {Function} Express middleware `(req, res, next)`.
+ */
+function requireAuthenticated() {
+    return function authenticatedGuard(req, res, next) {
+        if (!req.principal) {
+            return next(new ApiError(401, ERROR_CODES.UNAUTHORIZED, 'Authentication is required.'));
+        }
+
+        return next();
+    };
+}
+
 module.exports = {
     requirePermission,
+    requireAuthenticated,
 };
