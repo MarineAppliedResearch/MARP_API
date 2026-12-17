@@ -13,6 +13,7 @@
 'use strict';
 
 const positionRepository = require('../repository/position.repository');
+const liveMap = require('../service/live-map.service');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 
@@ -250,6 +251,26 @@ function registerPositionRoutes(app) {
         responses: { 200: { description: 'Observations with positions.', content: { 'application/json': { schema: { type: 'array', items: { type: 'object' } } } } } },
         handler: asyncHandler(async (req, res) => {
             res.json(await positionRepository.scopeObservations(scopeOf(req.query), boxOf(req.query.bbox), filtersOf(req.query)));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'observations:read',
+        path: '/api/position/live',
+        summary: 'What the GPU workers are processing now, and each observation as it is written',
+        description: "A stream of server-sent events (`text/event-stream`) for the Dive map's live view, every 3 seconds until the map closes it. `processing` lists every piece a worker is processing on a transect: its model, worker and frame, and where the ROV was at that frame -- the frame is the worker's last heartbeat, every ten seconds, timed by the video's clock -- or, when it cannot be placed, why not. `observations` carries the observations written since the last event that are on the transects asked for and match the query, placed as `/transects/observations` places them. The projects are optional here: none is every project. The query chooses the observations; of it, only the models also choose the pieces.",
+        tags: TAGS,
+        parameters: [
+            { in: 'query', name: 'project', required: false, schema: { type: 'string', example: '72' }, description: 'Project ids, comma separated. None is every project.' },
+            { in: 'query', name: 'site', required: false, schema: { type: 'string', example: 'SL2' }, description: 'Only the transects at this site code.' },
+            ...filterParameters,
+        ],
+        responses: { 200: { description: 'An event stream that stays open.', content: { 'text/event-stream': { schema: { type: 'string' } } } } },
+        handler: asyncHandler(async (req, res) => {
+            const projects = String(req.query.project ?? '').trim();
+            const scope = projects ? scopeOf(req.query) : { projectIds: [], siteCode: String(req.query.site ?? '').trim() || null };
+            liveMap.subscribe(req, res, { ...scope, filters: filtersOf(req.query) });
         }),
     });
 

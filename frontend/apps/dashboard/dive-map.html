@@ -39,6 +39,26 @@
     .leaflet-popup-content { font-size: .85rem; }
     .obs-thumb { display: block; width: 220px; max-width: 100%; margin-top: 6px; border-radius: 4px; }
     .obs-thumb[hidden] { display: none; }
+    /* The live view: a button lit while watching, the ROV where each piece has got to, and a ring
+       where each new observation lands. */
+    #liveButton[aria-pressed="true"] { background: #ef4444 !important; border-color: #ef4444 !important; }
+    #liveButton[aria-pressed="true"] .bi { animation: live-blink 1.6s ease-in-out infinite; }
+    @keyframes live-blink { 50% { opacity: .35; } }
+    .live-panel { background: rgba(10,20,35,.9); color: #e2e8f0; padding: 8px 10px; border-radius: 6px; font-size: .8rem;
+      line-height: 1.45; width: 300px; max-width: calc(100vw - 30px); max-height: 40vh; overflow-y: auto; }
+    .live-panel .live-piece { cursor: pointer; padding: 2px 0; }
+    .live-panel .live-piece:hover { color: var(--accent); }
+    .live-rov { position: relative; }
+    .live-rov .dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%;
+      border: 3px solid #f8fafc; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
+    .live-rov .halo { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%;
+      animation: live-halo 2s ease-out infinite; }
+    @keyframes live-halo { from { transform: scale(1); opacity: .8; } to { transform: scale(3.2); opacity: 0; } }
+    .live-rov .tag { position: absolute; left: 14px; top: -10px; white-space: nowrap; font-size: .72rem; font-weight: 600;
+      background: rgba(10,20,35,.85); color: #f8fafc; padding: 1px 5px; border-radius: 3px; }
+    .live-ping { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%;
+      border: 3px solid currentColor; animation: live-ping 1.8s ease-out forwards; pointer-events: none; }
+    @keyframes live-ping { from { transform: scale(.2); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
     /* On a desktop the panel sits beside the map; the phone-only controls are hidden. */
     .sheet-handle, .key-toggle { display: none; }
 
@@ -110,6 +130,10 @@
         <span>Dive map</span> <span class="badge bg-dark ms-1">experimental</span>
       </a>
       <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-outline-light btn-sm" type="button" id="liveButton" aria-pressed="false"
+                title="Watch the GPU workers: where each video is being processed, and each observation as it is written">
+          <i class="bi bi-broadcast"></i><span class="nav-text"> Live</span>
+        </button>
         <button class="btn btn-outline-light btn-sm" type="button" id="queryButton" aria-expanded="false" aria-controls="queryPanel">
           <i class="bi bi-funnel"></i><span class="nav-text"> Query</span><span class="query-count" id="queryCount" hidden></span>
         </button>
@@ -457,8 +481,13 @@
       // Habitat ranges first, so the point observations sit on top of them.
       const ranged = placed.filter((o) => isHabitat(o) && o.endUtc && o.endLat !== null);
       const points = placed.filter((o) => !ranged.includes(o));
-      for (const o of ranged) {
-        L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' })
+      for (const o of ranged) drawObservation(o, obsLayer);
+      for (const o of points) drawObservation(o, obsLayer);
+    }
+    /** One observation on a layer: a habitat range along the track, anything else a dot. */
+    function drawObservation(o, layer) {
+      if (isHabitat(o) && o.endUtc && o.endLat !== null) {
+        return L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' })
           .bindPopup(() => `<strong>${esc(o.comname || 'habitat')}</strong> <span class="muted">habitat range</span>`
             + `<div>${esc(o.sessionType)} · transect ${esc(o.transect)}</div>`
             + `<div class="muted">${utc(o.observedUtc)} → ${utc(o.endUtc).slice(11)} (${Math.round((new Date(o.endUtc) - new Date(o.observedUtc)) / 1000)} s)</div>`
@@ -467,19 +496,17 @@
             + `<div class="muted">observation ${o.observationId}</div>`
             + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
             + thumbnail(o))
-          .addTo(obsLayer);
+          .addTo(layer);
       }
-      for (const o of points) {
-        L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: OBS_COLOUR(o.sessionType) })
-          .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
-            + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
-            + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
-            + foundBy(o)
-            + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
-            + thumbnail(o))
-          .addTo(obsLayer);
-      }
+      return L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: OBS_COLOUR(o.sessionType) })
+        .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
+          + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
+          + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
+          + foundBy(o)
+          + `<div class="muted">observation ${o.observationId}</div>`
+          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
+          + thumbnail(o))
+        .addTo(layer);
     }
     /* Who an observation came from: the model that found it, with its confidence, or the person
        who recorded it. A model's run also records whoever submitted it, so the model comes first. */
@@ -612,6 +639,7 @@
         }));
       }
       render(ids);
+      live.follow();
     }
 
     function render(ids) {
@@ -779,6 +807,7 @@
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
       const s = { q, title, siteCode, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
+      live.follow();
 
       activeDiveDepth = L.featureGroup().addTo(depthLayer);
       for (const f of fc.features) {
@@ -852,7 +881,7 @@
 
     /** Close the open site, project or query, and bring the dive tracks back up. */
     function closeScope() {
-      closeOpen(); transectLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      closeOpen(); live.follow(); transectLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
     }
@@ -1139,6 +1168,179 @@
         openScope(shownIds, st.dataset.openSite, `Site ${st.dataset.openSite}`).catch(showError);
       });
     });
+
+    /*
+     * The live view (#393). While it is on, MARP sends, every 3 seconds, where each piece a GPU
+     * worker is processing has got to and every observation as soon as it is written -- for what
+     * the map is showing: the open site, project or query, or else the ticked projects, or else
+     * every project. The ROV is where it was at the piece's frame; that frame is the worker's last
+     * report, every ten seconds, so the marker glides between reports rather than jumping.
+     * Follow keeps every ROV in view, and lets go when the map is dragged.
+     */
+    const live = (() => {
+      const rovLayer = L.layerGroup().addTo(map);
+      const obsNew = L.featureGroup().addTo(map);
+      const pingLayer = L.layerGroup().addTo(map);
+      const rovs = new Map();   // attemptId -> { marker, trail, from, to, started }
+      let source = null, query = null, on = false, following = true, seen = 0, since = null, pieces = [], connected = false;
+      let firstView = true;   // the first ROVs placed are zoomed to; after that the view only follows
+
+      const panel = L.control({ position: 'bottomleft' });
+      panel.onAdd = () => {
+        const d = L.DomUtil.create('div', 'live-panel');
+        L.DomEvent.disableClickPropagation(d);
+        L.DomEvent.disableScrollPropagation(d);
+        d.addEventListener('click', (e) => {
+          const p = e.target.closest('[data-live-piece]');
+          const r = p && rovs.get(Number(p.dataset.livePiece));
+          if (r) { setFollow(false); map.setView(r.marker.getLatLng(), Math.max(map.getZoom(), 17)); }
+        });
+        d.addEventListener('change', (e) => { if (e.target.id === 'liveFollow') setFollow(e.target.checked); });
+        return d;
+      };
+      const modelColour = (id) => colourOf(Number(id) || 0);
+
+      /** What the map shows, as the stream's parameters. */
+      function wanted() {
+        if (scope) return scope.q;
+        const ids = checkedProjects();
+        return ids.length ? `project=${ids.join(',')}` : '';
+      }
+
+      function setFollow(value) {
+        following = value;
+        const box = document.getElementById('liveFollow');
+        if (box) box.checked = value;
+        if (value) keepInView(true);
+      }
+
+      function connect() {
+        source?.close();
+        query = wanted();
+        connected = false;
+        source = new EventSource(`/api/v2/position/live${query ? '?' + query : ''}`, { withCredentials: true });
+        source.addEventListener('open', () => { connected = true; draw(); });
+        source.addEventListener('error', () => { connected = false; draw(); });
+        source.addEventListener('processing', (e) => { connected = true; place(JSON.parse(e.data).pieces); });
+        source.addEventListener('observations', (e) => arrived(JSON.parse(e.data)));
+      }
+
+      function start() {
+        on = true; seen = 0; since = new Date(); firstView = true;
+        $('liveButton').setAttribute('aria-pressed', 'true');
+        panel.addTo(map);
+        setFollow(true);
+        connect();
+        draw();
+      }
+
+      function stop() {
+        on = false;
+        source?.close(); source = null;
+        $('liveButton').setAttribute('aria-pressed', 'false');
+        panel.remove();
+        rovLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); rovs.clear(); pieces = [];
+      }
+
+      /** Move each ROV to its piece's frame, add the new ones, take away the finished. */
+      function place(list) {
+        pieces = list;
+        const now = performance.now();
+        for (const p of list) {
+          if (p.lat === null) continue;
+          const at = L.latLng(p.lat, p.lon);
+          let r = rovs.get(p.attemptId);
+          if (!r) {
+            const colour = modelColour(p.modelId);
+            const marker = L.marker(at, {
+              icon: L.divIcon({ className: 'live-rov', iconSize: [0, 0],
+                html: `<span class="halo" style="background:${colour}"></span><span class="dot" style="background:${colour}"></span>`
+                  + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
+              zIndexOffset: 1000,
+            }).addTo(rovLayer);
+            const trail = L.polyline([at], { color: colour, weight: 4, opacity: 0.9 }).addTo(rovLayer);
+            r = { marker, trail, from: at, to: at, started: now };
+            rovs.set(p.attemptId, r);
+          } else if (!r.to.equals(at)) {
+            r.from = r.marker.getLatLng(); r.to = at; r.started = now;
+            r.trail.addLatLng(at);
+          }
+          r.marker.unbindTooltip().bindTooltip(`${esc(p.jobName || '')}<br>${esc(p.projectName)} · dive ${esc(p.diveNumber)} · transect ${esc(p.transect)}`
+            + `<br>${utc(p.atUtc)} · frame ${p.frame} · depth ${num(p.depth, ' m')}<br>${esc(p.worker)} slot ${p.slot}`);
+        }
+        const running = new Set(list.map((p) => p.attemptId));
+        for (const [id, r] of rovs) if (!running.has(id)) { rovLayer.removeLayer(r.marker); rovLayer.removeLayer(r.trail); rovs.delete(id); }
+        draw();
+        keepInView(firstView);
+        if (rovs.size) firstView = false;
+      }
+
+      /** Glide each marker towards its new place over the time to the next report. */
+      const GLIDE_MS = 2500;
+      (function glide() {
+        const now = performance.now();
+        for (const r of rovs.values()) {
+          const k = Math.min(1, (now - r.started) / GLIDE_MS);
+          if (k < 1 || !r.marker.getLatLng().equals(r.to)) {
+            r.marker.setLatLng([r.from.lat + (r.to.lat - r.from.lat) * k, r.from.lng + (r.to.lng - r.from.lng) * k]);
+          }
+        }
+        requestAnimationFrame(glide);
+      })();
+
+      /** Keep every placed ROV in view, moving only when one is near the edge or out of sight. */
+      function keepInView(force) {
+        if (!following) return;
+        const placed = [...rovs.values()].map((r) => r.to);
+        if (!placed.length) return;
+        const b = L.latLngBounds(placed);
+        const inner = map.getBounds().pad(-0.2);
+        if (!force && inner.contains(b)) return;
+        // At this zoom when they all fit, so watching closely stays close; zoomed out to fit when not.
+        const fits = map.getBoundsZoom(b.pad(0.5)) >= map.getZoom();
+        if (fits && !(force && map.getZoom() < 15)) map.panTo(b.getCenter());
+        else map.fitBounds(b.pad(0.5), { maxZoom: 18 });
+      }
+
+      /** New observations: drawn at once, whatever the zoom, each with a ring where it landed. */
+      function arrived(rows) {
+        for (const o of rows) {
+          seen += 1;
+          if (o.lat === null) continue;
+          drawObservation(o, obsNew);
+          const colour = isHabitat(o) ? habitatColour(o.comname) : OBS_COLOUR(o.sessionType);
+          const ring = L.marker([o.lat, o.lon], { interactive: false, keyboard: false,
+            icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="live-ping" style="color:${colour}"></span>` }) }).addTo(pingLayer);
+          setTimeout(() => pingLayer.removeLayer(ring), 2000);
+        }
+        draw();
+      }
+
+      function draw() {
+        const d = document.querySelector('.live-panel');
+        if (!d) return;
+        const placed = pieces.filter((p) => p.lat !== null), unplaced = pieces.filter((p) => p.lat === null);
+        d.innerHTML = `<div class="d-flex justify-content-between"><strong><i class="bi bi-broadcast"></i> Live</strong>`
+          + `<span class="${connected ? '' : 'text-warning'}">${connected ? 'connected' : 'connecting…'}</span></div>`
+          + `<div class="muted">${scope ? esc(scope.title) : query ? 'the ticked projects' : 'every project'}</div>`
+          + `<label class="d-flex gap-2 align-items-center my-1"><input type="checkbox" class="form-check-input mt-0" id="liveFollow"${following ? ' checked' : ''}> Follow the ROV</label>`
+          + (pieces.length ? '' : '<div class="muted">Nothing is being processed here right now.</div>')
+          + placed.map((p) => `<div class="live-piece" data-live-piece="${p.attemptId}">`
+            + `<span class="swatch" style="background:${modelColour(p.modelId)};border-radius:50%"></span>`
+            + `${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
+            + `<div class="muted ps-3">${utc(p.atUtc).slice(11)} · ${Math.round(100 * (p.frame - p.startFrame) / Math.max(1, p.endFrame - p.startFrame))}% of this piece</div></div>`).join('')
+          + unplaced.map((p) => `<div class="muted">${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}: not on the map, ${esc(p.unplaced)}</div>`).join('')
+          + `<div class="mt-1">${seen.toLocaleString()} new observation(s) since ${since ? since.toTimeString().slice(0, 5) : ''}</div>`;
+      }
+
+      map.on('dragstart', () => { if (on && following) setFollow(false); });
+      $('liveButton').addEventListener('click', () => (on ? stop() : start()));
+
+      return {
+        /** Called when what the map shows changes: the stream follows it. */
+        follow() { if (on && wanted() !== query) { obsNew.clearLayers(); connect(); draw(); } },
+      };
+    })();
 
     $('sheetHandle').addEventListener('click', () => setSheet(!document.querySelector('.side').classList.contains('open')));
 

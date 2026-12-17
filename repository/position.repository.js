@@ -413,6 +413,89 @@ async function scopeObservations({ projectIds, siteCode }, box, filters = {}) {
 }
 
 /**
+ * The observations among `ids` that are on a scope's transects and match a query, placed as
+ * {@link diveObservations} places them -- what the live map is sent when they are written.
+ *
+ * @param {Array<number>} ids - Observation ids, newly written.
+ * @param {{projectIds: (Array<number>|null), siteCode: (string|null)}} scope - No projects is every project.
+ * @param {Object} [filters] - See {@link filterSql}.
+ * @returns {Promise<Array<Object>>}
+ */
+async function observationsAmong(ids, { projectIds, siteCode }, filters = {}) {
+    if (!ids.length) return [];
+    const f = filterSql(filters);
+    const all = !projectIds || !projectIds.length;
+    return observationsOn(`o.observation_id IN (:ids) AND x.id IN (
+        SELECT x.id FROM transects x
+          JOIN dives d ON d.id = x.dive_id
+          LEFT JOIN sites s ON s.id = x.site_id
+         WHERE (CAST(:all AS boolean) OR d.project_id IN (:projectIds))
+           AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
+           AND x.start_utc IS NOT NULL${and(f.transect)})`,
+    { ids, all, projectIds: all ? [0] : projectIds, siteCode: siteCode ?? null }, null, f);
+}
+
+/**
+ * Every piece a GPU worker is working on now that is on a transect: its frame, its video and
+ * clock, and where the transect is. The frame is the worker's last heartbeat, every ten seconds.
+ * Placing it is {@link module:service/live-map}'s, because the clock is the video's.
+ *
+ * @returns {Promise<Array<Object>>}
+ */
+async function runningPieces() {
+    const id = (path) => `CASE WHEN j.spec#>>'{${path}}' ~ '^\\d+$' THEN (j.spec#>>'{${path}}')::int END`;
+    return select(`
+        SELECT a.id AS "attemptId", a.job_id AS "jobId", a.state, a.progress_done AS done, a.progress_unit AS unit,
+               a.last_heartbeat_at AS "heartbeatAt", a.slot_index AS slot, w.name AS worker, j.name AS "jobName",
+               ${id('range,start_frame')} AS "startFrame", ${id('range,end_frame')} AS "endFrame",
+               j.spec#>>'{video,jellyfin_item_id}' AS "itemId", j.spec#>>'{video,source_name}' AS "sourceName",
+               m.id AS "modelId", COALESCE(m.name, j.spec#>>'{model,name}') AS "modelName",
+               x.id AS "transectId", x.label AS transect, x.start_utc AS "transectStart", x.end_utc AS "transectEnd",
+               x.dive_id AS "diveId", d.dive_number AS "diveNumber", d.project_id AS "projectId", p.name AS "projectName",
+               s.code AS "siteCode"
+          FROM gpu_job_attempts a
+          JOIN gpu_jobs j ON j.id = a.job_id
+          JOIN gpu_workers w ON w.id = a.worker_id
+          JOIN sessions se ON se.session_id = ${id('session,session_id')}
+          JOIN transects x ON x.id = se.transect_id
+          JOIN dives d ON d.id = x.dive_id
+          JOIN projects p ON p.project_id = d.project_id
+          LEFT JOIN sites s ON s.id = x.site_id
+          LEFT JOIN ml_models m ON m.id = ${id('model,ml_model_id')}
+         WHERE a.state IN ('preparing', 'running', 'uploading') AND j.kind IN ('inference', 'tracking')
+         ORDER BY x.id, ${id('range,start_frame')}, a.id`);
+}
+
+/**
+ * Where the ROV was at a moment of a dive: the sample at that second, or the nearest within 5
+ * seconds, as an observation is placed. Null when there is none.
+ *
+ * @param {number} diveId
+ * @param {Date} at
+ * @returns {Promise<Object|null>} `{lat, lon, depth, altitude}`.
+ */
+async function positionAt(diveId, at) {
+    const [p] = await select(`
+        SELECT latitude AS lat, longitude AS lon, depth_m AS depth, altitude_m AS altitude FROM position_samples
+         WHERE dive_id = :diveId AND latitude IS NOT NULL
+           AND recorded_at BETWEEN CAST(:at AS timestamptz) - interval '5 seconds' AND CAST(:at AS timestamptz) + interval '5 seconds'
+         ORDER BY abs(EXTRACT(EPOCH FROM recorded_at - CAST(:at AS timestamptz))) LIMIT 1`, { diveId, at: at.toISOString() });
+    return p || null;
+}
+
+/** The newest observation id, which the live map starts watching from. */
+async function newestObservationId() {
+    const [r] = await select('SELECT COALESCE(MAX(observation_id), 0)::bigint AS id FROM observations');
+    return Number(r.id);
+}
+
+/** Observation ids above `after`, oldest first, at most `limit`. */
+async function observationIdsAfter(after, limit) {
+    return (await select('SELECT observation_id AS id FROM observations WHERE observation_id > :after ORDER BY 1 LIMIT :limit',
+        { after, limit })).map((r) => Number(r.id));
+}
+
+/**
  * What the query panel offers: the observation types, species, sites, models and people that are
  * on transects, with how much of each there is, and the span of transect dates.
  *
@@ -439,4 +522,7 @@ async function queryOptions() {
     return { types, species, sites, models, people, first: span.first, last: span.last };
 }
 
-module.exports = { listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions };
+module.exports = {
+    listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions,
+    observationsAmong, runningPieces, positionAt, newestObservationId, observationIdsAfter,
+};
