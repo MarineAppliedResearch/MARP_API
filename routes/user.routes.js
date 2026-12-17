@@ -28,8 +28,8 @@ function registerUserRoutes(app) {
         permission: 'users:read',
         v2Path: '/api/v2/processors',
         path: '/api/users',
-        summary: 'Fetch all users',
-        description: 'Returns every user record.',
+        summary: 'Fetch the users who can be chosen as processors',
+        description: 'Returns every user record except disabled and deleted accounts, which cannot sign in. The annotation GUI offers this list as its processor picker.',
         tags: ['V1 · Users'],
         responses: {
             200: {

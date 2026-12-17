@@ -8864,8 +8864,8 @@
     },
     "/v2/processors": {
       "get": {
-        "summary": "Fetch all users",
-        "description": "Returns every user record. Requires the `users:read` permission.",
+        "summary": "Fetch the users who can be chosen as processors",
+        "description": "Returns every user record except disabled and deleted accounts, which cannot sign in. The annotation GUI offers this list as its processor picker. Requires the `users:read` permission.",
         "tags": [
           "V2 · Users"
         ],
