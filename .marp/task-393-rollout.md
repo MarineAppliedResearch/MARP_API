@@ -89,7 +89,7 @@ All 43 GUI calls succeed on both versions. Compared with production's code:
 | Sessions | New fields only. Each session's video list holds the same files in a different order. The GUI only displays it. |
 | Projects | The merged projects are gone and project 72 has its new name. **Visible to annotators.** |
 | Project list | Grows from 50 to 98 projects. **Visible to annotators.** |
-| Processor list | Grows by 35 names. `/processors` lists every account, including ones that cannot sign in. **Visible to annotators.** |
+| Processor list | **Unchanged: production's 38 names.** The list now leaves out disabled and deleted accounts (efca79f83), so the import's 35 archive processors stay out. So does `Legacy Review`, the reviewer of record a migration adds, which is now disabled. |
 | Creating a session by an old project name | **Was broken, now fixed.** See below. |
 
 **Fixed during the rehearsal (d59a2b58b).** The GUI creates sessions by project *name*.
@@ -135,6 +135,18 @@ All 43 GUI calls succeed on both versions. Compared with production's code:
    against production.
    - An older worker still works; it just does not report live.
 
+## Production's setup
+
+- **Production serves MARP directly from Node** (Isaac, 2026-12-17). The live view needs nothing
+  more there: it is one process, so every worker's live report reaches every open map.
+- **nginx comes later.** When it does, the live stream (`/api/v2/position/live`) needs:
+  - `proxy_http_version 1.1` and `proxy_set_header Connection ""`, so the stream stays open;
+  - nothing for buffering, because the stream already sends `X-Accel-Buffering: no`;
+  - nothing for timeouts either: it writes to every open map every 3 seconds, so nginx's 60-second
+    read timeout is never reached;
+  - **still one Node process behind it.** Live state is held in memory, so a second process would
+    see only the reports sent to it.
+
 **Rollback:**
 - Before step 6: undo the migrations; the rehearsal shows they come back clean.
 - After step 6: restore the backup taken in step 1.
@@ -142,10 +154,8 @@ All 43 GUI calls succeed on both versions. Compared with production's code:
 ## Not verified yet
 
 - **PostgreSQL 14.** The code was scanned for SQL that needs 15 or newer, and none was found.
-  Proving it means rehearsing on 14 itself, which needs a PostgreSQL 14 download.
-- **The live view behind production's web server.** If production sits behind nginx or IIS, or
-  runs more than one Node process, the live stream needs checking there. Nothing here knows how
-  production is set up.
+  The rehearsal ran on 18. Rehearsing on 14 itself was declined as not worth it (Isaac,
+  2026-12-17).
 - **Thumbnails in map popups.** They need production's thumbnail storage and Jellyfin access;
   that is general to `develop` and was not checked here.
 - **The full test suite** on the merged branch. The rehearsal ran the session, project and
