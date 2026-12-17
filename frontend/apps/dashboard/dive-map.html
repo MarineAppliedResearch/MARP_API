@@ -46,6 +46,8 @@
     @keyframes live-blink { 50% { opacity: .35; } }
     .live-panel { background: rgba(10,20,35,.9); color: #e2e8f0; padding: 8px 10px; border-radius: 6px; font-size: .8rem;
       line-height: 1.45; width: 300px; max-width: calc(100vw - 30px); max-height: 40vh; overflow-y: auto; }
+    .live-panel.folded { width: auto; padding: 6px 10px; }
+    .live-panel .live-head { cursor: pointer; user-select: none; }
     .live-panel .live-piece { cursor: pointer; padding: 2px 0; }
     .live-panel .live-piece:hover { color: var(--accent); }
     .live-rov { position: relative; }
@@ -1189,6 +1191,8 @@
       let source = null, query = null, on = false, following = true, seen = 0, since = null, connected = false;
       let firstView = true;   // the first ROVs placed are zoomed to; after that the view only follows
       let unplaced = [];      // pieces running that cannot be put on the map, with why
+      // Folded to its header line: on a phone the open panel covered much of the map.
+      let folded = false;
 
       const panel = L.control({ position: 'bottomleft' });
       panel.onAdd = () => {
@@ -1196,6 +1200,7 @@
         L.DomEvent.disableClickPropagation(d);
         L.DomEvent.disableScrollPropagation(d);
         d.addEventListener('click', (e) => {
+          if (e.target.closest('[data-live-fold]')) { folded = !folded; draw(); return; }
           const p = e.target.closest('[data-live-piece]');
           const r = p && rovs.get(Number(p.dataset.livePiece));
           if (r) { setFollow(false); map.setView(r.marker.getLatLng(), Math.max(map.getZoom(), 17)); }
@@ -1234,6 +1239,7 @@
 
       function start() {
         on = true; seen = 0; since = new Date(); firstView = true;
+        folded = phone.matches;   // a phone starts folded, so the map stays clear
         $('liveButton').setAttribute('aria-pressed', 'true');
         panel.addTo(map);
         setFollow(true);
@@ -1456,8 +1462,14 @@
         if (!d) return;
         const list = [...rovs.values()].map((r) => r.piece);
         const percent = (p) => Math.round(100 * (p.frame - p.startFrame) / Math.max(1, p.endFrame - p.startFrame));
-        d.innerHTML = `<div class="d-flex justify-content-between"><strong><i class="bi bi-broadcast"></i> Live</strong>`
-          + `<span class="${connected ? '' : 'text-warning'}">${connected ? 'connected' : 'connecting…'}</span></div>`
+        // The header folds and unfolds the panel; folded, it is all that shows, with a count.
+        d.classList.toggle('folded', folded);
+        const head = `<div class="live-head d-flex justify-content-between gap-2" data-live-fold role="button" aria-expanded="${!folded}">`
+          + `<strong><i class="bi bi-broadcast"></i> Live${folded ? ` · ${list.length} running · ${seen.toLocaleString()} new` : ''}</strong>`
+          + `<span>${folded ? '' : `<span class="${connected ? '' : 'text-warning'}">${connected ? 'connected' : 'connecting…'}</span> `}`
+          + `<i class="bi bi-chevron-${folded ? 'up' : 'down'}"></i></span></div>`;
+        if (folded) { d.innerHTML = head; return; }
+        d.innerHTML = head
           + `<div class="muted">${scope ? esc(scope.title) : query ? 'the ticked projects' : 'every project'}</div>`
           + `<label class="d-flex gap-2 align-items-center my-1"><input type="checkbox" class="form-check-input mt-0" id="liveFollow"${following ? ' checked' : ''}> Follow the ROV</label>`
           + (list.length || unplaced.length ? '' : '<div class="muted">Nothing is being processed here right now.</div>')
