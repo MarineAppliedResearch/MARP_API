@@ -1,6 +1,6 @@
 # #393 — Making the Dive map and live view work under real accounts
 
-Status: **analysis — waiting on the questions at the end.** Nothing here is built yet.
+Status: **parked 2026-12-17** -- "I don't really care about permissions right now. We'll worry about that later." The rollout work is in `.marp/task-393-rollout.md`. Section 3 below is superseded by it; section 2's live-view defects stand.
 
 Refs MarineAppliedResearch/MARP_API#393.
 
