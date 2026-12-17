@@ -37,6 +37,8 @@
     .legend { background: rgba(10,20,35,.85); color: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-size: .8rem; line-height: 1.5; }
     .legend i { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
     .leaflet-popup-content { font-size: .85rem; }
+    .obs-thumb { display: block; width: 220px; max-width: 100%; margin-top: 6px; border-radius: 4px; }
+    .obs-thumb[hidden] { display: none; }
     /* On a desktop the panel sits beside the map; the phone-only controls are hidden. */
     .sheet-handle, .key-toggle { display: none; }
 
@@ -454,7 +456,8 @@
             + `<div class="muted">${utc(o.observedUtc)} → ${utc(o.endUtc).slice(11)} (${Math.round((new Date(o.endUtc) - new Date(o.observedUtc)) / 1000)} s)</div>`
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`)
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
+            + thumbnail(o))
           .addTo(obsLayer);
       }
       for (const o of points) {
@@ -464,10 +467,25 @@
             + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
             + `<div class="muted">observation ${o.observationId}</div>`
             + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
-            + `<img src="/api/v2/observations/${o.observationId}/thumbnail" alt="" style="max-width:220px;margin-top:4px;border-radius:4px" onerror="this.remove()">`)
+            + thumbnail(o))
           .addTo(obsLayer);
       }
     }
+    /* The Mosaic's picture of an observation, when one was made. Hidden until it loads: most
+       observations have none, and a 404 should leave no gap or broken-image icon. */
+    function thumbnail(o) {
+      const id = Number(o.observationId);
+      return `<img class="obs-thumb"${thumbnailsLoaded.has(id) ? '' : ' hidden'} src="/api/v2/observations/${id}/thumbnail"`
+        + ` alt="Thumbnail of observation ${id}" onload="thumbnailShown(this, ${id})" onerror="this.remove()">`;
+    }
+    /* Inline handlers, because Leaflet redraws a popup's content when it is updated. Updating
+       once the picture is in fits the popup to it; the redraw then knows not to hide it again. */
+    const thumbnailsLoaded = new Set();
+    let openPopup = null;
+    window.thumbnailShown = (img, id) => {
+      img.hidden = false;
+      if (!thumbnailsLoaded.has(id)) { thumbnailsLoaded.add(id); openPopup?.update(); }
+    };
     map.on('zoomend', () => renderObservations());
     L.control.layers(
       { 'OpenStreetMap': osm, 'Ocean (Esri)': ocean, 'Bathymetry (GEBCO)': gebco },
@@ -1073,6 +1091,7 @@
     });
     // "Show this dive's transects" inside a dive popup.
     map.on('popupopen', (e) => {
+      openPopup = e.popup;
       const v = e.popup.getElement().querySelector('[data-open-video]');
       if (v) v.addEventListener('click', (ev) => openVideo(ev, Number(v.dataset.openVideo)));
       const a = e.popup.getElement().querySelector('[data-open-dive]');
