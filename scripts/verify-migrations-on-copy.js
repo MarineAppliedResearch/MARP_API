@@ -153,7 +153,8 @@ async function proveProjectMerge(client, before, after) {
     let moved = 0;
     // Every surviving project: its own references, plus those of any project merged into it.
     for (const id of after.names.keys()) {
-        for (const key of tables) {
+        // A table a pending migration created holds rows it seeded, not rows moved by a merge.
+        for (const key of before.tables) {
             const expected = (before.refs.get(id)?.[key] || 0)
                 + removed.filter((r) => survivorOf.get(r) === id).reduce((n, r) => n + (before.refs.get(r)?.[key] || 0), 0);
             const got = after.refs.get(id)?.[key] || 0;
@@ -178,8 +179,14 @@ async function snapshot(client) {
     const modelColumns = (await rows(client,
         "SELECT column_name FROM information_schema.columns WHERE table_name = 'ml_models' AND column_name NOT IN ('updated_at') ORDER BY ordinal_position"))
         .map((r) => `"${r.column_name}"`);
+    // Which rows each of these holds, so a row that goes can be named and looked for.
+    const ids = {};
+    for (const table of ['species', 'ml_models', 'model_species']) {
+        if (counts[table] !== null) ids[table] = new Set((await rows(client, `SELECT id FROM ${table}`)).map((r) => r.id));
+    }
     return {
         counts,
+        ids,
         observations: await checksum(client, 'observations', obsColumns, 'observation_id'),
         observationColumns: obsColumns,
         models: await checksum(client, 'ml_models', modelColumns, 'id'),
@@ -240,6 +247,22 @@ async function main() {
                 for (const line of await proveProjectMerge(client, before.projects, after.projects)) check(line.ok, `  ${line.text}`);
                 continue;
             }
+            // Migrations add species (#393's archived lists); none may take one away.
+            if (table === 'species' && after.counts[table] > before.counts[table]) {
+                const kept = [...before.ids.species].every((id) => after.ids.species.has(id));
+                check(kept, `species: ${before.counts[table]} -> ${after.counts[table]}, every species there before still there`);
+                continue;
+            }
+            // #379 removes models with no weights, copying each row into legacy_model_archive first.
+            if (['ml_models', 'model_species'].includes(table) && after.counts[table] < before.counts[table]) {
+                const goneIds = [...before.ids[table]].filter((id) => !after.ids[table].has(id));
+                const archived = new Set((await rows(client,
+                    "SELECT (row->>'id')::int AS id FROM legacy_model_archive WHERE source_table = $1", [table])).map((r) => r.id));
+                const lost = goneIds.filter((id) => !archived.has(id));
+                check(!lost.length, `${table}: ${before.counts[table]} -> ${after.counts[table]}, the ${goneIds.length} removed kept in legacy_model_archive (#379)`
+                    + (lost.length ? `; NOT archived: ${lost.slice(0, 10).join(', ')}` : ''));
+                continue;
+            }
             check(after.counts[table] === before.counts[table], `${table}: ${before.counts[table]} -> ${after.counts[table]}`);
         }
         check(after.observations === before.observations, `observations' scientific fields unchanged (${after.observations})`);
@@ -255,8 +278,11 @@ async function main() {
         say(`  ml_models rows rewritten by #321, originals in notes: ${rewritten}`);
 
         if (undo) {
-            say(`Undoing back to where the copy started (to ${pending[0]})...`);
-            cli(['db:migrate:undo:all', '--to', pending[0]]);
+            // Only what this run applied, newest first. `undo:all --to` would also undo a
+            // migration the copy already had that sorts after the first pending one -- production
+            // took 5.0.1's 20261007 hotfix before 20261006 -- and that is not this run's to undo.
+            say(`Undoing the ${pending.length} migration(s) this run applied, newest first...`);
+            for (const name of [...pending].reverse()) cli(['db:migrate:undo', '--name', name]);
             const restored = await snapshot(client);
             check(restored.observations === before.observations, 'observations checksum back to the start');
             check(restored.models === before.models, 'ml_models checksum back to the start: #321 lost nothing');
