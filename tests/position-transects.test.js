@@ -10,8 +10,9 @@
  * - a project gives all its transects, each drawn from its own dive's track;
  * - observations come only from transects in the box, and only those placed inside it;
  * - a bad project list or box is a 400, not an unbounded query;
- * - the query panel's filters (species, type, designation, dates, depth) narrow both the
- *   transects and their observations, and say how many matched on each.
+ * - the query panel's filters (species, type, model, person, designation, dates, depth) narrow
+ *   both the transects and their observations, and say how many matched on each;
+ * - an observation says which model found it, with its confidence, or who recorded it.
  */
 
 'use strict';
@@ -20,7 +21,7 @@ const db = require('../model');
 
 const q = (sql, replacements) => db.sequelize.query(sql, { replacements, type: db.Sequelize.QueryTypes.SELECT });
 const TAG = `pos-transects-${Date.now()}`;
-const ids = { projects: [], sites: [], dives: [], species: [] };
+const ids = { projects: [], sites: [], dives: [], species: [], users: [], models: [] };
 
 /** A straight track northwards from (lat, lon), one point a second, 0.0001 degree apart. */
 async function track(diveId, startIso, seconds, lat, lon) {
@@ -57,14 +58,31 @@ async function transect(diveId, label, siteId, startIso, endIso) {
     return x.id;
 }
 
-/** A session (of `type`, Fish by default) on a transect with one observation at `tc`. */
-async function fish(projectId, transectId, dive, line, tc, comname, { type = 'Fish', speciesId = null, count = 1 } = {}) {
-    const [s] = await q(`INSERT INTO sessions (project_id, dive, line, "lineId", type, transect_id, "createdAt", "updatedAt")
-                          VALUES (:projectId, :dive, :line, :lineId, :type, :transectId, NOW(), NOW()) RETURNING session_id`,
-        { projectId, dive, line, lineId: `${dive}_${line}`, type, transectId });
-    await q(`INSERT INTO observations (project_id, session_id, tc, comname, count, species_id, "obsID", "createdAt", "updatedAt")
-             VALUES (:projectId, :session, :tc, :comname, :count, :speciesId, 0, NOW(), NOW())`,
-        { projectId, session: s.session_id, tc, comname, count, speciesId });
+/**
+ * A session (of `type`, Fish by default) on a transect with one observation at `tc`. `userId` is the
+ * observation's own user and `sessionUserId` its session's; `modelId` and `confidence` a model's find.
+ */
+async function fish(projectId, transectId, dive, line, tc, comname,
+    { type = 'Fish', speciesId = null, count = 1, userId = null, sessionUserId = null, modelId = null, confidence = null } = {}) {
+    const [s] = await q(`INSERT INTO sessions (project_id, dive, line, "lineId", type, transect_id, user_id, "createdAt", "updatedAt")
+                          VALUES (:projectId, :dive, :line, :lineId, :type, :transectId, :sessionUserId, NOW(), NOW()) RETURNING session_id`,
+        { projectId, dive, line, lineId: `${dive}_${line}`, type, transectId, sessionUserId });
+    await q(`INSERT INTO observations (project_id, session_id, tc, comname, count, species_id, user_id, ml_model_id, confidence,
+                                       "obsID", "createdAt", "updatedAt")
+             VALUES (:projectId, :session, :tc, :comname, :count, :speciesId, :userId, :modelId, :confidence, 0, NOW(), NOW())`,
+        { projectId, session: s.session_id, tc, comname, count, speciesId, userId, modelId, confidence });
+}
+
+async function user(name) {
+    const [u] = await q(`INSERT INTO users (name, "createdAt", "updatedAt") VALUES (:name, NOW(), NOW()) RETURNING user_id`, { name });
+    ids.users.push(u.user_id);
+    return u.user_id;
+}
+
+async function model(name) {
+    const [m] = await q(`INSERT INTO ml_models (name, model_type, created_at, updated_at) VALUES (:name, 'detection', NOW(), NOW()) RETURNING id`, { name });
+    ids.models.push(m.id);
+    return m.id;
 }
 
 async function species(comname) {
@@ -74,7 +92,7 @@ async function species(comname) {
     return sp.id;
 }
 
-let a, b, here, there, star;
+let a, b, here, there, star, annie, bob, starModel;
 
 beforeAll(async () => {
     a = await project(`${TAG} A`);
@@ -97,12 +115,18 @@ beforeAll(async () => {
 
     // Fish at 10 s (34.0010 N, 50 m) and 50 s (34.0050 N, 90 m) along each HERE transect, one on THERE.
     // The late one is a species of its own; THERE also has an invert of that species, counting 3.
+    // Annie recorded the far fish on the observation itself; Bob is named only on early fish B's session.
+    // A model found a star on THERE at 25 s (65 m) with Annie, who ran it, as its user.
     star = await species(`${TAG} star`);
+    annie = await user(`${TAG} Annie`);
+    bob = await user(`${TAG} Bob`);
+    starModel = await model(`${TAG} star model`);
     await fish(a, aHere, '1', 'T1', '18:00:10', 'early fish A');
     await fish(a, aHere, '1', 'T1', '18:00:50', 'late fish A', { speciesId: star });
-    await fish(b, bHere, '7', 'T1', '18:00:10', 'early fish B');
-    await fish(a, aThere, '1', 'T2', '19:00:10', 'far fish');
+    await fish(b, bHere, '7', 'T1', '18:00:10', 'early fish B', { sessionUserId: bob });
+    await fish(a, aThere, '1', 'T2', '19:00:10', 'far fish', { userId: annie });
     await fish(a, aThere, '1', 'T2', '19:00:20', 'far star', { type: 'Invert', speciesId: star, count: 3 });
+    await fish(a, aThere, '1', 'T2', '19:00:25', 'model star', { type: 'Invert', userId: annie, modelId: starModel, confidence: 0.91 });
 });
 
 afterAll(async () => {
@@ -111,6 +135,8 @@ afterAll(async () => {
     await q('DELETE FROM projects WHERE project_id IN (:p)', { p: ids.projects });   // dives, transects, positions cascade
     await q('DELETE FROM sites WHERE id IN (:s)', { s: ids.sites });
     await q('DELETE FROM species WHERE id IN (:s)', { s: ids.species });
+    await q('DELETE FROM ml_models WHERE id IN (:m)', { m: ids.models });
+    await q('DELETE FROM users WHERE user_id IN (:u)', { u: ids.users });
 });
 
 describe('a site or a project opened on the Dive map', () => {
@@ -191,18 +217,40 @@ describe("the Dive map's query", () => {
         expect(fish.body.map((o) => o.comname)).toEqual(['late fish A']);
     });
 
+    test('a model keeps only what it found, and says so on each observation', async () => {
+        const res = await track(`model=${starModel}`);
+        expect(res.status).toBe(200);
+        expect(res.body.transects.map((t) => [label(t), t.hits])).toEqual([['A T2', 1]]);
+        const bbox = '-120.001,34.4995,-119.999,34.5060';
+        const obs = await global.api.get(`/api/v2/position/transects/observations?project=${a}&bbox=${bbox}&model=${starModel}`);
+        expect(obs.body.map((o) => [o.comname, o.modelId, o.modelName, o.confidence]))
+            .toEqual([['model star', starModel, `${TAG} star model`, expect.closeTo(0.91, 5)]]);
+    });
+
+    test("a person is the observation's user, or its session's when it names none", async () => {
+        // Annie's own observation and the model's find she ran; Bob only through a session.
+        expect((await track(`user=${annie}`)).body.transects.map((t) => [label(t), t.hits])).toEqual([['A T2', 2]]);
+        expect((await track(`user=${bob}`)).body.transects.map((t) => [label(t), t.hits])).toEqual([['B T1', 1]]);
+        expect((await track(`user=${annie}&model=${starModel}`)).body.transects.map((t) => t.hits)).toEqual([1]);
+        const obs = await global.api.get(`/api/v2/position/transects/observations?project=${b}&bbox=-120.001,33.9995,-119.999,34.0030`);
+        expect(obs.body.map((o) => [o.comname, o.userId, o.recordedBy, o.modelId])).toEqual([['early fish B', bob, `${TAG} Bob`, null]]);
+    });
+
     test('nothing matching is a 404, and a filter that is not one is a 400', async () => {
         expect((await track('from=2030-01-01')).status).toBe(404);
-        for (const bad of ['species=x', 'designation=maybe', 'from=2020-13-45', 'from=yesterday', 'minDepth=-5', 'maxDepth=deep']) {
+        for (const bad of ['species=x', 'model=x', 'user=0', 'designation=maybe', 'from=2020-13-45', 'from=yesterday', 'minDepth=-5', 'maxDepth=deep']) {
             expect([bad, (await track(bad)).status]).toEqual([bad, 400]);
         }
     });
 
-    test('the panel is offered the types, species and sites on transects', async () => {
+    test('the panel is offered the types, species, sites, models and people on transects', async () => {
         const res = await global.api.get('/api/v2/position/query/options');
         expect(res.status).toBe(200);
         expect(res.body.species.find((s) => s.id === star)).toMatchObject({ comname: `${TAG} star`, observations: 2 });
         expect(res.body.sites.find((s) => s.code === here)).toMatchObject({ designation: 'MPA', transects: 2 });
         expect(res.body.types.map((t) => t.type)).toEqual(expect.arrayContaining(['Fish', 'Invert']));
+        expect(res.body.models.find((m) => m.id === starModel)).toMatchObject({ name: `${TAG} star model`, observations: 1 });
+        expect(res.body.people.find((p) => p.id === annie)).toMatchObject({ name: `${TAG} Annie`, observations: 2 });
+        expect(res.body.people.find((p) => p.id === bob)).toMatchObject({ name: `${TAG} Bob`, observations: 1 });
     });
 });

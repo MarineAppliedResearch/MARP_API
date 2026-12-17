@@ -217,7 +217,9 @@ async function diveObservations(diveId) {
  * `s` (sites); observation conditions read `o` (observations) and `se` (sessions). Depth is the
  * ROV's at the observation's second, so it needs the observation placed first.
  *
- * @param {Object} [f] - { species, types, designation, from, to, minDepth, maxDepth }; all optional.
+ * @param {Object} [f] - { species, types, models, users, designation, from, to, minDepth, maxDepth }; all optional.
+ *     `models` are the models that found an observation; `users` the people who recorded it --
+ *     the observation's own user, or its session's when the observation names none.
  * @returns {{transect: Array<string>, obs: Array<string>, depth: Array<string>, repl: Object, onObservations: boolean}}
  */
 function filterSql(f = {}) {
@@ -229,6 +231,8 @@ function filterSql(f = {}) {
     if (f.to) { transect.push("x.start_utc < (CAST(:toDate AS date) + 1)::timestamp AT TIME ZONE 'UTC'"); repl.toDate = f.to; }
     if (f.species?.length) { obs.push('o.species_id IN (:species)'); repl.species = f.species; }
     if (f.types?.length) { obs.push('se.type IN (:types)'); repl.types = f.types; }
+    if (f.models?.length) { obs.push('o.ml_model_id IN (:models)'); repl.models = f.models; }
+    if (f.users?.length) { obs.push('COALESCE(o.user_id, se.user_id) IN (:users)'); repl.users = f.users; }
     if (f.minDepth !== null && f.minDepth !== undefined) { depth.push('p.depth_m >= :minDepth'); repl.minDepth = f.minDepth; }
     if (f.maxDepth !== null && f.maxDepth !== undefined) { depth.push('p.depth_m <= :maxDepth'); repl.maxDepth = f.maxDepth; }
     return { transect, obs, depth, repl, onObservations: obs.length > 0 || depth.length > 0 };
@@ -258,6 +262,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
     return `
         WITH raw AS (
             SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific,
+                   o.ml_model_id, o.confidence, COALESCE(o.user_id, se.user_id) AS user_id,
                    se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
                      + CASE WHEN o.tc ~ '^\\d{2}:' AND o.tc::time < ${startTod} THEN interval '1 day' ELSE interval '0' END AS t0,
@@ -275,9 +280,13 @@ function placedSql(where, { box = false, filter = null } = {}) {
         SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific,
                obs."sessionType", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
                obs.observed AS "observedUtc", obs.ended AS "endUtc",
+               obs.ml_model_id AS "modelId", m.name AS "modelName", obs.confidence,
+               obs.user_id AS "userId", COALESCE(NULLIF(u.name, ''), u.username) AS "recordedBy",
                p.latitude AS lat, p.longitude AS lon, p.depth_m AS depth, p.altitude_m AS altitude,
                e.latitude AS "endLat", e.longitude AS "endLon", e.depth_m AS "endDepth"
           FROM obs
+          LEFT JOIN ml_models m ON m.id = obs.ml_model_id
+          LEFT JOIN users u ON u.user_id = obs.user_id
           ${position('observed')} p ON true
           ${position('ended')} e ON obs.ended IS NOT NULL
          ${kept.length ? `WHERE ${kept.join(' AND ')}` : ''}`;
@@ -404,23 +413,30 @@ async function scopeObservations({ projectIds, siteCode }, box, filters = {}) {
 }
 
 /**
- * What the query panel offers: the observation types, species and sites that are on transects,
- * with how much of each there is, and the span of transect dates.
+ * What the query panel offers: the observation types, species, sites, models and people that are
+ * on transects, with how much of each there is, and the span of transect dates.
  *
  * @returns {Promise<Object>}
  */
 async function queryOptions() {
     const onTransects = 'FROM sessions se JOIN observations o ON o.session_id = se.session_id WHERE se.transect_id IS NOT NULL';
-    const [types, species, sites, [span]] = await Promise.all([
+    const [types, species, sites, models, people, [span]] = await Promise.all([
         select(`SELECT se.type, COUNT(*)::int AS observations ${onTransects} AND se.type IS NOT NULL GROUP BY se.type ORDER BY 2 DESC`),
         select(`SELECT sp.id, sp.comname, sp.species AS scientific, sp.species_list AS list, COUNT(*)::int AS observations
                   ${onTransects.replace('WHERE', 'JOIN species sp ON sp.id = o.species_id WHERE')}
                  GROUP BY sp.id ORDER BY sp.comname, sp.species_list`),
         select(`SELECT s.code, s.name, s.designation, COUNT(x.id)::int AS transects
                   FROM sites s JOIN transects x ON x.site_id = s.id GROUP BY s.id ORDER BY s.code`),
+        select(`SELECT m.id, m.name, COUNT(*)::int AS observations
+                  ${onTransects.replace('WHERE', 'JOIN ml_models m ON m.id = o.ml_model_id WHERE')}
+                 GROUP BY m.id ORDER BY m.name`),
+        select(`SELECT u.user_id AS id, COALESCE(NULLIF(u.name, ''), u.username) AS name, p.observations
+                  FROM (SELECT COALESCE(o.user_id, se.user_id) AS id, COUNT(*)::int AS observations
+                          ${onTransects} GROUP BY 1) p
+                  JOIN users u ON u.user_id = p.id ORDER BY 2`),
         select('SELECT MIN(start_utc) AS first, MAX(start_utc) AS last FROM transects'),
     ]);
-    return { types, species, sites, first: span.first, last: span.last };
+    return { types, species, sites, models, people, first: span.first, last: span.last };
 }
 
 module.exports = { listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions };

@@ -160,6 +160,14 @@
       <span class="form-label small d-block">Observation type</span>
       <div id="typeList" class="small"><span class="muted">Loading…</span></div>
 
+      <div id="modelSection" hidden>
+        <span class="form-label small d-block">Found by model</span>
+        <div id="modelList" class="small"></div>
+      </div>
+
+      <label class="form-label small" for="queryPerson">Recorded by</label>
+      <select class="form-select form-select-sm" id="queryPerson"><option value="">Anyone</option></select>
+
       <label class="form-label small" for="querySite">Site</label>
       <input class="form-control form-control-sm" id="querySite" list="siteOptions" autocomplete="off" placeholder="Any site">
       <datalist id="siteOptions"></datalist>
@@ -455,6 +463,7 @@
             + `<div>${esc(o.sessionType)} · transect ${esc(o.transect)}</div>`
             + `<div class="muted">${utc(o.observedUtc)} → ${utc(o.endUtc).slice(11)} (${Math.round((new Date(o.endUtc) - new Date(o.observedUtc)) / 1000)} s)</div>`
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
+            + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
             + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
             + thumbnail(o))
@@ -465,11 +474,19 @@
           .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
             + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
             + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
+            + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
             + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
             + thumbnail(o))
           .addTo(obsLayer);
       }
+    }
+    /* Who an observation came from: the model that found it, with its confidence, or the person
+       who recorded it. A model's run also records whoever submitted it, so the model comes first. */
+    function foundBy(o) {
+      if (o.modelId) return `<div><i class="bi bi-cpu"></i> found by model #${o.modelId} ${esc(o.modelName || '')}`
+        + `${o.confidence !== null && o.confidence !== undefined ? ` · confidence ${Number(o.confidence).toFixed(2)}` : ''}</div>`;
+      return o.recordedBy ? `<div class="muted">recorded by ${esc(o.recordedBy)}</div>` : '';
     }
     /* The Mosaic's picture of an observation, when one was made. Hidden until it loads: most
        observations have none, and a 404 should leave no gap or broken-image icon. */
@@ -909,6 +926,13 @@
       $('typeList').innerHTML = queryOptions.types.map((t) => `<label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
           <input class="form-check-input mt-0" type="checkbox" value="${esc(t.type)}">
           <span>${esc(t.type)} <span class="muted">${t.observations.toLocaleString()}</span></span></label>`).join('');
+      // Models are listed only once one has observations on a transect; a list of nothing is not a choice.
+      $('modelSection').hidden = !queryOptions.models.length;
+      $('modelList').innerHTML = queryOptions.models.map((m) => `<label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
+          <input class="form-check-input mt-0" type="checkbox" value="${m.id}" data-name="${esc(m.name)}">
+          <span class="text-break">${esc(m.name)} <span class="muted">#${m.id} · ${m.observations.toLocaleString()}</span></span></label>`).join('');
+      $('queryPerson').innerHTML = '<option value="">Anyone</option>' + queryOptions.people.map((p) =>
+        `<option value="${p.id}">${esc(p.name || `user ${p.id}`)} · ${p.observations.toLocaleString()}</option>`).join('');
       $('siteOptions').innerHTML = queryOptions.sites.map((s) => `<option value="${esc(s.code)}">`
         + `${esc([s.name && s.name !== s.code ? s.name : '', s.designation, `${s.transects} transects`].filter(Boolean).join(' · '))}</option>`).join('');
       for (const id of ['queryFrom', 'queryTo']) {
@@ -942,6 +966,8 @@
         species: [...chosenSpecies.values()].flatMap((g) => g.ids),
         names: [...chosenSpecies.keys()],
         types: [...$('typeList').querySelectorAll('input:checked')].map((cb) => cb.value),
+        models: [...$('modelList').querySelectorAll('input:checked')].map((cb) => ({ id: Number(cb.value), name: cb.dataset.name })),
+        person: $('queryPerson').value ? { id: Number($('queryPerson').value), name: $('queryPerson').selectedOptions[0].textContent.replace(/ · [\d,]+$/, '') } : null,
         site: $('querySite').value.trim() || null,
         designation: $('queryDesignation').value || null,
         from: $('queryFrom').value || null, to: $('queryTo').value || null,
@@ -952,6 +978,8 @@
       const p = new URLSearchParams();
       if (f.species.length) p.set('species', f.species.join(','));
       if (f.types.length) p.set('type', f.types.join(','));
+      if (f.models.length) p.set('model', f.models.map((m) => m.id).join(','));
+      if (f.person) p.set('user', f.person.id);
       if (f.designation) p.set('designation', f.designation);
       if (f.from) p.set('from', f.from);
       if (f.to) p.set('to', f.to);
@@ -964,6 +992,8 @@
       const parts = [];
       if (f.names.length) parts.push(f.names.length > 2 ? `${f.names.slice(0, 2).join(', ')} +${f.names.length - 2}` : f.names.join(', '));
       if (f.types.length) parts.push(f.types.length > 2 ? `${f.types.length} types` : f.types.join(', '));
+      if (f.models.length) parts.push(f.models.length > 1 ? `${f.models.length} models` : `model #${f.models[0].id}`);
+      if (f.person) parts.push(`by ${f.person.name}`);
       if (f.site) parts.push(`site ${f.site}`);
       if (f.designation) parts.push(f.designation === 'none' ? 'no designation' : f.designation);
       if (f.from || f.to) parts.push(`${f.from || 'start'} to ${f.to || 'now'}`);
@@ -1000,7 +1030,8 @@
     function clearQuery() {
       chosenSpecies.clear(); renderChosenSpecies(); renderSpeciesMatches();
       $('typeList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
-      for (const id of ['querySite', 'queryDesignation', 'queryFrom', 'queryTo', 'queryMinDepth', 'queryMaxDepth', 'speciesSearch']) $(id).value = '';
+      $('modelList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
+      for (const id of ['queryPerson', 'querySite', 'queryDesignation', 'queryFrom', 'queryTo', 'queryMinDepth', 'queryMaxDepth', 'speciesSearch']) $(id).value = '';
       queryMessage('');
       updateQueryCount();
       if (scope?.filtered) closeScope();

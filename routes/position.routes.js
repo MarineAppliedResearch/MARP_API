@@ -79,7 +79,11 @@ function filtersOf(query) {
     const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const species = list(query.species);
     const types = list(query.type);
+    const models = list(query.model);
+    const users = list(query.user);
     if (species.length > 200) throw bad('species must list at most 200 species ids.');
+    if (models.length > 50) throw bad('model must list at most 50 model ids.');
+    if (users.length > 200) throw bad('user must list at most 200 user ids.');
     if (types.length > 50 || types.some((t) => t.length > 64)) throw bad('type must list at most 50 observation types.');
     const designation = String(query.designation ?? '').trim() || null;
     if (designation && !['MPA', 'Reference', 'none'].includes(designation)) throw bad('designation must be MPA, Reference or none.');
@@ -97,6 +101,7 @@ function filtersOf(query) {
     };
     return {
         species: species.map((s) => wholeNumber(s, 'species')), types, designation,
+        models: models.map((m) => wholeNumber(m, 'model')), users: users.map((u) => wholeNumber(u, 'user')),
         from: day(query.from, 'from'), to: day(query.to, 'to'),
         minDepth: metres(query.minDepth, 'minDepth'), maxDepth: metres(query.maxDepth, 'maxDepth'),
     };
@@ -105,6 +110,8 @@ function filtersOf(query) {
 const filterParameters = [
     { in: 'query', name: 'species', required: false, schema: { type: 'string', example: '412,57' }, description: 'Species ids (`observations.species_id`), comma separated: only observations of these.' },
     { in: 'query', name: 'type', required: false, schema: { type: 'string', example: 'Fish,GULF_Fish' }, description: 'Session types, comma separated: only observations in these.' },
+    { in: 'query', name: 'model', required: false, schema: { type: 'string', example: '247' }, description: 'Model ids (`observations.ml_model_id`), comma separated: only observations these models found.' },
+    { in: 'query', name: 'user', required: false, schema: { type: 'string', example: '23,421' }, description: "User ids, comma separated: only observations these people recorded -- the observation's own user, or its session's when it names none." },
     { in: 'query', name: 'designation', required: false, schema: { type: 'string', enum: ['MPA', 'Reference', 'none'] }, description: 'Only transects at sites with this designation; `none` is a site with none recorded.' },
     { in: 'query', name: 'from', required: false, schema: { type: 'string', format: 'date' }, description: 'Only transects starting on or after this UTC day.' },
     { in: 'query', name: 'to', required: false, schema: { type: 'string', format: 'date' }, description: 'Only transects starting on or before this UTC day.' },
@@ -251,7 +258,7 @@ function registerPositionRoutes(app) {
         permission: 'observations:read',
         path: '/api/position/query/options',
         summary: "What the Dive map's query panel can filter by",
-        description: 'The session types and species of the observations on transects, with how many of each; the sites transects ran at, with their designation; and the first and last transect start.',
+        description: 'The session types, species, models and people of the observations on transects, with how many of each; the sites transects ran at, with their designation; and the first and last transect start.',
         tags: TAGS,
         responses: { 200: { description: 'Filter options.', content: { 'application/json': { schema: { type: 'object' } } } } },
         handler: asyncHandler(async (req, res) => {
