@@ -106,6 +106,7 @@ const registerJellyfinRoutes = require('./routes/jellyfin.routes');
 const registerTimecodeSyncRoutes = require('./routes/timecode_sync.routes');
 const registerVideoClockRoutes = require('./routes/video-clock.routes');
 const registerApplicationVersionRoutes = require('./routes/application-version.routes');
+const registerHighlightRoutes = require('./routes/highlight.routes');
 const registerHabitatModelRoutes = require('./routes/habitat-model.routes');
 
 // GPU orchestration (V2) has the same freedom of require position as Jellyfin:
@@ -359,6 +360,7 @@ registerJellyfinRoutes(app);
 registerTimecodeSyncRoutes(app);
 registerVideoClockRoutes(app);
 registerApplicationVersionRoutes(app);
+registerHighlightRoutes(app);
 registerHabitatModelRoutes(app);
 registerAuthRoutes(app);
 registerUsersRoutes(app);

@@ -16491,6 +16491,57 @@
         }
       }
     },
+    "/v2/sessions/{sessionId}/highlights/video": {
+      "get": {
+        "summary": "Download every highlight in a session as one video",
+        "description": "Every observation of the Highlight item in the session is cut from its video, from its TC to its ETC, and the clips are joined in time order into one MP4. Each cut is a stream copy, so a clip may start a second or two before its TC, at the keyframe before it; audio is kept where the video has it. Only video on the media server can be cut, found by `video_source` exactly. A highlight with no ETC, or one that ends before it starts, refuses the whole export and is named. Requires `observations:read`.",
+        "tags": [
+          "V2 · Highlights"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The session."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The highlights, joined. `Content-Disposition` suggests a file name from the dive and line.",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "502": {
+            "description": "The media server or ffmpeg failed."
+          },
+          "503": {
+            "description": "ffmpeg is not installed where the API runs."
+          }
+        }
+      }
+    },
     "/v2/model/{id}/never-together": {
       "put": {
         "summary": "Set which substrates a habitat model never reports together",
