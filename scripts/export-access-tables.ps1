@@ -26,7 +26,8 @@
 
     Every file the import manifest (seed-data\position-data\import-manifest.json) imports,
     one folder each under -Out: the package scripts/load-position-data.js --package reads.
-    A file the manifest skips is not exported; one it does not know is reported.
+    A file the manifest skips is not exported; one it does not know is reported. A CSV the
+    manifest lists (the Stingray positions, for one) is copied in as it is, with its checksum.
 
     The package is the biologists' data. Copy it to a server privately; never commit it or
     attach it to a release (MARP_API#393, R23).
@@ -47,11 +48,23 @@ if ($PSCmdlet.ParameterSetName -eq 'Folder') {
     $manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\seed-data\position-data\import-manifest.json') | ConvertFrom-Json
     $entries = @{}
     foreach ($e in $manifest.files) { $entries[(Get-FileKey $e.file)] = $e }
-    foreach ($f in Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Extension -in '.mdb', '.accdb' }) {
+    foreach ($f in Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Extension -in '.mdb', '.accdb', '.csv' }) {
         $e = $entries[(Get-FileKey $f.Name)]
-        if (-not $e) { Write-Output "NOT EXPORTED: $($f.Name) is not in the import manifest"; continue }
+        # A CSV the manifest does not list is somebody's working file, not a deliverable: left quietly.
+        if (-not $e) { if ($f.Extension -ne '.csv') { Write-Output "NOT EXPORTED: $($f.Name) is not in the import manifest" }; continue }
         if ($e.skip) { Write-Output "skipped: $($f.Name) -- $($e.skip)"; continue }
         $dir = Join-Path $Out (Get-FileKey $f.BaseName)
+        if ($f.Extension -eq '.csv') {
+            # Already a table: copied as it is, with the same source.json an Access export gets.
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dir $f.Name)
+            $hash = (Get-FileHash -LiteralPath (Join-Path $dir $f.Name) -Algorithm SHA256).Hash.ToLower()
+            Set-Content -LiteralPath (Join-Path $dir 'source.json') -Encoding utf8 -Value (@{
+                source_file = $f.Name; source_sha256 = $hash; exported_at = (Get-Date).ToUniversalTime().ToString('o')
+            } | ConvertTo-Json)
+            Write-Output "copied $($f.Name) -> $dir"
+            continue
+        }
         & $PSCommandPath -Database $f.FullName -Out $dir
         if (-not $?) { throw "export of $($f.Name) failed" }
     }
