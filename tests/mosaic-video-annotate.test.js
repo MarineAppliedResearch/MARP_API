@@ -218,11 +218,13 @@ describe('annotating from the video page (#181)', () => {
 
     it('cuts the Mosaic picture from the chosen box, pinning it first, and queues no automatic cut over it (R6)', async () => {
         const id = await addObservation({ keyframes: [[250, 'start'], [350, 'end']] });
+        // Cropped from its box, so with a subset: a ready picture with none is a whole
+        // frame (#393), which pinning a box queues again -- the case below.
         await q(
             `INSERT INTO observation_thumbnails (observation_id, status, permanent, generation, attempts, request_priority,
-                     candidate_index, created_at, updated_at)
-             VALUES (:id, 'ready', false, 1, 0, 0, 0, NOW(), NOW())
-             ON CONFLICT (observation_id) DO UPDATE SET status = 'ready'`, { id }
+                     candidate_index, subset, created_at, updated_at)
+             VALUES (:id, 'ready', false, 1, 0, 0, 0, '1', NOW(), NOW())
+             ON CONFLICT (observation_id) DO UPDATE SET status = 'ready', subset = '1'`, { id }
         );
         const cut = jest.spyOn(extraction, 'cutChosenPicture').mockResolvedValue({ framenum: 300, subset: '1', filename: 'jest.jpg' });
         const response = await global.api.post(`${ROUTE}/${id}/picture`).send({ t: 12, subset: '1', x: 0.4, y: 0.5, width: 0.2, height: 0.2 });
@@ -235,6 +237,33 @@ describe('annotating from the video page (#181)', () => {
         // Not queued: the extractor would claim it and cut the automatic picture over this one.
         const [thumbnail] = await q('SELECT status FROM observation_thumbnails WHERE observation_id = :id', { id });
         expect(thumbnail.status).toBe('ready');
+    });
+
+    it('ends on the chosen picture when the observation had only a whole frame (#393)', async () => {
+        const id = await addObservation({ keyframes: [[250, 'start'], [350, 'end']] });
+        // A whole frame: ready, no subset. Pinning the box queues it again; the chosen
+        // cut that follows must leave it ready, cropped, with the box's subset.
+        await q(
+            `INSERT INTO observation_thumbnails (observation_id, status, permanent, generation, attempts, request_priority,
+                     candidate_index, created_at, updated_at)
+             VALUES (:id, 'ready', false, 1, 0, 0, 0, NOW(), NOW())
+             ON CONFLICT (observation_id) DO UPDATE SET status = 'ready', subset = NULL`, { id }
+        );
+        const thumbnails = require('../repository/observation-thumbnail.repository');
+        // Stands in for the decode and crop only; the recording is the real one.
+        jest.spyOn(extraction, 'cutChosenPicture').mockImplementation(async (observation, { framenum, subset }) => {
+            await thumbnails.recordReady(observation.observation_id, {
+                filename: `jest-${observation.observation_id}.jpg`, contentType: 'image/jpeg', byteSize: 1,
+                width: 1, height: 1, sourceWidth: 1, sourceHeight: 1, framenum, subset,
+            });
+            return { framenum, subset, filename: `jest-${observation.observation_id}.jpg` };
+        });
+
+        const response = await global.api.post(`${ROUTE}/${id}/picture`).send({ t: 12, subset: '1', x: 0.4, y: 0.5, width: 0.2, height: 0.2 });
+        expect(response.status).toBe(200);
+
+        const [thumbnail] = await q('SELECT status, subset FROM observation_thumbnails WHERE observation_id = :id', { id });
+        expect(thumbnail).toEqual({ status: 'ready', subset: '1' });
     });
 
     it('the video read says which tracks have no end yet, so the page draws them forward (2026-10-14)', async () => {

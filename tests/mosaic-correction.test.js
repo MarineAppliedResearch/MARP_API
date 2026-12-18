@@ -258,7 +258,7 @@ describe('the mosaic species correction (#111)', () => {
 
         const [session] = await q(
             `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-             VALUES (:projectId, 1, :dive, 'L1', 'LID1', 'JestFish', NOW(), NOW())
+             VALUES (:projectId, NULL, :dive, 'L1', 'LID1', 'JestFish', NOW(), NOW())
              RETURNING session_id`,
             { projectId: seeded.projectId, dive: `JEST-CORRECT-${runId}` }
         );

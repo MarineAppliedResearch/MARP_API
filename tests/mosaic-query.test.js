@@ -58,6 +58,9 @@ const seeded = {
     // A catalogue entry on a list the `Invert` session does not read against.
     // Looked up rather than hard-coded: its id is a fact about one database.
     offListSpeciesId: null,
+    // The two twins' catalogue entries, seeded here: species 1 and 2 exist only in a
+    // database built from the baseline, so borrowing them failed everywhere else.
+    twinSpeciesIds: [],
 };
 
 /**
@@ -235,7 +238,7 @@ describe('the mosaic query (#105)', () => {
         for (const key of ['tied', 'review', 'nulls', 'species', 'clock']) {
             const [session] = await q(
                 `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-                 VALUES (:projectId, 1, :dive, 'L1', 'LID1', 'JestFish', NOW(), NOW())
+                 VALUES (:projectId, NULL, :dive, 'L1', 'LID1', 'JestFish', NOW(), NOW())
                  RETURNING session_id`,
                 { projectId: seeded.projectId, dive: `JEST-${key}-${runId}` }
             );
@@ -249,7 +252,7 @@ describe('the mosaic query (#105)', () => {
         for (const [key, type] of [['invertList', 'Invert'], ['otherList', 'Other']]) {
             const [session] = await q(
                 `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-                 VALUES (:projectId, 1, :dive, 'L1', 'LID1', :type, NOW(), NOW())
+                 VALUES (:projectId, NULL, :dive, 'L1', 'LID1', :type, NOW(), NOW())
                  RETURNING session_id`,
                 { projectId: seeded.projectId, dive: `JEST-${key}-${runId}`, type }
             );
@@ -317,9 +320,21 @@ describe('the mosaic query (#105)', () => {
         // id is also the one with no confidence, so the default ascending sort has
         // to move it to the end -- which is what makes the nulls-last assertion
         // about the ordering rather than about the ids.
+        for (const taxserial of [1, 2]) {
+            const [twin] = await q(
+                `INSERT INTO species (taxserial, comname, species_list, is_active, created_at, updated_at)
+                 VALUES (:taxserial, :comname, :list, true, NOW(), NOW()) RETURNING id`,
+                { taxserial, comname: `Jest Twin ${runId}`, list: `JestMosaic${runId}` }
+            );
+            seeded.twinSpeciesIds.push(twin.id);
+        }
+
+        // Ascending, so the lower id is still the one with no confidence.
+        const [lowerTwin, higherTwin] = [...seeded.twinSpeciesIds].sort((a, b) => a - b);
+
         await addObservations([
-            { group: 'species', sessionKey: 'species', obsID: 930000, comname: `Jest Twin ${runId}`, speciesId: 1, confidence: null },
-            { group: 'species', sessionKey: 'species', obsID: 930001, comname: `Jest Twin ${runId}`, speciesId: 2, confidence: 0.9 },
+            { group: 'species', sessionKey: 'species', obsID: 930000, comname: `Jest Twin ${runId}`, speciesId: lowerTwin, confidence: null },
+            { group: 'species', sessionKey: 'species', obsID: 930001, comname: `Jest Twin ${runId}`, speciesId: higherTwin, confidence: 0.9 },
         ]);
 
         // A clock time, and a clock time on the second day of a dive.
@@ -365,6 +380,10 @@ describe('the mosaic query (#105)', () => {
 
         if (sessionIds.length) {
             await db.sequelize.query('DELETE FROM sessions WHERE session_id IN (:ids)', { replacements: { ids: sessionIds } });
+        }
+
+        if (seeded.twinSpeciesIds.length) {
+            await db.sequelize.query('DELETE FROM species WHERE id IN (:ids)', { replacements: { ids: seeded.twinSpeciesIds } });
         }
 
         if (seeded.modelId) {
@@ -699,16 +718,18 @@ describe('the mosaic query (#105)', () => {
 
             // Every `EXISTS` in the anti-join form is part of a `NOT EXISTS`, and
             // the complement it tests is the single value that was *not* ticked.
-            expect(anti.sql.match(/NOT EXISTS/g)).toHaveLength(1);
-            expect(anti.sql.match(/EXISTS/g)).toHaveLength(1);
+            // Counted in the `matched` CTE, where the status predicate lives: the
+            // outer projection's `positioned` (#393) is two `EXISTS` of its own.
+            expect(matchedCte(anti.sql).match(/NOT EXISTS/g)).toHaveLength(1);
+            expect(matchedCte(anti.sql).match(/EXISTS/g)).toHaveLength(1);
             expect(anti.bind).toContainEqual(['reviewed']);
 
             const semi = mosaic.buildPageSetQuery({
                 filters: { reviewStatus: ['flagged'] }, pageSize: 45, pages: [1],
             });
 
-            expect(semi.sql.match(/EXISTS/g)).toHaveLength(1);
-            expect(semi.sql).not.toContain('NOT EXISTS');
+            expect(matchedCte(semi.sql).match(/EXISTS/g)).toHaveLength(1);
+            expect(matchedCte(semi.sql)).not.toContain('NOT EXISTS');
             expect(semi.bind).toContainEqual(['flagged']);
 
             const whole = mosaic.buildPageSetQuery({
@@ -926,7 +947,7 @@ describe('the mosaic query (#105)', () => {
 
         it('matches species_id and not comname', async () => {
             const res = await global.api.post(PAGES).send({
-                filters: { session: [seeded.sessions.species], species: [1] },
+                filters: { session: [seeded.sessions.species], species: [Math.min(...seeded.twinSpeciesIds)] },
                 pageSize: 10,
                 pages: [1],
                 includeTotal: true,
@@ -1151,6 +1172,8 @@ describe('the mosaic query (#105)', () => {
                 'observed_at',
                 // #287: available, preparing, no video or no image -- the Picture filter.
                 'picture_state',
+                // #393: on a transect with times and a track, so the Dive map can place it.
+                'positioned',
                 'project_name',
                 'review_decision',
                 'review_note',
