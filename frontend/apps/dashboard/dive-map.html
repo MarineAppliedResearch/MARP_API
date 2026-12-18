@@ -1601,6 +1601,9 @@
         draw();
       }
 
+      /* Which worker is processing a piece, and in which of its slots: one GPU runs several at once. */
+      const workerOf = (p) => `<i class="bi bi-gpu-card"></i> ${esc(p.worker || 'a worker')}${p.slot !== null && p.slot !== undefined ? `, slot ${Number(p.slot) + 1}` : ''}`;
+
       function draw() {
         const d = document.querySelector('.live-panel');
         if (!d) return;
@@ -1620,10 +1623,12 @@
           + list.map((p) => `<div class="live-piece" data-live-piece="${p.attemptId}">`
             + `<span class="swatch" style="background:${modelColour(p.modelId)};border-radius:50%"></span>`
             + `${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
+            + `<div class="muted ps-3">${workerOf(p)}</div>`
             + `<div class="muted ps-3">${p.atUtc ? utc(p.atUtc).slice(11) + ' · ' : ''}${p.frame !== null ? percent(p) + '% of this piece' : esc(p.unplaced || '')}`
             + `${alongLine(p) !== null ? ` · ${alongLine(p)}% along the line` : ''}`
             + `${isLive(rovs.get(p.attemptId)) ? ` · live${p.tracking ? `, tracking ${p.tracking}` : ''}` : ''}</div></div>`).join('')
-          + unplaced.map((p) => `<div class="muted">${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}: not on the map, ${esc(p.unplaced)}</div>`).join('')
+          + unplaced.map((p) => `<div class="muted">${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
+            + ` · ${workerOf(p)}: not on the map, ${esc(p.unplaced)}</div>`).join('')
           + `<div class="mt-1">${seen.toLocaleString()} new observation(s) since ${since ? since.toTimeString().slice(0, 5) : ''}</div>`;
       }
 
