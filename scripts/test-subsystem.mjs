@@ -35,6 +35,8 @@ const SUBSYSTEMS = {
         describe: 'distributed GPU compute: orchestration, leases, video resolution, ingest',
         suites: [
             'gpu-orchestration',
+            // #393: a worker reporting each observation the moment it finds it.
+            'gpu-live-report',
             'gpu-lease-race',
             'gpu-abandoned-poll',
             'gpu-video-resolution',
@@ -242,7 +244,8 @@ const SUBSYSTEMS = {
     },
     auth: {
         describe: 'authentication, users, and service tokens',
-        suites: ['auth', 'users', 'v2_users', 'v2_tokens'],
+        // #393: processors-list -- the GUI's processor picker leaves out accounts that cannot sign in.
+        suites: ['auth', 'users', 'v2_users', 'v2_tokens', 'processors-list'],
     },
     core: {
         describe: 'projects, sessions, tasks, schema, and data integrity',
@@ -286,6 +289,14 @@ const SUBSYSTEMS = {
             'dive-map-depth',
             // #393: a site's or a project's transects and observations, as the Dive map opens them.
             'position-transects',
+            // #393: the rest of the Dive map -- reading a query, the live view, and the
+            // tiles kept on the server. Beside its other suites rather than a group of
+            // their own, which is where they were missing from.
+            'position-query',
+            'position-live',
+            'map-tile-cache',
+            // #393: a project's former name still finds it, after the duplicates merged.
+            'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in
             // an entry group of its own -- one suite does not need a group, and
             // this is the same kind of check as `schema`: an invariant about

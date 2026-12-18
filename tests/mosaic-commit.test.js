@@ -142,12 +142,15 @@ async function addObservations(count) {
     await q(
         // `IN (:ids)` rather than `= ANY(:ids)`: a named replacement holding an
         // array expands to `(1,2,3)`, which makes ANY a syntax error.
+        // A cropped picture, so with a subset: a ready picture with none is a whole
+        // frame (#393), which the keyframe trigger queues again the moment a box is
+        // added -- and a queued picture is not reviewable (#118 R12).
         `INSERT INTO observation_thumbnails
              (observation_id, status, permanent, filename, content_type, generation,
-              attempts, requested_at, completed_at, created_at, updated_at)
+              attempts, subset, requested_at, completed_at, created_at, updated_at)
          SELECT o.observation_id, 'ready', false,
                 o.observation_id || '-jest-commit.jpg', 'image/jpeg', 1,
-                1, NOW(), NOW(), NOW(), NOW()
+                1, '1', NOW(), NOW(), NOW(), NOW()
            FROM observations o
           WHERE o.observation_id IN (:ids)`,
         { ids }
@@ -343,7 +346,7 @@ describe('the mosaic page commit (#106)', () => {
 
         const [session] = await q(
             `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-             VALUES (:projectId, 1, :dive, 'L1', 'LID1', 'JestFish', NOW(), NOW())
+             VALUES (:projectId, NULL, :dive, 'L1', 'LID1', 'JestFish', NOW(), NOW())
              RETURNING session_id`,
             { projectId: seeded.projectId, dive: `JEST-COMMIT-${runId}` }
         );

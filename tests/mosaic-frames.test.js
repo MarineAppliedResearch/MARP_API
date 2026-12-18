@@ -44,6 +44,9 @@ const seeded = {
     sessionId: null,
     observationIds: [],
     keyframeIds: [],
+    // The reviewer the decisions below are recorded under, seeded rather than
+    // borrowed: user 1 exists only in a database built from the baseline.
+    reviewerId: null,
 };
 
 /**
@@ -128,11 +131,11 @@ async function decide(observationId, decision) {
         `INSERT INTO observation_reviews
              (observation_id, purpose, decision, reason, reviewer_id,
               observation_version, decided_at, created_at, updated_at)
-         VALUES (:observationId, 'training', :decision, NULL, 1,
+         VALUES (:observationId, 'training', :decision, NULL, :reviewerId,
               (SELECT version FROM observations WHERE observation_id = :observationId),
               NOW(), NOW(), NOW())
          RETURNING review_id`,
-        { observationId, decision }
+        { observationId, decision, reviewerId: seeded.reviewerId }
     );
 
     await db.sequelize.query(
@@ -161,9 +164,17 @@ describe('the mosaic frames route (#104)', () => {
 
         seeded.projectId = project.project_id;
 
+        const [reviewer] = await q(
+            `INSERT INTO users (name, username, status, "createdAt", "updatedAt")
+             VALUES (:name, :name, 'active', NOW(), NOW()) RETURNING user_id`,
+            { name: `jest-frames-reviewer-${runId}` }
+        );
+
+        seeded.reviewerId = reviewer.user_id;
+
         const [session] = await q(
             `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-             VALUES (:projectId, 1, :dive, 'L1', :lineId, 'transect', NOW(), NOW())
+             VALUES (:projectId, NULL, :dive, 'L1', :lineId, 'transect', NOW(), NOW())
              RETURNING session_id`,
             { projectId: seeded.projectId, dive: `JF${runId}`.slice(-6), lineId: `LID-JF-${runId}` }
         );
@@ -215,6 +226,10 @@ describe('the mosaic frames route (#104)', () => {
 
         if (seeded.projectId) {
             await db.sequelize.query('DELETE FROM projects WHERE project_id = :id', { replacements: { id: seeded.projectId } });
+        }
+
+        if (seeded.reviewerId) {
+            await db.sequelize.query('DELETE FROM users WHERE user_id = :id', { replacements: { id: seeded.reviewerId } });
         }
     }, 60000);
 

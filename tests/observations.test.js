@@ -123,6 +123,38 @@ describe('Observation lifecycle', () => {
   });
 
   /**
+   * Numbering a new observation logs nothing. It assigned an undeclared variable,
+   * which throws in strict mode after the number has already been worked out, so
+   * every save printed a ReferenceError's whole trace to the log and buried real
+   * errors there -- while saving correctly.
+   *
+   * Asked of a plain Node process, because that is what the server runs: this
+   * suite's own environment lets the assignment through, so a test here cannot
+   * see it. The database calls are stood in for; the numbering is the real code.
+   */
+  it('logs no error while numbering a new observation', () => {
+    const script = `
+      const errors = [];
+      console.log = (...args) => { args.forEach((a) => { if (a instanceof Error) errors.push(a.name + ': ' + a.message); }); };
+      const repository = require('./repository/observation.repository');
+      const sessions = require('./controller/session.controller');
+      repository.db = { observations: { findAll: async () => [{ max: 4 }] } };
+      // Stops the create once numbering is done: nothing after it is under test.
+      sessions.getProjectIDFromSessionID = async () => { throw new Error('stop'); };
+      repository.createObservation({ session_id: 1 }).catch(() => {}).finally(() => {
+        process.stdout.write(JSON.stringify(errors.filter((e) => !e.endsWith(': stop'))));
+        process.exit(0);
+      });`;
+
+    const run = require('child_process').spawnSync(process.execPath, ['-e', script], {
+      cwd: require('path').join(__dirname, '..'), encoding: 'utf8', timeout: 60000,
+    });
+
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.stdout.trim().split('\n').pop())).toEqual([]);
+  });
+
+  /**
    * PUT /api/observation should update the observation's fields by
    * observation_id.
    */

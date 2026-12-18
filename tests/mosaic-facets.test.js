@@ -210,7 +210,7 @@ describe('the mosaic facets route and the row reviewer ids (#124)', () => {
         for (const s of sessions) {
             const [session] = await q(
                 `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-                 VALUES (:projectId, 1, :dive, :line, :lineId, :type, NOW(), NOW())
+                 VALUES (:projectId, NULL, :dive, :line, :lineId, :type, NOW(), NOW())
                  RETURNING session_id`,
                 {
                     projectId: s.projectId === 'own' ? seeded.projectId : seeded.otherProjectId,

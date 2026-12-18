@@ -582,7 +582,10 @@ class ObservationRepository {
         if(maxOBSID == -1){
               // Now lets do the same thing, and get the max obsID for the session
             try {
-                max_obs = await this.db.observations.findAll({
+                // Awaited for the number the callback below sets, not for a value.
+                // This assigned an undeclared `max_obs`, which threw in strict mode
+                // after the number was set and logged an error on every save.
+                await this.db.observations.findAll({
                     where: {
                         session_id: observation.session_id
                     },
@@ -602,7 +605,6 @@ class ObservationRepository {
                     }
 
                 });
-                //console.log('observations:::', max_obs);
                 
             } catch (err) {
                 console.log(err);
