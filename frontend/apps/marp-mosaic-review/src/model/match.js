@@ -90,6 +90,8 @@ export function dateOf(text) {
 /** Does one row satisfy one dimension? */
 export function matchesDimension(dimension, value, row) {
   if (!isActive(dimension, value)) return true;
+  // Only the server can answer it (a Dive map query), and the row came from the server.
+  if (dimension.serverOnly) return true;
   const raw = row[dimension.field];
 
   if (dimension.kind === KIND.SET) return value.includes(raw);

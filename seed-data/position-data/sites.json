@@ -1,0 +1,7488 @@
+{
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs. Added 2026-12-16: Dudek 2022, DSC A 2018, NOAA SK 2014 (program noaask), WSCA 2018, PRNS 2009 and OCEANA 2016. PRNS's TP-1 and DP-1 are TP1 and DP1 (0.1 and 1.2 km). NOAA SK's PL and CB are MB-PL and MB-CB: PL is Point Lobos in MBNMS 2013, 24 km away, and CB is Cordell Bank. Kept separate though near an existing site under another name: Anacapa SMR (by AI3), South Santa Rosa (by SoStRosa), PL (by PRL2), PJ (by OP20). Added 2026-12-16: Hawaii 2021's and BVI 2021's sites, each its own (nothing else in MARP is near them).",
+ "sites": [
+  {
+   "program": "campa",
+   "code": "AN1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null,
+   "long_term_region": null,
+   "mpa_group": null,
+   "implementation_region": null,
+   "implementation_year": null
+  },
+  {
+   "program": "campa",
+   "code": "AN2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null,
+   "long_term_region": null,
+   "mpa_group": null,
+   "implementation_region": null,
+   "implementation_year": null
+  },
+  {
+   "program": "campa",
+   "code": "BB1",
+   "name": null,
+   "locality": "Bodega Bay",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Bodega Bay",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "BB2",
+   "name": null,
+   "locality": "Bodega Bay",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "North",
+   "mpa_group": "Bodega Bay",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "BB3",
+   "name": null,
+   "locality": "Bodega Bay",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Bodega Bay",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "BB4",
+   "name": null,
+   "locality": "Bodega Bay",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Bodega Bay",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "BB5",
+   "name": null,
+   "locality": "Bodega Bay",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "North",
+   "mpa_group": "Bodega Bay",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "FI1",
+   "name": null,
+   "locality": "SE Farallon Islands",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "SE Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "FI3",
+   "name": null,
+   "locality": "SE Farallon Islands",
+   "designation": "MPA",
+   "protection_type": "SMR/SMCA",
+   "long_term_region": "North",
+   "mpa_group": "SE Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "FI5",
+   "name": null,
+   "locality": "SE Farallon Islands",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "North",
+   "mpa_group": "SE Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "FI6",
+   "name": null,
+   "locality": "SE Farallon Islands",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "SE Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "FI8",
+   "name": null,
+   "locality": "SE Farallon Islands",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "SE Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "MN1",
+   "name": null,
+   "locality": "Montara",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Montara",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "MN2",
+   "name": null,
+   "locality": "Montara",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Montara",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "MN3",
+   "name": null,
+   "locality": "Montara",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Montara",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PA1",
+   "name": null,
+   "locality": "Point Arena",
+   "designation": "MPA",
+   "protection_type": "SMR/SMCA",
+   "long_term_region": "North",
+   "mpa_group": "Point Arena",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PA2",
+   "name": null,
+   "locality": "Point Arena",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Point Arena",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PL11",
+   "name": null,
+   "locality": "Cypress Point",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "Central",
+   "mpa_group": "Point Lobos",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PL4",
+   "name": null,
+   "locality": "Point Lobos",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Point Lobos",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PL7",
+   "name": null,
+   "locality": "Point Lobos",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Point Lobos",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PP1",
+   "name": null,
+   "locality": "Pillar Point",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "Central",
+   "mpa_group": "Pillar Point",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PP2",
+   "name": null,
+   "locality": "Half Moon Bay",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Montara/Pillar Point",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PP3",
+   "name": null,
+   "locality": "Half Moon Bay",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "Central",
+   "mpa_group": "Montara/Pillar Point",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PRL2",
+   "name": null,
+   "locality": "Portuguese Ledge",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "Central",
+   "mpa_group": "Portuguese Ledge",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PRL3",
+   "name": null,
+   "locality": "Portuguese Ledge",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "Central",
+   "mpa_group": "Portuguese Ledge",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PS2",
+   "name": null,
+   "locality": "Point Sur",
+   "designation": "MPA",
+   "protection_type": "SMCA/SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Point Sur",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PS3",
+   "name": null,
+   "locality": "Point Sur",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "Central",
+   "mpa_group": "Point Sur",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PS5",
+   "name": null,
+   "locality": "Point Sur",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "Central",
+   "mpa_group": "Point Sur",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PSDeep1",
+   "name": null,
+   "locality": "Point Sur",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "Central",
+   "mpa_group": "Point Sur",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PSG1",
+   "name": null,
+   "locality": "Point St. George",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "North",
+   "mpa_group": "Point St. George",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PSG2",
+   "name": null,
+   "locality": "Point St. George",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Point St. George",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "RR1",
+   "name": null,
+   "locality": "Reading Rock",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Reading Rock",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "RR2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null,
+   "long_term_region": null,
+   "mpa_group": null,
+   "implementation_region": null,
+   "implementation_year": null
+  },
+  {
+   "program": "campa",
+   "code": "SL1",
+   "name": null,
+   "locality": "Sea Lion Gulch",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Sea Lion Gulch",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SL2",
+   "name": null,
+   "locality": "Sea Lion Gulch",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Sea Lion Gulch",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SL_RS_A",
+   "name": null,
+   "locality": "Sea Lion Gulch",
+   "designation": null,
+   "protection_type": null,
+   "long_term_region": "North",
+   "mpa_group": "Sea Lion Gulch",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SL_RS_B",
+   "name": null,
+   "locality": "Sea Lion Gulch",
+   "designation": null,
+   "protection_type": null,
+   "long_term_region": "North",
+   "mpa_group": "Sea Lion Gulch",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SQ_Exp_25",
+   "name": null,
+   "locality": "Soquel Canyon",
+   "designation": null,
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Soquel Canyon (N/A)",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "TM1",
+   "name": null,
+   "locality": "Ten Mile",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Ten Mile",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "TM2",
+   "name": null,
+   "locality": "Ten Mile",
+   "designation": "Reference",
+   "protection_type": "Reference",
+   "long_term_region": "North",
+   "mpa_group": "Ten Mile",
+   "implementation_region": "North",
+   "implementation_year": 2012
+  },
+  {
+   "program": "gulf",
+   "code": "29FB",
+   "name": "29 Fathom Bank",
+   "locality": "29 Fathom Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "36F",
+   "name": "36 Fathom Reef",
+   "locality": "AAR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "40F East",
+   "name": "40 Fathom East",
+   "locality": "RTR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "40F West",
+   "name": "40 Fathom West",
+   "locality": "RTR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "AAR",
+   "name": "Alabama Alps Reef",
+   "locality": "AAR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "AAR1",
+   "name": "Alabama Alps Reef 1",
+   "locality": "AAR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "ADB",
+   "name": "Adeline Bank",
+   "locality": "Adeline Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "ALB",
+   "name": "Alderdice Bank",
+   "locality": "Alderdice Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "ANB",
+   "name": "Antoine Bank",
+   "locality": "Antoine Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "BB",
+   "name": "Bright Bank",
+   "locality": "Bright Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "BF0",
+   "name": "Boulder Field 0",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BF1",
+   "name": "Boulder Field 1",
+   "locality": "West Pinnacles Trend",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BF2",
+   "name": "Boulder Field 2",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BF3",
+   "name": "Boulder Field 3",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BF4",
+   "name": "Boulder Field 4",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BF5",
+   "name": "Boulder Field 5",
+   "locality": "Fairway 2",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BF6",
+   "name": "Boulder Field 6",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "BMB",
+   "name": "Bouma Bank",
+   "locality": "Bouma Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "BOEM",
+   "name": "BOEM Target",
+   "locality": "BOEM Target",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "Big Rock",
+   "name": "Big Rock",
+   "locality": "Pensacola Edge",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "CAT",
+   "name": "Cat's Paw",
+   "locality": "RTR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "CB",
+   "name": "Chum Bucket",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "CRK",
+   "name": "Corkscrew",
+   "locality": "RTR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "CRX",
+   "name": "Corkscrew Extension",
+   "locality": "East Pinnacles Trend",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "DERP",
+   "name": "Deep Exploration & Reconnaissance for Propogation",
+   "locality": "East Pinnacles Trend",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "DIA",
+   "name": "Diaphus Bank",
+   "locality": "Diaphus Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "DRG",
+   "name": "Dragon's Teeth",
+   "locality": "Dragon's Teeth",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DS2",
+   "name": "DeSoto 2",
+   "locality": "Desoto Rim Northeast",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DS5",
+   "name": "DeSoto Channel",
+   "locality": "DeSoto Channel",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSR15",
+   "name": "DeSoto Rim 15",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSR19",
+   "name": "DeSoto Rim 19",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSR23&24",
+   "name": "DeSoto Rim 23 and 24",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSR35",
+   "name": "DeSoto Rim 35",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSR43",
+   "name": "DeSoto Rim 43",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSRNE",
+   "name": "DeSoto Rim North East",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DSRX",
+   "name": "DeSoto Rim X",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "DT",
+   "name": "Devil's Toenail",
+   "locality": "Devil's Toenail",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "DW",
+   "name": "Deep West",
+   "locality": "Dragon's Teeth",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "Delta 2",
+   "name": "West Delta Mounds Delta 2",
+   "locality": "L&W HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "Delta 5",
+   "name": "West Delta Mounds Delta 5",
+   "locality": "L&W HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "ELB",
+   "name": "Elvers Bank",
+   "locality": "Elvers Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "EWI",
+   "name": "Ewing Bank",
+   "locality": "Ewing Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "East Ridge",
+   "name": "East Ridge",
+   "locality": "Pensacola Edge",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "FAR",
+   "name": "Far Tortuga",
+   "locality": "Far Tortuga",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "FARN",
+   "name": "Far Tortuga North",
+   "locality": "Far Tortuga",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "FWY",
+   "name": "Fairway",
+   "locality": "Fairway",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "FWY1",
+   "name": "Fairway 1",
+   "locality": "Fairway 1",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "GB",
+   "name": "Geyer Bank",
+   "locality": "Geyer Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "LMP",
+   "name": "The Lumps",
+   "locality": "Desoto Rim West",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "LR",
+   "name": "Long Ridge",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "LWP",
+   "name": "Ludwig-Walton Pinnacles",
+   "locality": "LW HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "LWP_PHM_2",
+   "name": "Ludwig-Walton Pinnacles PHM 2",
+   "locality": "L&W HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "LWP_PHM_3",
+   "name": "Ludwig-Walton Pinnacles PHM 3",
+   "locality": "L&W HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "MB",
+   "name": "MacNeil Bank",
+   "locality": "MacNeil Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "MGB",
+   "name": "McGrail Bank",
+   "locality": "McGrail Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "MOW",
+   "name": "Man O War",
+   "locality": "DeSoto Rim Central",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "MTR",
+   "name": "Mountain Top Reef",
+   "locality": "Mountain Top Reef",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "NAD",
+   "name": "North Assumption Dome",
+   "locality": "North Assumption Dome",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "NG",
+   "name": "North of Geyer",
+   "locality": "North of Geyer",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "NWALB",
+   "name": "NW of Alderdice",
+   "locality": "NW of Alderdice",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "Northeast",
+   "name": "Northeast",
+   "locality": "Pensacola Edge",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "Northeast 2",
+   "name": "Northeast 2",
+   "locality": "Pensacola Edge",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "PAT",
+   "name": "Patterson Bank",
+   "locality": "Patterson Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "PE01",
+   "name": "Pensacola Edge 01",
+   "locality": "Pensacola Edge",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "RB",
+   "name": "Rankin Bank",
+   "locality": "Rankin Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "RTR",
+   "name": "Rough Tongue Reef",
+   "locality": "RTC HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "RTR Zero",
+   "name": "Rough Tongue Reef Zero",
+   "locality": "RTR HAPC",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "S2",
+   "name": "East Flower Garden Bank S2",
+   "locality": "East Flower Garden Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "SBR",
+   "name": "Shelf Break Reef",
+   "locality": "UELB",
+   "designation": null,
+   "protection_type": null,
+   "region": "MS-AL Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "SCK",
+   "name": "Sackett Bank",
+   "locality": "Sackett Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "SEP",
+   "name": "SE Parker",
+   "locality": "SE Parker",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "SHR",
+   "name": "Shoreline Ridge",
+   "locality": "Double Triple Top",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "SIB",
+   "name": "Sidner Bank",
+   "locality": "Sidner Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "SR1",
+   "name": "Salt Ridge 1",
+   "locality": "Double Triple Top",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "SR2",
+   "name": "Salt Ridge 2",
+   "locality": "Boulder Fields",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "SR3",
+   "name": "Salt Ridge 3",
+   "locality": "East Pinnacles Trend",
+   "designation": null,
+   "protection_type": null,
+   "region": "Pinnacles Trend"
+  },
+  {
+   "program": "gulf",
+   "code": "SWB",
+   "name": "Sweet Bank",
+   "locality": "Sweet Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "Swiftia Rock",
+   "name": "Swiftia Rock",
+   "locality": "Pensacola Edge",
+   "designation": null,
+   "protection_type": null,
+   "region": "Head of DeSoto Canyon"
+  },
+  {
+   "program": "gulf",
+   "code": "T1",
+   "name": "East Flower Garden Bank T1",
+   "locality": "East Flower Garden Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "gulf",
+   "code": "U1",
+   "name": "East Flower Garden Bank U1",
+   "locality": "East Flower Garden Bank",
+   "designation": null,
+   "protection_type": null,
+   "region": "TX-LA Shelf"
+  },
+  {
+   "program": "mbnms",
+   "code": "AA",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "DV",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "PL",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "PP",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "mbnms",
+   "code": "PS",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Anacapa Island",
+   "name": "Anacapa Island",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Bandon High Spot",
+   "name": "Bandon High Spot",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Brush Patch",
+   "name": "Brush Patch",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Daisy Bank",
+   "name": "Daisy Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Delgada Canyon",
+   "name": "Delgada Canyon",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Eel River",
+   "name": "Eel River",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Gull Island",
+   "name": "Gull Island",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Heceta Bank",
+   "name": "Heceta Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "La Cruz Canyon",
+   "name": "La Cruz Canyon",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Mendocino Ridge",
+   "name": "Mendocino Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Pt. Arena",
+   "name": "Pt. Arena",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Pt. Conception",
+   "name": "Pt. Conception",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Santa Cruz Island",
+   "name": "Santa Cruz Island",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Santa Lucia Bank",
+   "name": "Santa Lucia Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Sur Canyon",
+   "name": "Sur Canyon",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Sverdrup Bank",
+   "name": "Sverdrup Bank",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaa",
+   "code": "Wind Farm South",
+   "name": "Wind Farm South",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "East Rainbow Ridge",
+   "name": "East Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "North Rainbow Ridge",
+   "name": "North Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "Northeast Rainbow Ridge",
+   "name": "Northeast Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "South Hourglass",
+   "name": "South Hourglass",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "ocnms",
+   "code": "South Rainbow Ridge",
+   "name": "South Rainbow Ridge",
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AB1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "Active Dump Site",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AI5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "AS5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "BC7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA-BF1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CB1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CI5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CP2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CP3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CP4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CR",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "DP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "EU2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "EU3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "FR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MB4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MK1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "MK3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "NR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "NY1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PB5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PC9",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PD6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PG1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PG2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PIE1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PIE2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL10",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL15",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PL8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PR9",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PRL1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSG3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSG4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PVP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PVP3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "RR3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "RR4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SB2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SB3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SB5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBI7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBK1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBK2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SBR4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SC3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SG1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SG2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SL3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SL4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SLJ5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SP3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SQ3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "CA-SR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "ST1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SW7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TM3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TO1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TO2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TO3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "TP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SCI-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SMI-1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SMI-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "SRI-8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSD",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "archive",
+   "code": "PSE",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Santa Rosa Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Footprint",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PiggyBank",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SR",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "NSRI",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SSRI",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SoStCruz",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SoStRosa",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WA3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WA1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SWSC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SCC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SCC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SESC2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SESC1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SWSC4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "NSR1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "NSM3722",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SM8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "NSM6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WSM3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SMI5",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SH17X6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SWSC6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "DL",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SL",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Chimneys",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "CI-AN1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "DLF",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "DLG",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "CA-RB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "CA-CB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "FS",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "FE",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Deep Reef",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "EFH Reopen Areas",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "RCA Reopen Areas",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Slope Transects",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Cordell Bank Transects",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "North Point",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Cochrane Bank",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Pescadero Reef",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Pigeon Point",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "RCA",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Puerto Rican",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Pioneer Canyon",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "FOB01",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "362",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "FixedShelf1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "OP1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "OP20",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "IP01",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "OP07",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "IP06",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "IP12",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Coos Bay Call Area North",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Arago Reef C",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Bandon Coquille South",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SC",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Pt. Vicente",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Catalina Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "La Jolla Canyon",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Laguna Beach",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "CA",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PV",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "LJE",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "TG1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "MG1",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "TG10",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "MG10",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Control",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Control2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "GH",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "OR-SC",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ01",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ03",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ04",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ05",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ10",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ12",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ13",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ17",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ18",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ20",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ21",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ19",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "osuwe",
+   "code": "CQ02",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "The Box South",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "The Box North",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "North Tinian",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Tinian",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "20220226R0008",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "03R004",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "03P002",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "20220306P0001",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hilda",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hope",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Heidi",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hazel",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "South San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Southwest Santa Rosa Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "North San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "West San Miguel Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Northeast Santa Cruz Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Southeast Santa Cruz Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "East Santa Cruz Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "MB-PL",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "BS",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "CP",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "MB-CB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "noaask",
+   "code": "PJ",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "East Fish Camp",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Anacapa SMR",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "TP-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "TP-3",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-6",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-7",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "DP-2",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-8",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-4",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "PR-9",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WSB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "SSB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "WBB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "EBB",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "South Santa Rosa",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Kihei",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Lanai",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Maalea Bay",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Molokai",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Olowalu",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Stonewall",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Tunnel",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Cooper's Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Eustatia Reef",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Ginger Island",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Great Dog",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Hermans Reef",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Key Bay",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Mountain Point",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  },
+  {
+   "program": "tracks",
+   "code": "Tortola",
+   "name": null,
+   "locality": null,
+   "designation": null,
+   "protection_type": null
+  }
+ ],
+ "spellings": [
+  {
+   "program": "gulf",
+   "site": "29 Fathom Bank",
+   "label": "29FB",
+   "code": "29FB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "36 Fathom Reef",
+   "label": "36F",
+   "code": "36F",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "36 Fathom Reef",
+   "label": "N/A",
+   "code": "36F",
+   "relation": "conflict"
+  },
+  {
+   "program": "gulf",
+   "site": "40 Fathom East",
+   "label": "40 Fathom East",
+   "code": "40F East",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "40 Fathom East",
+   "label": "40F East",
+   "code": "40F East",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "40 Fathom West",
+   "label": "40 Fathom West",
+   "code": "40F West",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "40 Fathom West",
+   "label": "40F West",
+   "code": "40F West",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Adeline Bank",
+   "label": "ADB",
+   "code": "ADB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Adeline Bank",
+   "label": "ADB",
+   "code": "ADB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Alabama Alps Reef",
+   "label": "AAR",
+   "code": "AAR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Alabama Alps Reef",
+   "label": "AAR1",
+   "code": "AAR1",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Alderdice Bank",
+   "label": "ALB",
+   "code": "ALB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Antoine Bank",
+   "label": "ANB",
+   "code": "ANB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Antoine Bank",
+   "label": "ANB",
+   "code": "ANB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "BOEM Target",
+   "label": "BOEM",
+   "code": "BOEM",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 0",
+   "label": "BF0",
+   "code": "BF0",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 0",
+   "label": "Long Ridge",
+   "code": "LR",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 0",
+   "label": "LR",
+   "code": "LR",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 1",
+   "label": "BF1",
+   "code": "BF1",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 2",
+   "label": "BF2",
+   "code": "BF2",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 3",
+   "label": "BF3",
+   "code": "BF3",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 4",
+   "label": "BF4",
+   "code": "BF4",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 5",
+   "label": "BF5",
+   "code": "BF5",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 6",
+   "label": "BF6",
+   "code": "BF6",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Boulder Field 6",
+   "label": "BF6",
+   "code": "BF6",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Bouma Bank",
+   "label": "BMB",
+   "code": "BMB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Bright Bank",
+   "label": "BB",
+   "code": "BB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Bright Bank",
+   "label": "BB",
+   "code": "BB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Cat's Paw",
+   "label": "CAT",
+   "code": "CAT",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Cat's Paw",
+   "label": "Cat's Paw",
+   "code": "CAT",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "Chum Bucket",
+   "label": "CB",
+   "code": "CB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Corkscrew",
+   "label": "CRK",
+   "code": "CRK",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Corkscrew",
+   "label": "CRX",
+   "code": "CRK",
+   "relation": "conflict"
+  },
+  {
+   "program": "gulf",
+   "site": "Corkscrew Extension",
+   "label": "CRX",
+   "code": "CRX",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Deep Exploration & Reconnaissance for Propogation",
+   "label": "DERP",
+   "code": "DERP",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Deep West",
+   "label": "Deep West",
+   "code": "DW",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "Deep West",
+   "label": "DW",
+   "code": "DW",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto 2",
+   "label": "DS2",
+   "code": "DS2",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Channel",
+   "label": "DS5",
+   "code": "DS5",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 15",
+   "label": "DSR15",
+   "code": "DSR15",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 19",
+   "label": "DSR19",
+   "code": "DSR19",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 23",
+   "label": "DSR23&24",
+   "code": "DSR23&24",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 23 and 24",
+   "label": "DSR23&24",
+   "code": "DSR23&24",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 35",
+   "label": "DSR 35",
+   "code": "DSR35",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 35",
+   "label": "DSR 35",
+   "code": "DSR35",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 43",
+   "label": "DSR 43",
+   "code": "DSR43",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim 43",
+   "label": "DSR 43",
+   "code": "DSR43",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim North East",
+   "label": "DSR NE",
+   "code": "DSRNE",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim North East",
+   "label": "DSRNE",
+   "code": "DSRNE",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim X",
+   "label": "DSRx",
+   "code": "DSRX",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "DeSoto Rim X",
+   "label": "DSRX",
+   "code": "DSRX",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Devil's Toenail",
+   "label": "DT",
+   "code": "DT",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Diaphus Bank",
+   "label": "DIA",
+   "code": "DIA",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Diaphus Bank",
+   "label": "DIA",
+   "code": "DIA",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Dragon's Teeth",
+   "label": "DRG",
+   "code": "DRG",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "East Flower Garden Bank",
+   "label": "S2",
+   "code": "S2",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "East Flower Garden Bank",
+   "label": "T1",
+   "code": "T1",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "East Flower Garden Bank",
+   "label": "U1",
+   "code": "U1",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Elvers Bank",
+   "label": "ELB",
+   "code": "ELB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Ewing Bank",
+   "label": "EWI",
+   "code": "EWI",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Fairway",
+   "label": "FWY",
+   "code": "FWY",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Fairway 1",
+   "label": "FWY 1",
+   "code": "FWY1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "Far Tortuga",
+   "label": "FAR",
+   "code": "FAR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Far Tortuga North",
+   "label": "FARN",
+   "code": "FARN",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Geyer Bank",
+   "label": "GB",
+   "code": "GB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Ludwig-Walton Pinnacles",
+   "label": "LWP",
+   "code": "LWP",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Ludwig Walton Pinnacles",
+   "label": "LWP_PHM_2",
+   "code": "LWP_PHM_2",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Ludwig Walton Pinnacles",
+   "label": "LWP_PHM_3",
+   "code": "LWP_PHM_3",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "MacNeil Bank",
+   "label": "MB",
+   "code": "MB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Man O War",
+   "label": "MOW",
+   "code": "MOW",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Man O War/ DeSoto Rim 15",
+   "label": "MOW/DSR15",
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "gulf",
+   "site": "McGrail Bank",
+   "label": "MGB",
+   "code": "MGB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Mountain Top Reef",
+   "label": "MTR",
+   "code": "MTR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "North Assumption Dome",
+   "label": "NAD",
+   "code": "NAD",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "North of Geyer",
+   "label": "NG",
+   "code": "NG",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "North of Geyer",
+   "label": "NG",
+   "code": "NG",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "NW of Alderdice",
+   "label": "NWALB",
+   "code": "NWALB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Patterson Bank",
+   "label": "PAT",
+   "code": "PAT",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Patterson Bank",
+   "label": "PAT",
+   "code": "PAT",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "Big Rock",
+   "code": "Big Rock",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "East Ridge",
+   "code": "East Ridge",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "Northeast",
+   "code": "Northeast",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "Northeast 2",
+   "code": "Northeast 2",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "PE-01",
+   "code": "PE01",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "PE 01",
+   "code": "PE01",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "PE01",
+   "code": "PE01",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Pensacola Edge 01",
+   "label": "Swiftia Rock",
+   "code": "Swiftia Rock",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Rankin Bank",
+   "label": "RB",
+   "code": "RB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Rough Tongue Reef",
+   "label": "RTR",
+   "code": "RTR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Rough Tongue Reef",
+   "label": "RTR",
+   "code": "RTR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Rough Tongue Reef",
+   "label": "RTR Zero",
+   "code": "RTR Zero",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "Rough Tongue Reef & Cat's Paw",
+   "label": "RTR & CAT",
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "gulf",
+   "site": "Sackett Bank",
+   "label": "SCK",
+   "code": "SCK",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Salt Ridge 1",
+   "label": "SR1",
+   "code": "SR1",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Salt Ridge 2",
+   "label": "SR2",
+   "code": "SR2",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Salt Ridge 3",
+   "label": "SR3",
+   "code": "SR3",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "SE Parker",
+   "label": "SEP",
+   "code": "SEP",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Shelf Break Reef",
+   "label": "SBR",
+   "code": "SBR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Shoreline Ridge",
+   "label": "SHR",
+   "code": "SHR",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Sidner Bank",
+   "label": "SIB",
+   "code": "SIB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "Sweet Bank",
+   "label": "SWB",
+   "code": "SWB",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "The Lumps",
+   "label": "LMP",
+   "code": "LMP",
+   "relation": "same"
+  },
+  {
+   "program": "gulf",
+   "site": "West Delta Mounds",
+   "label": "Delta 2",
+   "code": "Delta 2",
+   "relation": "own site"
+  },
+  {
+   "program": "gulf",
+   "site": "West Delta Mounds",
+   "label": "Delta 5",
+   "code": "Delta 5",
+   "relation": "own site"
+  },
+  {
+   "program": "campa",
+   "site": "AN1",
+   "label": null,
+   "code": "AN1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "AN2",
+   "label": null,
+   "code": "AN2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB1",
+   "label": null,
+   "code": "BB1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB1",
+   "label": null,
+   "code": "BB1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB2",
+   "label": null,
+   "code": "BB2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB2",
+   "label": null,
+   "code": "BB2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB3",
+   "label": null,
+   "code": "BB3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB3",
+   "label": null,
+   "code": "BB3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB3",
+   "label": null,
+   "code": "BB3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB4",
+   "label": null,
+   "code": "BB4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB4",
+   "label": null,
+   "code": "BB4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB5",
+   "label": null,
+   "code": "BB5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB5",
+   "label": null,
+   "code": "BB5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BB5",
+   "label": null,
+   "code": "BB5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI1",
+   "label": null,
+   "code": "FI1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI1",
+   "label": null,
+   "code": "FI1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI1",
+   "label": null,
+   "code": "FI1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI3",
+   "label": null,
+   "code": "FI3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI3",
+   "label": null,
+   "code": "FI3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI5",
+   "label": null,
+   "code": "FI5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI5",
+   "label": null,
+   "code": "FI5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI5",
+   "label": null,
+   "code": "FI5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI6",
+   "label": null,
+   "code": "FI6",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI6",
+   "label": null,
+   "code": "FI6",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI8",
+   "label": null,
+   "code": "FI8",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI8",
+   "label": null,
+   "code": "FI8",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN1",
+   "label": null,
+   "code": "MN1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN1",
+   "label": null,
+   "code": "MN1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN2",
+   "label": null,
+   "code": "MN2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN2",
+   "label": null,
+   "code": "MN2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN2",
+   "label": null,
+   "code": "MN2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN3",
+   "label": null,
+   "code": "MN3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN3",
+   "label": null,
+   "code": "MN3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "MN3",
+   "label": null,
+   "code": "MN3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PA1",
+   "label": null,
+   "code": "PA1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PA1",
+   "label": null,
+   "code": "PA1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PA2",
+   "label": null,
+   "code": "PA2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PA2",
+   "label": null,
+   "code": "PA2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL11",
+   "label": null,
+   "code": "PL11",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL11",
+   "label": null,
+   "code": "PL11",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL4",
+   "label": null,
+   "code": "PL4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL4",
+   "label": null,
+   "code": "PL4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL7",
+   "label": null,
+   "code": "PL7",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL7",
+   "label": null,
+   "code": "PL7",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP1",
+   "label": null,
+   "code": "PP1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP1",
+   "label": null,
+   "code": "PP1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP2",
+   "label": null,
+   "code": "PP2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP2",
+   "label": null,
+   "code": "PP2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP2",
+   "label": null,
+   "code": "PP2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP3",
+   "label": null,
+   "code": "PP3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PP3",
+   "label": null,
+   "code": "PP3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PRL2",
+   "label": null,
+   "code": "PRL2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PRL2",
+   "label": null,
+   "code": "PRL2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PRL3",
+   "label": null,
+   "code": "PRL3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PRL3",
+   "label": null,
+   "code": "PRL3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PS Deep1",
+   "label": null,
+   "code": "PSDeep1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "campa",
+   "site": "PS2",
+   "label": null,
+   "code": "PS2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PS2",
+   "label": null,
+   "code": "PS2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PS3",
+   "label": null,
+   "code": "PS3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PS3",
+   "label": null,
+   "code": "PS3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PS5",
+   "label": null,
+   "code": "PS5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PS5",
+   "label": null,
+   "code": "PS5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PSDeep1",
+   "label": null,
+   "code": "PSDeep1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PSG1",
+   "label": null,
+   "code": "PSG1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PSG1",
+   "label": null,
+   "code": "PSG1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PSG2",
+   "label": null,
+   "code": "PSG2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PSG2",
+   "label": null,
+   "code": "PSG2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RR1",
+   "label": null,
+   "code": "RR1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RR1",
+   "label": null,
+   "code": "RR1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RR2",
+   "label": null,
+   "code": "RR2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SL_RS_A",
+   "label": null,
+   "code": "SL_RS_A",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SL_RS_B",
+   "label": null,
+   "code": "SL_RS_B",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SL1",
+   "label": null,
+   "code": "SL1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SL2",
+   "label": null,
+   "code": "SL2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SLG_1",
+   "label": null,
+   "code": "SL1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "campa",
+   "site": "SLG_RS_A",
+   "label": null,
+   "code": "SL_RS_A",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "campa",
+   "site": "SLG_RS_B",
+   "label": null,
+   "code": "SL_RS_B",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "campa",
+   "site": "SLG2",
+   "label": null,
+   "code": "SL2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "campa",
+   "site": "SQ_Exp_25",
+   "label": null,
+   "code": "SQ_Exp_25",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SQ_Exp_25",
+   "label": null,
+   "code": "SQ_Exp_25",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "TM1",
+   "label": null,
+   "code": "TM1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "TM1",
+   "label": null,
+   "code": "TM1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "TM2",
+   "label": null,
+   "code": "TM2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "TM2",
+   "label": null,
+   "code": "TM2",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "AA",
+   "label": null,
+   "code": "AA",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "DV",
+   "label": null,
+   "code": "DV",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "PL",
+   "label": null,
+   "code": "PL",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "PP",
+   "label": null,
+   "code": "PP",
+   "relation": "same"
+  },
+  {
+   "program": "mbnms",
+   "site": "PS",
+   "label": null,
+   "code": "PS",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Anacapa Island",
+   "label": null,
+   "code": "Anacapa Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Bandon High Spot",
+   "label": null,
+   "code": "Bandon High Spot",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Brush Patch",
+   "label": null,
+   "code": "Brush Patch",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Daisy Bank",
+   "label": null,
+   "code": "Daisy Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Delgada Canyon",
+   "label": null,
+   "code": "Delgada Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Eel River",
+   "label": null,
+   "code": "Eel River",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Gull Island",
+   "label": null,
+   "code": "Gull Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Heceta Bank",
+   "label": null,
+   "code": "Heceta Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "La Cruz Canyon",
+   "label": null,
+   "code": "La Cruz Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Mendocino Ridge",
+   "label": null,
+   "code": "Mendocino Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Pt. Arena",
+   "label": null,
+   "code": "Pt. Arena",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Pt. Conception",
+   "label": null,
+   "code": "Pt. Conception",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Santa Cruz Island",
+   "label": null,
+   "code": "Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Santa Lucia Bank",
+   "label": null,
+   "code": "Santa Lucia Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Sur Canyon",
+   "label": null,
+   "code": "Sur Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Sverdrup Bank",
+   "label": null,
+   "code": "Sverdrup Bank",
+   "relation": "same"
+  },
+  {
+   "program": "noaa",
+   "site": "Wind Farm South",
+   "label": null,
+   "code": "Wind Farm South",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "East Rainbow Ridge",
+   "label": null,
+   "code": "East Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "North Rainbow Ridge",
+   "label": null,
+   "code": "North Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "Northeast Rainbow Ridge",
+   "label": null,
+   "code": "Northeast Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "South Hourglass",
+   "label": null,
+   "code": "South Hourglass",
+   "relation": "same"
+  },
+  {
+   "program": "ocnms",
+   "site": "South Rainbow Ridge",
+   "label": null,
+   "code": "South Rainbow Ridge",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AB1",
+   "label": null,
+   "code": "AB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AB2",
+   "label": null,
+   "code": "AB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "Active Dump Site",
+   "label": null,
+   "code": "Active Dump Site",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI1",
+   "label": null,
+   "code": "AI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI3",
+   "label": null,
+   "code": "AI3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI4",
+   "label": null,
+   "code": "AI4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI5",
+   "label": null,
+   "code": "AI5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AN-1",
+   "label": null,
+   "code": "AN1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AN1",
+   "label": null,
+   "code": "AN1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AN2",
+   "label": null,
+   "code": "AN2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AS-1",
+   "label": null,
+   "code": "AS1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-2",
+   "label": null,
+   "code": "AS2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-2/AS-3",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "AS-3",
+   "label": null,
+   "code": "AS3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-4",
+   "label": null,
+   "code": "AS4",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-5",
+   "label": null,
+   "code": "AS5",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AS-5/PS-5",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "AS1",
+   "label": null,
+   "code": "AS1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AS1/AS2",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "AS2",
+   "label": null,
+   "code": "AS2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AS4",
+   "label": null,
+   "code": "AS4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB1",
+   "label": null,
+   "code": "BB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB2",
+   "label": null,
+   "code": "BB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB3",
+   "label": null,
+   "code": "BB3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB4",
+   "label": null,
+   "code": "BB4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BB5",
+   "label": null,
+   "code": "BB5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC1",
+   "label": null,
+   "code": "BC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC2",
+   "label": null,
+   "code": "BC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC3",
+   "label": null,
+   "code": "BC3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC4",
+   "label": null,
+   "code": "BC4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC5",
+   "label": null,
+   "code": "BC5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC6",
+   "label": null,
+   "code": "BC6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BC7",
+   "label": null,
+   "code": "BC7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "BF1",
+   "label": null,
+   "code": "CA-BF1",
+   "relation": "conflict"
+  },
+  {
+   "program": "archive",
+   "site": "CA1",
+   "label": null,
+   "code": "CA1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CA2",
+   "label": null,
+   "code": "CA2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CA3",
+   "label": null,
+   "code": "CA3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CB-1",
+   "label": null,
+   "code": "CB1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "CB-2",
+   "label": null,
+   "code": "CB2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "CB1",
+   "label": null,
+   "code": "CB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CB2",
+   "label": null,
+   "code": "CB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CC1",
+   "label": null,
+   "code": "CC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CC2",
+   "label": null,
+   "code": "CC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI1",
+   "label": null,
+   "code": "CI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI2",
+   "label": null,
+   "code": "CI2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI3",
+   "label": null,
+   "code": "CI3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI4",
+   "label": null,
+   "code": "CI4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CI5",
+   "label": null,
+   "code": "CI5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CP2",
+   "label": null,
+   "code": "CP2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CP3",
+   "label": null,
+   "code": "CP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CP4",
+   "label": null,
+   "code": "CP4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "CR",
+   "label": null,
+   "code": "CR",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "DP1",
+   "label": null,
+   "code": "DP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "EU2",
+   "label": null,
+   "code": "EU2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "EU3",
+   "label": null,
+   "code": "EU3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI1",
+   "label": null,
+   "code": "FI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI3",
+   "label": null,
+   "code": "FI3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI5",
+   "label": null,
+   "code": "FI5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FI6",
+   "label": null,
+   "code": "FI6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "FR1",
+   "label": null,
+   "code": "FR1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB1",
+   "label": null,
+   "code": "MB1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB2",
+   "label": null,
+   "code": "MB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB3",
+   "label": null,
+   "code": "MB3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MB4",
+   "label": null,
+   "code": "MB4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MC1",
+   "label": null,
+   "code": "MC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MC2",
+   "label": null,
+   "code": "MC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MK1",
+   "label": null,
+   "code": "MK1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MK3",
+   "label": null,
+   "code": "MK3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MN1",
+   "label": null,
+   "code": "MN1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MN2",
+   "label": null,
+   "code": "MN2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "MN3",
+   "label": null,
+   "code": "MN3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "NR1",
+   "label": null,
+   "code": "NR1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "NY1",
+   "label": null,
+   "code": "NY1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PA1",
+   "label": null,
+   "code": "PA1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PA2",
+   "label": null,
+   "code": "PA2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PB-2",
+   "label": null,
+   "code": "PB2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PB-5",
+   "label": null,
+   "code": "PB5",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PB2",
+   "label": null,
+   "code": "PB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PB5",
+   "label": null,
+   "code": "PB5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC3",
+   "label": null,
+   "code": "PC3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC5",
+   "label": null,
+   "code": "PC5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC6",
+   "label": null,
+   "code": "PC6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC7",
+   "label": null,
+   "code": "PC7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC8",
+   "label": null,
+   "code": "PC8",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PC9",
+   "label": null,
+   "code": "PC9",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD1",
+   "label": null,
+   "code": "PD1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD2",
+   "label": null,
+   "code": "PD2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD5",
+   "label": null,
+   "code": "PD5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PD6",
+   "label": null,
+   "code": "PD6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PG-1",
+   "label": null,
+   "code": "PG1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PG-1/PG-2",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "PG-2",
+   "label": null,
+   "code": "PG2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PG1",
+   "label": null,
+   "code": "PG1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PG1/PG2",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "PG2",
+   "label": null,
+   "code": "PG2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PIE1",
+   "label": null,
+   "code": "PIE1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PIE2",
+   "label": null,
+   "code": "PIE2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL-1",
+   "label": null,
+   "code": "PL1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-10",
+   "label": null,
+   "code": "PL10",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-11",
+   "label": null,
+   "code": "PL11",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-15",
+   "label": null,
+   "code": "PL15",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-4",
+   "label": null,
+   "code": "PL4",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-6",
+   "label": null,
+   "code": "PL6",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-7",
+   "label": null,
+   "code": "PL7",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL-7/PL-8",
+   "label": null,
+   "code": null,
+   "relation": "two sites in one name"
+  },
+  {
+   "program": "archive",
+   "site": "PL-8",
+   "label": null,
+   "code": "PL8",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PL1",
+   "label": null,
+   "code": "PL1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL11",
+   "label": null,
+   "code": "PL11",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL4",
+   "label": null,
+   "code": "PL4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PL7",
+   "label": null,
+   "code": "PL7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PP1",
+   "label": null,
+   "code": "PP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PP2",
+   "label": null,
+   "code": "PP2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PP3",
+   "label": null,
+   "code": "PP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PR9",
+   "label": null,
+   "code": "PR9",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PRL1",
+   "label": null,
+   "code": "PRL1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PRL2",
+   "label": null,
+   "code": "PRL2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PRL3",
+   "label": null,
+   "code": "PRL3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PS-2",
+   "label": null,
+   "code": "PS2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PS-5",
+   "label": null,
+   "code": "PS5",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PS2",
+   "label": null,
+   "code": "PS2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PS3",
+   "label": null,
+   "code": "PS3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PS5",
+   "label": null,
+   "code": "PS5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG1",
+   "label": null,
+   "code": "PSG1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG2",
+   "label": null,
+   "code": "PSG2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG3",
+   "label": null,
+   "code": "PSG3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSG4",
+   "label": null,
+   "code": "PSG4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PVP1",
+   "label": null,
+   "code": "PVP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PVP3",
+   "label": null,
+   "code": "PVP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR1",
+   "label": null,
+   "code": "RR1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR2",
+   "label": null,
+   "code": "RR2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR3",
+   "label": null,
+   "code": "RR3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "RR4",
+   "label": null,
+   "code": "RR4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SB2",
+   "label": null,
+   "code": "SB2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SB3",
+   "label": null,
+   "code": "SB3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SB5",
+   "label": null,
+   "code": "SB5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI1",
+   "label": null,
+   "code": "SBI1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI4",
+   "label": null,
+   "code": "SBI4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI6",
+   "label": null,
+   "code": "SBI6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBI7",
+   "label": null,
+   "code": "SBI7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBK1",
+   "label": null,
+   "code": "SBK1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBK2",
+   "label": null,
+   "code": "SBK2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SBR4",
+   "label": null,
+   "code": "SBR4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SC1",
+   "label": null,
+   "code": "SC1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SC2",
+   "label": null,
+   "code": "SC2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SC3",
+   "label": null,
+   "code": "SC3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SG1",
+   "label": null,
+   "code": "SG1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SG2",
+   "label": null,
+   "code": "SG2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL-2",
+   "label": null,
+   "code": "SL2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "SL1",
+   "label": null,
+   "code": "SL1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL2",
+   "label": null,
+   "code": "SL2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL3",
+   "label": null,
+   "code": "SL3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SL4",
+   "label": null,
+   "code": "SL4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ1",
+   "label": null,
+   "code": "SLJ1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ2",
+   "label": null,
+   "code": "SLJ2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ3",
+   "label": null,
+   "code": "SLJ3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ4",
+   "label": null,
+   "code": "SLJ4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SLJ5",
+   "label": null,
+   "code": "SLJ5",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SP1",
+   "label": null,
+   "code": "SP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SP3",
+   "label": null,
+   "code": "SP3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SQ3",
+   "label": null,
+   "code": "SQ3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SR1",
+   "label": null,
+   "code": "CA-SR1",
+   "relation": "conflict"
+  },
+  {
+   "program": "archive",
+   "site": "ST1",
+   "label": null,
+   "code": "ST1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW2",
+   "label": null,
+   "code": "SW2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW3",
+   "label": null,
+   "code": "SW3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW4",
+   "label": null,
+   "code": "SW4",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW6",
+   "label": null,
+   "code": "SW6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SW7",
+   "label": null,
+   "code": "SW7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TM1",
+   "label": null,
+   "code": "TM1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TM2",
+   "label": null,
+   "code": "TM2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TM3",
+   "label": null,
+   "code": "TM3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TO1",
+   "label": null,
+   "code": "TO1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TO2",
+   "label": null,
+   "code": "TO2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TO3",
+   "label": null,
+   "code": "TO3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "TP1",
+   "label": null,
+   "code": "TP1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "AI-1",
+   "label": null,
+   "code": "AI1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "AI-3",
+   "label": null,
+   "code": "AI3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "BB-1",
+   "label": null,
+   "code": "BB1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "BB-2",
+   "label": null,
+   "code": "BB2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "BB-3",
+   "label": null,
+   "code": "BB3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "FI-1",
+   "label": null,
+   "code": "FI1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "FI-3",
+   "label": null,
+   "code": "FI3",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PA-1",
+   "label": null,
+   "code": "PA1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "PA-2",
+   "label": null,
+   "code": "PA2",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "archive",
+   "site": "SCI-2",
+   "label": null,
+   "code": "SCI-2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SMI-1",
+   "label": null,
+   "code": "SMI-1",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SMI-2",
+   "label": null,
+   "code": "SMI-2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-2",
+   "label": null,
+   "code": "SRI-2",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-3",
+   "label": null,
+   "code": "SRI-3",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-6",
+   "label": null,
+   "code": "SRI-6",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-7",
+   "label": null,
+   "code": "SRI-7",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "SRI-8",
+   "label": null,
+   "code": "SRI-8",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSD",
+   "label": null,
+   "code": "PSD",
+   "relation": "same"
+  },
+  {
+   "program": "archive",
+   "site": "PSE",
+   "label": null,
+   "code": "PSE",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "San Miguel Island",
+   "label": null,
+   "code": "San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Santa Rosa Island",
+   "label": null,
+   "code": "Santa Rosa Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Santa Cruz Island",
+   "label": null,
+   "code": "Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Footprint",
+   "label": null,
+   "code": "Footprint",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PiggyBank",
+   "label": null,
+   "code": "PiggyBank",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "FP",
+   "label": null,
+   "code": "Footprint",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "PB",
+   "label": null,
+   "code": "PiggyBank",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "SR",
+   "label": null,
+   "code": "SR",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "AI-1",
+   "label": null,
+   "code": "AI1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "NSRI",
+   "label": null,
+   "code": "NSRI",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SSRI",
+   "label": null,
+   "code": "SSRI",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SoStCruz",
+   "label": null,
+   "code": "SoStCruz",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SoStRosa",
+   "label": null,
+   "code": "SoStRosa",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WA3",
+   "label": null,
+   "code": "WA3",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WA1",
+   "label": null,
+   "code": "WA1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SWSC2",
+   "label": null,
+   "code": "SWSC2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SCC1",
+   "label": null,
+   "code": "SCC1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SCC2",
+   "label": null,
+   "code": "SCC2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SESC2",
+   "label": null,
+   "code": "SESC2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SESC1",
+   "label": null,
+   "code": "SESC1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SWSC4",
+   "label": null,
+   "code": "SWSC4",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "NSR1",
+   "label": null,
+   "code": "NSR1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "NSM3722",
+   "label": null,
+   "code": "NSM3722",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SM8",
+   "label": null,
+   "code": "SM8",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "NSM6",
+   "label": null,
+   "code": "NSM6",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WSM3",
+   "label": null,
+   "code": "WSM3",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SMI5",
+   "label": null,
+   "code": "SMI5",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SH17X6",
+   "label": null,
+   "code": "SH17X6",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SWSC6",
+   "label": null,
+   "code": "SWSC6",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "DL",
+   "label": null,
+   "code": "DL",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SL",
+   "label": null,
+   "code": "SL",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Chimneys",
+   "label": null,
+   "code": "Chimneys",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "AN1",
+   "label": null,
+   "code": "CI-AN1",
+   "relation": "conflict"
+  },
+  {
+   "program": "tracks",
+   "site": "DLF",
+   "label": null,
+   "code": "DLF",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "DLG",
+   "label": null,
+   "code": "DLG",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "RB",
+   "label": null,
+   "code": "CA-RB",
+   "relation": "conflict"
+  },
+  {
+   "program": "tracks",
+   "site": "CB",
+   "label": null,
+   "code": "CA-CB",
+   "relation": "conflict"
+  },
+  {
+   "program": "tracks",
+   "site": "FS",
+   "label": null,
+   "code": "FS",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "FE",
+   "label": null,
+   "code": "FE",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Deep Reef",
+   "label": null,
+   "code": "Deep Reef",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "EFH Reopen Areas",
+   "label": null,
+   "code": "EFH Reopen Areas",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "RCA Reopen Areas",
+   "label": null,
+   "code": "RCA Reopen Areas",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Slope Transects",
+   "label": null,
+   "code": "Slope Transects",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Cordell Bank Transects",
+   "label": null,
+   "code": "Cordell Bank Transects",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "North Point",
+   "label": null,
+   "code": "North Point",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Cochrane Bank",
+   "label": null,
+   "code": "Cochrane Bank",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Pescadero Reef",
+   "label": null,
+   "code": "Pescadero Reef",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Pigeon Point",
+   "label": null,
+   "code": "Pigeon Point",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "RCA",
+   "label": null,
+   "code": "RCA",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Puerto Rican",
+   "label": null,
+   "code": "Puerto Rican",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Pioneer Canyon",
+   "label": null,
+   "code": "Pioneer Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "FOB01",
+   "label": null,
+   "code": "FOB01",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "362",
+   "label": null,
+   "code": "362",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "NorthPt",
+   "label": null,
+   "code": "North Point",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "FixedShelf1",
+   "label": null,
+   "code": "FixedShelf1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "OP1",
+   "label": null,
+   "code": "OP1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "OP20",
+   "label": null,
+   "code": "OP20",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "IP01",
+   "label": null,
+   "code": "IP01",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "OP07",
+   "label": null,
+   "code": "OP07",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "IP06",
+   "label": null,
+   "code": "IP06",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "IP12",
+   "label": null,
+   "code": "IP12",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Heceta Bank",
+   "label": null,
+   "code": "Heceta Bank",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Coos Bay Call Area North",
+   "label": null,
+   "code": "Coos Bay Call Area North",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Arago Reef C",
+   "label": null,
+   "code": "Arago Reef C",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Bandon Coquille South",
+   "label": null,
+   "code": "Bandon Coquille South",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SC",
+   "label": null,
+   "code": "SC",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Pt. Vicente",
+   "label": null,
+   "code": "Pt. Vicente",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Catalina Island",
+   "label": null,
+   "code": "Catalina Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "La Jolla Canyon",
+   "label": null,
+   "code": "La Jolla Canyon",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Laguna Beach",
+   "label": null,
+   "code": "Laguna Beach",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "CA",
+   "label": null,
+   "code": "CA",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PV",
+   "label": null,
+   "code": "PV",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "LJE",
+   "label": null,
+   "code": "LJE",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "TG1",
+   "label": null,
+   "code": "TG1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "MG1",
+   "label": null,
+   "code": "MG1",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "TG10",
+   "label": null,
+   "code": "TG10",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "MG10",
+   "label": null,
+   "code": "MG10",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Control",
+   "label": null,
+   "code": "Control",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Control2",
+   "label": null,
+   "code": "Control2",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "GH",
+   "label": null,
+   "code": "GH",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "SC",
+   "label": null,
+   "code": "OR-SC",
+   "relation": "conflict"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ01",
+   "label": null,
+   "code": "CQ01",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ03",
+   "label": null,
+   "code": "CQ03",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ04",
+   "label": null,
+   "code": "CQ04",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ05",
+   "label": null,
+   "code": "CQ05",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ10",
+   "label": null,
+   "code": "CQ10",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ12",
+   "label": null,
+   "code": "CQ12",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ13",
+   "label": null,
+   "code": "CQ13",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ17",
+   "label": null,
+   "code": "CQ17",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ18",
+   "label": null,
+   "code": "CQ18",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ20",
+   "label": null,
+   "code": "CQ20",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ21",
+   "label": null,
+   "code": "CQ21",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ19",
+   "label": null,
+   "code": "CQ19",
+   "relation": "same"
+  },
+  {
+   "program": "osuwe",
+   "site": "CQ02",
+   "label": null,
+   "code": "CQ02",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "The Box South",
+   "label": null,
+   "code": "The Box South",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "The Box North",
+   "label": null,
+   "code": "The Box North",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "North Tinian",
+   "label": null,
+   "code": "North Tinian",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Tinian",
+   "label": null,
+   "code": "Tinian",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "20220226R0008",
+   "label": null,
+   "code": "20220226R0008",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "03R004",
+   "label": null,
+   "code": "03R004",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "03P002",
+   "label": null,
+   "code": "03P002",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "20220306P0001",
+   "label": null,
+   "code": "20220306P0001",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hilda",
+   "label": null,
+   "code": "Hilda",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hope",
+   "label": null,
+   "code": "Hope",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Heidi",
+   "label": null,
+   "code": "Heidi",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hazel",
+   "label": null,
+   "code": "Hazel",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "South San Miguel Island",
+   "label": null,
+   "code": "South San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Southwest Santa Rosa Island",
+   "label": null,
+   "code": "Southwest Santa Rosa Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "North San Miguel Island",
+   "label": null,
+   "code": "North San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "West San Miguel Island",
+   "label": null,
+   "code": "West San Miguel Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Northeast Santa Cruz Island",
+   "label": null,
+   "code": "Northeast Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Southeast Santa Cruz Island",
+   "label": null,
+   "code": "Southeast Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "East Santa Cruz Island",
+   "label": null,
+   "code": "East Santa Cruz Island",
+   "relation": "same"
+  },
+  {
+   "program": "noaask",
+   "site": "PL",
+   "label": null,
+   "code": "MB-PL",
+   "relation": "conflict"
+  },
+  {
+   "program": "noaask",
+   "site": "BS",
+   "label": null,
+   "code": "BS",
+   "relation": "same"
+  },
+  {
+   "program": "noaask",
+   "site": "CP",
+   "label": null,
+   "code": "CP",
+   "relation": "same"
+  },
+  {
+   "program": "noaask",
+   "site": "CB",
+   "label": null,
+   "code": "MB-CB",
+   "relation": "conflict"
+  },
+  {
+   "program": "noaask",
+   "site": "PJ",
+   "label": null,
+   "code": "PJ",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "East Fish Camp",
+   "label": null,
+   "code": "East Fish Camp",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Anacapa SMR",
+   "label": null,
+   "code": "Anacapa SMR",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "TP-1",
+   "label": null,
+   "code": "TP1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "TP-2",
+   "label": null,
+   "code": "TP-2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "TP-3",
+   "label": null,
+   "code": "TP-3",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-2",
+   "label": null,
+   "code": "PR-2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-6",
+   "label": null,
+   "code": "PR-6",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-7",
+   "label": null,
+   "code": "PR-7",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "DP-1",
+   "label": null,
+   "code": "DP1",
+   "relation": "spelling variant"
+  },
+  {
+   "program": "tracks",
+   "site": "DP-2",
+   "label": null,
+   "code": "DP-2",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-8",
+   "label": null,
+   "code": "PR-8",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-4",
+   "label": null,
+   "code": "PR-4",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "PR-9",
+   "label": null,
+   "code": "PR-9",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WSB",
+   "label": null,
+   "code": "WSB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "SSB",
+   "label": null,
+   "code": "SSB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "WBB",
+   "label": null,
+   "code": "WBB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "EBB",
+   "label": null,
+   "code": "EBB",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "South Santa Rosa",
+   "label": null,
+   "code": "South Santa Rosa",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Kihei",
+   "label": null,
+   "code": "Kihei",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Lanai",
+   "label": null,
+   "code": "Lanai",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Maalea Bay",
+   "label": null,
+   "code": "Maalea Bay",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Molokai",
+   "label": null,
+   "code": "Molokai",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Olowalu",
+   "label": null,
+   "code": "Olowalu",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Stonewall",
+   "label": null,
+   "code": "Stonewall",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Tunnel",
+   "label": null,
+   "code": "Tunnel",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Cooper's Island",
+   "label": null,
+   "code": "Cooper's Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Eustatia Reef",
+   "label": null,
+   "code": "Eustatia Reef",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Ginger Island",
+   "label": null,
+   "code": "Ginger Island",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Great Dog",
+   "label": null,
+   "code": "Great Dog",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Hermans Reef",
+   "label": null,
+   "code": "Hermans Reef",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Key Bay",
+   "label": null,
+   "code": "Key Bay",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Mountain Point",
+   "label": null,
+   "code": "Mountain Point",
+   "relation": "same"
+  },
+  {
+   "program": "tracks",
+   "site": "Tortola",
+   "label": null,
+   "code": "Tortola",
+   "relation": "same"
+  }
+ ]
+}

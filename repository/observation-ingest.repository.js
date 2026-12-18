@@ -30,6 +30,7 @@
 'use strict';
 
 const { QueryTypes } = require('sequelize');
+const { LIVE_ATTEMPT_STATES } = require('../config/gpu-orchestration');
 const { inferenceProcessorId } = require('../db/inference-processor');
 
 /**
@@ -73,7 +74,7 @@ const OBSERVATION_COLUMNS = [
     'tc', 'frame', 'taxserial', 'species_id', 'comname', 'count',
     'video_source', 'videoLocation', 'mediaPosition', 'actualPosition',
     'confidence', 'ml_model_id', 'gpu_job_id', 'gpu_attempt_id', 'jellyfin_item_id',
-    'observed_at', 'etc', 'createdAt', 'updatedAt',
+    'observed_at', 'etc', 'gpu_row_key', 'createdAt', 'updatedAt',
 ];
 
 
@@ -441,13 +442,27 @@ class ObservationIngestRepository {
      * @param {number|null} params.projectId - Project, from the session.
      * @param {string} params.sessionType - Session type, for the `PobsID` series.
      * @param {Array<Object>} params.observations - `{row, keyframes}` entries.
-     * @returns {Promise<Object>} `{observations, keyframes, observation_ids}`.
+     * @param {Object} [params.live] - For rows a running attempt sent (#393):
+     *     `{workerId, leaseEpoch, throughFrame}`. Its lease is checked in this transaction,
+     *     under the attempt's row lock, and nothing is written when it is not live -- so a
+     *     report arriving just after the attempt was taken back cannot write rows the job's
+     *     retry will find again. Its `live_through_frame` moves to `throughFrame` with them.
+     * @returns {Promise<Object>} `{observations, keyframes, observation_ids}`, or
+     *     `{refused}` when `live` was given and the attempt is not live.
      * @throws {Error} Re-throws after rolling back if any statement fails.
      */
-    async writeJobObservations({ jobId, sessionId, projectId, sessionType, observations, attemptId }) {
+    async writeJobObservations({ jobId, sessionId, projectId, sessionType, observations, attemptId, live = null }) {
         const transaction = await this.db.sequelize.transaction();
 
         try {
+            if (live) {
+                const refused = await this.liveRefusal(attemptId, live, transaction);
+                if (refused) {
+                    await transaction.rollback();
+                    return { refused, observations: 0, keyframes: 0, observation_ids: [], already_ingested: 0 };
+                }
+            }
+
             // Serialise every writer that assigns observation_id as max + 1.
             // Transaction-scoped, so the commit below releases it.
             await this.db.sequelize.query(
@@ -502,15 +517,35 @@ class ObservationIngestRepository {
             const observationIds = [];
             let keyframesWritten = 0;
 
+            // **A row its attempt already wrote is skipped** (#393). A worker sends each
+            // observation while it runs and the results file again at the end, and may
+            // resend a report it never saw answered; `gpu_row_key` says which of the
+            // attempt's results a row is, and the unique index holds it.
+            const held = new Set();
+            if (attemptId !== undefined && attemptId !== null) {
+                const rows = await this.db.sequelize.query(
+                    'SELECT gpu_row_key FROM observations WHERE gpu_attempt_id = :attemptId AND gpu_row_key IS NOT NULL',
+                    { replacements: { attemptId }, type: QueryTypes.SELECT, transaction }
+                );
+                for (const r of rows) held.add(r.gpu_row_key);
+            }
+            let alreadyHeld = 0;
+            let written = 0;
+
             for (let index = 0; index < observations.length; index += 1) {
                 const { row, keyframes } = observations[index];
+                if (row.gpu_row_key && held.has(row.gpu_row_key)) {
+                    alreadyHeld += 1;
+                    continue;
+                }
+                if (row.gpu_row_key) held.add(row.gpu_row_key);
                 const observationId = await this.nextObservationId(transaction);
 
                 await this.insertObservation({
                     ...row,
                     observation_id: observationId,
-                    obsID: nextObsId + index,
-                    PobsID: nextPobsId + index,
+                    obsID: nextObsId + written,
+                    PobsID: nextPobsId + written,
                     session_id: sessionId,
                     project_id: projectId,
                     gpu_job_id: jobId,
@@ -521,7 +556,10 @@ class ObservationIngestRepository {
 
                 keyframesWritten += await this.insertKeyframes(observationId, keyframes, transaction);
                 observationIds.push(observationId);
+                written += 1;
             }
+
+            if (live) await this.advanceLiveThrough(attemptId, live.throughFrame, transaction);
 
             await transaction.commit();
 
@@ -530,10 +568,72 @@ class ObservationIngestRepository {
                 keyframes: keyframesWritten,
                 observation_ids: observationIds,
                 already_ingested: 0,
+                already_held: alreadyHeld,
             };
         } catch (error) {
             await transaction.rollback();
             logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * Why a running attempt's live report should not be written, or null when it should (#393):
+     * the attempt has ended, or another machine or an older lease holds it. Takes the
+     * attempt's row lock, so the attempt cannot be taken back until `transaction` ends.
+     *
+     * @async
+     * @param {number} attemptId
+     * @param {{workerId: number, leaseEpoch: number}} live
+     * @param {Object} transaction
+     * @returns {Promise<string|null>}
+     */
+    async liveRefusal(attemptId, { workerId, leaseEpoch }, transaction) {
+        const [attempt] = await this.db.sequelize.query(
+            'SELECT state, worker_id, lease_epoch FROM gpu_job_attempts WHERE id = :attemptId FOR UPDATE',
+            { replacements: { attemptId }, type: QueryTypes.SELECT, transaction }
+        );
+        if (!attempt) return 'no such attempt';
+        if (Number(attempt.worker_id) !== Number(workerId)) return 'this attempt belongs to another worker';
+        if (Number(attempt.lease_epoch) !== Number(leaseEpoch)) return `lease epoch ${leaseEpoch} is stale`;
+        if (!LIVE_ATTEMPT_STATES.includes(attempt.state)) return `this attempt already ended as ${attempt.state}`;
+        return null;
+    }
+
+    /**
+     * Move an attempt's `live_through_frame` forward, never back (#393).
+     *
+     * @async
+     * @param {number} attemptId
+     * @param {number} frame - The first frame whose results are not all written.
+     * @param {Object} transaction
+     */
+    async advanceLiveThrough(attemptId, frame, transaction) {
+        await this.db.sequelize.query(
+            `UPDATE gpu_job_attempts SET live_through_frame = GREATEST(COALESCE(live_through_frame, 0), :frame)
+              WHERE id = :attemptId`,
+            { replacements: { attemptId, frame }, transaction }
+        );
+    }
+
+    /**
+     * A live report with no finished rows: check the lease and move the attempt's
+     * `live_through_frame` forward, in one short transaction (#393).
+     *
+     * @async
+     * @param {number} attemptId
+     * @param {{workerId: number, leaseEpoch: number, throughFrame: number}} live
+     * @returns {Promise<string|null>} Why it was refused, or null.
+     */
+    async recordLiveThrough(attemptId, live) {
+        const transaction = await this.db.sequelize.transaction();
+        try {
+            const refused = await this.liveRefusal(attemptId, live, transaction);
+            if (!refused) await this.advanceLiveThrough(attemptId, live.throughFrame, transaction);
+            await transaction.commit();
+            return refused;
+        } catch (error) {
+            await transaction.rollback();
             throw error;
         }
     }

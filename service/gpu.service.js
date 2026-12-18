@@ -160,6 +160,22 @@ function requiredWorkerName(value, field) {
  * @returns {number} The value as a number.
  * @throws {ApiError} When it is missing or not an integer.
  */
+/**
+ * What a running attempt's live reports look up once and reuse (#393): its model, session and
+ * video. Kept for the last few dozen attempts; a lost entry is only looked up again.
+ *
+ * @param {number} attemptId
+ * @returns {Object}
+ */
+const liveCaches = new Map();
+function liveCacheFor(attemptId) {
+    if (!liveCaches.has(attemptId)) {
+        liveCaches.set(attemptId, {});
+        if (liveCaches.size > 64) liveCaches.delete(liveCaches.keys().next().value);
+    }
+    return liveCaches.get(attemptId);
+}
+
 function requiredInteger(value, field) {
     if (!Number.isInteger(value)) {
         invalid(`${field} is required and must be an integer.`);
@@ -1420,6 +1436,76 @@ class GpuService {
      * @returns {Promise<Object>} `{accepted, duplicates, next_seq, action}`.
      * @throws {ApiError} 400 for a bad batch.
      */
+    /**
+     * Record what a running attempt has found so far (#393): write its finished rows as
+     * observations at once, move its `live_through_frame` forward, and pass the report to
+     * the open Dive maps. A resent report writes nothing twice. A report for an attempt that is
+     * not live is answered `abandon` and writes nothing.
+     *
+     * @async
+     * @param {number|string} attemptId - Attempt from the path.
+     * @param {Object} body - `{worker_id, lease_epoch, through_frame, frame, rows, tracks, growing}`.
+     * @returns {Promise<Object>} `{action, written, already_held}`, and `not_written` when the
+     *     rows were ones the end-of-piece ingest would also refuse.
+     * @throws {ApiError} 400 for a malformed report.
+     */
+    async recordLive(attemptId, body) {
+        const workerId = requiredInteger(body.worker_id, 'worker_id');
+        const leaseEpoch = requiredInteger(body.lease_epoch, 'lease_epoch');
+        const parsedAttemptId = this.attemptIdFromPath(attemptId);
+        const through = requiredInteger(body.through_frame, 'through_frame');
+        const frame = body.frame === undefined || body.frame === null ? through : requiredInteger(body.frame, 'frame');
+        const list = (value, name, max) => {
+            if (value === undefined || value === null) return [];
+            if (!Array.isArray(value) || value.length > max) invalid(`${name} must be a list of at most ${max}.`);
+            return value;
+        };
+        const rows = list(body.rows, 'rows', 1000);
+        const tracks = list(body.tracks, 'tracks', 500);
+        const growing = list(body.growing, 'growing', 500);
+        const live = { workerId, leaseEpoch, throughFrame: through };
+
+        let written = [];
+        let alreadyHeld = 0;
+        let refused = null;
+        let notWritten = null;
+
+        if (rows.length) {
+            const job = await gpuRepository.getJobForAttempt(parsedAttemptId);
+            if (!job) {
+                refused = 'no such attempt';
+            } else {
+                try {
+                    const result = await observationIngestService.ingestLive(
+                        { ...job, attempt_id: parsedAttemptId }, rows, liveCacheFor(parsedAttemptId), live);
+                    written = result.observation_ids;
+                    alreadyHeld = result.already_held;
+                    refused = result.refused || null;
+                } catch (error) {
+                    if (!(error instanceof ApiError)) throw error;
+                    /* Rows the end-of-piece ingest would refuse too: said once on the attempt and
+                       answered 200, so the worker does not resend them every second. The results
+                       file meets the same refusal at the end, where it is handled as it always was. */
+                    notWritten = error.message;
+                    if (!liveCacheFor(parsedAttemptId).noted) {
+                        liveCacheFor(parsedAttemptId).noted = true;
+                        await gpuRepository.appendCoordinatorNote(parsedAttemptId, { note: 'live rows not written', reason: notWritten });
+                    }
+                }
+            }
+        } else {
+            refused = await ingestRepository.recordLiveThrough(parsedAttemptId, live);
+        }
+
+        if (refused) return { action: 'abandon', reason: refused, written: 0, already_held: 0 };
+
+        // To the open Dive maps. Required here rather than at the top: it requires this module.
+        require('./live-map.service').publish(parsedAttemptId, { frame, through, tracks, growing, observationIds: written })
+            .catch((error) => logger.error(`Error::live map publish failed for attempt ${parsedAttemptId}: ${error.message}`));
+
+        return { action: 'continue', written: written.length, already_held: alreadyHeld, ...(notWritten ? { not_written: notWritten } : {}) };
+    }
+
     async recordEvents(attemptId, body) {
         const workerId = requiredInteger(body.worker_id, 'worker_id');
         const leaseEpoch = requiredInteger(body.lease_epoch, 'lease_epoch');

@@ -75,7 +75,9 @@ export function filtersBody(filters = {}) {
     'project', 'dive', 'line', 'sessionType', 'run', 'picture',
     'confidence', 'timeOfDay', 'date', 'reviewStatus', 'trainingDisposition',
     // #271: where a dataset track's pictures stand; meaningful only with `dataset`.
-    'pictureReview'
+    'pictureReview',
+    // #393: a Dive map query, its parameters as one string.
+    'map'
   ];
 
   for (const key of keys) {
@@ -85,7 +87,7 @@ export function filtersBody(filters = {}) {
     out[key] = Array.isArray(value) ? [...value] : value;
   }
 
-  for (const key of ['species', 'model', 'session', 'dataset']) {
+  for (const key of ['species', 'model', 'session', 'dataset', 'observationId']) {
     const value = filters[key];
     if (value == null || (Array.isArray(value) && !value.length)) continue;
     const ids = idList(value, `filters.${key}`);

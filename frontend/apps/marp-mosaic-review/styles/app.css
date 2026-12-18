@@ -1091,3 +1091,27 @@ body[data-mode="delete"] .commit { border: 1px solid var(--red-400); }
   #picturesPanel { top: 8px; width: calc(100vw - 16px); max-height: calc(100vh - 16px); }
   #picturesPanel .pics { grid-template-columns: 1fr; }
 }
+
+/* #393: a filter that arrived from the Dive map -- one observation, or the map's query --
+   drawn as a chip to take off, since there is nothing in it to choose. */
+.rail-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 4px; }
+.rail-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+             padding: 3px 4px 3px 9px; border-radius: 12px; border: 1px solid rgba(42, 214, 220, .45);
+             background: #0d2334; color: var(--text); font-size: 11.5px; line-height: 1.3; }
+.rail-chip button { border: 0; background: none; color: var(--muted); font-size: 15px;
+                    line-height: 1; padding: 0 4px; cursor: pointer; }
+.rail-chip button:hover { color: var(--white); }
+/* The tile's map button, beside its video button: where it was seen, on the Dive map. */
+.tile.placed .cap { padding-left: 48px; }
+/* The observation the Dive map opened this from: bright blue, above everything on the page. */
+.tile.focus { outline: 4px solid #1e90ff; outline-offset: -4px; z-index: 2;
+              box-shadow: 0 0 0 2px #1e90ff, 0 0 22px 4px rgba(30, 144, 255, .85); }
+.map-chip { position: absolute; left: 25px; bottom: 3px; z-index: 4;
+            width: 18px; height: 14px; border-radius: 2px; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(8, 9, 11, .30); color: #f7fafc; }
+.map-chip svg { width: 9px; height: 9px; display: block; }
+.map-chip:hover { background: var(--cyan-300); color: #02181a; }
+/* The bar's way to the Dive map, shown only when the question has placeable observations. */
+.map-link { color: var(--cyan-300); text-decoration: none; white-space: nowrap; }
+.map-link:hover { text-decoration: underline; }

@@ -109,6 +109,15 @@ export const state = {
    * scanned the whole fixture, and making it async would have been a leak above `api/`.
    */
   facets: {},
+  /* How many of the question's observations the Dive map can place (#393), or null while
+     unknown. The way to the map is offered only when there are some. */
+  positioned: null,
+  /* The observation the Dive map opened this from (#393), outlined on its page. Read once
+     from the address, which the question then rewrites without it. */
+  focus: (() => {
+    const n = Number(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('focus'));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  })(),
   /**
    * Why the last call failed, or null. **Three distinct states, never one** (A4, R20).
    *
@@ -969,6 +978,7 @@ export const actions = {
       /* The rail's option lists belong to the question, so they are asked once per
          question and not once per page. */
       actions._loadFacets();
+      actions._loadPositioned();
     }
 
     /* The direction of travel, for the scheduler: the sign of the last page movement, and
@@ -1248,6 +1258,26 @@ export const actions = {
     } catch (err) {
       if (isAbort(err)) return;
       fire('facets:failed', { message: String((err && err.message) || err) });
+    }
+  },
+
+  /**
+   * How many of the question's observations the Dive map can place (#393), once per
+   * question like the facets. A failure only leaves the way to the map unoffered.
+   */
+  async _loadPositioned() {
+    const asked = cache.key;
+    state.positioned = null;
+    try {
+      const positioned = await MarpBackend.positioned({
+        filters: filters.queryFilters(state.mode, state.filters)
+      });
+      if (cache.key !== asked) return;
+      state.positioned = positioned;
+      notify();
+    } catch (err) {
+      if (isAbort(err)) return;
+      fire('positioned:failed', { message: String((err && err.message) || err) });
     }
   },
 

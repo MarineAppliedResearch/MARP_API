@@ -12,6 +12,7 @@ import {
 import { hintFor } from '../model/keys.js';
 import { pageWindow } from '../model/page.js';
 import { sortLabel, activeFilterCount } from '../model/filters.js';
+import { diveMapAddress } from './dive-map-window.js';
 import { $, ICON } from './dom.js';
 
 export function renderChrome() {
@@ -77,6 +78,15 @@ export function renderChrome() {
 
   /* The dimension labels belong to ui/rail.js, which draws the controls they sit on. */
   $('#sortLabel').textContent = sortLabel(state.sort);
+
+  /* The way to the Dive map (#393): only when the question has observations it can place. */
+  const placed = state.positioned && state.positioned.observations;
+  $('#mapLink').hidden = !placed;
+  $('#mapSep').hidden = !placed;
+  if (placed) {
+    $('#mapLink').href = diveMapAddress();
+    $('#mapCount').textContent = `(${placed.toLocaleString()} on ${state.positioned.transects.toLocaleString()} transect${state.positioned.transects === 1 ? '' : 's'})`;
+  }
   $('#fcount').textContent = activeFilterCount(state.mode, state.filters);
 
   renderCommits({ m, markedCount, acceptCount, eligible });

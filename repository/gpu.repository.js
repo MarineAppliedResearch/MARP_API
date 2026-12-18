@@ -1745,6 +1745,21 @@ class GpuRepository {
      * @returns {Promise<Object|null>} Playback context, or null when absent.
      * @throws {Error} Re-throws any database failure.
      */
+    /**
+     * The job an attempt belongs to, or null.
+     *
+     * @async
+     * @param {number} attemptId
+     * @returns {Promise<Object|null>} The `gpu_jobs` row.
+     */
+    async getJobForAttempt(attemptId) {
+        const [job] = await this.db.sequelize.query(
+            'SELECT j.* FROM gpu_job_attempts a JOIN gpu_jobs j ON j.id = a.job_id WHERE a.id = :attemptId',
+            { replacements: { attemptId }, type: QueryTypes.SELECT }
+        );
+        return job || null;
+    }
+
     async getAttemptPlaybackContext(attemptId) {
         try {
             const [context] = await this.db.sequelize.query(
@@ -4174,6 +4189,39 @@ class GpuRepository {
                 `UPDATE gpu_jobs SET state = :jobState, updated_at = NOW(), ${FINISHED_AT_SQL} WHERE id = :jobId`,
                 { replacements: { jobState, jobId: job.id }, transaction }
             );
+
+            // **What it already wrote live is kept, and the retry starts after it** (#393).
+            // Every result for the frames before `live_through_frame` is in MARP, so running
+            // them again would write them twice. An animal on screen when it failed is cut
+            // there: the retry finds it again from this frame. Only forward, as a yield moves it.
+            const liveThrough = attempt.live_through_frame;
+            const rangeEnd = Number(job?.spec?.range?.end_frame);
+
+            // Every frame's results already arrived live, and only the end went wrong -- the
+            // results file, say. Running it again would write all of them twice, and nothing
+            // is missing, so the job is done.
+            if (jobState === 'queued' && liveThrough !== null && liveThrough !== undefined
+                && Number.isFinite(rangeEnd) && liveThrough >= rangeEnd) {
+                jobState = 'succeeded';
+                await this.db.sequelize.query(
+                    `UPDATE gpu_jobs SET state = 'succeeded', updated_at = NOW(), finished_at = NOW() WHERE id = :jobId`,
+                    { replacements: { jobId: job.id }, transaction }
+                );
+                await this.appendCoordinatorNote(attempt.id, {
+                    note: 'every frame\'s results arrived live, so the job is done although this attempt failed',
+                    live_through_frame: liveThrough,
+                }, transaction);
+            } else if (jobState === 'queued' && liveThrough !== null && liveThrough !== undefined) {
+                await this.db.sequelize.query(
+                    `UPDATE gpu_jobs SET resume_from_frame = GREATEST(COALESCE(resume_from_frame, 0), :liveThrough)
+                      WHERE id = :jobId`,
+                    { replacements: { liveThrough, jobId: job.id }, transaction }
+                );
+                await this.appendCoordinatorNote(attempt.id, {
+                    note: 'resuming after the frames this attempt reported live',
+                    live_through_frame: liveThrough,
+                }, transaction);
+            }
         }
 
         return { jobState };

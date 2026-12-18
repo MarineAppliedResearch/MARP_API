@@ -192,6 +192,42 @@ function registerMosaicRoutes(app) {
     registerVersionedRoute(app, {
         method: 'post',
         permission: PERMISSION,
+        path: '/api/mosaic/observations/positioned',
+        summary: 'How many of a mosaic question\'s observations the Dive map can place',
+        description: 'Every filter applies, the status ones included. Counts the observations on a transect with times and a track, and those transects: '
+            + 'what decides whether the Mosaic offers to show the question on the Dive map.',
+        tags: [TAG],
+        requestBody: {
+            required: true,
+            content: {
+                'application/json': {
+                    schema: {
+                        type: 'object',
+                        properties: { filters: { $ref: '#/components/schemas/MosaicQueryFilters' } },
+                    },
+                },
+            },
+        },
+        responses: {
+            200: {
+                description: 'The observations the map can place, and the transects they are on.',
+                content: { 'application/json': { schema: { type: 'object', properties: { observations: { type: 'integer' }, transects: { type: 'integer' } } } } },
+            },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            try {
+                res.json(await mosaicRepository.positioned(req.body || {}));
+            } catch (error) {
+                throw asClientError(error);
+            }
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: PERMISSION,
         path: '/api/mosaic/observations/frames',
         summary: 'How much video a mosaic question covers',
         description:

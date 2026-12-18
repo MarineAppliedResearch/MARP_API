@@ -1,0 +1,18 @@
+{
+ "about": "Sessions whose dive and line match no transect, linked by a person's decision (MARP_API#393). The loader applies these after the dive-and-line match and before matching by time, on every run. Each names its session by project, dive and line as the session spells them, and its transect by dive number and label.",
+ "links": [
+  {
+   "decided": "2026-12-15",
+   "why": "SALT 7's transit sessions were recorded with dive 'trans' and line N. Lines 1-6 are Transit_1 to Transit_6: each session's observation times fall inside that transit's window, to the second.",
+   "project": "SALT 7",
+   "sessions": [
+    { "dive": "trans", "line": "1", "transect_dive": "4", "transect": "Transit_1" },
+    { "dive": "trans", "line": "2", "transect_dive": "4", "transect": "Transit_2" },
+    { "dive": "trans", "line": "3", "transect_dive": "8", "transect": "Transit_3" },
+    { "dive": "trans", "line": "4", "transect_dive": "8", "transect": "Transit_4" },
+    { "dive": "trans", "line": "5", "transect_dive": "15", "transect": "Transit_5" },
+    { "dive": "trans", "line": "6", "transect_dive": "15", "transect": "Transit_6" }
+   ]
+  }
+ ]
+}

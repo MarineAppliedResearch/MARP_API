@@ -43,6 +43,7 @@
 
 const argon2 = require('argon2');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const request = require('supertest');
 
@@ -224,15 +225,16 @@ async function setThumbnail(observationId, state) {
     const [row] = await q(
         `INSERT INTO observation_thumbnails
              (observation_id, status, permanent, filename, content_type, generation,
-              attempts, last_error, requested_at, completed_at, created_at, updated_at)
+              attempts, last_error, subset, requested_at, completed_at, created_at, updated_at)
          VALUES (:observationId, :status, :permanent, :filename, 'image/jpeg', :generation,
-                 0, :lastError, NOW(), NOW(), NOW(), NOW())
+                 0, :lastError, :subset, NOW(), NOW(), NOW(), NOW())
          ON CONFLICT (observation_id) DO UPDATE
             SET status = EXCLUDED.status,
                 permanent = EXCLUDED.permanent,
                 filename = EXCLUDED.filename,
                 generation = EXCLUDED.generation,
                 last_error = EXCLUDED.last_error,
+                subset = EXCLUDED.subset,
                 attempts = 0,
                 claimed_at = NULL,
                 updated_at = NOW()
@@ -244,6 +246,7 @@ async function setThumbnail(observationId, state) {
             filename: state.filename === undefined ? null : state.filename,
             generation: state.generation === undefined ? 1 : state.generation,
             lastError: state.lastError === undefined ? null : state.lastError,
+            subset: state.subset === undefined ? null : state.subset,
         }
     );
 
@@ -742,7 +745,8 @@ describe('observation thumbnails (#118)', () => {
             // pressed.
             const [a] = await addObservations(1);
 
-            await setThumbnail(a, { status: 'ready', filename: `${a}-settled.jpg`, generation: 3 });
+            // A cropped picture, which records its subset; a whole-frame one is redone (#393).
+            await setThumbnail(a, { status: 'ready', filename: `${a}-settled.jpg`, generation: 3, subset: '1' });
             await addKeyframes(a, [900, 901]);
 
             const record = await thumbnailRepository.findByObservationId(a);
@@ -760,9 +764,8 @@ describe('observation thumbnails (#118)', () => {
          */
         it('queues again a thumbnail that failed for having no keyframes, when one is posted (#347)', async () => {
             const [a] = await addObservations(1);
-            const failed = extraction.planObservation({ mediaPosition: '00:00:10.0000000' }, []);
-            expect(failed).toMatchObject({ ok: false, permanent: true });
-            await setThumbnail(a, { status: 'failed', permanent: true, lastError: failed.error });
+            // Recorded as the extractor recorded it before #393, which some rows still carry.
+            await setThumbnail(a, { status: 'failed', permanent: true, lastError: thumbnailRepository.NO_KEYFRAMES_ERROR });
 
             const posted = await global.api.post('/api/v2/keyframe').send([{
                 observation_id: a, subset: '1', comname: `Jest Thumbnail ${runId}`, type: 'start',
@@ -777,6 +780,47 @@ describe('observation thumbnails (#118)', () => {
             // And this time the extractor has a box to cut.
             const keyframes = await q('SELECT subset, type, framenum, x, y, width, height FROM keyframes WHERE observation_id = :a', { a });
             expect(extraction.planObservation({ mediaPosition: '00:00:10.0000000' }, keyframes).ok).toBe(true);
+        });
+
+        /**
+         * #393. An observation with no box -- most often one a person recorded -- is pictured by
+         * the whole frame at its moment, and cropped to its box once one is drawn.
+         */
+        it('pictures an observation with no keyframes by its whole frame, and crops it once a box is posted (#393)', async () => {
+            const plan = extraction.planObservation({ mediaPosition: '00:00:10.0000000' }, []);
+            expect(plan).toMatchObject({ ok: true, frame: 250, box: null, subset: null });
+
+            const [a] = await addObservations(1);
+            // A whole-frame picture is a ready row with no subset.
+            await setThumbnail(a, { status: 'ready', filename: `${a}-whole.jpg` });
+
+            const posted = await global.api.post('/api/v2/keyframe').send([{
+                observation_id: a, subset: '1', comname: `Jest Thumbnail ${runId}`, type: 'start',
+                framenum: 250, x: 0.5, y: 0.5, width: 0.5, height: 0.5,
+            }]);
+            expect(posted.status).toBe(200);
+            expect((await thumbnailRepository.findByObservationId(a)).status).toBe('queued');
+        });
+
+        it('fits the whole frame into the tile, cutting nothing away (#393)', async () => {
+            const sharp = require('sharp');
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marp-whole-'));
+            const frame = path.join(dir, 'frame.png');
+            await sharp({ create: { width: 1920, height: 1080, channels: 3, background: { r: 255, g: 255, b: 255 } } }).png().toFile(frame);
+            const tile = await extraction.cropToTile(frame, null);
+            try {
+                expect(tile).toMatchObject({ sourceWidth: 1920, sourceHeight: 1080, wasClamped: false });
+                const file = path.join(STORAGE_DIR, tile.filename);
+                const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+                const at = (x, y) => data[(y * info.width + x) * info.channels];
+                // White across the middle, black bars above and below: the frame, letterboxed.
+                expect(at(info.width / 2, info.height / 2)).toBeGreaterThan(240);
+                expect(at(0, info.height / 2)).toBeGreaterThan(240);
+                expect(at(info.width / 2, 2)).toBeLessThan(15);
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+                fs.rmSync(path.join(STORAGE_DIR, tile.filename), { force: true });
+            }
         });
 
         it('never re-queues a permanent failure when a later keyframe arrives', async () => {
@@ -1846,15 +1890,13 @@ describe('observation thumbnails (#118)', () => {
             expect(plan.frame).toBe(1000);
         });
 
-        it('fails an observation with no keyframes permanently (R9, F6)', () => {
+        it('cuts the whole frame for an observation with no keyframes, rather than failing it (#393, was R9 F6)', () => {
             const plan = extraction.planObservation(
                 { observation_id: 1, mediaPosition: '00:12:00.0000000' },
                 []
             );
 
-            expect(plan.ok).toBe(false);
-            expect(plan.permanent).toBe(true);
-            expect(plan.error).toMatch(/no keyframes/);
+            expect(plan).toMatchObject({ ok: true, frame: 18000, box: null, subset: null });
         });
 
         it('fails an unparseable mediaPosition permanently', () => {

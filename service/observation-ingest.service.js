@@ -127,6 +127,54 @@ function hasTimestampGap(average, nominal) {
 }
 
 /**
+ * Refuse a result line that is not a reduced observation. Per-frame detection dumps share the
+ * role, and a run from a superseded engine produced files of `{frame, detections}` lines.
+ * Refused rather than skipped: a file in the wrong shape means nobody knows what was ingested.
+ *
+ * @param {Object} job
+ * @param {Object} row
+ * @param {number} index - Its line, for the message.
+ * @throws {ApiError} 409.
+ */
+function checkObservationRow(job, row, index) {
+    if (!row || typeof row !== 'object' || typeof row.comname !== 'string') {
+        unreconcilable(
+            `Job ${job.id}'s result file line ${index + 1} is not a reduced observation: `
+            + 'it carries no comname. A per-frame detection dump cannot be ingested as observations.'
+        );
+    }
+}
+
+/**
+ * Refuse a habitat line that is not a stretch (#287).
+ *
+ * @param {Object} job
+ * @param {Object} row
+ * @param {number} index - Its line, for the message.
+ * @throws {ApiError} 409.
+ */
+function checkHabitatRow(job, row, index) {
+    const whole = (v) => Number.isInteger(v) && v >= 0;
+    if (!row || typeof row.substrate !== 'string' || !whole(row.start_ms) || !whole(row.end_ms)
+        || row.end_ms <= row.start_ms || !whole(row.start_frame) || !whole(row.end_frame)) {
+        unreconcilable(`Job ${job.id}'s stretch on line ${index + 1} is not a stretch: it needs a substrate, `
+            + 'whole start_ms < end_ms and whole start_frame and end_frame.');
+    }
+}
+
+/**
+ * Which of its attempt's results a line is (#393), or null when the line cannot say.
+ *
+ * @param {Object} row - A result line.
+ * @param {boolean} habitat
+ * @returns {string|null}
+ */
+function rowKey(row, habitat) {
+    if (habitat) return `stretch:${row.substrate}:${row.start_frame}`.slice(0, 96);
+    return Number.isInteger(row.track_id) ? `track:${row.track_id}` : null;
+}
+
+/**
  * Application behaviour for turning a job's result into observations.
  *
  * @class ObservationIngestService
@@ -217,39 +265,8 @@ class ObservationIngestService {
         const habitat = spec.engine === HABITAT_ENGINE;
         const rows = habitat ? this.readHabitatArtifact(job) : this.readObservationArtifact(job);
 
-        const model = await ingestRepository.getModel(mlModelId);
-
-        if (!model) {
-            unreconcilable(
-                `Job ${job.id} names model ${mlModelId}, which is not in the model registry.`
-            );
-        }
-
-        const sessionRow = await this.resolveSession(session, job);
-
-        await this.checkSessionTypeAgainstModel(sessionRow, model);
-
-        // Once per ingest: every line of a job comes from one video (#231).
-        const frameRate = await this.frameRateForSpec(spec, job);
-
-        const built = [];
-        const speciesByName = new Map();
-        // Each video's clock, looked up once (#76).
-        const clocks = new Map();
-
-        for (let index = 0; index < rows.length; index += 1) {
-            const build = habitat ? this.buildHabitatObservation : this.buildObservation;
-            built.push(
-                await build.call(this, rows[index], index, {
-                    job,
-                    model,
-                    sessionRow,
-                    speciesByName,
-                    frameRate,
-                    clocks,
-                })
-            );
-        }
+        const { model, sessionRow, frameRate } = await this.prepare(job, session, mlModelId);
+        const built = await this.buildRows(rows, habitat, { job, model, sessionRow, frameRate });
 
         const written = await ingestRepository.writeJobObservations({
             jobId: job.id,
@@ -264,6 +281,7 @@ class ObservationIngestService {
             job_id: job.id,
             ingested: written.already_ingested === 0,
             already_ingested: written.already_ingested,
+            already_held: written.already_held || 0,
             session_id: sessionRow.session_id,
             session_created: Boolean(sessionRow.created),
             ml_model_id: model.id,
@@ -273,6 +291,100 @@ class ObservationIngestService {
             frame_rate: frameRate.fps,
             frame_rate_source: frameRate.source,
         };
+    }
+
+    /**
+     * What every row of a job is built against: its model, its session, its video's rate.
+     *
+     * @async
+     * @param {Object} job
+     * @param {Object} session - The spec's session, validated.
+     * @param {number} mlModelId
+     * @returns {Promise<{model: Object, sessionRow: Object, frameRate: Object}>}
+     * @throws {ApiError} 409 when the model is not registered or the session does not fit it.
+     */
+    async prepare(job, session, mlModelId) {
+        const model = await ingestRepository.getModel(mlModelId);
+
+        if (!model) {
+            unreconcilable(
+                `Job ${job.id} names model ${mlModelId}, which is not in the model registry.`
+            );
+        }
+
+        const sessionRow = await this.resolveSession(session, job);
+
+        await this.checkSessionTypeAgainstModel(sessionRow, model);
+
+        // Once per job: every line of a job comes from one video (#231).
+        const frameRate = await this.frameRateForSpec(job.spec || {}, job);
+        return { model, sessionRow, frameRate };
+    }
+
+    /**
+     * Build rows ready to write, each with the key that says which of its attempt's
+     * results it is (#393): `track:<id>` for a species track, `stretch:<substrate>:<start
+     * frame>` for a habitat stretch. A row from a worker that sends no track id has none,
+     * and is written as it always was.
+     *
+     * @async
+     * @param {Array<Object>} rows - Result lines, checked.
+     * @param {boolean} habitat
+     * @param {Object} context - `{job, model, sessionRow, frameRate}`, and the species and
+     *     clocks already looked up, when the caller keeps them.
+     * @returns {Promise<Array<Object>>} `{row, keyframes}` each.
+     */
+    async buildRows(rows, habitat, context) {
+        const shared = { speciesByName: new Map(), clocks: new Map(), ...context };
+        const built = [];
+        for (let index = 0; index < rows.length; index += 1) {
+            const build = habitat ? this.buildHabitatObservation : this.buildObservation;
+            const one = await build.call(this, rows[index], index, shared);
+            one.row.gpu_row_key = rowKey(rows[index], habitat);
+            built.push(one);
+        }
+        return built;
+    }
+
+    /**
+     * Write the observations a running attempt has found so far (#393), as the end-of-piece
+     * ingest would write them, skipping any the attempt already wrote. The results file still
+     * comes at the end and adds only what is missing.
+     *
+     * @async
+     * @param {Object} job - The `gpu_jobs` row, with `attempt_id`.
+     * @param {Array<Object>} rows - Result lines as the worker writes them to its file.
+     * @param {Object} cache - Kept by the caller per attempt, so the model, session and video
+     *     are looked up once rather than every second.
+     * @param {Object} live - `{workerId, leaseEpoch, throughFrame}`: the lease is checked where the
+     *     rows are written, and the attempt's live_through_frame moves with them.
+     * @returns {Promise<{observation_ids: Array<number>, already_held: number, refused: (string|undefined)}>}
+     * @throws {ApiError} 400 or 409, as the end-of-piece ingest would refuse the same rows.
+     */
+    async ingestLive(job, rows, cache, live) {
+        const spec = job.spec || {};
+        const habitat = spec.engine === HABITAT_ENGINE;
+        rows.forEach((row, index) => (habitat ? checkHabitatRow : checkObservationRow)(job, row, index));
+        if (!cache.prepared) {
+            const session = this.validateSpecSession(spec.session);
+            if (!session) invalid(`Job ${job.id} names no session in its spec, so its observations have nowhere to go.`);
+            cache.prepared = await this.prepare(job, session, this.validateSpecModel(spec.model));
+            cache.speciesByName = new Map();
+            cache.clocks = new Map();
+        }
+        const { model, sessionRow, frameRate } = cache.prepared;
+        const built = await this.buildRows(rows, habitat,
+            { job, model, sessionRow, frameRate, speciesByName: cache.speciesByName, clocks: cache.clocks });
+        const written = await ingestRepository.writeJobObservations({
+            jobId: job.id,
+            attemptId: job.attempt_id,
+            sessionId: sessionRow.session_id,
+            projectId: sessionRow.project_id,
+            sessionType: sessionRow.type,
+            observations: built,
+            live,
+        });
+        return { observation_ids: written.observation_ids, already_held: written.already_held || 0, refused: written.refused };
     }
 
     /**
@@ -382,17 +494,7 @@ class ObservationIngestService {
                 );
             }
 
-            // Per-frame detection dumps share this role, and a run from a
-            // superseded engine produced files of `{frame, detections}` lines.
-            // Refused rather than skipped: a file in the wrong shape means
-            // nobody knows what was actually ingested.
-            if (!row || typeof row !== 'object' || typeof row.comname !== 'string') {
-                unreconcilable(
-                    `Job ${job.id}'s result file line ${index + 1} is not a reduced observation: `
-                    + 'it carries no comname. A per-frame detection dump cannot be ingested as observations.'
-                );
-            }
-
+            checkObservationRow(job, row, index);
             return row;
         });
     }
@@ -428,12 +530,7 @@ class ObservationIngestService {
             } catch (error) {
                 unreconcilable(`Job ${job.id}'s stretches are not readable: line ${index + 1} is not JSON.`);
             }
-            const whole = (v) => Number.isInteger(v) && v >= 0;
-            if (!row || typeof row.substrate !== 'string' || !whole(row.start_ms) || !whole(row.end_ms)
-                || row.end_ms <= row.start_ms || !whole(row.start_frame) || !whole(row.end_frame)) {
-                unreconcilable(`Job ${job.id}'s stretch on line ${index + 1} is not a stretch: it needs a substrate, `
-                    + 'whole start_ms < end_ms and whole start_frame and end_frame.');
-            }
+            checkHabitatRow(job, row, index);
             return row;
         });
     }
