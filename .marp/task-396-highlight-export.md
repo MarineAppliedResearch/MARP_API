@@ -14,8 +14,11 @@ MARP_API#396, with MarineAppliedResearch/VIDEO_PROCESSING_GUI#298 for the button
 - **R3** A clip runs from the TC's video position (`mediaPosition`) to its ETC, the ETC
   turned into a video position by the clock time from `actualPosition`, with a day added
   back past midnight -- the GUI's Go-to-ETC arithmetic. *(highlight-export)*
-- **R4** Fast cut: stream copy, so a clip may start up to a keyframe early. Audio kept
-  where there is any. *(highlight-export-real: duration and streams)*
+- **R4** Fast cut: stream copy, so a clip starts at the keyframe before its TC and ends
+  at its ETC. The dive videos checked have a keyframe every 10 s, so a clip can start up
+  to 10 s early. Audio kept where there is any. *(highlight-export-real: duration and streams)*
+- **R6** The video is the media-server item the highlight was recorded in; only without
+  one, or when it has gone, is it found by `video_source` exactly. *(highlight-export)*
 - **R5** Refusals, each named: no session, no highlights, a highlight with no ETC or one
   that ends before it starts (the whole export is refused), a video the media server does
   not match exactly. The media server's token never appears in an error. *(highlight-export)*

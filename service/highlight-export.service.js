@@ -8,8 +8,9 @@
  *
  * **A fast cut, by decision.** Each clip is a stream copy (`-c copy`), so nothing is
  * re-encoded and a clip of minutes costs about what reading it costs. The price is that
- * a copy can only start on a keyframe, so a clip may begin a second or two before its
- * TC. Audio is kept where the video has it; nothing else is.
+ * a copy can only start on a keyframe, so a clip begins at the keyframe before its TC --
+ * up to ten seconds early on the dive videos checked, whose keyframes are ten seconds
+ * apart. It ends where it should. Audio is kept where the video has it; nothing else is.
  *
  * **Where a clip starts and ends.** `mediaPosition` is the TC's position in the video
  * and is never moved by a clock change; `tc`, `etc` and `actualPosition` are clock time.
@@ -17,10 +18,18 @@
  * arithmetic the GUI's Go-to-ETC uses (`FishWindow.etcMediaPosition`), including the day
  * added back to an ETC that crossed midnight before the day was kept (GUI #185).
  *
- * **The video is found by `video_source`**, through the same exact-match rule the
- * thumbnail extractor uses, for the same reason: a weaker match is a clip of the wrong
- * dive. Streams are opened one at a time, because the media server's few streams are
- * shared with the people watching it.
+ * **The video is the media-server item the highlight was recorded in**, where the row
+ * names one. Unlike the thumbnail extractor, which never trusts `jellyfin_item_id`
+ * because inference writes it as opaque provenance, a highlight is only ever made by
+ * the GUI's Start HL, which saves the item that was playing -- the most exact answer
+ * there is. It is also the only one for a row whose `video_source` holds the item id
+ * rather than a file name, which the GUI writes after reopening a session by its item
+ * (seen while building this). Without an item, or when the item has gone, the video is
+ * found by `video_source` through the extractor's exact-match rule, for its reason: a
+ * weaker match is a clip of the wrong dive.
+ *
+ * Streams are opened one at a time, because the media server's few streams are shared
+ * with the people watching it.
  *
  * **No stream URL may reach a log or an error message**: it carries the media server's
  * access token.
@@ -84,7 +93,10 @@ function clipFor(row) {
     const actual = parseTimeSpan(row.actualPosition);
     const etc = parseTimeSpan(row.etc);
 
-    if (!row.video_source || !String(row.video_source).trim()) {
+    const videoSource = row.video_source ? String(row.video_source).trim() : '';
+    const jellyfinItemId = row.jellyfin_item_id ? String(row.jellyfin_item_id).trim() : '';
+
+    if (!videoSource && !jellyfinItemId) {
         return { problem: `${label} does not say which video it is in.` };
     }
 
@@ -111,7 +123,8 @@ function clipFor(row) {
         clip: {
             observationId: row.observation_id,
             obsID: row.obsID,
-            videoSource: String(row.video_source).trim(),
+            videoSource,
+            jellyfinItemId,
             startMs: start,
             durationMs: span,
             observedAt: row.observed_at ? new Date(row.observed_at).getTime() : null,
@@ -123,8 +136,8 @@ function clipFor(row) {
  * The clips a session's highlight rows ask for, in time order.
  *
  * Time order is the moment each was seen where the video's clock is set; otherwise
- * the video's name, which for this survey's cameras starts with when it was
- * recorded, and then the position in it.
+ * the video -- its item, else its name, which for this survey's cameras starts with
+ * when it was recorded -- and then the position in it.
  *
  * @param {Array<Object>} rows - The session's highlight rows.
  * @returns {{clips: Array<Object>, problems: Array<string>}} Every row lands in one.
@@ -148,8 +161,13 @@ function planClips(rows) {
             return a.observedAt - b.observedAt;
         }
 
-        if (a.videoSource !== b.videoSource) {
-            return a.videoSource < b.videoSource ? -1 : 1;
+        // By item first, so two highlights in one video stay in order even when one
+        // of them records the item id where its file name belongs.
+        const left = a.jellyfinItemId || a.videoSource;
+        const right = b.jellyfinItemId || b.videoSource;
+
+        if (left !== right) {
+            return left < right ? -1 : 1;
         }
 
         return a.startMs - b.startMs;
@@ -223,14 +241,39 @@ async function ffmpeg(args, what) {
 }
 
 /**
- * The media server's stream for a video, by its file name.
+ * The media server's stream for a clip's video: its recorded item, else its file name.
  *
  * @async
- * @param {string} videoSource - The file name, as observations record it.
+ * @param {Object} clip - From {@link planClips}.
  * @returns {Promise<string>} The stream URL. Never logged.
- * @throws {ApiError} 502 when the media server cannot be asked, 404 when no video matches exactly.
+ * @throws {ApiError} 502 when the media server cannot be asked, 404 when no video matches.
  */
-async function streamFor(videoSource) {
+async function streamFor(clip) {
+    if (clip.jellyfinItemId) {
+        let item = null;
+
+        try {
+            item = await jellyfinRepository.getItem(clip.jellyfinItemId, CLIENT_IDENTITY);
+        } catch (error) {
+            // Not asked is not "gone": say so rather than guess by name.
+            if (!(error && error.status === 404)) {
+                throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR,
+                    `Could not ask the media server about item ${clip.jellyfinItemId}: ${elideToken(error.message)}`);
+            }
+        }
+
+        if (item && item.id) {
+            return jellyfinRepository.buildDirectStreamUrl(item.id, CLIENT_IDENTITY);
+        }
+    }
+
+    const videoSource = clip.videoSource;
+
+    if (!videoSource) {
+        throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+            `The media server no longer has item ${clip.jellyfinItemId}, and the highlight names no file to look for instead.`);
+    }
+
     let resolved;
 
     try {
@@ -281,7 +324,7 @@ async function cutClip(streamUrl, clip, destination) {
         '-avoid_negative_ts', 'make_zero',
         '-f', 'mp4',
         destination,
-    ], `cutting highlight ${clip.obsID != null ? clip.obsID : clip.observationId} from ${clip.videoSource}`);
+    ], `cutting highlight ${clip.obsID != null ? clip.obsID : clip.observationId} from ${clip.videoSource || clip.jellyfinItemId}`);
 }
 
 /**
@@ -368,12 +411,14 @@ async function exportSessionHighlights(sessionId) {
 
         // One at a time: each holds one of the media server's streams.
         for (const [index, clip] of clips.entries()) {
-            if (!streams.has(clip.videoSource)) {
-                streams.set(clip.videoSource, await streamFor(clip.videoSource));
+            const key = clip.jellyfinItemId || clip.videoSource;
+
+            if (!streams.has(key)) {
+                streams.set(key, await streamFor(clip));
             }
 
             const part = path.join(directory, `clip-${String(index + 1).padStart(3, '0')}.mp4`);
-            await cutClip(streams.get(clip.videoSource), clip, part);
+            await cutClip(streams.get(key), clip, part);
             parts.push(part);
         }
 
