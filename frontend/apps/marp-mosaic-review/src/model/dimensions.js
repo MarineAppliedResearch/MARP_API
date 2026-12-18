@@ -210,8 +210,9 @@ export function mapSummary(text) {
     return n ? `${n} ${n === 1 ? one : many}` : null;
   };
   const parts = [
-    count('project', 'project'), p.get('site') ? `site ${p.get('site')}` : null,
-    count('species', 'species', 'species'), count('type', 'type'), count('model', 'model'),
+    count('project', 'project'), count('transect', 'transect'), p.get('site') ? `site ${p.get('site')}` : null,
+    count('species', 'species', 'species'), count('type', 'type'),
+    p.get('model') === 'none' ? 'no model' : count('model', 'model'),
     count('user', 'person', 'people'),
     p.get('designation'),
     p.get('from') || p.get('to') ? `${p.get('from') || 'start'} to ${p.get('to') || 'now'}` : null,

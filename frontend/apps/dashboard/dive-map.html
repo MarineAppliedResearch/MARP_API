@@ -459,7 +459,23 @@
     const MOSAIC_WINDOW = 'marp-mosaic';
     const MOSAIC = '/apps/marp-mosaic-review/index.html';
     const EVERY_STATUS = 'reviewStatus=unreviewed,flagged,reviewed';
-    const mosaicObservationUrl = (id) => `${MOSAIC}?observationId=${Number(id)}&${EVERY_STATUS}`;
+    /* One observation, among its own: the same species on the same transect, found by the same
+       model -- or recorded by the same person, found by no model. `focus` outlines it there. */
+    function mosaicObservationUrl(o) {
+      const q = new URLSearchParams({ transect: o.transectId });
+      if (o.speciesId !== null && o.speciesId !== undefined) q.set('species', o.speciesId);
+      if (o.modelId) q.set('model', o.modelId);
+      else { q.set('model', 'none'); if (o.userId) q.set('user', o.userId); }
+      return `${MOSAIC}?map=${encodeURIComponent(q.toString())}&${EVERY_STATUS}&focus=${Number(o.observationId)}`;
+    }
+    /* A transect or a site in the Mosaic, with the query the map is showing narrowed to it: worked
+       out when its popup opens, so it is the query on screen then. */
+    function mosaicNarrowedUrl(narrow) {
+      const q = new URLSearchParams(scope?.filtered ? scope.q : '');
+      q.delete('site'); q.delete('transect');
+      for (const [k, v] of Object.entries(narrow)) q.set(k, v);
+      return `${MOSAIC}?map=${encodeURIComponent(q.toString())}&${EVERY_STATUS}`;
+    }
     const mosaicQueryUrl = (s) => (s.back !== null ? `${MOSAIC}${s.back}` : `${MOSAIC}?map=${encodeURIComponent(s.q)}&${EVERY_STATUS}`);
     const videoUrl = (observationId) => '/apps/marp-mosaic-review/inspect.html#'
       + encodeURIComponent(JSON.stringify({ type: 'show', observationId, filters: {} }));
@@ -515,7 +531,7 @@
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o.observationId)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
             + thumbnail(o))
           .addTo(layer);
       }
@@ -525,7 +541,7 @@
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
-          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o.observationId)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
+          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
           + thumbnail(o))
         .addTo(layer);
     }
@@ -696,7 +712,8 @@
             const [lon, lat] = f.geometry.coordinates;
             const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
             const tail = `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`
-              + `<div class="mt-1"><a href="#" data-open-site="${esc(p.code)}">Show this site's transects</a></div>`;
+              + `<div class="mt-1"><a href="#" data-open-site="${esc(p.code)}">Show this site's transects</a>`
+              + ` · <a href="#" data-mosaic-site="${esc(p.code)}" data-mosaic-project="${id}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`;
             const marker = L.circleMarker([lat, lon], {
               radius: 7, weight: 2, color: '#0b1220', fillOpacity: 0.95, fillColor: SITE_COLOUR[p.designation] || '#94a3b8',
             }).bindTooltip(`${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''} — ${esc(projectName)}`)
@@ -774,7 +791,8 @@
               + `<strong>${isLine ? 'Line' : 'Transect'} ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}${p.siteName && p.siteName !== p.siteCode ? ' (' + esc(p.siteName) + ')' : ''}`
               + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
               + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
-          L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)).openOn(map);
+          L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
+            + (isDive ? '' : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`)).openOn(map);
         }).addTo(transectLayer);
         if (!isDive) byId.set(p.transectId, layer);
       }
@@ -921,7 +939,8 @@
             + `<strong>Transect ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}`
             + `<div>${p.hits.toLocaleString()} matching observation(s), ${p.individuals.toLocaleString()} counted</div>`
             + `<div class="muted">${utc(p.startUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
-            + `<div class="mt-1"><a href="#" data-zoom-hits="${c[1]},${c[0]}">Zoom in to see them</a></div>`)
+            + `<div class="mt-1"><a href="#" data-zoom-hits="${c[1]},${c[0]}">Zoom in to see them</a>`
+            + ` · <a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`)
           .addTo(hitLayer);
       }
       showHitsAtZoom();
@@ -1176,6 +1195,12 @@
     // "Show this dive's transects" inside a dive popup.
     map.on('popupopen', (e) => {
       openPopup = e.popup;
+      for (const a of e.popup.getElement().querySelectorAll('[data-mosaic-transect], [data-mosaic-site]')) {
+        a.target = MOSAIC_WINDOW;
+        a.href = a.dataset.mosaicTransect
+          ? mosaicNarrowedUrl({ transect: a.dataset.mosaicTransect })
+          : mosaicNarrowedUrl({ project: a.dataset.mosaicProject, site: a.dataset.mosaicSite });
+      }
       const v = e.popup.getElement().querySelector('[data-open-video]');
       if (v) v.addEventListener('click', (ev) => openVideo(ev, Number(v.dataset.openVideo)));
       const a = e.popup.getElement().querySelector('[data-open-dive]');

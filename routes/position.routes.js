@@ -40,7 +40,8 @@ function boxOf(value) {
 const filterParameters = [
     { in: 'query', name: 'species', required: false, schema: { type: 'string', example: '412,57' }, description: 'Species ids (`observations.species_id`), comma separated: only observations of these.' },
     { in: 'query', name: 'type', required: false, schema: { type: 'string', example: 'Fish,GULF_Fish' }, description: 'Session types, comma separated: only observations in these.' },
-    { in: 'query', name: 'model', required: false, schema: { type: 'string', example: '247' }, description: 'Model ids (`observations.ml_model_id`), comma separated: only observations these models found.' },
+    { in: 'query', name: 'model', required: false, schema: { type: 'string', example: '247' }, description: 'Model ids (`observations.ml_model_id`), comma separated: only observations these models found. `none` is observations no model found -- recorded by a person.' },
+    { in: 'query', name: 'transect', required: false, schema: { type: 'string', example: '400' }, description: 'Transect ids, comma separated: only these transects.' },
     { in: 'query', name: 'user', required: false, schema: { type: 'string', example: '23,421' }, description: "User ids, comma separated: only observations these people recorded -- the observation's own user, or its session's when it names none." },
     { in: 'query', name: 'designation', required: false, schema: { type: 'string', enum: ['MPA', 'Reference', 'none'] }, description: 'Only transects at sites with this designation; `none` is a site with none recorded.' },
     { in: 'query', name: 'from', required: false, schema: { type: 'string', format: 'date' }, description: 'Only transects starting on or after this UTC day.' },

@@ -1103,6 +1103,9 @@ body[data-mode="delete"] .commit { border: 1px solid var(--red-400); }
 .rail-chip button:hover { color: var(--white); }
 /* The tile's map button, beside its video button: where it was seen, on the Dive map. */
 .tile.placed .cap { padding-left: 48px; }
+/* The observation the Dive map opened this from: bright blue, above everything on the page. */
+.tile.focus { outline: 4px solid #1e90ff; outline-offset: -4px; z-index: 2;
+              box-shadow: 0 0 0 2px #1e90ff, 0 0 22px 4px rgba(30, 144, 255, .85); }
 .map-chip { position: absolute; left: 25px; bottom: 3px; z-index: 4;
             width: 18px; height: 14px; border-radius: 2px; cursor: pointer;
             display: flex; align-items: center; justify-content: center;

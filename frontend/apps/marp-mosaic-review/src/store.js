@@ -112,6 +112,12 @@ export const state = {
   /* How many of the question's observations the Dive map can place (#393), or null while
      unknown. The way to the map is offered only when there are some. */
   positioned: null,
+  /* The observation the Dive map opened this from (#393), outlined on its page. Read once
+     from the address, which the question then rewrites without it. */
+  focus: (() => {
+    const n = Number(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('focus'));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  })(),
   /**
    * Why the last call failed, or null. **Three distinct states, never one** (A4, R20).
    *

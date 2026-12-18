@@ -64,9 +64,11 @@ function filtersOf(query) {
     const types = list(query.type);
     const models = list(query.model);
     const users = list(query.user);
+    const transects = list(query.transect);
     if (species.length > 200) throw bad('species must list at most 200 species ids.');
     if (models.length > 50) throw bad('model must list at most 50 model ids.');
     if (users.length > 200) throw bad('user must list at most 200 user ids.');
+    if (transects.length > 200) throw bad('transect must list at most 200 transect ids.');
     if (types.length > 50 || types.some((t) => t.length > 64)) throw bad('type must list at most 50 observation types.');
     const designation = String(query.designation ?? '').trim() || null;
     if (designation && !['MPA', 'Reference', 'none'].includes(designation)) throw bad('designation must be MPA, Reference or none.');
@@ -91,7 +93,9 @@ function filtersOf(query) {
     }
     return {
         species: species.map((s) => wholeNumber(s, 'species')), types, designation,
-        models: models.map((m) => wholeNumber(m, 'model')), users: users.map((u) => wholeNumber(u, 'user')),
+        // `none` among the models is "found by no model": recorded by a person.
+        models: models.filter((m) => m !== 'none').map((m) => wholeNumber(m, 'model')), noModel: models.includes('none'),
+        users: users.map((u) => wholeNumber(u, 'user')), transects: transects.map((t) => wholeNumber(t, 'transect')),
         from: day(query.from, 'from'), to: day(query.to, 'to'),
         minDepth: metres(query.minDepth, 'minDepth'), maxDepth: metres(query.maxDepth, 'maxDepth'),
         mosaic,

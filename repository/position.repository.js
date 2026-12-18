@@ -233,7 +233,12 @@ function filterSql(f = {}) {
     if (f.to) { transect.push("x.start_utc < (CAST(:toDate AS date) + 1)::timestamp AT TIME ZONE 'UTC'"); repl.toDate = f.to; }
     if (f.species?.length) { obs.push('o.species_id IN (:species)'); repl.species = f.species; }
     if (f.types?.length) { obs.push('se.type IN (:types)'); repl.types = f.types; }
-    if (f.models?.length) { obs.push('o.ml_model_id IN (:models)'); repl.models = f.models; }
+    if (f.models?.length || f.noModel) {
+        const found = [...(f.models?.length ? ['o.ml_model_id IN (:models)'] : []), ...(f.noModel ? ['o.ml_model_id IS NULL'] : [])];
+        obs.push(found.length > 1 ? `(${found.join(' OR ')})` : found[0]);
+        if (f.models?.length) repl.models = f.models;
+    }
+    if (f.transects?.length) { transect.push('x.id IN (:transects)'); repl.transects = f.transects; }
     if (f.users?.length) { obs.push('COALESCE(o.user_id, se.user_id) IN (:users)'); repl.users = f.users; }
     if (f.minDepth !== null && f.minDepth !== undefined) { depth.push('p.depth_m >= :minDepth'); repl.minDepth = f.minDepth; }
     if (f.maxDepth !== null && f.maxDepth !== undefined) { depth.push('p.depth_m <= :maxDepth'); repl.maxDepth = f.maxDepth; }
@@ -327,7 +332,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
     const kept = [...(box ? [`(${inBox('p')} OR ${inBox('e')})`] : []), ...(filter?.depth || [])];
     return `
         WITH raw AS (
-            SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific,
+            SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific, o.species_id,
                    o.ml_model_id, o.confidence, COALESCE(o.user_id, se.user_id) AS user_id,
                    se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
@@ -343,7 +348,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
             SELECT raw.*, t0 AT TIME ZONE 'UTC' AS observed,
                    CASE WHEN t1 >= t0 THEN t1 AT TIME ZONE 'UTC' END AS ended
               FROM raw WHERE t0 IS NOT NULL)
-        SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific,
+        SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific, obs.species_id AS "speciesId",
                obs."sessionType", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
                obs.observed AS "observedUtc", obs.ended AS "endUtc",
                obs.ml_model_id AS "modelId", m.name AS "modelName", obs.confidence,

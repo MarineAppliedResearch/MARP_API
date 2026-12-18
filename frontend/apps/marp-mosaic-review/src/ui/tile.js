@@ -299,6 +299,7 @@ export function tile(row) {
   if (refused) cls.push('refused');
   if (state.picker && state.picker.id === id) cls.push('active');
   if (changed) cls.push('changed');
+  if (state.focus === id) cls.push('focus');   // the one the Dive map opened this from (#393)
   if (row.positioned && !gone) cls.push('placed');   // carries the map button, so the caption moves over
   /* A mark outranks the last commit. Once the reviewer touches a committed tile
      they are editing it, and the screen has to show the new intention rather than

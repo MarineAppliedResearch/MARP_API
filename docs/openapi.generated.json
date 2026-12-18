@@ -9913,7 +9913,17 @@
               "type": "string",
               "example": "247"
             },
-            "description": "Model ids (`observations.ml_model_id`), comma separated: only observations these models found."
+            "description": "Model ids (`observations.ml_model_id`), comma separated: only observations these models found. `none` is observations no model found -- recorded by a person."
+          },
+          {
+            "in": "query",
+            "name": "transect",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "400"
+            },
+            "description": "Transect ids, comma separated: only these transects."
           },
           {
             "in": "query",
@@ -10081,7 +10091,17 @@
               "type": "string",
               "example": "247"
             },
-            "description": "Model ids (`observations.ml_model_id`), comma separated: only observations these models found."
+            "description": "Model ids (`observations.ml_model_id`), comma separated: only observations these models found. `none` is observations no model found -- recorded by a person."
+          },
+          {
+            "in": "query",
+            "name": "transect",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "400"
+            },
+            "description": "Transect ids, comma separated: only these transects."
           },
           {
             "in": "query",
@@ -10247,7 +10267,17 @@
               "type": "string",
               "example": "247"
             },
-            "description": "Model ids (`observations.ml_model_id`), comma separated: only observations these models found."
+            "description": "Model ids (`observations.ml_model_id`), comma separated: only observations these models found. `none` is observations no model found -- recorded by a person."
+          },
+          {
+            "in": "query",
+            "name": "transect",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "400"
+            },
+            "description": "Transect ids, comma separated: only these transects."
           },
           {
             "in": "query",

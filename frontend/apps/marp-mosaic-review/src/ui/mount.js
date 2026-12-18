@@ -502,6 +502,19 @@ export function mount() {
   /* Re-measure after every render: a single measurement is unreliable because the
      field settles after layout, and setPageSize no-ops when nothing changed, so this
      converges in one extra pass rather than looping. */
+  /* The observation the Dive map opened this from (#393): turn pages until it is on one, at
+     most FOCUS_PAGES, then bring it into view once. */
+  const FOCUS_PAGES = 40;
+  let focusShown = false, focusTurned = 0;
+  subscribe(() => {
+    if (state.focus && !focusShown && state.ready && !state.loading) {
+      const focused = document.querySelector(`.tile[data-id="${state.focus}"]`);
+      if (focused) { focusShown = true; focused.scrollIntoView({ block: 'center' }); }
+      else if (state.page < state.pageCount && focusTurned < FOCUS_PAGES) { focusTurned += 1; actions.goToPage(state.page + 1); }
+      else focusShown = true;
+    }
+  });
+
   subscribe(() => {
     if (touchChoice) {
       const context = touchChoice.selectionContext;
