@@ -134,6 +134,13 @@ describe('What a highlight asks to be cut', () => {
         expect(problems[2]).toMatch(/Highlight 6 does not say which video/);
     });
 
+    it('can be cut from the media-server item alone when no file is named', () => {
+        const { clips, problems } = planClips([row({ video_source: null, jellyfin_item_id: 'abc' })]);
+
+        expect(problems).toEqual([]);
+        expect(clips[0].jellyfinItemId).toBe('abc');
+    });
+
     it('puts clips in time order: by when they were seen, else by video and position', () => {
         const byClock = planClips([
             row({ obsID: 1, observed_at: '2021-06-14T16:50:00Z' }),
@@ -146,8 +153,16 @@ describe('What a highlight asks to be cut', () => {
             row({ obsID: 3, video_source: 'A.mp4', mediaPosition: '00:01:00' }),
         ]).clips.map((c) => c.obsID);
 
+        // One video, one of the two recording the item id where its name belongs.
+        const oneItem = planClips([
+            row({ obsID: 1, video_source: 'A.mp4', jellyfin_item_id: 'item-a', mediaPosition: '00:00:40' }),
+            row({ obsID: 2, video_source: 'item-a', jellyfin_item_id: 'item-a', mediaPosition: '00:00:06' }),
+            row({ obsID: 3, video_source: 'Z.mp4', jellyfin_item_id: 'item-a', mediaPosition: '00:00:20' }),
+        ]).clips.map((c) => c.obsID);
+
         expect(byClock).toEqual([2, 1]);
         expect(byVideo).toEqual([3, 2, 1]);
+        expect(oneItem).toEqual([2, 3, 1]);
     });
 });
 
@@ -163,20 +178,21 @@ describe('GET /api/v2/sessions/:sessionId/highlights/video', () => {
             mediaPosition: '00:00:02.0000000',
             actualPosition: '00:00:02.0000000',
             etc: '00:00:05',
+            jellyfin_item_id: null,
             ...fields,
         };
 
         await db.sequelize.query(
             'INSERT INTO observations (session_id, "obsID", comname, taxserial, video_source, "mediaPosition", '
-            + '"actualPosition", tc, etc, "createdAt", "updatedAt") '
+            + '"actualPosition", tc, etc, jellyfin_item_id, "createdAt", "updatedAt") '
             + 'VALUES (:sessionId, :obsID, :comname, :taxserial, :video_source, :mediaPosition, :actualPosition, '
-            + ':actualPosition, :etc, now(), now())',
+            + ':actualPosition, :etc, :jellyfin_item_id, now(), now())',
             { type: QueryTypes.INSERT, logging: false, replacements: { sessionId, obsID: 1, ...values } },
         );
     }
 
     beforeAll(async () => {
-        for (const name of ['none', 'unfinished', 'two']) {
+        for (const name of ['none', 'unfinished', 'two', 'item']) {
             const session = await db.sessions.create({ dive: `Jest HL ${name}`, line: `L${runId}`, lineId: runId, type: 'Fish' });
             sessionIds[name] = session.session_id;
         }
@@ -186,6 +202,9 @@ describe('GET /api/v2/sessions/:sessionId/highlights/video', () => {
         await insert(sessionIds.unfinished, { obsID: 3, etc: null });
         await insert(sessionIds.two, { obsID: 1, mediaPosition: '00:00:08.0000000', actualPosition: '00:00:08.0000000', etc: '00:00:10' });
         await insert(sessionIds.two, { obsID: 2, comname: 'highlight' });
+        // Named by its item, and by the item id where a file name belongs, as the GUI
+        // writes after reopening a session by its item.
+        await insert(sessionIds.item, { obsID: 1, video_source: 'item-7', jellyfin_item_id: 'item-7' });
     }, 30000);
 
     afterEach(() => jest.restoreAllMocks());
@@ -275,6 +294,39 @@ describe('GET /api/v2/sessions/:sessionId/highlights/video', () => {
         const tempDir = require('path').dirname(calls[0][calls[0].length - 1]);
         await new Promise((resolve) => setTimeout(resolve, 200));
         expect(fs.existsSync(tempDir)).toBe(false);
+    });
+
+    /** Stands in for ffmpeg, writing the file it was asked for. */
+    const fakeFfmpeg = () => jest.spyOn(highlightExport.internals, 'runFfmpeg').mockImplementation(async (args) => {
+        fs.writeFileSync(args[args.length - 1], 'fake');
+        return { code: 0, stderr: '', timedOut: false };
+    });
+
+    it('cuts from the item the highlight was recorded in, without matching names', async () => {
+        const getItem = jest.spyOn(jellyfinRepository, 'getItem').mockResolvedValue({ id: 'item-7' });
+        const byName = jest.spyOn(jellyfinRepository, 'resolveVideoSource');
+        const stream = jest.spyOn(jellyfinRepository, 'buildDirectStreamUrl').mockResolvedValue('http://media/item-7');
+        fakeFfmpeg();
+
+        const res = await global.api.get(path(sessionIds.item));
+
+        expect(res.status).toBe(200);
+        expect(getItem).toHaveBeenCalledWith('item-7', expect.anything());
+        expect(stream).toHaveBeenCalledWith('item-7', expect.anything());
+        expect(byName).not.toHaveBeenCalled();
+    });
+
+    it('looks for the file by name when the recorded item has gone', async () => {
+        jest.spyOn(jellyfinRepository, 'getItem').mockResolvedValue(null);
+        const byName = jest.spyOn(jellyfinRepository, 'resolveVideoSource').mockResolvedValue({ score: 100, item: { id: 'new-id' } });
+        const stream = jest.spyOn(jellyfinRepository, 'buildDirectStreamUrl').mockResolvedValue('http://media/new-id');
+        fakeFfmpeg();
+
+        const res = await global.api.get(path(sessionIds.item));
+
+        expect(res.status).toBe(200);
+        expect(byName).toHaveBeenCalledWith('item-7', 1, expect.anything());
+        expect(stream).toHaveBeenCalledWith('new-id', expect.anything());
     });
 
     it('never puts the media server\'s token in an error', async () => {

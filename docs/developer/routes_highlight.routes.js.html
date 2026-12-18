@@ -98,9 +98,10 @@ function registerHighlightRoutes(app) {
         summary: 'Download every highlight in a session as one video',
         description:
             'Every observation of the Highlight item in the session is cut from its video, from its TC to its ETC, '
-            + 'and the clips are joined in time order into one MP4. Each cut is a stream copy, so a clip may start a '
-            + 'second or two before its TC, at the keyframe before it; audio is kept where the video has it. Only video '
-            + 'on the media server can be cut, found by `video_source` exactly. A highlight with no ETC, or one that '
+            + 'and the clips are joined in time order into one MP4. Each cut is a stream copy, so a clip starts at the '
+            + 'keyframe before its TC -- up to ten seconds early on video whose keyframes are that far apart -- and ends '
+            + 'at its ETC; audio is kept where the video has it. Only video on the media server can be cut: the item the '
+            + 'highlight was recorded in, else a file matching `video_source` exactly. A highlight with no ETC, or one that '
             + 'ends before it starts, refuses the whole export and is named. Requires `observations:read`.',
         tags: [TAG],
         parameters: [
