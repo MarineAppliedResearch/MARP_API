@@ -9,6 +9,10 @@
  * A tile older than REFRESH_DAYS is still served, and fetched again behind it. When the tile
  * server cannot be reached, the kept tile is served whatever its age.
  *
+ * The tiles may use at most the size set in the admin panel (`map_tile_settings`). Past it,
+ * the oldest kept tiles are removed until they use REDUCE_TO of it -- the gap keeps the cache
+ * from removing one tile for every new one.
+ *
  * @fileoverview Fetch, keep and serve map tiles.
  * @module service/map-tile-cache
  */
@@ -17,10 +21,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const db = require('../model');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const REFRESH_DAYS = 60;
 const TIMEOUT_MS = 15000;
+const REDUCE_TO = 0.9;
+const DEFAULT_MAX_BYTES = 5 * 1024 * 1024 * 1024;   // until the setting can be read
+const SETTINGS_SECONDS = 60;                        // the setting is read again at most this often
 // Who is asking, as OpenStreetMap's tile policy asks of a client. Names the application only.
 const USER_AGENT = 'MARP-API map tile cache (marine survey software)';
 
@@ -89,11 +97,16 @@ function fetchAndKeep(layer, z, x, y, file) {
         // A real picture only: an error page or a refusal is never kept in a tile's place.
         if (!response.ok || !type.startsWith('image/')) throw new Error(`${layer} tile ${z}/${x}/${y}: ${response.status} ${type}`);
         const bytes = Buffer.from(await response.arrayBuffer());
+        // Counted before this tile lands, so the first count from the disk does not include it twice.
+        await currentUsage();
         await fs.promises.mkdir(path.dirname(file), { recursive: true });
         // Written beside and renamed, so a reader never meets half a tile.
         const part = `${file}.${process.pid}.part`;
         await fs.promises.writeFile(part, bytes);
+        // A refreshed tile replaces one already counted: only the difference is new.
+        const before = await fs.promises.stat(file).catch(() => null);
         await fs.promises.rename(part, file);
+        await added(bytes.length - (before ? before.size : 0), before ? 0 : 1);
         return file;
     })().finally(() => inFlight.delete(file));
     inFlight.set(file, work);
@@ -123,4 +136,111 @@ async function tile(layer, z, x, y) {
     return { file, type };
 }
 
-module.exports = { tile, LAYERS, storageDir };
+/* ---------------------------------------------------------------- the size cap */
+
+let settings = null;          // { maxBytes, changedAt, changedBy, readAt }
+async function readSettings(fresh = false) {
+    if (!fresh && settings && Date.now() - settings.readAt < SETTINGS_SECONDS * 1000) return settings;
+    try {
+        const [row] = await db.sequelize.query(
+            'SELECT max_bytes, changed_at, changed_by_user_id FROM map_tile_settings WHERE id = 1',
+            { type: db.Sequelize.QueryTypes.SELECT });
+        settings = { maxBytes: Number(row.max_bytes), changedAt: row.changed_at, changedBy: row.changed_by_user_id, readAt: Date.now() };
+    } catch (e) {
+        // No setting to read (the migration has not run): the default, asked again later.
+        settings = { maxBytes: DEFAULT_MAX_BYTES, changedAt: null, changedBy: null, readAt: Date.now() };
+    }
+    return settings;
+}
+
+/** Every kept tile, with its size and when it was kept. */
+async function keptTiles() {
+    const out = [];
+    async function walk(dir) {
+        let entries;
+        try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
+        for (const entry of entries) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) await walk(full);
+            else if (!entry.name.endsWith('.part')) {
+                const stat = await fs.promises.stat(full).catch(() => null);
+                if (stat) out.push({ file: full, size: stat.size, mtimeMs: stat.mtimeMs });
+            }
+        }
+    }
+    await walk(storageDir());
+    return out;
+}
+
+/* What the kept tiles use, counted once from the disk and kept up to date after. */
+let usage = null;             // { bytes, tiles }
+async function currentUsage() {
+    if (!usage) {
+        const all = await keptTiles();
+        usage = { bytes: all.reduce((n, t) => n + t.size, 0), tiles: all.length };
+    }
+    return usage;
+}
+
+let enforcing = null;
+async function added(bytes, tiles) {
+    const now = await currentUsage();
+    now.bytes += bytes; now.tiles += tiles;
+    if (now.bytes > (await readSettings()).maxBytes) enforce().catch(() => { /* tried again on the next tile */ });
+}
+
+/**
+ * Remove the oldest kept tiles until they use REDUCE_TO of the limit; nothing when under it.
+ *
+ * @returns {Promise<{evicted: number, bytesFreed: number}>}
+ */
+function enforce() {
+    if (enforcing) return enforcing;
+    enforcing = (async () => {
+        const { maxBytes } = await readSettings();
+        const all = await keptTiles();
+        let bytes = all.reduce((n, t) => n + t.size, 0);
+        let evicted = 0, bytesFreed = 0;
+        if (bytes > maxBytes) {
+            const target = maxBytes * REDUCE_TO;
+            all.sort((a, b) => a.mtimeMs - b.mtimeMs);
+            for (const t of all) {
+                if (bytes <= target) break;
+                try { await fs.promises.unlink(t.file); } catch (e) { continue; }
+                bytes -= t.size; bytesFreed += t.size; evicted += 1;
+            }
+        }
+        usage = { bytes, tiles: all.length - evicted };
+        return { evicted, bytesFreed };
+    })().finally(() => { enforcing = null; });
+    return enforcing;
+}
+
+/** The limit, what the tiles use now, and where they are: what the admin panel shows. */
+async function status() {
+    const s = await readSettings(true);
+    const now = await currentUsage();
+    return { maxBytes: s.maxBytes, totalBytes: now.bytes, tiles: now.tiles, changedAt: s.changedAt, storageLocation: storageDir() };
+}
+
+/**
+ * Set the limit, and bring the tiles under it at once when it was lowered.
+ *
+ * @param {number} maxBytes - At least 100 MiB.
+ * @param {number|null} userId - Who changed it.
+ * @returns {Promise<Object>} {@link status}, with `eviction`.
+ * @throws {TypeError} For a limit that is not a whole number of bytes, 100 MiB or more.
+ */
+async function updateSettings(maxBytes, userId) {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 100 * 1024 * 1024) {
+        throw new TypeError('maxBytes must be a whole number of bytes, at least 100 MiB.');
+    }
+    await db.sequelize.query(
+        'UPDATE map_tile_settings SET max_bytes = :maxBytes, changed_by_user_id = :userId, changed_at = NOW() WHERE id = 1',
+        { replacements: { maxBytes, userId: userId ?? null } });
+    await readSettings(true);
+    const eviction = await enforce();
+    return { ...(await status()), eviction };
+}
+
+module.exports = { tile, LAYERS, storageDir, status, updateSettings, enforce };

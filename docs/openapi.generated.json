@@ -9687,6 +9687,136 @@
         }
       }
     },
+    "/v2/position/tiles/{layer}/{z}/{x}/{y}": {
+      "get": {
+        "summary": "A Dive map base-map tile, kept on this server",
+        "description": "The Dive map's base maps through MARP: `osm` (OpenStreetMap), `ocean` (Esri Ocean), `gebco` (GEBCO bathymetry) and `relief` (NOAA NCEI hillshade). Each tile is fetched from its server the first time anybody asks for it and kept on this server's disk, so it is served from here after -- to everyone, and without an internet connection. `z` goes no closer than the layer has anything to show (19, 13, 12 and 18). Requires the `projects:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "layer",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "osm",
+                "ocean",
+                "gebco",
+                "relief"
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "z",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "x",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "y",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tile.",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {}
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No such layer, or no such tile in it."
+          },
+          "502": {
+            "description": "The tile is not kept here and its server could not give it."
+          }
+        }
+      }
+    },
+    "/v2/admin/map-tiles": {
+      "get": {
+        "summary": "The Dive map's tile cache: its size limit and what it uses",
+        "description": "The most disk the kept map tiles may use, what they use now and how many there are, and where they are kept. Requires the `admin` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "responses": {
+          "200": {
+            "description": "`maxBytes`, `totalBytes`, `tiles`, `changedAt` and `storageLocation`."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Change the Dive map's tile cache size limit",
+        "description": "Sets the most disk the kept map tiles may use. Past it the oldest tiles are removed until they use 90% of it -- at once, when the limit is lowered below what they use. A removed tile is fetched again the next time somebody looks at it. Requires the `admin` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "maxBytes"
+                ],
+                "properties": {
+                  "maxBytes": {
+                    "type": "integer",
+                    "minimum": 104857600
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new status, with `eviction`: how many tiles were removed and the bytes freed."
+          },
+          "400": {
+            "description": "Not a limit."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/position/observations/{observationId}": {
       "get": {
         "summary": "One observation, placed on its track",

@@ -171,6 +171,32 @@
       </div>
     </div>
 
+    <div class="card p-3 mt-3" id="mapTileCard">
+      <div class="card-title mb-2"><i class="bi bi-map"></i> Dive map tile storage</div>
+      <p class="text-muted small mb-1">The Dive map's base maps come through this server, which keeps each
+        map tile the first time anybody looks at it and serves it from disk after -- to everyone, and
+        without an internet connection.</p>
+      <p class="text-muted small">When the tiles pass the maximum, the oldest are removed until they use
+        90% of it. A removed tile is fetched again the next time somebody looks at that part of the map.</p>
+      <p class="text-warning small"><strong>Saving a maximum below current usage removes tiles immediately.</strong></p>
+      <p class="text-danger small" id="mapTileError" hidden></p>
+      <form id="mapTileForm" class="row g-3 align-items-end">
+        <div class="col-12 col-md-4">
+          <label class="form-label" for="mapTileMaxGiB">Maximum tile storage (GiB)</label>
+          <input class="form-control" id="mapTileMaxGiB" type="number" min="0.1" step="0.1" required>
+          <div class="form-text">At least 0.1 GiB.</div>
+        </div>
+        <div class="col-12 col-md-2">
+          <button class="btn btn-primary w-100" type="submit">Save tile storage</button>
+        </div>
+      </form>
+      <div class="row g-3 mt-1" aria-live="polite">
+        <div class="col-12 col-md-4"><strong>Tiles kept</strong><div id="mapTileTotal">Loading…</div></div>
+        <div class="col-12 col-md-4"><strong>Last result</strong><div id="mapTileResult">—</div></div>
+        <div class="col-12"><strong>Location</strong><div class="font-monospace small text-break" id="mapTilePath">—</div></div>
+      </div>
+    </div>
+
     <div class="card p-3 mt-3" id="reviewImageryCard">
       <div class="card-title mb-2"><i class="bi bi-device-ssd"></i> Review imagery storage</div>
       <p class="text-muted small mb-1">One managed cache holds the square Mosaic thumbnails and the
@@ -495,6 +521,43 @@
         reviewImageryError.hidden = false;
         reviewImageryError.textContent = error.message;
       }
+    });
+
+    // ---------------- Dive map tile storage ----------------
+
+    const mapTileError = document.getElementById('mapTileError');
+
+    function renderMapTiles(settings) {
+      document.getElementById('mapTileMaxGiB').value = Math.round((settings.maxBytes / GIB) * 10) / 10;
+      document.getElementById('mapTileTotal').textContent =
+        `${settings.tiles.toLocaleString()} tiles, ${formatBytes(settings.totalBytes)} of ${formatBytes(settings.maxBytes)}`;
+      document.getElementById('mapTilePath').textContent = settings.storageLocation;
+      if (settings.eviction) {
+        document.getElementById('mapTileResult').textContent = settings.eviction.evicted
+          ? `Removed ${settings.eviction.evicted.toLocaleString()} tiles (${formatBytes(settings.eviction.bytesFreed)}).`
+          : 'Nothing needed removing.';
+      }
+    }
+
+    async function mapTileRequest(options) {
+      mapTileError.hidden = true;
+      try {
+        const response = await fetch('/api/v2/admin/map-tiles', { credentials: 'same-origin', ...options });
+        if (!response.ok) throw new Error(await readErrorMessage(response));
+        renderMapTiles(await response.json());
+      } catch (error) {
+        mapTileError.hidden = false;
+        mapTileError.textContent = error.message;
+      }
+    }
+
+    document.getElementById('mapTileForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      mapTileRequest({
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxBytes: Math.round(Number(document.getElementById('mapTileMaxGiB').value) * GIB) }),
+      });
     });
 
     function renderUsersTable(users) {
@@ -1177,6 +1240,7 @@
     loadApps();
     loadTokens();
     loadReviewImagery();
+    mapTileRequest();
   </script>
 </body>
 </html>

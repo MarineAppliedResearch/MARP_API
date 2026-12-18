@@ -188,6 +188,42 @@ function registerPositionRoutes(app) {
 
     registerVersionedRoute(app, {
         method: 'get',
+        permission: 'admin',
+        path: '/api/admin/map-tiles',
+        summary: "The Dive map's tile cache: its size limit and what it uses",
+        description: 'The most disk the kept map tiles may use, what they use now and how many there are, and where they are kept.',
+        tags: TAGS,
+        responses: { 200: { description: '`maxBytes`, `totalBytes`, `tiles`, `changedAt` and `storageLocation`.' } },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await mapTiles.status());
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'put',
+        permission: 'admin',
+        path: '/api/admin/map-tiles',
+        summary: "Change the Dive map's tile cache size limit",
+        description: 'Sets the most disk the kept map tiles may use. Past it the oldest tiles are removed until they use 90% of it -- at once, when the limit is lowered below what they use. A removed tile is fetched again the next time somebody looks at it.',
+        tags: TAGS,
+        requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', required: ['maxBytes'], properties: { maxBytes: { type: 'integer', minimum: 104857600 } } } } },
+        },
+        responses: { 200: { description: 'The new status, with `eviction`: how many tiles were removed and the bytes freed.' }, 400: { description: 'Not a limit.' } },
+        handler: asyncHandler(async (req, res) => {
+            const userId = req.principal && req.principal.type === 'user' ? req.principal.id : null;
+            try {
+                res.json(await mapTiles.updateSettings(Number(req.body && req.body.maxBytes), userId));
+            } catch (error) {
+                if (error instanceof TypeError) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, error.message);
+                throw error;
+            }
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
         permission: 'observations:read',
         path: '/api/position/observations/:observationId',
         summary: 'One observation, placed on its track',
