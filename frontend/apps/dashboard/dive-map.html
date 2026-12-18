@@ -280,13 +280,15 @@
     // is where individual observations come apart. Each base map stretches its most detailed tiles past that.
     const MAX_ZOOM = 23;
     const map = L.map('map', { renderer: L.canvas({ tolerance: 8 }), maxZoom: MAX_ZOOM }).setView([33, -105], 4);
+    // `crossOrigin` on every tile layer: the tile cache (tile-cache.js) can only keep a tile
+    // whose server allowed the page to read it; any other is stored at a size it cannot afford.
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      { maxZoom: MAX_ZOOM, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+      { maxZoom: MAX_ZOOM, maxNativeZoom: 19, crossOrigin: true, attribution: '&copy; OpenStreetMap contributors' });
     const ocean = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: MAX_ZOOM, maxNativeZoom: 13, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' });
+      { maxZoom: MAX_ZOOM, maxNativeZoom: 13, crossOrigin: true, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' });
     // Bathymetry. GEBCO is a global grid (~450 m cells): depth shading, best zoomed out.
     const gebco = L.tileLayer.wms('https://wms.gebco.net/mapserv?', {
-      layers: 'GEBCO_LATEST', format: 'image/png', version: '1.3.0', maxZoom: MAX_ZOOM, attribution: 'Bathymetry &copy; GEBCO Compilation Group',
+      layers: 'GEBCO_LATEST', format: 'image/png', version: '1.3.0', maxZoom: MAX_ZOOM, crossOrigin: true, attribution: 'Bathymetry &copy; GEBCO Compilation Group',
     });
     // NOAA NCEI's DEM mosaic merges high-resolution coastal models, so it shows relief at survey
     // scale. It is an ArcGIS image service, so each tile is an exportImage of the tile's box.
@@ -300,7 +302,21 @@
           + `?bbox=${a.x},${b.y},${b.x},${a.y}&bboxSR=3857&imageSR=3857&size=${size.x},${size.y}&format=png&f=image`;
       },
     });
-    const relief = new NoaaRelief('', { opacity: 0.55, maxZoom: MAX_ZOOM, attribution: 'Relief &copy; NOAA NCEI' });
+    const relief = new NoaaRelief('', { opacity: 0.55, maxZoom: MAX_ZOOM, crossOrigin: true, attribution: 'Relief &copy; NOAA NCEI' });
+
+    /* The base map: Ocean (Esri) unless this browser chose another, which is then remembered.
+       In this browser only -- a preference, not something the server keeps. */
+    const BASEMAPS = { 'OpenStreetMap': osm, 'Ocean (Esri)': ocean, 'Bathymetry (GEBCO)': gebco };
+    const BASEMAP_KEY = 'marp.diveMap.basemap';
+    let chosenBasemap = null;
+    try { chosenBasemap = localStorage.getItem(BASEMAP_KEY); } catch (e) { /* storage refused: the default */ }
+    (BASEMAPS[chosenBasemap] || ocean).addTo(map);
+    map.on('baselayerchange', (e) => { try { localStorage.setItem(BASEMAP_KEY, e.name); } catch (err) { /* not kept */ } });
+
+    // Keep the map tiles this browser has seen, so they load from disk and work offline.
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register('tile-cache.js').catch(() => { /* tiles come from the network, as before */ });
+    }
 
     // California MPAs: CDFW's official boundaries [ds582], fetched once: for the layer, and to
     // place the sites no file gave a designation.
@@ -446,6 +462,16 @@
      * the next observation over the channel, so it seeks rather than reloads.
      */
     const VIDEO_WINDOW = 'marp-mosaic-video';
+    /*
+     * The Mosaic, at one observation or at the query the map is showing (#393). Every review
+     * status, so it shows what the map shows rather than only what is left to review. A query
+     * that came from the Mosaic goes back to the Mosaic's own address.
+     */
+    const MOSAIC_WINDOW = 'marp-mosaic';
+    const MOSAIC = '/apps/marp-mosaic-review/index.html';
+    const EVERY_STATUS = 'reviewStatus=unreviewed,flagged,reviewed';
+    const mosaicObservationUrl = (id) => `${MOSAIC}?observationId=${Number(id)}&${EVERY_STATUS}`;
+    const mosaicQueryUrl = (s) => (s.back !== null ? `${MOSAIC}${s.back}` : `${MOSAIC}?map=${encodeURIComponent(s.q)}&${EVERY_STATUS}`);
     const videoUrl = (observationId) => '/apps/marp-mosaic-review/inspect.html#'
       + encodeURIComponent(JSON.stringify({ type: 'show', observationId, filters: {} }));
 
@@ -469,6 +495,7 @@
     /* Drawn once when the zoom crosses OBS_ZOOM, not on every pan: opening a popup pans the
        map, and a redraw on that pan would throw the popup away with its marker. */
     let obsDrawn = false;
+    const obsMarkers = new Map();   // observation id -> its layer, while drawn
     function renderObservations(force = false) {
       const hint = document.getElementById('obsHint');
       const placed = diveObservations.filter((o) => o.lat !== null);
@@ -486,8 +513,8 @@
       // Habitat ranges first, so the point observations sit on top of them.
       const ranged = placed.filter((o) => isHabitat(o) && o.endUtc && o.endLat !== null);
       const points = placed.filter((o) => !ranged.includes(o));
-      for (const o of ranged) drawObservation(o, obsLayer);
-      for (const o of points) drawObservation(o, obsLayer);
+      obsMarkers.clear();
+      for (const o of [...ranged, ...points]) obsMarkers.set(String(o.observationId), drawObservation(o, obsLayer));
     }
     /** One observation on a layer: a habitat range along the track, anything else a dot. */
     function drawObservation(o, layer) {
@@ -499,7 +526,7 @@
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o.observationId)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
             + thumbnail(o))
           .addTo(layer);
       }
@@ -509,7 +536,7 @@
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
-          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a></div>`
+          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o.observationId)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
           + thumbnail(o))
         .addTo(layer);
     }
@@ -537,7 +564,7 @@
     };
     map.on('zoomend', () => renderObservations());
     L.control.layers(
-      { 'OpenStreetMap': osm, 'Ocean (Esri)': ocean, 'Bathymetry (GEBCO)': gebco },
+      BASEMAPS,
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
         'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Sites': siteLayer,
         'Observations (zoom in)': obsLayer, 'Query matches': hitLayer },
@@ -799,7 +826,7 @@
      * panel's, as URL parameters; '' for a query with none), only those that match, with a circle on each saying how many
      * of its observations do.
      */
-    async function openScope(projectIds, siteCode, title, filters = null) {
+    async function openScope(projectIds, siteCode, title, filters = null, back = null) {
       const q = `project=${projectIds.join(',')}${siteCode ? `&site=${encodeURIComponent(siteCode)}` : ''}${filters ? '&' + filters : ''}`;
       // Asked for before anything is cleared, so a query that matches nothing leaves the map as it was.
       const fc = await getJson(`/api/v2/position/transects/track?${q}&step=5`);
@@ -811,7 +838,7 @@
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
       transectLayer.clearLayers();
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
-      const s = { q, title, siteCode, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
+      const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
       live.follow();
 
@@ -836,7 +863,8 @@
       const individuals = fc.transects.reduce((n, t) => n + t.individuals, 0);
       $('diveList').insertAdjacentHTML('afterbegin', `<div class="dive active" id="scopeBox" style="cursor:default">
           <div class="d-flex justify-content-between gap-2"><strong>${esc(title)}</strong>
-            <a href="#" class="small" data-close-scope>close</a></div>
+            <span class="small text-nowrap"><a href="${esc(mosaicQueryUrl(s))}" target="${MOSAIC_WINDOW}" title="Every observation here, in the Mosaic"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>
+              · <a href="#" data-close-scope>close</a></span></div>
           ${s.filtered ? `<div>${hits.toLocaleString()} matching observation(s), ${individuals.toLocaleString()} counted</div>` : ''}
           <div class="muted">${fc.transects.length.toLocaleString()} transect(s) in ${groups.size} dive(s) of ${projectsIn} project(s)${fc.step > 5 ? ` · tracks drawn every ${fc.step} s` : ''}</div>
           ${[...groups].map(([k, ts]) => `<div class="mt-1 small"><strong>${esc(k)}</strong></div>`
@@ -1596,7 +1624,38 @@
 
     $('sheetHandle').addEventListener('click', () => setSheet(!document.querySelector('.side').classList.contains('open')));
 
-    loadProjects().catch(showError);
+    /*
+     * What the Mosaic sends (#393): `?mosaic=` its question, as the filters its page query takes,
+     * with `back` its own address; or `?observation=` one observation. Read before the projects
+     * load, since loading them rewrites the address.
+     */
+    const arrival = new URLSearchParams(location.search);
+    async function openFromAddress() {
+      if (arrival.has('mosaic')) {
+        await openScope(projects.map((p) => p.projectId), null, 'Query from the Mosaic',
+          `mosaic=${encodeURIComponent(arrival.get('mosaic'))}`, arrival.get('back') ?? '');
+        return;
+      }
+      const id = Number(arrival.get('observation'));
+      if (Number.isInteger(id) && id > 0) await showObservation(id);
+    }
+
+    /** Open one observation's dive, close in on it, and open its popup. */
+    async function showObservation(id) {
+      const o = await getJson(`/api/v2/position/observations/${id}`);
+      const box = $('projectList').querySelector(`input[value="${o.projectId}"]`);
+      if (box && !box.checked) { box.checked = true; await applySelection(); }
+      await openDive(o.diveId);
+      if (o.lat === null) throw new Error(`Observation ${id} is on this dive, but the ROV has no position within 5 seconds of when it was seen.`);
+      // Opening the project and the dive zoom the map with an animation; one still running when
+      // this sets the view ends by putting its own view back, so wait for it to finish.
+      while (map._animatingZoom) await new Promise((r) => map.once('zoomend', r));
+      map.setView([o.lat, o.lon], 20, { animate: false });
+      renderObservations();
+      obsMarkers.get(String(id))?.openPopup();
+    }
+
+    loadProjects().then(openFromAddress).catch(showError);
   </script>
 </body>
 </html>

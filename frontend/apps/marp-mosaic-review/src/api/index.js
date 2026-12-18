@@ -129,6 +129,16 @@ export const MarpApi = {
   },
 
   /**
+   * How many of the question's observations the Dive map can place, and on how many
+   * transects (#393). Every filter applies, the status ones included.
+   */
+  async positioned({ filters = {}, signal } = {}) {
+    return request('/mosaic/observations/positioned', {
+      method: 'POST', body: { filters: filtersBody(filters) }, signal
+    });
+  },
+
+  /**
    * Commit the page. `rows` rather than ids, so the version travels with what was seen.
    *
    * The signature differs from the fixture's old `{ mode, observationIds, marks }` and

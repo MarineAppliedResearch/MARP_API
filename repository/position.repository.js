@@ -15,6 +15,8 @@
 const db = require('../model');
 
 const { QueryTypes } = db.Sequelize;
+// Sequelize's own writer of named values, so a subquery handed to the Mosaic carries them written in.
+const { injectReplacements } = require('sequelize/lib/utils/sql');
 
 const select = (sql, replacements) => db.sequelize.query(sql, { type: QueryTypes.SELECT, replacements });
 
@@ -235,7 +237,71 @@ function filterSql(f = {}) {
     if (f.users?.length) { obs.push('COALESCE(o.user_id, se.user_id) IN (:users)'); repl.users = f.users; }
     if (f.minDepth !== null && f.minDepth !== undefined) { depth.push('p.depth_m >= :minDepth'); repl.minDepth = f.minDepth; }
     if (f.maxDepth !== null && f.maxDepth !== undefined) { depth.push('p.depth_m <= :maxDepth'); repl.maxDepth = f.maxDepth; }
+    if (f.mosaic) obs.push(`o.observation_id IN (${mosaicSql(f.mosaic)})`);
     return { transect, obs, depth, repl, onObservations: obs.length > 0 || depth.length > 0 };
+}
+
+/**
+ * The observations a Mosaic question shows, as a subquery with its values written in -- so a
+ * query opened from the Mosaic draws exactly its tiles. The Mosaic's own predicates, so the two
+ * pages cannot disagree about what the question means. Required here rather than at the top:
+ * the Mosaic's `map` filter reads this module in turn.
+ *
+ * @param {Object} filters - The `filters` object the Mosaic's page query takes.
+ * @returns {string} SQL selecting `observation_id`.
+ */
+function mosaicSql(filters) {
+    const mosaic = require('./mosaic.repository');
+    const bind = mosaic.binder();
+    const where = mosaic.predicates(filters, bind);
+    const sql = `SELECT o.observation_id FROM observations o
+          LEFT JOIN sessions s ON s.session_id = o.session_id
+          LEFT JOIN projects p ON p.project_id = o.project_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
+    // Arrays as ARRAY[...]: each placeholder is followed by its own cast, `::int[]` and the like.
+    const literal = (v) => (Array.isArray(v) ? `ARRAY[${v.map(literal).join(', ')}]` : db.sequelize.escape(v));
+    return sql.replace(/\$(\d+)/g, (_, n) => literal(bind.values[Number(n) - 1]));
+}
+
+/**
+ * The observations a Dive map query holds, as a subquery with its values written in: the
+ * Mosaic's `map` filter, a Dive map query carried over whole. The same transects and
+ * observations the map's own query draws and counts.
+ *
+ * @param {{projectIds: (Array<number>|null), siteCode: (string|null)}} scope - No projects is every project.
+ * @param {Object} filters - See {@link filterSql}.
+ * @returns {string} SQL selecting `observation_id`.
+ */
+function mapQuerySql({ projectIds, siteCode }, filters) {
+    const f = filterSql(filters);
+    const all = !projectIds || !projectIds.length;
+    const scoped = `SELECT x.id FROM transects x
+          JOIN dives d ON d.id = x.dive_id
+          LEFT JOIN sites s ON s.id = x.site_id
+         WHERE (CAST(:all AS boolean) OR d.project_id IN (:projectIds))
+           AND (CAST(:siteCode AS text) IS NULL OR s.code = :siteCode)
+           AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL${and(f.transect)}`;
+    // A depth needs each observation placed, as the map's own count does; without one a join is enough.
+    const sql = f.depth.length
+        ? `SELECT "observationId" FROM (${placedSql(`x.id IN (${scoped})`, { filter: f })}) placed`
+        : `SELECT o.observation_id FROM sessions se JOIN observations o ON o.session_id = se.session_id
+            WHERE se.transect_id IN (${scoped})${and(f.obs)}`;
+    return injectReplacements(sql, db.sequelize.dialect,
+        { all, projectIds: all ? [0] : projectIds, siteCode: siteCode ?? null, ...f.repl });
+}
+
+/**
+ * One observation, placed as a dive's are, with its dive and project; null when it is not on a
+ * transect with times. What the Dive map opens when it is asked to show one observation.
+ *
+ * @param {number} observationId
+ * @returns {Promise<Object|null>}
+ */
+async function placedObservation(observationId) {
+    const [row] = await observationsOn('o.observation_id = :observationId', { observationId });
+    if (!row) return null;
+    const [dive] = await select('SELECT project_id AS "projectId" FROM dives WHERE id = :diveId', { diveId: row.diveId });
+    return { ...row, projectId: dive ? dive.projectId : null };
 }
 
 const and = (conds) => conds.map((c) => ` AND ${c}`).join('');
@@ -543,4 +609,5 @@ async function queryOptions() {
 module.exports = {
     listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions,
     observationsAmong, runningPieces, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
+    placedObservation, mapQuerySql,
 };

@@ -299,6 +299,7 @@ export function tile(row) {
   if (refused) cls.push('refused');
   if (state.picker && state.picker.id === id) cls.push('active');
   if (changed) cls.push('changed');
+  if (row.positioned && !gone) cls.push('placed');   // carries the map button, so the caption moves over
   /* A mark outranks the last commit. Once the reviewer touches a committed tile
      they are editing it, and the screen has to show the new intention rather than
      the old answer — otherwise the click appears to do nothing at all. */
@@ -382,11 +383,15 @@ export function tile(row) {
   const video = gone
     ? ''
     : `<span class="video-chip" data-video="${id}" title="Open the video at this observation">${ICON.play}</span>`;
+  /* Where it was seen, on the Dive map (#393): only when the map can place it. */
+  const where = gone || !row.positioned
+    ? ''
+    : `<span class="map-chip" data-map="${id}" title="Show where it was seen, on the Dive map">${ICON.pin}</span>`;
 
   /* `aria-disabled`, never `disabled`: the tile stays a real button that a real click
      still reaches, so "the click does nothing" is a thing the render tier can observe
      rather than something the browser swallows before the app sees it. */
   return `<button class="${cls.join(' ')}" data-id="${id}" title="${tip}"${gone ? ' aria-disabled="true"' : ''}>
       ${body(row)}${badge}${corner(row, id, { marked, changed, existing, outcome })}
-      ${refusal}${borrowed(row)}${confidenceChip(row)}${video}<span class="cap">${capHtml}</span></button>`;
+      ${refusal}${borrowed(row)}${confidenceChip(row)}${video}${where}<span class="cap">${capHtml}</span></button>`;
 }

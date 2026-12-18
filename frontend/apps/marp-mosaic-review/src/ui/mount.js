@@ -19,6 +19,7 @@ import {
   followQueryInVideoWindow, showInVideoWindow, onVideoWindowReview, renderVideoBlocked, tellVideoWindowCommitted
 } from './video-window.js';
 import { queryFilters } from '../model/filters.js';
+import { openDiveMap } from './dive-map-window.js';
 import { MARK_ACCEPT, MARK_EXCEPT } from '../model/modes.js';
 import { normalizeRect, idsInRect } from '../model/drag-selection.js';
 import {
@@ -185,7 +186,7 @@ function wireGrid() {
     if (gridDrag) { cancelGridDrag(); return; }
     const touch = lastPointerType === 'touch';
     if (!touch && (lastPointerType !== 'mouse' || (e.button !== 0 && e.button !== 2))) return;
-    if (state.picker || e.target.closest('[data-badge],[data-video],[data-changed],[data-act],a,input,select,textarea')) return;
+    if (state.picker || e.target.closest('[data-badge],[data-video],[data-map],[data-changed],[data-act],a,input,select,textarea')) return;
     if (!e.target.closest('.tile') && e.target !== grid) return;
 
     /* Stop native image dragging before Chromium can cancel our pointer gesture. */
@@ -276,6 +277,14 @@ function wireGrid() {
     if (video) {
       e.stopPropagation();
       showInVideoWindow(Number(video.dataset.video));
+      return;
+    }
+
+    /* The tile's map button (#393): the Dive map, at this observation. Marks nothing. */
+    const where = e.target.closest('[data-map]');
+    if (where) {
+      e.stopPropagation();
+      openDiveMap(`?observation=${Number(where.dataset.map)}`);
       return;
     }
 

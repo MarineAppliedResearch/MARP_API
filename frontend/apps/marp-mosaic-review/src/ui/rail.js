@@ -15,6 +15,8 @@ import { state, actions } from '../store.js';
 import { $, el } from './dom.js';
 import { dimensionMenu, panelMenu, closeMenus, isMenuOpenFor } from './menus.js';
 
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 /** What the button says: the selection, or the dimension's "all" text. */
 function summarise(dimension, value) {
   if (!isActive(dimension, value)) return dimension.all || 'Any';
@@ -45,6 +47,17 @@ const pctOf = (dimension, v) => {
 function control(dimension) {
   const value = state.filters[dimension.key];
   const active = isActive(dimension, value);
+
+  /* A filter that arrives from elsewhere -- one observation, or a Dive map query (#393) --
+     is drawn only while it applies, as chips to take off. There is nothing to choose. */
+  if (dimension.chip) {
+    if (!active) return '';
+    return `
+      <div class="lbl">${dimension.label}</div>
+      <div class="rail-chips">${value.map((v) => `<span class="rail-chip">${esc(dimension.one(v))}`
+        + `<button type="button" data-unchip="${dimension.key}" data-v="${esc(v)}"`
+        + ` aria-label="Stop filtering by this ${dimension.label}" title="Stop filtering by this ${dimension.label}">&times;</button></span>`).join('')}</div>`;
+  }
 
   /* One row: a label, and a button saying what is chosen. Everything except the slider
      is drawn this way, including the two-ended time and date filters -- their controls
@@ -261,6 +274,10 @@ export function wireRail() {
   if (!host) return;
 
   host.addEventListener('click', (e) => {
+    // A chip's ×: the observation or Dive map query stops filtering (#393).
+    const unchip = e.target.closest('[data-unchip]');
+    if (unchip) { e.stopPropagation(); actions.clearDimension(unchip.dataset.unchip); return; }
+
     const button = e.target.closest('[data-dim]');
     if (!button) return;
     e.stopPropagation();

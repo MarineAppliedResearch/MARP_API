@@ -4638,6 +4638,26 @@
             "example": [],
             "description": "observations.ml_model_id."
           },
+          "observationId": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "example": [
+              2542304
+            ],
+            "description": "observations.observation_id: one observation, as the Dive map opens it (#393)."
+          },
+          "map": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "project=72&species=412"
+            ],
+            "description": "A Dive map query, its parameters as one string (#393) -- `project`, `site` and the filters `/api/v2/position/transects/track` takes. Only the observations the map draws for it."
+          },
           "picture": {
             "type": "array",
             "items": {
@@ -4840,6 +4860,11 @@
               "Cobble"
             ],
             "description": "For a habitat stretch, the other substrates its line recorded at any time while it ran; null otherwise and where there are none (#287)."
+          },
+          "positioned": {
+            "type": "boolean",
+            "example": true,
+            "description": "Whether the Dive map can place it: its session is on a transect with times, and the ROV track has a position inside them (#393)."
           },
           "species_list": {
             "type": "string",
@@ -9662,6 +9687,46 @@
         }
       }
     },
+    "/v2/position/observations/{observationId}": {
+      "get": {
+        "summary": "One observation, placed on its track",
+        "description": "Where one observation was seen, placed as a dive's observations are, with its dive and project -- what the Dive map opens when it is asked to show one observation. `lat` is null when the ROV has no position within 5 seconds of it. Requires the `observations:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "observationId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The observation, with `diveId` and `projectId`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No observation with that id is on a transect with times."
+          }
+        }
+      }
+    },
     "/v2/position/transects/track": {
       "get": {
         "summary": "The transects of a site or of whole projects",
@@ -9783,6 +9848,16 @@
               "minimum": 0
             },
             "description": "Only observations where the ROV was at most this deep (m)."
+          },
+          {
+            "in": "query",
+            "name": "mosaic",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "{\"species\":[412],\"reviewStatus\":[\"unreviewed\",\"flagged\"]}"
+            },
+            "description": "A Mosaic question, as JSON: the `filters` object the Mosaic's page query takes. Only the observations it shows."
           },
           {
             "in": "query",
@@ -9944,6 +10019,16 @@
           },
           {
             "in": "query",
+            "name": "mosaic",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "{\"species\":[412],\"reviewStatus\":[\"unreviewed\",\"flagged\"]}"
+            },
+            "description": "A Mosaic question, as JSON: the `filters` object the Mosaic's page query takes. Only the observations it shows."
+          },
+          {
+            "in": "query",
             "name": "bbox",
             "required": true,
             "schema": {
@@ -10097,6 +10182,16 @@
               "minimum": 0
             },
             "description": "Only observations where the ROV was at most this deep (m)."
+          },
+          {
+            "in": "query",
+            "name": "mosaic",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "{\"species\":[412],\"reviewStatus\":[\"unreviewed\",\"flagged\"]}"
+            },
+            "description": "A Mosaic question, as JSON: the `filters` object the Mosaic's page query takes. Only the observations it shows."
           }
         ],
         "responses": {
@@ -21071,6 +21166,62 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MosaicStatusCounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/mosaic/observations/positioned": {
+      "post": {
+        "summary": "How many of a mosaic question's observations the Dive map can place",
+        "description": "Every filter applies, the status ones included. Counts the observations on a transect with times and a track, and those transects: what decides whether the Mosaic offers to show the question on the Dive map. Requires the `observations:read` permission.",
+        "tags": [
+          "V2 · Mosaic"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filters": {
+                    "$ref": "#/components/schemas/MosaicQueryFilters"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The observations the map can place, and the transects they are on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "observations": {
+                      "type": "integer"
+                    },
+                    "transects": {
+                      "type": "integer"
+                    }
+                  }
                 }
               }
             }

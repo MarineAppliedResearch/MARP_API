@@ -178,7 +178,48 @@ export const DIMENSIONS = [
     label: 'dataset', all: 'Any dataset', one: (v) => v,
     labelled: true, numeric: true,
   },
+  {
+    /* #393: one observation, as the Dive map opens it. Drawn only while it is chosen, as a
+       chip to take off: nobody picks an observation id from a list. */
+    key: 'observationId', field: 'observation_id',
+    source: 'observations.observation_id', kind: KIND.SET,
+    label: 'observation', all: 'Any observation', one: (v) => `Observation ${v}`,
+    numeric: true, chip: true,
+  },
+  {
+    /* #393: a Dive map query, carried over whole as its own parameters, so what the map
+       filtered on -- depth, site, who recorded it -- still applies here. Only the server can
+       answer it, so a row is never tested against it here. */
+    key: 'map', field: 'map',
+    source: 'a Dive map query, answered by the position routes', kind: KIND.SET,
+    label: 'dive map query', all: 'Any', one: (v) => mapSummary(v),
+    chip: true, serverOnly: true,
+  },
 ];
+
+/**
+ * A Dive map query in words, for its chip: "project 72 · species 412 · 20–40 m".
+ *
+ * @param {string} text - The map's parameters, `project=72&species=412`.
+ * @returns {string}
+ */
+export function mapSummary(text) {
+  const p = new URLSearchParams(String(text || ''));
+  const count = (key, one, many = `${one}s`) => {
+    const n = (p.get(key) || '').split(',').filter(Boolean).length;
+    return n ? `${n} ${n === 1 ? one : many}` : null;
+  };
+  const parts = [
+    count('project', 'project'), p.get('site') ? `site ${p.get('site')}` : null,
+    count('species', 'species', 'species'), count('type', 'type'), count('model', 'model'),
+    count('user', 'person', 'people'),
+    p.get('designation'),
+    p.get('from') || p.get('to') ? `${p.get('from') || 'start'} to ${p.get('to') || 'now'}` : null,
+    p.get('minDepth') || p.get('maxDepth') ? `${p.get('minDepth') || 0}–${p.get('maxDepth') || '…'} m` : null,
+    p.get('mosaic') ? 'a Mosaic question' : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'every transect';
+}
 
 /** By key, for the many places that have one and want the rest. */
 export const DIMENSION = Object.fromEntries(DIMENSIONS.map((d) => [d.key, d]));

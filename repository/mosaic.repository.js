@@ -45,6 +45,8 @@ const { SESSION_TYPE_TO_SPECIES_LIST } = require('../db/species-lists');
 const { HABITAT_SESSION_TYPE } = require('../db/habitat-keyframes');
 const thumbnailRepository = require('./observation-thumbnail.repository');
 const pictureRepository = require('./dataset-picture.repository');
+const positionRepository = require('./position.repository');
+const { scopeOf, filtersOf } = require('../service/position-query');
 
 /**
  * The cap on one page-set request: 12 pages or 600 rows, whichever binds first.
@@ -273,6 +275,19 @@ const PICTURE_STATE = `coalesce((
 /** The values `PICTURE_STATE` takes, which are all a Picture filter may ask for. */
 const PICTURE_STATES = ['available', 'preparing', 'no video', 'no image'];
 
+/**
+ * Whether the Dive map can place an observation (#393): its session is on a transect with
+ * times, and the ROV's track has a position inside them. Reads `s` (sessions).
+ *
+ * @constant
+ * @type {string}
+ */
+const POSITIONED = `EXISTS (SELECT 1 FROM transects px
+          WHERE px.id = s.transect_id AND px.start_utc IS NOT NULL AND px.end_utc IS NOT NULL
+            AND EXISTS (SELECT 1 FROM position_samples pps
+                         WHERE pps.dive_id = px.dive_id AND pps.latitude IS NOT NULL
+                           AND pps.recorded_at BETWEEN px.start_utc AND px.end_utc))`;
+
 const ROW_COLUMNS = `
         o.observation_id,
         o.version,
@@ -310,7 +325,9 @@ const ROW_COLUMNS = `
         th.full_frame_width,
         th.full_frame_height,
         th.full_frame_box,
-        hab.overlaps AS habitat_overlaps`;
+        hab.overlaps AS habitat_overlaps,
+        -- #393: on a transect with times and a track, so the Dive map can show where it was seen.
+        ${POSITIONED} AS positioned`;
 
 /**
  * Time of day, in `interval`, from the `tc` a row carries.
@@ -688,6 +705,27 @@ function predicates(filters, bind, { status = true } = {}) {
     // were made. The client still sends a name; that rename is Phase 8's.
     set('species', 'o.species_id', 'int[]');
     set('model', 'o.ml_model_id', 'int[]');
+    // One observation, or a few: what the Dive map opens when one is clicked (#393).
+    set('observationId', 'o.observation_id', 'int[]');
+
+    // A Dive map query, carried over whole as its own parameters (#393): only the observations
+    // the map draws for it. Read by the map's own reader, so it means what it meant there.
+    const maps = setValue(filters.map, 'map');
+    if (maps) {
+        for (const value of maps) {
+            if (typeof value !== 'string' || value.length > 20000) {
+                throw new MosaicRequestError('filters.map takes a Dive map query, its parameters as one string');
+            }
+            const query = Object.fromEntries(new URLSearchParams(value));
+            let sql;
+            try {
+                sql = positionRepository.mapQuerySql(scopeOf(query, { optional: true }), filtersOf(query));
+            } catch (error) {
+                throw new MosaicRequestError(`filters.map: ${error.message}`);
+            }
+            where.push(`o.observation_id IN (${sql})`);
+        }
+    }
 
     datasetPredicates(filters, bind, where);
 
@@ -1651,7 +1689,40 @@ async function counts(request = {}) {
     return row;
 }
 
+/**
+ * How many of a question's observations the Dive map can place, and on how many transects
+ * (#393): what decides whether the Mosaic offers to show the question on the map. Every
+ * filter applies, the status ones included, because the map shows exactly the tiles.
+ *
+ * @param {Object} request - `{filters}`.
+ * @returns {Promise<{observations: number, transects: number}>}
+ * @throws {MosaicRequestError} If a filter cannot be served.
+ */
+async function positioned(request = {}) {
+    const bind = binder();
+    const where = predicates(request.filters || {}, bind);
+    // The placeable transects once, rather than POSITIONED asked again for every observation.
+    const [row] = await db.sequelize.query(`
+WITH placeable AS (
+    SELECT px.id FROM transects px
+     WHERE px.start_utc IS NOT NULL AND px.end_utc IS NOT NULL
+       AND EXISTS (SELECT 1 FROM position_samples pps
+                    WHERE pps.dive_id = px.dive_id AND pps.latitude IS NOT NULL
+                      AND pps.recorded_at BETWEEN px.start_utc AND px.end_utc))
+SELECT count(*)::int AS observations, count(DISTINCT s.transect_id)::int AS transects
+  FROM observations o
+  JOIN sessions s ON s.session_id = o.session_id
+  JOIN placeable ON placeable.id = s.transect_id
+  LEFT JOIN projects p ON p.project_id = o.project_id
+ ${where.length ? `WHERE ${where.join('\n   AND ')}` : ''}`, {
+        bind: bind.values,
+        type: db.Sequelize.QueryTypes.SELECT,
+    });
+    return row;
+}
+
 module.exports = {
+    positioned,
     FACET_DIMENSIONS,
     MAX_PAGES,
     MAX_ROWS,

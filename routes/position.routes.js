@@ -15,41 +15,10 @@
 const positionRepository = require('../repository/position.repository');
 const liveMap = require('../service/live-map.service');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
+const { wholeNumber, scopeOf, filtersOf } = require('../service/position-query');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 
 const TAGS = ['Position data'];
-
-/**
- * A positive whole number from a path or query value, or a 400.
- *
- * @param {*} value
- * @param {string} name - For the error message.
- * @param {Object} [range] - { min, max, fallback }.
- * @returns {number}
- */
-function wholeNumber(value, name, { min = 1, max = Number.MAX_SAFE_INTEGER, fallback } = {}) {
-    if ((value === undefined || value === '') && fallback !== undefined) return fallback;
-    const n = Number(value);
-    if (!Number.isInteger(n) || n < min || n > max) {
-        throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `${name} must be a whole number from ${min} to ${max}.`);
-    }
-    return n;
-}
-
-/**
- * The projects (`project=1,2`) and optional site (`site=AI1`) a map view opens, or a 400.
- *
- * @param {Object} query
- * @returns {{projectIds: Array<number>, siteCode: (string|null)}}
- */
-function scopeOf(query) {
-    const parts = String(query.project ?? '').split(',').map((p) => p.trim()).filter(Boolean);
-    if (!parts.length || parts.length > 200) {
-        throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'project must list from 1 to 200 project ids, comma separated.');
-    }
-    const site = String(query.site ?? '').trim();
-    return { projectIds: parts.map((p) => wholeNumber(p, 'project')), siteCode: site || null };
-}
 
 /**
  * `bbox=west,south,east,north` in degrees, no more than a degree each way, or a 400.
@@ -67,47 +36,6 @@ function boxOf(value) {
     return { west, south, east, north };
 }
 
-/**
- * The query panel's filters, or a 400. Every one is optional; together they narrow what a scope
- * opens to the transects, and the observations on them, that match.
- *
- * @param {Object} query
- * @returns {{species: Array<number>, types: Array<string>, designation: (string|null), from: (string|null),
- *     to: (string|null), minDepth: (number|null), maxDepth: (number|null)}}
- */
-function filtersOf(query) {
-    const bad = (message) => new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message);
-    const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    const species = list(query.species);
-    const types = list(query.type);
-    const models = list(query.model);
-    const users = list(query.user);
-    if (species.length > 200) throw bad('species must list at most 200 species ids.');
-    if (models.length > 50) throw bad('model must list at most 50 model ids.');
-    if (users.length > 200) throw bad('user must list at most 200 user ids.');
-    if (types.length > 50 || types.some((t) => t.length > 64)) throw bad('type must list at most 50 observation types.');
-    const designation = String(query.designation ?? '').trim() || null;
-    if (designation && !['MPA', 'Reference', 'none'].includes(designation)) throw bad('designation must be MPA, Reference or none.');
-    const day = (v, name) => {
-        const s = String(v ?? '').trim();
-        if (!s) return null;
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw bad(`${name} must be a date, YYYY-MM-DD.`);
-        return s;
-    };
-    const metres = (v, name) => {
-        if (v === undefined || v === '') return null;
-        const n = Number(v);
-        if (!Number.isFinite(n) || n < 0 || n > 11000) throw bad(`${name} must be a depth in metres, 0 to 11000.`);
-        return n;
-    };
-    return {
-        species: species.map((s) => wholeNumber(s, 'species')), types, designation,
-        models: models.map((m) => wholeNumber(m, 'model')), users: users.map((u) => wholeNumber(u, 'user')),
-        from: day(query.from, 'from'), to: day(query.to, 'to'),
-        minDepth: metres(query.minDepth, 'minDepth'), maxDepth: metres(query.maxDepth, 'maxDepth'),
-    };
-}
-
 const filterParameters = [
     { in: 'query', name: 'species', required: false, schema: { type: 'string', example: '412,57' }, description: 'Species ids (`observations.species_id`), comma separated: only observations of these.' },
     { in: 'query', name: 'type', required: false, schema: { type: 'string', example: 'Fish,GULF_Fish' }, description: 'Session types, comma separated: only observations in these.' },
@@ -118,6 +46,7 @@ const filterParameters = [
     { in: 'query', name: 'to', required: false, schema: { type: 'string', format: 'date' }, description: 'Only transects starting on or before this UTC day.' },
     { in: 'query', name: 'minDepth', required: false, schema: { type: 'number', minimum: 0 }, description: "Only observations where the ROV was at least this deep (m) at the observation's second." },
     { in: 'query', name: 'maxDepth', required: false, schema: { type: 'number', minimum: 0 }, description: 'Only observations where the ROV was at most this deep (m).' },
+    { in: 'query', name: 'mosaic', required: false, schema: { type: 'string', example: '{"species":[412],"reviewStatus":["unreviewed","flagged"]}' }, description: "A Mosaic question, as JSON: the `filters` object the Mosaic's page query takes. Only the observations it shows." },
 ];
 
 const scopeParameters = [
@@ -220,6 +149,22 @@ function registerPositionRoutes(app) {
             const rows = await positionRepository.diveObservations(wholeNumber(req.params.diveId, 'diveId'));
             if (!rows) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No dive with that id.');
             res.json(rows);
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'observations:read',
+        path: '/api/position/observations/:observationId',
+        summary: 'One observation, placed on its track',
+        description: "Where one observation was seen, placed as a dive's observations are, with its dive and project -- what the Dive map opens when it is asked to show one observation. `lat` is null when the ROV has no position within 5 seconds of it.",
+        tags: TAGS,
+        parameters: [{ in: 'path', name: 'observationId', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'The observation, with `diveId` and `projectId`.', content: { 'application/json': { schema: { type: 'object' } } } }, 404: { description: 'No observation with that id is on a transect with times.' } },
+        handler: asyncHandler(async (req, res) => {
+            const row = await positionRepository.placedObservation(wholeNumber(req.params.observationId, 'observationId'));
+            if (!row) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'That observation is not on a transect with position data.');
+            res.json(row);
         }),
     });
 
