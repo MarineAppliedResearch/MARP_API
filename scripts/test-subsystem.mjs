@@ -160,7 +160,11 @@ const SUBSYSTEMS = {
     },
     observations: {
         describe: 'observations, keyframes, and the timecode columns',
-        suites: ['observations', 'observations-readonly', 'keyframes', 'timecode', 'timecode-resync', 'video-clock'],
+        suites: [
+            'observations', 'observations-readonly', 'keyframes', 'timecode', 'timecode-resync', 'video-clock',
+            // #396: what a highlight asks to be cut, and every refusal. ffmpeg stood in for.
+            'highlight-export',
+        ],
     },
     ml: {
         describe: 'the ML domain: datasets, training runs, epochs, metrics, models',
@@ -234,7 +238,7 @@ const SUBSYSTEMS = {
     },
     species: {
         describe: 'the species list and its pictures',
-        suites: ['species', 'species-lists', 'species-pictures', 'v2_species', 'habitat-stop-pull-items'],
+        suites: ['species', 'species-lists', 'species-pictures', 'v2_species', 'habitat-stop-pull-items', 'highlight-species'],
     },
     auth: {
         describe: 'authentication, users, and service tokens',
@@ -304,6 +308,10 @@ const SUBSYSTEMS = {
     datasets: {
         describe: 'a real dataset build. Needs the corpus and the media server; CI excludes it',
         suites: ['dataset-build-real'],
+    },
+    clips: {
+        describe: 'a real highlight cut and join (#396). Needs ffmpeg, which CI does not install',
+        suites: ['highlight-export-real'],
     },
     media: {
         describe: 'Jellyfin. Needs the live media server, which is why CI excludes it',
