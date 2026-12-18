@@ -280,29 +280,18 @@
     // is where individual observations come apart. Each base map stretches its most detailed tiles past that.
     const MAX_ZOOM = 23;
     const map = L.map('map', { renderer: L.canvas({ tolerance: 8 }), maxZoom: MAX_ZOOM }).setView([33, -105], 4);
-    // `crossOrigin` on every tile layer: the tile cache (tile-cache.js) can only keep a tile
-    // whose server allowed the page to read it; any other is stored at a size it cannot afford.
-    const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      { maxZoom: MAX_ZOOM, maxNativeZoom: 19, crossOrigin: true, attribution: '&copy; OpenStreetMap contributors' });
-    const ocean = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: MAX_ZOOM, maxNativeZoom: 13, crossOrigin: true, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' });
+    /* Every base map comes through MARP, which keeps each tile on its own disk the first time
+       anybody asks for it (/api/v2/position/tiles): after that it is served from there, to
+       everyone, with or without an internet connection. maxNativeZoom is the closest each
+       layer has anything to show; nearer, the map enlarges that tile. */
+    const tiles = (layer, nativeZoom, options) => L.tileLayer(`/api/v2/position/tiles/${layer}/{z}/{x}/{y}`,
+      { maxZoom: MAX_ZOOM, maxNativeZoom: nativeZoom, ...options });
+    const osm = tiles('osm', 19, { attribution: '&copy; OpenStreetMap contributors' });
+    const ocean = tiles('ocean', 13, { attribution: 'Tiles &copy; Esri, GEBCO, NOAA' });
     // Bathymetry. GEBCO is a global grid (~450 m cells): depth shading, best zoomed out.
-    const gebco = L.tileLayer.wms('https://wms.gebco.net/mapserv?', {
-      layers: 'GEBCO_LATEST', format: 'image/png', version: '1.3.0', maxZoom: MAX_ZOOM, crossOrigin: true, attribution: 'Bathymetry &copy; GEBCO Compilation Group',
-    });
-    // NOAA NCEI's DEM mosaic merges high-resolution coastal models, so it shows relief at survey
-    // scale. It is an ArcGIS image service, so each tile is an exportImage of the tile's box.
-    const NoaaRelief = L.TileLayer.extend({
-      getTileUrl(coords) {
-        const size = this.getTileSize();
-        const nw = this._map.unproject(coords.scaleBy(size), coords.z);
-        const se = this._map.unproject(coords.add([1, 1]).scaleBy(size), coords.z);
-        const a = L.CRS.EPSG3857.project(nw), b = L.CRS.EPSG3857.project(se);
-        return 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage'
-          + `?bbox=${a.x},${b.y},${b.x},${a.y}&bboxSR=3857&imageSR=3857&size=${size.x},${size.y}&format=png&f=image`;
-      },
-    });
-    const relief = new NoaaRelief('', { opacity: 0.55, maxZoom: MAX_ZOOM, crossOrigin: true, attribution: 'Relief &copy; NOAA NCEI' });
+    const gebco = tiles('gebco', 12, { attribution: 'Bathymetry &copy; GEBCO Compilation Group' });
+    // NOAA NCEI's DEM mosaic merges high-resolution coastal models, so it shows relief at survey scale.
+    const relief = tiles('relief', 18, { opacity: 0.55, attribution: 'Relief &copy; NOAA NCEI' });
 
     /* The base map: Ocean (Esri) unless this browser chose another, which is then remembered.
        In this browser only -- a preference, not something the server keeps. */
@@ -313,10 +302,10 @@
     (BASEMAPS[chosenBasemap] || ocean).addTo(map);
     map.on('baselayerchange', (e) => { try { localStorage.setItem(BASEMAP_KEY, e.name); } catch (err) { /* not kept */ } });
 
-    // Keep the map tiles this browser has seen, so they load from disk and work offline.
-    if ('serviceWorker' in navigator && window.isSecureContext) {
-      navigator.serviceWorker.register('tile-cache.js').catch(() => { /* tiles come from the network, as before */ });
-    }
+    // A browser that installed the earlier tile cache (a service worker) drops it and its tiles:
+    // the tiles are kept on the server now.
+    navigator.serviceWorker?.getRegistrations().then((all) => all.forEach((r) => r.unregister())).catch(() => {});
+    window.caches?.keys().then((names) => names.filter((n) => n.startsWith('marp-map-tiles-')).forEach((n) => caches.delete(n))).catch(() => {});
 
     // California MPAs: CDFW's official boundaries [ds582], fetched once: for the layer, and to
     // place the sites no file gave a designation.

@@ -14,6 +14,7 @@
 
 const positionRepository = require('../repository/position.repository');
 const liveMap = require('../service/live-map.service');
+const mapTiles = require('../service/map-tile-cache.service');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { wholeNumber, scopeOf, filtersOf } = require('../service/position-query');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
@@ -149,6 +150,39 @@ function registerPositionRoutes(app) {
             const rows = await positionRepository.diveObservations(wholeNumber(req.params.diveId, 'diveId'));
             if (!rows) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No dive with that id.');
             res.json(rows);
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'projects:read',
+        path: '/api/position/tiles/:layer/:z/:x/:y',
+        summary: "A Dive map base-map tile, kept on this server",
+        description: "The Dive map's base maps through MARP: `osm` (OpenStreetMap), `ocean` (Esri Ocean), `gebco` (GEBCO bathymetry) and `relief` (NOAA NCEI hillshade). Each tile is fetched from its server the first time anybody asks for it and kept on this server's disk, so it is served from here after -- to everyone, and without an internet connection. `z` goes no closer than the layer has anything to show (19, 13, 12 and 18).",
+        tags: TAGS,
+        parameters: [
+            { in: 'path', name: 'layer', required: true, schema: { type: 'string', enum: Object.keys(mapTiles.LAYERS) } },
+            { in: 'path', name: 'z', required: true, schema: { type: 'integer' } },
+            { in: 'path', name: 'x', required: true, schema: { type: 'integer' } },
+            { in: 'path', name: 'y', required: true, schema: { type: 'integer' } },
+        ],
+        responses: {
+            200: { description: 'The tile.', content: { 'image/png': {}, 'image/jpeg': {} } },
+            404: { description: 'No such layer, or no such tile in it.' },
+            502: { description: 'The tile is not kept here and its server could not give it.' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const [z, x, y] = [req.params.z, req.params.x, req.params.y].map(Number);
+            let found;
+            try {
+                found = await mapTiles.tile(req.params.layer, z, x, y);
+            } catch (error) {
+                throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR, 'That tile is not kept here and its map server could not be reached.');
+            }
+            if (!found) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No such map layer or tile.');
+            // A browser keeps it a week too, so a map it has drawn redraws without asking.
+            res.setHeader('Cache-Control', 'private, max-age=604800');
+            res.type(found.type).sendFile(found.file);
         }),
     });
 
