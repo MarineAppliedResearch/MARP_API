@@ -68,7 +68,7 @@ const thumbnailRepository = require('../repository/observation-thumbnail.reposit
 const reviewImageryStorage = require('./review-imagery-storage.service');
 const { ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { parseTimeSpan, absoluteFrame, ASSUMED_FPS } = require('../db/timecode');
-const { NO_KEYFRAMES_ERROR, NO_VIDEO_ERRORS } = require('../repository/observation-thumbnail.repository');
+const { NO_VIDEO_ERRORS } = require('../repository/observation-thumbnail.repository');
 const { thumbnailFilename } = require('../db/thumbnail-filename');
 const { HABITAT_SESSION_TYPE } = require('../db/habitat-keyframes');
 const { cropRectangle, interpolateBox, thumbnailCandidates } = require('./thumbnail-geometry');
@@ -488,18 +488,6 @@ function habitatMiddle(keyframes, positionFrame) {
  * @returns {Object} `{ ok: true, frame, box, subset, source }` or `{ ok: false, error, permanent }`.
  */
 function planObservation(claim, keyframes, fps = ASSUMED_FPS) {
-    if (!keyframes || keyframes.length === 0) {
-        // F6: an observation can have no keyframes at all, which means no box,
-        // which means no cropped tile, ever. This is the case that makes a
-        // permanent state necessary rather than tidy -- until a keyframe is written,
-        // which queues it again (#347).
-        return {
-            ok: false,
-            permanent: true,
-            error: NO_KEYFRAMES_ERROR,
-        };
-    }
-
     const mediaMs = parseTimeSpan(claim.mediaPosition);
 
     if (mediaMs === null) {
@@ -516,6 +504,14 @@ function planObservation(claim, keyframes, fps = ASSUMED_FPS) {
     const positionFrame = claim.gpu_job_id != null
         ? Math.ceil((mediaMs * fps) / 1000 - 1e-6)
         : absoluteFrame(mediaMs, fps);
+
+    if (!keyframes || keyframes.length === 0) {
+        /* No keyframes, so no box -- most often an observation a person recorded without
+           drawing one. It still has a moment in its video, and the whole frame at that moment
+           is its picture (#393): no subset, which is how a whole-frame tile is told from a
+           cropped one. A keyframe written later queues it again, to be cropped. */
+        return { ok: true, frame: positionFrame, box: null, subset: null, source: 'whole frame', hasNext: false };
+    }
     const observationFrame = claim.session_type === HABITAT_SESSION_TYPE
         ? habitatMiddle(keyframes, positionFrame)
         : positionFrame;
@@ -572,6 +568,8 @@ async function cropToTile(framePath, box) {
         );
     }
 
+    if (!box) return wholeFrameTile(framePath, metadata);
+
     const rectangle = cropRectangle(box, metadata.width, metadata.height);
 
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -613,6 +611,30 @@ async function cropToTile(framePath, box) {
         sourceWidth: metadata.width,
         sourceHeight: metadata.height,
         wasClamped: rectangle.wasClamped,
+    };
+}
+
+/**
+ * The tile for an observation with no box (#393): the whole frame, fitted into the square
+ * with black above and below, so nothing in it is cut away.
+ */
+async function wholeFrameTile(framePath, metadata) {
+    const buffer = await sharp(framePath)
+        .resize(THUMBNAIL_SIZE, THUMBNAIL_SIZE, { fit: 'contain', background: { r: 0, g: 0, b: 0 } })
+        .jpeg({ quality: THUMBNAIL_QUALITY })
+        .toBuffer();
+    const filename = thumbnailFilename(buffer);
+    fs.mkdirSync(STORAGE_DIR, { recursive: true });
+    fs.writeFileSync(path.join(STORAGE_DIR, filename), buffer);
+    return {
+        filename,
+        contentType: THUMBNAIL_CONTENT_TYPE,
+        byteSize: buffer.length,
+        width: THUMBNAIL_SIZE,
+        height: THUMBNAIL_SIZE,
+        sourceWidth: metadata.width,
+        sourceHeight: metadata.height,
+        wasClamped: false,
     };
 }
 
