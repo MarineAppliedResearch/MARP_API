@@ -1903,6 +1903,7 @@ async function loadGulfObservations(t, dir, entry, imp, source, aliases) {
  *   no picture times at all (dives 1 and 2) keeps its file-name time.
  * - **One project for every dive**, those the file gives no project included.
  * - **One transect a dive**, from its first second to its last, across all of its videos.
+ * - **Sites from the manifest**: the file names none, so `diveSites` says which site each dive was at.
  *
  * Each video's clock is set from the same times, where none is set yet, so a model run over it
  * is placed on the map; observations already in it are timed by it, as setting a clock does.
@@ -1930,7 +1931,7 @@ function pictureTime(r, offsetMs) {
     return utcOf(r.osd_datetime) ?? (byName && new Date(byName.getTime() + (offsetMs ?? 0)));
 }
 
-async function loadPerSecond(t, dir, entry, source) {
+async function loadPerSecond(t, dir, entry, source, lookup) {
     if (!entry.project) throw new Error('a project is required for a persecond file');
     const file = fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.csv')).map((n) => path.join(dir, n))[0];
     if (!file) throw new Error(`${dir} has no CSV`);
@@ -1956,7 +1957,11 @@ async function loadPerSecond(t, dir, entry, source) {
         if (!key) { report.problem(`a row with no dive (video ${r.video_file}); skipped`); continue; }
         const at = pictureTime(r, offsetOf.get(r.video_file));
         if (!at) { report.add('seconds with no time; skipped'); continue; }
-        if (!dives.has(key)) dives.set(key, { id: await upsertDive(t, { project, dive: key, import: imp }), start: at, end: at });
+        if (!dives.has(key)) {
+            const site = entry.diveSites?.[key] ? resolveSite(lookup, entry.siteProgram ?? 'baja', entry.diveSites[key], null) : null;
+            if (!site) report.problem(`dive ${key}: no site in the manifest`);
+            dives.set(key, { id: await upsertDive(t, { project, dive: key, site, import: imp }), site, start: at, end: at });
+        }
         const d = dives.get(key);
         if (at < d.start) d.start = at;
         if (at > d.end) d.end = at;
@@ -1974,7 +1979,7 @@ async function loadPerSecond(t, dir, entry, source) {
     await writer.flush();
 
     for (const [key, d] of dives) {
-        await upsertTransect(t, { dive: d.id, label: key, kind: 'survey', site: null, start: d.start, end: d.end, import: imp });
+        await upsertTransect(t, { dive: d.id, label: key, kind: 'survey', site: d.site, start: d.start, end: d.end, import: imp });
         await q(t, 'UPDATE dives SET start_utc = COALESCE(start_utc, :s), end_utc = COALESCE(end_utc, :e) WHERE id = :id',
             { s: d.start, e: d.end, id: d.id });
     }
@@ -2162,7 +2167,7 @@ async function loadOne(entry, dir, apply, seed, lookup, aliases) {
         else if (entry.layout === 'archive') projects = await loadArchive(t, dir, entry, source, lookup, aliases);
         else if (entry.layout === 'cimpa') projects = await loadCimpa(t, dir, entry, source, aliases);
         else if (entry.layout === 'tracks') projects = await loadTracks(t, dir, entry, source, lookup, aliases);
-        else if (entry.layout === 'persecond') projects = await loadPerSecond(t, dir, entry, source);
+        else if (entry.layout === 'persecond') projects = await loadPerSecond(t, dir, entry, source, lookup);
         else if (loaders[entry.layout]) {
             if (!entry.project) throw new Error(`a project is required for a ${entry.layout} file`);
             projects = await loaders[entry.layout](t, dir, entry.project, source, lookup);
