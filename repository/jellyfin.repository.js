@@ -55,6 +55,12 @@ const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middlewa
  *
  * @class JellyfinRepository
  */
+/** Faster than any survey camera records: a nominal rate above it is a time base. */
+const MAX_PLAUSIBLE_FPS = 240;
+
+/** How far a nominal rate may sit above the average and still be a frame rate (#231's gaps are a few percent). */
+const MAX_REAL_OVER_AVERAGE = 1.5;
+
 class JellyfinRepository {
 
     constructor() {
@@ -503,11 +509,19 @@ class JellyfinRepository {
 
         // A rate Jellyfin leaves out, or reports as zero, is no rate at all.
         const rate = (value) => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
+        const average = rate(video.AverageFrameRate);
+        let real = rate(video.RealFrameRate);
 
-        return {
-            averageFrameRate: rate(video.AverageFrameRate),
-            realFrameRate: rate(video.RealFrameRate),
-        };
+        /* A nominal rate no camera records at is the container's time base, not a frame rate:
+           the Deep Trekker videos of BAJA 2026 report 10000 beside an average of about 30.
+           Used as one, every frame number is a ten-thousandth of a second and the tracker ends
+           each track within milliseconds. The average stands in for it, as the one real rate
+           there is. A nominal rate near the average, gaps and all, is kept as it is (#231). */
+        if (real && average && (real > MAX_PLAUSIBLE_FPS || real > average * MAX_REAL_OVER_AVERAGE)) {
+            real = average;
+        }
+
+        return { averageFrameRate: average, realFrameRate: real };
     }
 
     /**

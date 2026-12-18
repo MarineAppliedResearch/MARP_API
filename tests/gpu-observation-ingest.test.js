@@ -2126,6 +2126,23 @@ describe('Reading a video\'s frame rate from Jellyfin (#231)', () => {
             .resolves.toEqual({ averageFrameRate: null, realFrameRate: null });
     });
 
+    it('takes the average for a nominal rate no camera records at (BAJA 2026\'s 10000)', async () => {
+        answerWith({ Items: [{ MediaSources: [{ MediaStreams: [{ Type: 'Video', AverageFrameRate: 29.85, RealFrameRate: 10000 }] }] }] });
+
+        await expect(jellyfinRepository.getVideoFrameRate(ITEM_231))
+            .resolves.toEqual({ averageFrameRate: 29.85, realFrameRate: 29.85 });
+    });
+
+    it('takes the average for a nominal rate far above it, and keeps one within reach of it', async () => {
+        answerWith({ Items: [{ MediaSources: [{ MediaStreams: [{ Type: 'Video', AverageFrameRate: 30, RealFrameRate: 120 }] }] }] });
+        await expect(jellyfinRepository.getVideoFrameRate(ITEM_231))
+            .resolves.toEqual({ averageFrameRate: 30, realFrameRate: 30 });
+
+        answerWith({ Items: [{ MediaSources: [{ MediaStreams: [{ Type: 'Video', AverageFrameRate: 59.94, RealFrameRate: 60 }] }] }] });
+        await expect(jellyfinRepository.getVideoFrameRate(ITEM_231))
+            .resolves.toEqual({ averageFrameRate: 59.94, realFrameRate: 60 });
+    });
+
     it('answers null for an item with no video stream', async () => {
         answerWith({ Items: [{ MediaSources: [{ MediaStreams: [{ Type: 'Audio' }] }] }] });
 
