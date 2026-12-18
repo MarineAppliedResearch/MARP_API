@@ -30,7 +30,7 @@ import { MarpApi } from './api/index.js';
  */
 const METHODS = [
   'load', 'whoami',
-  'query', 'queryPages', 'counts', 'facets',
+  'query', 'queryPages', 'counts', 'facets', 'positioned',
   'commitPage', 'setSpecies',
   'retryThumbnails', 'requestThumbnailReplacement', 'thumbnailUrl',
   'requestFullFrame', 'fullFrameUrl',

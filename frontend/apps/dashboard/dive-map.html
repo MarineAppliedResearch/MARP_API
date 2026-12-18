@@ -1,0 +1,1680 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Dive map</title>
+  <!-- Experimental (#393, R10): what can be drawn from the position tables. Leaflet and
+       OpenStreetMap tiles load from the internet, as the dashboard's mockup map already does. -->
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    :root { --bg: var(--navy-1000); --panel: var(--navy-900); --accent: var(--cyan-400); --accent-2: var(--cyan-500); }
+    html, body { height: 100%; }
+    body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; }
+    .navbar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+    .navbar .navbar-brand, .navbar .btn { color: var(--white) !important; }
+    /* Bootstrap's outline hover is white, under white text; a phone keeps it after a tap. */
+    .navbar .btn-outline-light:hover, .navbar .btn-outline-light:active, .navbar .btn-outline-light:focus-visible { background: rgba(255,255,255,.18) !important; }
+    #queryButton[aria-expanded="true"] { background: rgba(255,255,255,.28) !important; }
+    .marp-brand-logo { height: 24px; width: auto; display: block; }
+    .layout { flex: 1; display: flex; min-height: 0; }
+    .side { width: 380px; max-width: 45vw; background: var(--panel); overflow-y: auto; padding: 12px; border-right: 1px solid rgba(255,255,255,.06); }
+    #map { flex: 1; min-height: 0; }
+    .form-select { background-color: var(--bg); color: var(--text); border-color: rgba(255,255,255,.15); }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .dive { border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; cursor: pointer; }
+    .dive:hover { border-color: var(--accent); }
+    .dive.active { border-color: var(--accent); background: rgba(34,211,238,.08); }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+    .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
+    .transect:hover { color: var(--accent); }
+    .badge-kind { font-size: .7rem; }
+    .legend { background: rgba(10,20,35,.85); color: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-size: .8rem; line-height: 1.5; }
+    .legend i { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
+    .leaflet-popup-content { font-size: .85rem; }
+    .obs-thumb { display: block; width: 220px; max-width: 100%; margin-top: 6px; border-radius: 4px; }
+    .obs-thumb[hidden] { display: none; }
+    /* The live view: a button lit while watching, the ROV where each piece has got to, and a ring
+       where each new observation lands. */
+    #liveButton[aria-pressed="true"] { background: #ef4444 !important; border-color: #ef4444 !important; }
+    #liveButton[aria-pressed="true"] .bi { animation: live-blink 1.6s ease-in-out infinite; }
+    @keyframes live-blink { 50% { opacity: .35; } }
+    .live-panel { background: rgba(10,20,35,.9); color: #e2e8f0; padding: 8px 10px; border-radius: 6px; font-size: .8rem;
+      line-height: 1.45; width: 300px; max-width: calc(100vw - 30px); max-height: 40vh; overflow-y: auto; }
+    .live-panel.folded { width: auto; padding: 6px 10px; }
+    .live-panel .live-head { cursor: pointer; user-select: none; }
+    .live-line-label { background: rgba(10,20,35,.85); color: #f8fafc; border: 0; font-weight: 600; font-size: .72rem; }
+    .live-line-label::before { display: none; }
+    .live-panel .live-piece { cursor: pointer; padding: 2px 0; }
+    .live-panel .live-piece:hover { color: var(--accent); }
+    .live-rov { position: relative; }
+    .live-rov .dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%;
+      border: 3px solid #f8fafc; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
+    .live-rov .halo { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%;
+      animation: live-halo 2s ease-out infinite; }
+    @keyframes live-halo { from { transform: scale(1); opacity: .8; } to { transform: scale(3.2); opacity: 0; } }
+    .live-rov .tag { position: absolute; left: 14px; top: -10px; white-space: nowrap; font-size: .72rem; font-weight: 600;
+      background: rgba(10,20,35,.85); color: #f8fafc; padding: 1px 5px; border-radius: 3px; }
+    .live-ping { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%;
+      border: 3px solid currentColor; animation: live-ping 1.8s ease-out forwards; pointer-events: none; }
+    @keyframes live-ping { from { transform: scale(.2); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
+    /* On a desktop the panel sits beside the map; the phone-only controls are hidden. */
+    .sheet-handle, .key-toggle { display: none; }
+
+    /* The query panel: slides over the map's right edge (all of it on a phone). */
+    .layout { position: relative; }
+    .query {
+      position: absolute; top: 0; right: 0; bottom: 0; z-index: 1200; width: 360px; max-width: 100%;
+      background: var(--panel); border-left: 1px solid rgba(255,255,255,.12); box-shadow: -6px 0 18px rgba(0,0,0,.45);
+      padding: 12px; overflow-y: auto; transform: translateX(100%); visibility: hidden;
+      transition: transform .25s ease, visibility .25s;
+    }
+    .query.open { transform: none; visibility: visible; }
+    .query .form-control, .query .form-select { background-color: var(--bg); color: var(--text); border-color: rgba(255,255,255,.15); color-scheme: dark; }
+    .query .form-label { margin: 10px 0 4px; }
+    .query-matches { max-height: 200px; overflow-y: auto; }
+    .query-match { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid rgba(255,255,255,.06); color: var(--text); padding: 6px 4px; font-size: .85rem; }
+    .query-match:hover { color: var(--accent); }
+    .chip { display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 4px 0; padding: 2px 2px 2px 10px; font-size: .8rem;
+      background: rgba(34,211,238,.15); border: 1px solid rgba(34,211,238,.4); border-radius: 12px; }
+    .chip button { background: none; border: 0; color: var(--text); font-size: 1rem; line-height: 1; padding: 0 6px; }
+    .query-count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--white); color: var(--navy-1000); font-size: .75rem; font-weight: 600; }
+
+    /*
+     * A phone: the map fills the screen and the panel is a sheet over its bottom edge, collapsed
+     * to a handle until tapped. The layer list folds into a button and the colour key opens from
+     * one, so the map is not covered by default.
+     */
+    @media (max-width: 768px) {
+      .navbar .badge, .nav-text { display: none; }
+      html, body { overflow: hidden; }
+      .layout { display: block; position: relative; }
+      #map { position: absolute; inset: 0; }
+      .side {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 1100;
+        width: 100%; max-width: none; height: 70vh; padding: 0 12px 12px;
+        border-right: 0; border-top: 1px solid rgba(255,255,255,.12); border-radius: 14px 14px 0 0;
+        box-shadow: 0 -6px 18px rgba(0,0,0,.45);
+        transform: translateY(calc(100% - 56px)); transition: transform .25s ease;
+      }
+      .side.open { transform: none; }
+      .sheet-handle {
+        display: flex; align-items: center; gap: 8px; width: calc(100% + 24px); margin: 0 -12px 8px; height: 56px;
+        padding: 6px 14px 0; position: sticky; top: 0; z-index: 2; background: var(--panel); color: var(--text);
+        border: 0; border-radius: 14px 14px 0 0; text-align: left; font-size: .95rem;
+      }
+      .sheet-handle::before {
+        content: ''; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px;
+        border-radius: 2px; background: rgba(255,255,255,.3);
+      }
+      .sheet-handle #sheetSummary { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .side.open .sheet-handle .bi-chevron-up { transform: rotate(180deg); }
+      .leaflet-bottom { bottom: 56px; }
+      .dive { padding: 10px; }
+      .transect { padding: 9px 0 9px 16px; font-size: .9rem; }
+      #projectList label { padding: 6px 0 !important; }
+      .key-toggle { display: block; }
+      .map-key { display: none; }
+      body.key-open .map-key { display: block; max-height: 45vh; overflow-y: auto; }
+      .legend { font-size: .72rem; }
+      .query { width: 100%; border-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-expand sticky-top">
+    <div class="container-fluid">
+      <a class="navbar-brand d-flex align-items-center gap-2" href="/apps/dashboard/index.html">
+        <img src="/assets/images/marp-logo-compact.png" alt="MARP" class="marp-brand-logo">
+        <span>Dive map</span> <span class="badge bg-dark ms-1">experimental</span>
+      </a>
+      <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-outline-light btn-sm" type="button" id="liveButton" aria-pressed="false"
+                title="Watch the GPU workers: where each video is being processed, and each observation as it is written">
+          <i class="bi bi-broadcast"></i><span class="nav-text"> Live</span>
+        </button>
+        <button class="btn btn-outline-light btn-sm" type="button" id="queryButton" aria-expanded="false" aria-controls="queryPanel">
+          <i class="bi bi-funnel"></i><span class="nav-text"> Query</span><span class="query-count" id="queryCount" hidden></span>
+        </button>
+        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="nav-text"> Dashboard</span></a>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                  aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+            <hr class="account__rule">
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <div class="layout">
+    <aside class="side">
+      <button type="button" class="sheet-handle" id="sheetHandle" aria-expanded="false" aria-controls="diveList">
+        <i class="bi bi-list"></i><span id="sheetSummary">Projects and dives</span><i class="bi bi-chevron-up"></i>
+      </button>
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="form-label small mb-0">Projects</span>
+        <span><button class="btn btn-link btn-sm p-0 me-2" type="button" id="selectAll">All</button><button class="btn btn-link btn-sm p-0" type="button" id="selectNone">None</button></span>
+      </div>
+      <div id="projectList" class="mb-2 small" style="max-height:220px;overflow-y:auto"><span class="muted">Loading…</span></div>
+      <div class="muted mb-2" id="projectInfo"></div>
+      <p class="text-danger small" id="error" hidden></p>
+      <div id="diveList"></div>
+    </aside>
+    <div id="map" aria-label="Map of dives and transects"></div>
+    <section class="query" id="queryPanel" aria-label="Query the transects and observations">
+      <div class="d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-funnel"></i> Query</strong>
+        <button type="button" class="btn-close btn-close-white" id="queryClose" aria-label="Close the query"></button>
+      </div>
+      <div class="muted mt-1" id="queryWhere"></div>
+
+      <label class="form-label small" for="speciesSearch">Species</label>
+      <div id="speciesChosen"></div>
+      <input class="form-control form-control-sm" id="speciesSearch" type="search" autocomplete="off"
+             placeholder="Search by common or scientific name">
+      <div id="speciesMatches" class="query-matches"></div>
+
+      <span class="form-label small d-block">Observation type</span>
+      <div id="typeList" class="small"><span class="muted">Loading…</span></div>
+
+      <div id="modelSection" hidden>
+        <span class="form-label small d-block">Found by model</span>
+        <div id="modelList" class="small"></div>
+      </div>
+
+      <label class="form-label small" for="queryPerson">Recorded by</label>
+      <select class="form-select form-select-sm" id="queryPerson"><option value="">Anyone</option></select>
+
+      <label class="form-label small" for="querySite">Site</label>
+      <input class="form-control form-control-sm" id="querySite" list="siteOptions" autocomplete="off" placeholder="Any site">
+      <datalist id="siteOptions"></datalist>
+
+      <label class="form-label small" for="queryDesignation">MPA or reference</label>
+      <select class="form-select form-select-sm" id="queryDesignation">
+        <option value="">Any</option><option value="MPA">MPA</option><option value="Reference">Reference</option>
+        <option value="none">None recorded</option>
+      </select>
+
+      <span class="form-label small d-block">Transect date (UTC)</span>
+      <div class="d-flex gap-2 align-items-center">
+        <input class="form-control form-control-sm" type="date" id="queryFrom" aria-label="From">
+        <span class="muted">to</span>
+        <input class="form-control form-control-sm" type="date" id="queryTo" aria-label="To">
+      </div>
+
+      <span class="form-label small d-block">ROV depth at the observation (m)</span>
+      <div class="d-flex gap-2 align-items-center">
+        <input class="form-control form-control-sm" type="number" min="0" step="1" id="queryMinDepth" aria-label="Shallowest" placeholder="from">
+        <span class="muted">to</span>
+        <input class="form-control form-control-sm" type="number" min="0" step="1" id="queryMaxDepth" aria-label="Deepest" placeholder="to">
+      </div>
+
+      <div class="d-flex gap-2 mt-3">
+        <button type="button" class="btn btn-info btn-sm flex-fill" id="queryRun"><i class="bi bi-search"></i> Show on the map</button>
+        <button type="button" class="btn btn-outline-light btn-sm" id="queryClear">Clear</button>
+      </div>
+      <p class="small mt-2 mb-0" id="queryMessage" hidden></p>
+      <p class="muted small mt-2">A species, a type or a depth keeps only the transects where something matched; the
+        orange circles say how many. Zoom in to see the matching observations themselves.</p>
+    </section>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/apps/dashboard/mpa-at.js"></script>
+  <script src="/apps/dashboard/depth-range.js"></script>
+  <script>
+    'use strict';
+
+    // ---- small helpers -------------------------------------------------------------
+    const $ = (id) => document.getElementById(id);
+    // A phone gets the panel as a sheet over the map (see the stylesheet); the same width as there.
+    const phone = window.matchMedia('(max-width: 768px)');
+
+    /*
+     * The sheet. Collapsed it is a handle saying what is selected or open; a tap slides the list
+     * up. Opening a dive, a site, a project or a transect drops it again, to show the map.
+     */
+    let baseSummary = 'Projects and dives';
+    function setSheet(open) {
+      document.querySelector('.side').classList.toggle('open', open);
+      $('sheetHandle').setAttribute('aria-expanded', String(open));
+    }
+    function sheetShowsMap() { if (phone.matches) setSheet(false); }
+    function setSheetSummary(text) { $('sheetSummary').textContent = text; }
+    // A popup opened near the bottom would sit under the sheet's handle: pan it clear of it.
+    if (phone.matches) L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, 10], autoPanPaddingBottomRight: [10, 72] });
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const utc = (t) => (t ? new Date(t).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—');
+    const mins = (a, b) => (a && b ? Math.round((new Date(b) - new Date(a)) / 60000) + ' min' : '');
+    const num = (v, unit, dp = 1) => (v === null || v === undefined ? '—' : `${Number(v).toFixed(dp)}${unit}`);
+    // One colour per dive, cycling; enough to tell neighbours apart.
+    const PALETTE = ['#22d3ee', '#f472b6', '#a3e635', '#fbbf24', '#818cf8', '#fb7185', '#34d399', '#f97316', '#60a5fa', '#e879f9'];
+    const colourOf = (i) => PALETTE[i % PALETTE.length];
+    const SITE_COLOUR = { MPA: '#22d3ee', Reference: '#fbbf24' };
+
+    async function getJson(url) {
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (!r.ok) {
+        let msg = `${url} failed (${r.status})`;
+        try { msg = (await r.json()).error.message || msg; } catch (e) { /* keep the status */ }
+        throw new Error(msg);
+      }
+      return r.json();
+    }
+    function showError(e) { $('error').hidden = false; $('error').textContent = e.message || String(e); }
+
+    // ---- map -----------------------------------------------------------------------
+    // A wider click tolerance: a track is a couple of pixels wide.
+    // Deeper than any tile service: tracks and observations are drawn here and stay sharp, and close in
+    // is where individual observations come apart. Each base map stretches its most detailed tiles past that.
+    const MAX_ZOOM = 23;
+    const map = L.map('map', { renderer: L.canvas({ tolerance: 8 }), maxZoom: MAX_ZOOM }).setView([33, -105], 4);
+    /* Every base map comes through MARP, which keeps each tile on its own disk the first time
+       anybody asks for it (/api/v2/position/tiles): after that it is served from there, to
+       everyone, with or without an internet connection. maxNativeZoom is the closest each
+       layer has anything to show; nearer, the map enlarges that tile. */
+    const tiles = (layer, nativeZoom, options) => L.tileLayer(`/api/v2/position/tiles/${layer}/{z}/{x}/{y}`,
+      { maxZoom: MAX_ZOOM, maxNativeZoom: nativeZoom, ...options });
+    const osm = tiles('osm', 19, { attribution: '&copy; OpenStreetMap contributors' });
+    const ocean = tiles('ocean', 13, { attribution: 'Tiles &copy; Esri, GEBCO, NOAA' });
+    // Bathymetry. GEBCO is a global grid (~450 m cells): depth shading, best zoomed out.
+    const gebco = tiles('gebco', 12, { attribution: 'Bathymetry &copy; GEBCO Compilation Group' });
+    // NOAA NCEI's DEM mosaic merges high-resolution coastal models, so it shows relief at survey scale.
+    const relief = tiles('relief', 18, { opacity: 0.55, attribution: 'Relief &copy; NOAA NCEI' });
+
+    /* The base map: Ocean (Esri) unless this browser chose another, which is then remembered.
+       In this browser only -- a preference, not something the server keeps. */
+    const BASEMAPS = { 'OpenStreetMap': osm, 'Ocean (Esri)': ocean, 'Bathymetry (GEBCO)': gebco };
+    const BASEMAP_KEY = 'marp.diveMap.basemap';
+    let chosenBasemap = null;
+    try { chosenBasemap = localStorage.getItem(BASEMAP_KEY); } catch (e) { /* storage refused: the default */ }
+    (BASEMAPS[chosenBasemap] || ocean).addTo(map);
+    map.on('baselayerchange', (e) => { try { localStorage.setItem(BASEMAP_KEY, e.name); } catch (err) { /* not kept */ } });
+
+    // A browser that installed the earlier tile cache (a service worker) drops it and its tiles:
+    // the tiles are kept on the server now.
+    navigator.serviceWorker?.getRegistrations().then((all) => all.forEach((r) => r.unregister())).catch(() => {});
+    window.caches?.keys().then((names) => names.filter((n) => n.startsWith('marp-map-tiles-')).forEach((n) => caches.delete(n))).catch(() => {});
+
+    // California MPAs: CDFW's official boundaries [ds582], fetched once: for the layer, and to
+    // place the sites no file gave a designation.
+    const MPA_URL = 'https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query'
+      + '?where=1%3D1&outFields=NAME,FULLNAME,Type,Study_Regi,Area_sq_mi&outSR=4326&maxAllowableOffset=0.0002&geometryPrecision=5&f=geojson';
+    const MPA_COLOUR = { SMR: '#ef4444', FMR: '#b91c1c', SMCA: '#f59e0b', FMCA: '#d97706', 'SMCA (No-Take)': '#f97316',
+      SMP: '#a78bfa', SMRMA: '#22c55e', 'Special Closure': '#64748b' };
+    const mpaLayer = L.featureGroup();
+    let mpaLoaded = false;
+    let mpaBoundaries = null;
+    const loadMpaBoundaries = () => (mpaBoundaries = mpaBoundaries
+      || fetch(MPA_URL).then((r) => { if (!r.ok) throw new Error(`MPA boundaries failed (${r.status})`); return r.json(); })
+        .catch((e) => { mpaBoundaries = null; throw e; }));
+    mpaLayer.on('add', async () => {
+      if (mpaLoaded) return;
+      mpaLoaded = true;
+      try {
+        const fc = await loadMpaBoundaries();
+        L.geoJSON(fc, {
+          style: (f) => ({ color: MPA_COLOUR[f.properties.Type] || '#e2e8f0', weight: 1.5, fillOpacity: 0.15 }),
+          onEachFeature: (f, layer) => layer.bindPopup(
+            `<strong>${esc(f.properties.FULLNAME || f.properties.NAME)}</strong>`
+            + `<div>${esc(f.properties.Type)} · ${esc(f.properties.Study_Regi || '')}</div>`
+            + `<div class="muted">${f.properties.Area_sq_mi ? Number(f.properties.Area_sq_mi).toFixed(2) + ' sq mi' : ''}</div>`),
+        }).addTo(mpaLayer);
+        mpaLayer.bringToBack();
+      } catch (e) { mpaLoaded = false; showError(e); }
+    });
+
+    const diveLayer = L.featureGroup().addTo(map);
+    const transectLayer = L.featureGroup().addTo(map);
+    const siteLayer = L.featureGroup().addTo(map);
+
+    // ---- depth along the tracks, from the ROV's own readings -----------------------
+    // Viridis: perceptually even, and readable over a blue sea. Shallow is yellow, deep purple.
+    const VIRIDIS = ['#fde725', '#b5de2b', '#6ece58', '#35b779', '#1f9e89', '#26828e', '#31688e', '#3e4989', '#482878', '#440154'];
+    const DEPTH_BANDS = VIRIDIS.length;
+    let depthRange = { min: 0, max: 100 };
+    const depthLayer = L.featureGroup();
+    const bandOf = (d) => (d === null || d === undefined ? -1
+      : Math.max(0, Math.min(DEPTH_BANDS - 1, Math.floor((d - depthRange.min) / ((depthRange.max - depthRange.min) || 1) * DEPTH_BANDS))));
+
+    /*
+     * The depth colours follow what is being looked at (depth-range.js): the tracks in view, or
+     * the open dive's alone. Every depth line drawn is kept here so it can be recoloured when the
+     * view moves -- a 30 m dive inside a 20-476 m selection would otherwise be one colour.
+     */
+    const depthLines = [];   // { feature, layer, weight, onClick }
+    let depthInView = false;
+    function addDepthLine(feature, group, weight, onClick) {
+      const layer = L.featureGroup().addTo(group);
+      depthLines.push({ feature, layer, weight, onClick, group });
+      drawDepthLine(feature, layer, weight, onClick);
+    }
+    function refreshDepthRange() {
+      const focus = activeDiveTrack ? [activeDiveTrack] : scope ? [...scope.tracks.values()] : depthLines.map((x) => x.feature);
+      const bounds = map.getBounds();
+      const r = depthRangeOf(focus, (lat, lon) => bounds.contains([lat, lon]));
+      if (!r) return;
+      const changed = Math.abs(r.min - depthRange.min) >= 0.5 || Math.abs(r.max - depthRange.max) >= 0.5;
+      depthRange = { min: r.min, max: r.max };
+      depthInView = r.inView;
+      depthLegendBody();
+      if (!changed || !map.hasLayer(depthLayer)) return;
+      for (const x of depthLines) { x.layer.clearLayers(); drawDepthLine(x.feature, x.layer, x.weight, x.onClick); }
+    }
+    let depthTimer = null;
+    map.on('moveend', () => { clearTimeout(depthTimer); depthTimer = setTimeout(refreshDepthRange, 150); });
+
+    /**
+     * Draw a track as runs of one colour each: consecutive points in the same depth band are
+     * one polyline, so a dive is tens of lines rather than thousands.
+     */
+    function drawDepthLine(feature, group, weight, onClick) {
+      const c = feature.geometry.coordinates;
+      const depths = feature.properties.depths;
+      let run = [[c[0][1], c[0][0]]];
+      let band = bandOf(depths[0]);
+      const flush = () => {
+        if (run.length < 2) return;
+        L.polyline(run, { color: band < 0 ? '#94a3b8' : VIRIDIS[band], weight, opacity: 0.95 })
+          .on('click', (e) => onClick(e)).addTo(group);
+      };
+      for (let i = 1; i < c.length; i++) {
+        const b = bandOf(depths[i]);
+        run.push([c[i][1], c[i][0]]);
+        if (b !== band) { flush(); run = [[c[i][1], c[i][0]]]; band = b; }
+      }
+      flush();
+    }
+
+    const depthLegend = L.control({ position: 'bottomleft' });
+    depthLegend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.id = 'depthLegend'; return d; };
+    function depthLegendBody() {
+      const el = document.getElementById('depthLegend');
+      if (!el) return;
+      el.innerHTML = `<div><strong>ROV depth</strong> <span class="muted">${activeDiveTrack ? 'this dive' : scope ? (scope.filtered ? 'this query' : scope.siteCode ? 'this site' : 'this project') : 'all tracks'}${depthInView ? ', in view' : ''}</span></div>`
+        + `<div style="height:10px;width:180px;background:linear-gradient(90deg,${VIRIDIS.join(',')})"></div>`
+        + `<div class="d-flex justify-content-between"><span>${depthRange.min.toFixed(0)} m</span><span>${depthRange.max.toFixed(0)} m</span></div>`;
+    }
+    depthLayer.on('add', () => { depthLegend.addTo(map); refreshDepthRange(); });
+    depthLayer.on('remove', () => depthLegend.remove());
+
+    // ---- observations, once zoomed in on an open dive --------------------------------
+    // A dive can hold thousands; drawn only close in, where they can be told apart.
+    const OBS_ZOOM = 16;
+    const obsLayer = L.featureGroup().addTo(map);
+    // A query's matches per transect, drawn while zoomed out; the observations replace them close in.
+    const hitLayer = L.featureGroup().addTo(map);
+    const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
+    let diveObservations = [];
+    let activeDiveTrack = null;   // the open dive's fine track feature, for habitat ranges
+    let activeTransects = new Map();  // the open dive's transect features, by id, for the live view
+    // Habitat is a range along the track, coloured by what was recorded.
+    const HABITAT_COLOUR = {
+      Rock: '#ef4444', Boulder: '#f97316', Cobble: '#eab308', Gravel: '#a3e635', Sand: '#fde68a', Mud: '#92400e',
+      'Rubble 1': '#facc15', 'Rubble 2': '#fbbf24', 'TYPE 1': '#c084fc', 'TYPE 2': '#818cf8', 'TYPE 3': '#38bdf8', 'TYPE 4': '#2dd4bf',
+      'Off Transect': '#64748b', Stop: '#94a3b8', Pull: '#94a3b8',
+    };
+    const habitatColour = (name) => HABITAT_COLOUR[(name || '').trim()] || '#4ade80';
+    const isHabitat = (o) => /habitat/i.test(o.sessionType || '');
+
+    /** The track from a range's start to its end: its two ends, and every track point between. */
+    function rangeLine(o) {
+      const pts = [[o.lat, o.lon]];
+      const track = activeDiveTrack || scope?.tracks.get(o.transectId);
+      if (track) {
+        const c = track.geometry.coordinates, t = track.properties.times;
+        const a = new Date(o.observedUtc).getTime(), b = new Date(o.endUtc).getTime();
+        for (let i = 0; i < c.length; i++) {
+          const ti = new Date(t[i]).getTime();
+          if (ti > a && ti < b) pts.push([c[i][1], c[i][0]]);
+        }
+      }
+      pts.push([o.endLat, o.endLon]);
+      return pts;
+    }
+
+    /**
+     * Open an observation in the Mosaic's video page, at its moment, with every other
+     * observation in that video boxed. The same window the Mosaic uses, reused the same way
+     * (`marp-mosaic-review/src/ui/video-window.js`): a page already showing the player is told
+     * the next observation over the channel, so it seeks rather than reloads.
+     */
+    const VIDEO_WINDOW = 'marp-mosaic-video';
+    /*
+     * The Mosaic, at one observation or at the query the map is showing (#393). Every review
+     * status, so it shows what the map shows rather than only what is left to review. A query
+     * that came from the Mosaic goes back to the Mosaic's own address.
+     */
+    const MOSAIC_WINDOW = 'marp-mosaic';
+    const MOSAIC = '/apps/marp-mosaic-review/index.html';
+    const EVERY_STATUS = 'reviewStatus=unreviewed,flagged,reviewed';
+    /* One observation, among its own: the same species on the same transect, found by the same
+       model -- or recorded by the same person, found by no model. `focus` outlines it there. */
+    function mosaicObservationUrl(o) {
+      const q = new URLSearchParams({ transect: o.transectId });
+      if (o.speciesId !== null && o.speciesId !== undefined) q.set('species', o.speciesId);
+      if (o.modelId) q.set('model', o.modelId);
+      else { q.set('model', 'none'); if (o.userId) q.set('user', o.userId); }
+      return `${MOSAIC}?map=${encodeURIComponent(q.toString())}&${EVERY_STATUS}&focus=${Number(o.observationId)}`;
+    }
+    /* A transect or a site in the Mosaic, with the query the map is showing narrowed to it: worked
+       out when its popup opens, so it is the query on screen then. */
+    function mosaicNarrowedUrl(narrow) {
+      const q = new URLSearchParams(scope?.filtered ? scope.q : '');
+      q.delete('site'); q.delete('transect');
+      for (const [k, v] of Object.entries(narrow)) q.set(k, v);
+      return `${MOSAIC}?map=${encodeURIComponent(q.toString())}&${EVERY_STATUS}`;
+    }
+    const mosaicQueryUrl = (s) => (s.back !== null ? `${MOSAIC}${s.back}` : `${MOSAIC}?map=${encodeURIComponent(s.q)}&${EVERY_STATUS}`);
+    const videoUrl = (observationId) => '/apps/marp-mosaic-review/inspect.html#'
+      + encodeURIComponent(JSON.stringify({ type: 'show', observationId, filters: {} }));
+
+    /**
+     * A link click: when the video window is already showing the player, tell it the next
+     * observation so it seeks, and stay here. Otherwise let the link open the page itself --
+     * an ordinary link, so it works wherever links do, a new tab included.
+     */
+    function openVideo(event, observationId) {
+      if (typeof BroadcastChannel === 'undefined') return;
+      let win = null;
+      try { win = window.open('', VIDEO_WINDOW); } catch (e) { win = null; }
+      let showingPlayer = false;
+      try { showingPlayer = Boolean(win) && win.location.pathname.endsWith('/inspect.html'); } catch (e) { showingPlayer = false; }
+      if (!showingPlayer) return;
+      event.preventDefault();
+      new BroadcastChannel(VIDEO_WINDOW).postMessage({ type: 'show', observationId, filters: {} });
+      win.focus();
+    }
+
+    /* Drawn once when the zoom crosses OBS_ZOOM, not on every pan: opening a popup pans the
+       map, and a redraw on that pan would throw the popup away with its marker. */
+    let obsDrawn = false;
+    const obsMarkers = new Map();   // observation id -> its layer, while drawn
+    function renderObservations(force = false) {
+      const hint = document.getElementById('obsHint');
+      const placed = diveObservations.filter((o) => o.lat !== null);
+      const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
+      if (!want) {
+        obsLayer.clearLayers(); obsDrawn = false;
+        if (hint) hint.textContent = scope ? `Zoom in to see the ${scope.filtered ? 'matching ' : ''}observations in view.`
+          : diveObservations.length ? `Zoom in to see ${placed.length.toLocaleString()} observations on this dive.` : '';
+        return;
+      }
+      if (obsDrawn && !force) return;
+      obsLayer.clearLayers(); obsDrawn = true;
+      if (hint) hint.textContent = `${placed.length.toLocaleString()} observations shown`
+        + (placed.length < diveObservations.length ? ` (${diveObservations.length - placed.length} with no position at their second)` : '') + '.';
+      // Habitat ranges first, so the point observations sit on top of them.
+      const ranged = placed.filter((o) => isHabitat(o) && o.endUtc && o.endLat !== null);
+      const points = placed.filter((o) => !ranged.includes(o));
+      obsMarkers.clear();
+      for (const o of [...ranged, ...points]) obsMarkers.set(String(o.observationId), drawObservation(o, obsLayer));
+    }
+    /** One observation on a layer: a habitat range along the track, anything else a dot. */
+    function drawObservation(o, layer) {
+      if (isHabitat(o) && o.endUtc && o.endLat !== null) {
+        return L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' })
+          .bindPopup(() => `<strong>${esc(o.comname || 'habitat')}</strong> <span class="muted">habitat range</span>`
+            + `<div>${esc(o.sessionType)} · transect ${esc(o.transect)}</div>`
+            + `<div class="muted">${utc(o.observedUtc)} → ${utc(o.endUtc).slice(11)} (${Math.round((new Date(o.endUtc) - new Date(o.observedUtc)) / 1000)} s)</div>`
+            + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
+            + foundBy(o)
+            + `<div class="muted">observation ${o.observationId}</div>`
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
+            + thumbnail(o))
+          .addTo(layer);
+      }
+      return L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: OBS_COLOUR(o.sessionType) })
+        .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
+          + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
+          + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
+          + foundBy(o)
+          + `<div class="muted">observation ${o.observationId}</div>`
+          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
+          + thumbnail(o))
+        .addTo(layer);
+    }
+    /* Who an observation came from: the model that found it, with its confidence, or the person
+       who recorded it. A model's run also records whoever submitted it, so the model comes first. */
+    function foundBy(o) {
+      if (o.modelId) return `<div><i class="bi bi-cpu"></i> found by model #${o.modelId} ${esc(o.modelName || '')}`
+        + `${o.confidence !== null && o.confidence !== undefined ? ` · confidence ${Number(o.confidence).toFixed(2)}` : ''}</div>`;
+      return o.recordedBy ? `<div class="muted">recorded by ${esc(o.recordedBy)}</div>` : '';
+    }
+    /* The Mosaic's picture of an observation, when one was made. Hidden until it loads: most
+       observations have none, and a 404 should leave no gap or broken-image icon. */
+    function thumbnail(o) {
+      const id = Number(o.observationId);
+      return `<img class="obs-thumb"${thumbnailsLoaded.has(id) ? '' : ' hidden'} src="/api/v2/observations/${id}/thumbnail"`
+        + ` alt="Thumbnail of observation ${id}" onload="thumbnailShown(this, ${id})" onerror="this.remove()">`;
+    }
+    /* Inline handlers, because Leaflet redraws a popup's content when it is updated. Updating
+       once the picture is in fits the popup to it; the redraw then knows not to hide it again. */
+    const thumbnailsLoaded = new Set();
+    let openPopup = null;
+    window.thumbnailShown = (img, id) => {
+      img.hidden = false;
+      if (!thumbnailsLoaded.has(id)) { thumbnailsLoaded.add(id); openPopup?.update(); }
+    };
+    map.on('zoomend', () => renderObservations());
+    L.control.layers(
+      BASEMAPS,
+      { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
+        'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Sites': siteLayer,
+        'Observations (zoom in)': obsLayer, 'Query matches': hitLayer },
+      // Folded into a button on a phone, where the open list would cover most of the map.
+      { collapsed: phone.matches }).addTo(map);
+    L.control.scale({ imperial: false }).addTo(map);
+
+    const legend = L.control({ position: 'bottomright' });
+    legend.onAdd = () => {
+      const d = L.DomUtil.create('div', 'legend map-key');
+      d.innerHTML = '<div><i style="background:#22d3ee;height:2px"></i>dive track (one colour per dive)</div>'
+        + '<div><i style="background:#fde047"></i>survey transect</div>'
+        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 4px,transparent 4px 7px)"></i>transit</div>'
+        + '<div><i style="background:#94a3b8"></i>do not process</div>'
+        + '<div><i style="background:#c084fc;opacity:.5;height:8px"></i>line (transects sit inside it)</div>'
+        + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%"></span>MPA site '
+        + '<span class="swatch ms-2" style="background:#fbbf24;border-radius:50%"></span>reference '
+        + '<span class="swatch ms-2" style="background:#94a3b8;border-radius:50%"></span>other</div>'
+        + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%;box-shadow:0 0 0 2px #f8fafc"></span>'
+        + 'no designation recorded, inside an MPA by CDFW boundary</div>'
+        + '<div class="mt-1">MPAs: <span class="swatch" style="background:#ef4444"></span>SMR '
+        + '<span class="swatch ms-1" style="background:#f59e0b"></span>SMCA '
+        + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
+        + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
+        + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
+        + '<span class="swatch ms-1" style="background:#f472b6;border-radius:50%"></span>inverts</div>'
+        + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>'
+        + '<div>Habitat ranges: <span class="swatch" style="background:#ef4444"></span>rock '
+        + '<span class="swatch ms-1" style="background:#f97316"></span>boulder '
+        + '<span class="swatch ms-1" style="background:#eab308"></span>cobble '
+        + '<span class="swatch ms-1" style="background:#fde68a"></span>sand '
+        + '<span class="swatch ms-1" style="background:#92400e"></span>mud '
+        + '<span class="swatch ms-1" style="background:#818cf8"></span>Gulf types '
+        + '<span class="swatch ms-1" style="background:#64748b"></span>off transect</div>';
+      return d;
+    };
+    legend.addTo(map);
+    // On a phone the key would cover the map, so it opens from a button (hidden on a desktop).
+    const keyToggle = L.control({ position: 'topright' });
+    keyToggle.onAdd = () => {
+      const b = L.DomUtil.create('button', 'btn btn-sm btn-dark key-toggle');
+      b.type = 'button';
+      b.innerHTML = '<i class="bi bi-palette"></i> Key';
+      L.DomEvent.disableClickPropagation(b);
+      b.addEventListener('click', () => document.body.classList.toggle('key-open'));
+      return b;
+    };
+    keyToggle.addTo(map);
+
+    /**
+     * Where the ROV was at the vertex nearest a click on a line. Each line carries its
+     * times and readings beside its coordinates, so this needs no request.
+     */
+    function readingAt(feature, latlng) {
+      const c = feature.geometry.coordinates;
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < c.length; i++) {
+        const d = (c[i][1] - latlng.lat) ** 2 + (c[i][0] - latlng.lng) ** 2;
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      const p = feature.properties;
+      return `<div>${utc(p.times[best])}</div>`
+        + `<div>${c[best][1].toFixed(6)}, ${c[best][0].toFixed(6)}</div>`
+        + `<div>depth ${num(p.depths[best], ' m')} · altitude ${num(p.altitudes[best], ' m', 2)} · temp ${num(p.temperatures[best], '°', 2)}</div>`;
+    }
+
+    // ---- state ---------------------------------------------------------------------
+    let dives = [];          // this project's dives, with transects
+    let activeDiveId = null;
+    let shownIds = [];       // the projects drawn, which a site's transects are looked for in
+    let activeDiveDepth = null;  // the open dive's fine depth line, inside depthLayer
+
+    let projects = [];                // every project that has dives
+    const projectData = new Map();    // projectId -> { dives, tracks }, fetched once and kept
+    const checkedProjects = () => [...$('projectList').querySelectorAll('input:checked')].map((cb) => Number(cb.value));
+
+    async function loadProjects() {
+      projects = await getJson('/api/v2/position/projects');
+      $('projectList').innerHTML = projects.map((p) => `
+        <label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
+          <input class="form-check-input mt-0" type="checkbox" value="${p.projectId}">
+          <span>${esc(p.name)} <span class="muted">${p.dives} dives · ${p.transects} transects</span></span>
+        </label>`).join('');
+      const fromUrl = (new URLSearchParams(location.search).get('project') || '').split(',').filter(Boolean);
+      $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = fromUrl.includes(cb.value); });
+      await applySelection();
+    }
+
+    /** Fetch whatever newly ticked projects are missing, then draw everything ticked. */
+    async function applySelection() {
+      const ids = checkedProjects();
+      describeQueryWhere();
+      history.replaceState(null, '', ids.length ? `?project=${ids.join(',')}` : location.pathname);
+      $('error').hidden = true;
+      const missing = ids.filter((id) => !projectData.has(id));
+      if (missing.length) {
+        $('projectInfo').textContent = `Loading ${missing.length} project(s)…`;
+        await Promise.all(missing.map(async (id) => {
+          const [diveRows, tracks] = await Promise.all([
+            getJson(`/api/v2/position/projects/${id}/dives`),
+            getJson(`/api/v2/position/projects/${id}/tracks?step=30`),
+          ]);
+          projectData.set(id, { dives: diveRows, tracks });
+        }));
+      }
+      render(ids);
+      live.follow();
+    }
+
+    function render(ids) {
+      diveLayer.clearLayers(); transectLayer.clearLayers(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
+      depthLines.length = 0; scope = null; shownIds = ids;
+      dives = [];
+      if (!ids.length) return;
+
+      // One colour per dive for a single project; one per project when several are shown.
+      const many = ids.length > 1;
+      const colour = new Map();
+      ids.forEach((id, pi) => projectData.get(id).dives.forEach((d, di) => colour.set(d.id, colourOf(many ? pi : di))));
+      const undesignated = [];
+
+      for (const id of ids) {
+        const projectName = projects.find((p) => p.projectId === id)?.name || '';
+        const { dives: projectDives, tracks } = projectData.get(id);
+        dives.push(...projectDives.map((d) => ({ ...d, projectName })));
+        for (const f of tracks.features) {
+          const p = f.properties;
+          if (p.kind === 'dive') {
+            const d = projectDives.find((x) => x.id === p.diveId);
+            const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`;
+            const open = `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a></div>`;
+            L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85 } })
+              .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
+                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open}`).openOn(map))
+              .addTo(diveLayer);
+            addDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
+              .setContent(`${title}${readingAt(f, e.latlng)}${open}`).openOn(map));
+          } else if (p.kind === 'site') {
+            const [lon, lat] = f.geometry.coordinates;
+            const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
+            const tail = `<div class="muted">${p.transects} transect(s) in ${esc(projectName)}</div>`
+              + `<div class="mt-1"><a href="#" data-open-site="${esc(p.code)}">Show this site's transects</a>`
+              + ` · <a href="#" data-mosaic-site="${esc(p.code)}" data-mosaic-project="${id}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`;
+            const marker = L.circleMarker([lat, lon], {
+              radius: 7, weight: 2, color: '#0b1220', fillOpacity: 0.95, fillColor: SITE_COLOUR[p.designation] || '#94a3b8',
+            }).bindTooltip(`${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''} — ${esc(projectName)}`)
+              .bindPopup(head + `<div>${esc(p.designation || 'no designation')}${p.protectionType ? ' · ' + esc(p.protectionType) : ''}</div>` + tail)
+              .addTo(siteLayer);
+            if (!p.designation) undesignated.push({ marker, lon, lat, head, tail });
+          }
+        }
+      }
+      const bounds = diveLayer.getBounds();
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
+      placeByBoundary(undesignated);
+      refreshDepthRange();
+
+      const seconds = dives.reduce((n, d) => n + d.seconds, 0);
+      baseSummary = `${ids.length === 1 ? projects.find((p) => p.projectId === ids[0])?.name : `${ids.length} projects`} · ${dives.length} dives`;
+      setSheetSummary(baseSummary);
+      $('projectInfo').textContent = `${ids.length} project(s) · ${dives.length} dives · ${dives.reduce((n, d) => n + d.transects.length, 0)} transects · `
+        + `${seconds.toLocaleString()} recorded seconds · tracks drawn every 30 s`;
+      $('diveList').innerHTML = ids.map((id, pi) => {
+        const name = projects.find((p) => p.projectId === id)?.name || '';
+        return `<div class="mt-2 mb-1">${many ? `<span class="swatch" style="background:${colourOf(pi)}"></span>` : ''}<strong>${esc(name)}</strong>`
+          + ` <a href="#" class="small ms-1" data-open-project="${id}" data-name="${esc(name)}">all transects</a></div>`
+          + projectData.get(id).dives.map((d) => `
+          <div class="dive" data-dive="${d.id}">
+            <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
+              <span class="muted">${d.vehicle ? esc(d.vehicle) : ''} · ${d.startUtc ? utc(d.startUtc).slice(0, 10) : 'no time'} · ${d.transects.length} transect(s)</span></div>
+            <div class="transects" hidden></div>
+          </div>`).join('');
+      }).join('');
+    }
+
+    /**
+     * A site no file gave a designation, coloured by the CDFW MPA it sits inside today -- with a
+     * white ring, because a boundary is not a recorded designation: it says nothing of when the
+     * MPA was made, and cannot tell a reference site from any other.
+     */
+    function placeByBoundary(sites) {
+      if (!sites.length) return;
+      loadMpaBoundaries().then((fc) => {
+        for (const s of sites) {
+          if (!siteLayer.hasLayer(s.marker)) continue;   // a later selection has redrawn the map
+          const mpa = mpaAt(s.lon, s.lat, fc);
+          if (!mpa) continue;
+          const m = mpa.properties;
+          s.marker.setStyle({ fillColor: SITE_COLOUR.MPA, color: '#f8fafc' });
+          s.marker.setPopupContent(s.head + '<div>no designation recorded</div>'
+            + `<div>inside ${esc(m.FULLNAME || m.NAME)} (${esc(m.Type)}) by CDFW's boundary today</div>` + s.tail);
+        }
+      }).catch(showError);
+    }
+
+    /**
+     * Draw transects (and a dive's own line) onto the transect layer, each clickable for what it
+     * is and where the ROV was. With `named`, a transect's popup also says its project and dive,
+     * as it must when a site or a project is open rather than one dive.
+     *
+     * @returns {Map<number, Object>} transect id -> its layer.
+     */
+    function drawTransectFeatures(features, named = false) {
+      const byId = new Map();
+      for (const f of features) {
+        const p = f.properties;
+        const isDive = p.kind === 'dive';
+        // A line is the longer pass a set of transects sits inside (NOAA Express, OCNMS): a wide, faint band under them.
+        const isLine = p.transectKind === 'line';
+        const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : '#fde047');
+        const layer = L.geoJSON(f, { style: {
+          color: colour, weight: isDive ? 2 : isLine ? 14 : 5, opacity: isDive ? 0.7 : isLine ? 0.3 : 0.95,
+          dashArray: p.transectKind === 'transit' ? '6 6' : null,
+        } }).on('click', (e) => {
+          const head = isDive
+            ? `<strong>Dive ${esc(p.diveNumber)}</strong>`
+            : (named ? `<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>` : '')
+              + `<strong>${isLine ? 'Line' : 'Transect'} ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}${p.siteName && p.siteName !== p.siteCode ? ' (' + esc(p.siteName) + ')' : ''}`
+              + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
+              + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
+          L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
+            + (isDive ? '' : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`)).openOn(map);
+        }).addTo(transectLayer);
+        if (!isDive) byId.set(p.transectId, layer);
+      }
+      return byId;
+    }
+
+    /** Zoom to a transect's layer and open its popup at its first point. */
+    function showTransect(layer) {
+      if (!layer) return;
+      sheetShowsMap();
+      map.fitBounds(layer.getBounds().pad(0.3));
+      // The handler is on the GeoJSON group, so fire there, at the transect's first point.
+      let first = null; layer.eachLayer((l) => { first = first || l.getLatLngs()[0]; });
+      if (first) layer.fire('click', { latlng: first });
+    }
+
+    /** Forget whatever dive, site or project is open: its depth lines, its track, its panel. */
+    function closeOpen() {
+      if (activeDiveDepth) {
+        depthLayer.removeLayer(activeDiveDepth);
+        for (let i = depthLines.length - 1; i >= 0; i--) if (depthLines[i].group === activeDiveDepth) depthLines.splice(i, 1);
+        activeDiveDepth = null;
+      }
+      activeDiveTrack = null;
+      activeTransects = new Map();
+      scope = null;
+      hitLayer.clearLayers();
+      document.getElementById('scopeBox')?.remove();
+      setSheetSummary(baseSummary);
+    }
+
+    // ---- a site's or a project's transects, opened as a dive is ---------------------------
+    // Everything at once would be hundreds of thousands of observations, so a scope asks for
+    // the observations in view, once zoomed in, and again only when the view leaves what it has.
+    let scope = null;   // { q, title, filtered, tracks: Map(transectId -> feature), box }
+    /**
+     * Open the transects of some projects, or of a site within them; with `filters` (the query
+     * panel's, as URL parameters; '' for a query with none), only those that match, with a circle on each saying how many
+     * of its observations do.
+     */
+    async function openScope(projectIds, siteCode, title, filters = null, back = null) {
+      const q = `project=${projectIds.join(',')}${siteCode ? `&site=${encodeURIComponent(siteCode)}` : ''}${filters ? '&' + filters : ''}`;
+      // Asked for before anything is cleared, so a query that matches nothing leaves the map as it was.
+      const fc = await getJson(`/api/v2/position/transects/track?${q}&step=5`);
+      closeOpen();
+      sheetShowsMap();
+      setSheetSummary(title);
+      activeDiveId = null;
+      document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
+      diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
+      transectLayer.clearLayers();
+      diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
+      const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
+      scope = s;
+      live.follow();
+
+      activeDiveDepth = L.featureGroup().addTo(depthLayer);
+      for (const f of fc.features) {
+        addDepthLine(f, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
+          .setContent(`<div class="muted">${esc(f.properties.projectName)} · dive ${esc(f.properties.diveNumber)}</div>`
+            + `<strong>Transect ${esc(f.properties.label)}</strong>${readingAt(f, e.latlng)}`).openOn(map));
+      }
+      const byId = drawTransectFeatures(fc.features, true);
+      if (s.filtered) drawHits(fc.features);
+
+      // The panel: every transect, by project and dive; a click goes to it.
+      const groups = new Map();
+      for (const t of fc.transects) {
+        const k = `${t.projectName} · dive ${t.diveNumber}`;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(t);
+      }
+      const projectsIn = new Set(fc.transects.map((t) => t.projectId)).size;
+      const hits = fc.transects.reduce((n, t) => n + t.hits, 0);
+      const individuals = fc.transects.reduce((n, t) => n + t.individuals, 0);
+      $('diveList').insertAdjacentHTML('afterbegin', `<div class="dive active" id="scopeBox" style="cursor:default">
+          <div class="d-flex justify-content-between gap-2"><strong>${esc(title)}</strong>
+            <span class="small text-nowrap"><a href="${esc(mosaicQueryUrl(s))}" target="${MOSAIC_WINDOW}" title="Every observation here, in the Mosaic"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>
+              · <a href="#" data-close-scope>close</a></span></div>
+          ${s.filtered ? `<div>${hits.toLocaleString()} matching observation(s), ${individuals.toLocaleString()} counted</div>` : ''}
+          <div class="muted">${fc.transects.length.toLocaleString()} transect(s) in ${groups.size} dive(s) of ${projectsIn} project(s)${fc.step > 5 ? ` · tracks drawn every ${fc.step} s` : ''}</div>
+          ${[...groups].map(([k, ts]) => `<div class="mt-1 small"><strong>${esc(k)}</strong></div>`
+            + ts.map((t) => `<div class="transect" data-scope-transect="${t.id}">
+                <i class="bi bi-arrow-right-short"></i>${esc(t.label)} · ${esc(t.siteCode || 'no site')}
+                ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
+                ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
+                <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `${t.hits.toLocaleString()} match(es)` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
+          <div class="muted mt-1" id="obsHint"></div></div>`);
+      const box = document.getElementById('scopeBox');
+      box.querySelector('[data-close-scope]').addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        closeScope();
+      });
+      box.querySelectorAll('[data-scope-transect]').forEach((el) => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showTransect(byId.get(Number(el.dataset.scopeTransect)));
+      }));
+      // Scroll the panel to it, not the page: on a phone the page must stay where it is.
+      const side = document.querySelector('.side');
+      side.scrollTop += box.getBoundingClientRect().top - side.getBoundingClientRect().top - (phone.matches ? 64 : 0);
+
+      const b = transectLayer.getBounds();
+      if (b.isValid()) map.fitBounds(b.pad(0.15));
+      refreshDepthRange();
+      renderObservations();
+      await loadScopeObservations();
+    }
+
+    /** The observations in view for the open site or project, once zoomed in close enough to draw them. */
+    async function loadScopeObservations() {
+      const s = scope;
+      if (!s || map.getZoom() < OBS_ZOOM) return;
+      const view = map.getBounds();
+      if (s.box && s.box.contains(view)) return;
+      const box = view.pad(0.25);
+      const hint = document.getElementById('obsHint');
+      if (hint) hint.textContent = 'Loading the observations in view…';
+      const rows = await getJson(`/api/v2/position/transects/observations?${s.q}`
+        + `&bbox=${box.getWest().toFixed(6)},${box.getSouth().toFixed(6)},${box.getEast().toFixed(6)},${box.getNorth().toFixed(6)}`);
+      if (scope !== s) return;   // another site, project or dive was opened meanwhile
+      s.box = box;
+      diveObservations = rows;
+      obsDrawn = false;
+      renderObservations(true);
+    }
+    map.on('moveend', () => { if (scope) loadScopeObservations().catch(showError); });
+
+    /** Close the open site, project or query, and bring the dive tracks back up. */
+    function closeScope() {
+      closeOpen(); live.follow(); transectLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
+      refreshDepthRange();
+    }
+
+    /** A circle at each matching transect's middle, sized by how many of its observations match. */
+    function drawHits(features) {
+      for (const f of features) {
+        const p = f.properties;
+        if (!p.hits) continue;
+        const c = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
+        L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
+          .bindTooltip(`${p.hits.toLocaleString()} match(es) · ${esc(p.projectName)} · transect ${esc(p.label)}`)
+          .bindPopup(`<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>`
+            + `<strong>Transect ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}`
+            + `<div>${p.hits.toLocaleString()} matching observation(s), ${p.individuals.toLocaleString()} counted</div>`
+            + `<div class="muted">${utc(p.startUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
+            + `<div class="mt-1"><a href="#" data-zoom-hits="${c[1]},${c[0]}">Zoom in to see them</a>`
+            + ` · <a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`)
+          .addTo(hitLayer);
+      }
+      showHitsAtZoom();
+    }
+    // Close in, the observations themselves are drawn; the circles would only cover them.
+    function showHitsAtZoom() {
+      const show = map.getZoom() < OBS_ZOOM;
+      hitLayer.eachLayer((l) => l.setStyle({ opacity: show ? 1 : 0, fillOpacity: show ? 0.85 : 0 }));
+    }
+    map.on('zoomend', showHitsAtZoom);
+
+    // ---- the query panel: filters like the Mosaic's, over transects and their observations ----
+    /*
+     * A query opens as a site or a project does (openScope), narrowed by its filters. It searches
+     * the projects ticked in the list, or all of them when none is. A species is chosen by name:
+     * the same name on two lists (Fish, GULF_Fish) is one choice, so a query runs across surveys.
+     */
+    let queryOptions = null;
+    let speciesByName = [];           // { name, ids, lists, scientific, observations }
+    const chosenSpecies = new Map();  // name -> the same
+
+    function openQuery(open) {
+      $('queryPanel').classList.toggle('open', open);
+      $('queryButton').setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      describeQueryWhere();
+      loadQueryOptions().catch((e) => queryMessage(e.message, true));
+    }
+    function queryMessage(text, isError = false) {
+      $('queryMessage').hidden = !text;
+      $('queryMessage').textContent = text || '';
+      $('queryMessage').className = `small mt-2 mb-0 ${isError ? 'text-danger' : 'muted'}`;
+    }
+    function describeQueryWhere() {
+      const n = checkedProjects().length;
+      $('queryWhere').textContent = n ? `Searches the ${n} project${n === 1 ? '' : 's'} ticked in the list.`
+        : `Searches all ${projects.length} projects (none is ticked in the list).`;
+    }
+
+    async function loadQueryOptions() {
+      if (queryOptions) return;
+      queryOptions = await getJson('/api/v2/position/query/options');
+      const groups = new Map();
+      for (const s of queryOptions.species) {
+        const name = (s.comname || s.scientific || `species ${s.id}`).trim();
+        const k = name.toLowerCase();
+        if (!groups.has(k)) groups.set(k, { name, ids: [], lists: [], scientific: s.scientific, observations: 0 });
+        const g = groups.get(k);
+        g.ids.push(s.id); g.observations += s.observations;
+        if (s.list && !g.lists.includes(s.list)) g.lists.push(s.list);
+        g.scientific = g.scientific || s.scientific;
+      }
+      speciesByName = [...groups.values()];
+      $('typeList').innerHTML = queryOptions.types.map((t) => `<label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
+          <input class="form-check-input mt-0" type="checkbox" value="${esc(t.type)}">
+          <span>${esc(t.type)} <span class="muted">${t.observations.toLocaleString()}</span></span></label>`).join('');
+      // Models are listed only once one has observations on a transect; a list of nothing is not a choice.
+      $('modelSection').hidden = !queryOptions.models.length;
+      $('modelList').innerHTML = queryOptions.models.map((m) => `<label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
+          <input class="form-check-input mt-0" type="checkbox" value="${m.id}" data-name="${esc(m.name)}">
+          <span class="text-break">${esc(m.name)} <span class="muted">#${m.id} · ${m.observations.toLocaleString()}</span></span></label>`).join('');
+      $('queryPerson').innerHTML = '<option value="">Anyone</option>' + queryOptions.people.map((p) =>
+        `<option value="${p.id}">${esc(p.name || `user ${p.id}`)} · ${p.observations.toLocaleString()}</option>`).join('');
+      $('siteOptions').innerHTML = queryOptions.sites.map((s) => `<option value="${esc(s.code)}">`
+        + `${esc([s.name && s.name !== s.code ? s.name : '', s.designation, `${s.transects} transects`].filter(Boolean).join(' · '))}</option>`).join('');
+      for (const id of ['queryFrom', 'queryTo']) {
+        $(id).min = String(queryOptions.first || '').slice(0, 10);
+        $(id).max = String(queryOptions.last || '').slice(0, 10);
+      }
+    }
+
+    function renderSpeciesMatches() {
+      const text = $('speciesSearch').value.trim().toLowerCase();
+      if (text.length < 2) { $('speciesMatches').innerHTML = ''; return; }
+      const found = speciesByName.filter((g) => !chosenSpecies.has(g.name)
+        && (g.name.toLowerCase().includes(text) || (g.scientific || '').toLowerCase().includes(text)))
+        .sort((a, b) => b.observations - a.observations).slice(0, 40);
+      $('speciesMatches').innerHTML = found.length
+        ? found.map((g) => `<button type="button" class="query-match" data-species-name="${esc(g.name)}">${esc(g.name)}`
+          + `${g.scientific && g.scientific !== g.name ? ` <em>${esc(g.scientific)}</em>` : ''}`
+          + ` <span class="muted">${esc(g.lists.join(', '))} · ${g.observations.toLocaleString()}</span></button>`).join('')
+        : '<div class="muted small py-1">No species seen on a transect matches that.</div>';
+    }
+    function renderChosenSpecies() {
+      $('speciesChosen').innerHTML = [...chosenSpecies.values()].map((g) => `<span class="chip">${esc(g.name)}`
+        + `<button type="button" data-unchoose="${esc(g.name)}" aria-label="Remove ${esc(g.name)}">&times;</button></span>`).join('');
+      updateQueryCount();
+    }
+
+    /** What the panel says, as the API's filters. */
+    function queryFilters() {
+      const metres = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
+      return {
+        species: [...chosenSpecies.values()].flatMap((g) => g.ids),
+        names: [...chosenSpecies.keys()],
+        types: [...$('typeList').querySelectorAll('input:checked')].map((cb) => cb.value),
+        models: [...$('modelList').querySelectorAll('input:checked')].map((cb) => ({ id: Number(cb.value), name: cb.dataset.name })),
+        person: $('queryPerson').value ? { id: Number($('queryPerson').value), name: $('queryPerson').selectedOptions[0].textContent.replace(/ · [\d,]+$/, '') } : null,
+        site: $('querySite').value.trim() || null,
+        designation: $('queryDesignation').value || null,
+        from: $('queryFrom').value || null, to: $('queryTo').value || null,
+        minDepth: metres('queryMinDepth'), maxDepth: metres('queryMaxDepth'),
+      };
+    }
+    function filterParams(f) {
+      const p = new URLSearchParams();
+      if (f.species.length) p.set('species', f.species.join(','));
+      if (f.types.length) p.set('type', f.types.join(','));
+      if (f.models.length) p.set('model', f.models.map((m) => m.id).join(','));
+      if (f.person) p.set('user', f.person.id);
+      if (f.designation) p.set('designation', f.designation);
+      if (f.from) p.set('from', f.from);
+      if (f.to) p.set('to', f.to);
+      if (f.minDepth !== null) p.set('minDepth', f.minDepth);
+      if (f.maxDepth !== null) p.set('maxDepth', f.maxDepth);
+      return p.toString();
+    }
+    /** The filters in words, one part each, for the title and the count on the button. */
+    function queryParts(f) {
+      const parts = [];
+      if (f.names.length) parts.push(f.names.length > 2 ? `${f.names.slice(0, 2).join(', ')} +${f.names.length - 2}` : f.names.join(', '));
+      if (f.types.length) parts.push(f.types.length > 2 ? `${f.types.length} types` : f.types.join(', '));
+      if (f.models.length) parts.push(f.models.length > 1 ? `${f.models.length} models` : `model #${f.models[0].id}`);
+      if (f.person) parts.push(`by ${f.person.name}`);
+      if (f.site) parts.push(`site ${f.site}`);
+      if (f.designation) parts.push(f.designation === 'none' ? 'no designation' : f.designation);
+      if (f.from || f.to) parts.push(`${f.from || 'start'} to ${f.to || 'now'}`);
+      if (f.minDepth !== null || f.maxDepth !== null) parts.push(`${f.minDepth ?? 0}–${f.maxDepth ?? '…'} m`);
+      return parts;
+    }
+    function updateQueryCount() {
+      const n = queryParts(queryFilters()).length;
+      $('queryCount').hidden = !n;
+      $('queryCount').textContent = n;
+    }
+
+    async function runQuery() {
+      const f = queryFilters();
+      if (f.minDepth !== null && f.maxDepth !== null && f.minDepth > f.maxDepth) { queryMessage('The shallower depth goes first.', true); return; }
+      if (f.from && f.to && f.from > f.to) { queryMessage('The earlier date goes first.', true); return; }
+      const ticked = checkedProjects();
+      const ids = ticked.length ? ticked : projects.map((p) => p.projectId);
+      const parts = queryParts(f);
+      $('queryRun').disabled = true;
+      queryMessage('Searching…');
+      try {
+        // Every filter but the site travels as a parameter; the site is the scope's own.
+        await openScope(ids, f.site, parts.length ? `Query: ${parts.join(' · ')}` : 'Query: every transect', filterParams(f));
+        queryMessage('');
+        openQuery(false);
+      } catch (e) {
+        queryMessage(e.message, true);
+      } finally {
+        $('queryRun').disabled = false;
+      }
+    }
+
+    function clearQuery() {
+      chosenSpecies.clear(); renderChosenSpecies(); renderSpeciesMatches();
+      $('typeList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
+      $('modelList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
+      for (const id of ['queryPerson', 'querySite', 'queryDesignation', 'queryFrom', 'queryTo', 'queryMinDepth', 'queryMaxDepth', 'speciesSearch']) $(id).value = '';
+      queryMessage('');
+      updateQueryCount();
+      if (scope?.filtered) closeScope();
+    }
+
+    $('queryButton').addEventListener('click', () => openQuery(!$('queryPanel').classList.contains('open')));
+    $('queryClose').addEventListener('click', () => openQuery(false));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('queryPanel').classList.contains('open')) openQuery(false); });
+    $('speciesSearch').addEventListener('input', renderSpeciesMatches);
+    $('speciesMatches').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-species-name]');
+      if (!b) return;
+      const g = speciesByName.find((x) => x.name === b.dataset.speciesName);
+      if (g) chosenSpecies.set(g.name, g);
+      $('speciesSearch').value = '';
+      renderChosenSpecies(); renderSpeciesMatches();
+      $('speciesSearch').focus();
+    });
+    $('speciesChosen').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-unchoose]');
+      if (b) { chosenSpecies.delete(b.dataset.unchoose); renderChosenSpecies(); }
+    });
+    $('queryPanel').addEventListener('change', updateQueryCount);
+    $('queryPanel').addEventListener('input', (e) => { if (e.target.id !== 'speciesSearch') updateQueryCount(); });
+    $('queryRun').addEventListener('click', () => runQuery());
+    $('queryClear').addEventListener('click', clearQuery);
+
+    /** Draw one dive's track at a finer step, with each transect over it. */
+    async function openDive(diveId) {
+      diveId = Number(diveId);
+      activeDiveId = diveId;
+      document.querySelectorAll('.dive').forEach((el) => {
+        const on = Number(el.dataset.dive) === diveId;
+        el.classList.toggle('active', on);
+        el.querySelector('.transects').hidden = !on;
+      });
+      diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
+      transectLayer.clearLayers();
+
+      const d = dives.find((x) => x.id === diveId);
+      sheetShowsMap();
+      diveObservations = [];
+      renderObservations();
+      const [fc, observations] = await Promise.all([
+        getJson(`/api/v2/position/dives/${diveId}/track?step=5`),
+        getJson(`/api/v2/position/dives/${diveId}/observations`).catch(() => []),
+      ]);
+      diveObservations = observations;
+      obsDrawn = false;
+      closeOpen();
+      setSheetSummary(`Dive ${d.diveNumber} · ${d.projectName}`);
+      activeDiveDepth = L.featureGroup().addTo(depthLayer);
+      const diveFeature = fc.features.find((f) => f.properties.kind === 'dive');
+      activeDiveTrack = diveFeature || null;
+      if (diveFeature) addDepthLine(diveFeature, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
+        .setContent(`<strong>Dive ${esc(d.diveNumber)}</strong>${readingAt(diveFeature, e.latlng)}`).openOn(map));
+      refreshDepthRange();
+      const byId = drawTransectFeatures(fc.features);
+      activeTransects = new Map(fc.features.filter((f) => f.properties.kind !== 'dive').map((f) => [f.properties.transectId, f]));
+      const b = transectLayer.getBounds();
+      if (b.isValid()) map.fitBounds(b.pad(0.15));
+
+      const box = document.querySelector(`.dive[data-dive="${diveId}"] .transects`);
+      box.innerHTML = d.transects.length
+        ? d.transects.map((t) => `<div class="transect" data-transect="${t.id}">
+            <i class="bi bi-arrow-right-short"></i>${esc(t.label)} · ${esc(t.siteCode || 'no site')}
+            ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
+            ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
+            ${t.doNotProcess ? '<span class="badge bg-secondary badge-kind">do not process</span>' : ''}
+            <span class="muted">${mins(t.startUtc, t.endUtc)} · ${t.sessions} session(s)</span></div>`).join('')
+        : `<div class="muted ps-3">No transects. ${d.siteCode ? 'Site ' + esc(d.siteCode) + '.' : ''} ${esc(d.notes || '')}</div>`;
+      box.insertAdjacentHTML('beforeend', '<div class="muted ps-3 mt-1" id="obsHint"></div>');
+      renderObservations();
+      box.querySelectorAll('.transect').forEach((el) => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showTransect(byId.get(Number(el.dataset.transect)));
+      }));
+    }
+
+    $('projectList').addEventListener('change', () => applySelection().catch(showError));
+    $('selectAll').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = true; }); applySelection().catch(showError); });
+    $('selectNone').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = false; }); applySelection().catch(showError); });
+    $('diveList').addEventListener('click', (e) => {
+      const p = e.target.closest('[data-open-project]');
+      if (p) { e.preventDefault(); openScope([Number(p.dataset.openProject)], null, `${p.dataset.name}: all transects`).catch(showError); return; }
+      if (e.target.closest('#scopeBox')) return;
+      const el = e.target.closest('.dive');
+      if (el && Number(el.dataset.dive) !== activeDiveId) openDive(el.dataset.dive).catch(showError);
+    });
+    // "Show this dive's transects" inside a dive popup.
+    map.on('popupopen', (e) => {
+      openPopup = e.popup;
+      for (const a of e.popup.getElement().querySelectorAll('[data-mosaic-transect], [data-mosaic-site]')) {
+        a.target = MOSAIC_WINDOW;
+        a.href = a.dataset.mosaicTransect
+          ? mosaicNarrowedUrl({ transect: a.dataset.mosaicTransect })
+          : mosaicNarrowedUrl({ project: a.dataset.mosaicProject, site: a.dataset.mosaicSite });
+      }
+      const v = e.popup.getElement().querySelector('[data-open-video]');
+      if (v) v.addEventListener('click', (ev) => openVideo(ev, Number(v.dataset.openVideo)));
+      const a = e.popup.getElement().querySelector('[data-open-dive]');
+      if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup(); openDive(a.dataset.openDive).catch(showError); });
+      // A query's circle: close enough in to draw the matching observations.
+      const z = e.popup.getElement().querySelector('[data-zoom-hits]');
+      if (z) z.addEventListener('click', (ev) => {
+        ev.preventDefault(); map.closePopup();
+        map.setView(z.dataset.zoomHits.split(',').map(Number), Math.max(map.getZoom(), OBS_ZOOM + 1));
+      });
+      const st = e.popup.getElement().querySelector('[data-open-site]');
+      if (st) st.addEventListener('click', (ev) => {
+        ev.preventDefault(); map.closePopup();
+        openScope(shownIds, st.dataset.openSite, `Site ${st.dataset.openSite}`).catch(showError);
+      });
+    });
+
+    /*
+     * The live view (#393). While it is on, MARP sends, every 3 seconds, where each piece a GPU
+     * worker is processing has got to and every observation as soon as it is written -- for what
+     * the map is showing: the open site, project or query, or else the ticked projects, or else
+     * every project. The ROV is where it was at the piece's frame; that frame is the worker's last
+     * report, every ten seconds, so the marker glides between reports rather than jumping.
+     * Follow keeps every ROV in view, and lets go when the map is dragged.
+     */
+    const live = (() => {
+      // Two panes of their own. The line being processed goes under everything, so it does not
+      // wash out the observations on it; what each run has done goes over them, or they hid it.
+      map.createPane('liveLines').style.zIndex = 350;
+      map.createPane('liveDone').style.zIndex = 450;
+      // Under the ROVs: the whole line each run is on, so where it is along it shows.
+      const lineLayer = L.layerGroup().addTo(map);
+      const rovLayer = L.layerGroup().addTo(map);
+      const provLayer = L.layerGroup().addTo(map);
+      const obsNew = L.featureGroup().addTo(map);
+      const pingLayer = L.layerGroup().addTo(map);
+      // attemptId -> { marker, trail, piece, liveAt, motion, from, to, started }
+      const rovs = new Map();
+      const tracked = new Map();   // 'attempt:track' -> marker, an animal being tracked
+      const growing = new Map();   // 'attempt:substrate:start' -> line, a habitat stretch still growing
+      let source = null, query = null, on = false, following = true, seen = 0, since = null, connected = false;
+      let firstView = true;   // the first ROVs placed are zoomed to; after that the view only follows
+      let unplaced = [];      // pieces running that cannot be put on the map, with why
+      // Folded to its header line: on a phone the open panel covered much of the map.
+      let folded = false;
+      // The dives being processed, last time they were looked at: a new one is opened, once,
+      // so the map shows its whole track and every transect rather than only the ROV.
+      let runningKey = '', opening = null;
+      const lines = new Map();   // transectId -> the highlighted line
+
+      const panel = L.control({ position: 'bottomleft' });
+      panel.onAdd = () => {
+        const d = L.DomUtil.create('div', 'live-panel');
+        L.DomEvent.disableClickPropagation(d);
+        L.DomEvent.disableScrollPropagation(d);
+        d.addEventListener('click', (e) => {
+          if (e.target.closest('[data-live-fold]')) { folded = !folded; draw(); return; }
+          const p = e.target.closest('[data-live-piece]');
+          const r = p && rovs.get(Number(p.dataset.livePiece));
+          if (r) { setFollow(false); map.setView(r.marker.getLatLng(), Math.max(map.getZoom(), 17)); }
+        });
+        d.addEventListener('change', (e) => { if (e.target.id === 'liveFollow') setFollow(e.target.checked); });
+        return d;
+      };
+      const modelColour = (id) => colourOf(Number(id) || 0);
+      const isLive = (r) => r.liveAt && performance.now() - r.liveAt < 15000;
+
+      /** What the map shows, as the stream's parameters. */
+      function wanted() {
+        if (scope) return scope.q;
+        const ids = checkedProjects();
+        return ids.length ? `project=${ids.join(',')}` : '';
+      }
+
+      function setFollow(value) {
+        following = value;
+        const box = document.getElementById('liveFollow');
+        if (box) box.checked = value;
+        if (value) keepInView(true);
+      }
+
+      function connect() {
+        source?.close();
+        query = wanted();
+        connected = false;
+        source = new EventSource(`/api/v2/position/live${query ? '?' + query : ''}`, { withCredentials: true });
+        source.addEventListener('open', () => { connected = true; draw(); });
+        source.addEventListener('error', () => { connected = false; draw(); });
+        source.addEventListener('processing', (e) => { connected = true; place(JSON.parse(e.data).pieces); });
+        source.addEventListener('live', (e) => { connected = true; report(JSON.parse(e.data)); });
+        source.addEventListener('observations', (e) => arrived(JSON.parse(e.data)));
+      }
+
+      function start() {
+        on = true; seen = 0; since = new Date(); firstView = true; runningKey = '';
+        folded = phone.matches;   // a phone starts folded, so the map stays clear
+        $('liveButton').setAttribute('aria-pressed', 'true');
+        panel.addTo(map);
+        setFollow(true);
+        connect();
+        draw();
+      }
+
+      function stop() {
+        on = false;
+        source?.close(); source = null;
+        $('liveButton').setAttribute('aria-pressed', 'false');
+        panel.remove();
+        rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); lineLayer.clearLayers();
+        rovs.clear(); tracked.clear(); growing.clear(); lines.clear();
+      }
+
+      /** The marker and trail for a piece, made the first time it is heard of. */
+      function rovFor(p, at) {
+        let r = rovs.get(p.attemptId);
+        if (r) return r;
+        const colour = modelColour(p.modelId);
+        const marker = L.marker(at, {
+          icon: L.divIcon({ className: 'live-rov', iconSize: [0, 0],
+            html: `<span class="halo" style="background:${colour}"></span><span class="dot" style="background:${colour}"></span>`
+              + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
+          zIndexOffset: 1000,
+        }).addTo(rovLayer);
+        const trail = L.polyline([at], { color: colour, weight: 6, opacity: 0.95, pane: 'liveDone' }).addTo(rovLayer);
+        r = { marker, trail, piece: p, liveAt: 0, motion: null, from: at, to: at, started: performance.now() };
+        rovs.set(p.attemptId, r);
+        return r;
+      }
+
+      /**
+       * A piece on the dive clock: the moment of its first frame, of the frame it has reached,
+       * and of its last, by its video's frame rate. Null until it has been placed.
+       */
+      function spanOf(p) {
+        if (!p.atUtc || !p.fps || p.frame === null || p.frame === undefined) return null;
+        const at = Date.parse(p.atUtc);
+        return { from: at - (p.frame - p.startFrame) / p.fps * 1000, at,
+          to: p.endFrame === null ? null : at + (p.endFrame - p.frame) / p.fps * 1000 };
+      }
+
+      /** The open dive's track between two moments, oldest first. */
+      function trackBetween(from, to) {
+        if (!activeDiveTrack) return [];
+        const c = activeDiveTrack.geometry.coordinates, t = activeDiveTrack.properties.times, out = [];
+        for (let i = 0; i < c.length; i++) {
+          const ti = Date.parse(t[i]);
+          if (ti >= from && ti <= to) out.push(L.latLng(c[i][1], c[i][0]));
+        }
+        return out;
+      }
+
+      /** Redraw what a piece has done: the track from its first frame to where the ROV is now. */
+      function redrawDone(r) {
+        const span = spanOf(r.piece);
+        if (!span || r.piece.diveId !== activeDiveId) return;
+        const done = trackBetween(span.from, span.at);
+        r.trail.setLatLngs([...done, r.marker.getLatLng()]);
+      }
+
+      /** How far along its transect a piece is, by time, as a whole percentage. Null if unknown. */
+      function alongLine(p) {
+        const f = activeTransects.get(p.transectId);
+        if (!f || !p.atUtc) return null;
+        const a = Date.parse(f.properties.startUtc), b = Date.parse(f.properties.endUtc);
+        if (!(b > a)) return null;
+        return Math.round(100 * Math.min(1, Math.max(0, (Date.parse(p.atUtc) - a) / (b - a))));
+      }
+
+      /** Each transect being processed, drawn whole and wide under the ROVs, and labelled. */
+      function drawLines() {
+        const want = new Set([...rovs.values()].map((r) => r.piece.transectId).filter((id) => activeTransects.has(id)));
+        if ([...lines.keys()].some((id) => !want.has(id))) { lineLayer.clearLayers(); lines.clear(); }
+        for (const id of want) {
+          if (lines.has(id)) continue;
+          const f = activeTransects.get(id);
+          const pts = f.geometry.coordinates.map((c) => [c[1], c[0]]);
+          const layer = L.polyline(pts, { color: '#f8fafc', weight: 16, opacity: 0.3, lineCap: 'round', interactive: false, pane: 'liveLines' })
+            .addTo(lineLayer);
+          // Labelled at its start, not its middle, where it covered the ROVs halfway along.
+          L.tooltip({ permanent: true, direction: 'top', offset: [0, -8], className: 'live-line-label' })
+            .setLatLng(pts[0]).setContent(`Transect ${esc(f.properties.label)} · start`).addTo(lineLayer);
+          lines.set(id, layer);
+        }
+        for (const r of rovs.values()) redrawDone(r);
+      }
+
+      /**
+       * Open the dive a run is on, the way choosing it in the list does: its whole track, every
+       * transect, and the observations already on it. Only when a dive starts being processed,
+       * so a dive opened by hand afterwards is left alone, and never over an open site or query.
+       */
+      function showRunningDive() {
+        const running = [...new Set([...rovs.values()].map((r) => r.piece.diveId).filter(Boolean))];
+        const key = running.join(',');
+        if (opening || key === runningKey) return;
+        runningKey = key;
+        if (!running.length || scope) return;
+        if (running.includes(activeDiveId)) { drawLines(); return; }
+        const p = [...rovs.values()].find((r) => r.piece.diveId === running[0]).piece;
+        opening = (async () => {
+          if (!shownIds.includes(p.projectId)) {
+            const box = $('projectList').querySelector(`input[value="${p.projectId}"]`);
+            if (box) { box.checked = true; await applySelection(); }
+          }
+          if (dives.some((d) => d.id === p.diveId)) await openDive(p.diveId);
+        })().catch(showError).finally(() => { opening = null; drawLines(); keepInView(true); draw(); });
+      }
+
+      function tooltip(r) {
+        const p = r.piece;
+        r.marker.unbindTooltip().bindTooltip(`${esc(p.jobName || '')}<br>${esc(p.projectName)} · dive ${esc(p.diveNumber)} · transect ${esc(p.transect)}`
+          + `<br>${utc(p.atUtc)} · frame ${p.frame} · depth ${num(p.depth, ' m')}<br>${esc(p.worker)} slot ${p.slot}`);
+      }
+
+      /**
+       * The timer's list of every piece running. Pieces whose worker reports live are moved
+       * by those reports, not by this; the rest move from one heartbeat to the next. A piece
+       * no longer listed has finished, and goes with its marks.
+       */
+      function place(list) {
+        const now = performance.now();
+        unplaced = list.filter((p) => p.lat === null && !rovs.has(p.attemptId));
+        for (const p of list) {
+          if (p.lat === null) { const r = rovs.get(p.attemptId); if (r) r.piece = { ...r.piece, unplaced: p.unplaced }; continue; }
+          const at = L.latLng(p.lat, p.lon);
+          const r = rovFor(p, at);
+          if (isLive(r)) continue;
+          r.piece = p;
+          if (!r.to.equals(at)) { r.from = r.marker.getLatLng(); r.to = at; r.started = now; r.trail.addLatLng(at); }
+          redrawDone(r);
+          tooltip(r);
+        }
+        const running = new Set(list.map((p) => p.attemptId));
+        for (const [id, r] of rovs) {
+          if (running.has(id)) continue;
+          rovLayer.removeLayer(r.marker); rovLayer.removeLayer(r.trail); rovs.delete(id);
+          clearMarks(id, new Set(), new Set());
+        }
+        drawLines();
+        showRunningDive();
+        draw();
+        afterPlacing();
+      }
+
+      /**
+       * A live report: where the piece has got to, with its track ahead. The ROV keeps moving
+       * along that track at the speed the video is being processed, measured from report to
+       * report, and eases faster or slower to meet each new one rather than jumping.
+       */
+      function report(m) {
+        const p = m.piece, now = performance.now();
+        if (p.lat === null) return;
+        const reported = Date.parse(p.atUtc);
+        const r = rovFor(p, L.latLng(p.lat, p.lon));
+        r.piece = { ...p, tracking: m.tracks.length };
+        r.liveAt = now;
+        const mo = r.motion || (r.motion = { path: [], anchorUtc: reported, anchorWall: now, rate: 0, baseRate: 0, settleAt: 0, lastUtc: null, lastWall: null });
+        // The track ahead, merged by time, so the ROV has somewhere to go until the next report.
+        const byTime = new Map(mo.path.map((q) => [q[0], q]));
+        for (const q of p.path) byTime.set(q[0], q);
+        mo.path = [...byTime.values()].sort((a, b) => a[0] - b[0]).slice(-240);
+        // Video milliseconds per wall millisecond, smoothed over reports.
+        if (mo.lastWall !== null && now > mo.lastWall && reported >= mo.lastUtc) {
+          const measured = Math.min(10, (reported - mo.lastUtc) / (now - mo.lastWall));
+          mo.baseRate = mo.baseRate ? 0.7 * mo.baseRate + 0.3 * measured : measured;
+        }
+        mo.lastUtc = reported; mo.lastWall = now;
+        // Ease towards the report over two seconds: faster when behind, slower when ahead.
+        const estimate = estimateOf(mo, now);
+        const behind = reported - estimate;
+        mo.anchorUtc = Math.abs(behind) > 20000 ? reported : estimate;
+        mo.anchorWall = now;
+        mo.rate = Math.max(0, mo.baseRate + (Math.abs(behind) > 20000 ? 0 : behind / 2000));
+        mo.settleAt = now + 2000;
+        if (!r.motion.reset) { redrawDone(r); r.motion.reset = true; }
+        tooltip(r);
+        marks(p, m.tracks, m.growing);
+        showRunningDive();
+        draw();
+        afterPlacing();
+      }
+
+      /** Where in the video the ROV is now, by its last anchor and speed. */
+      function estimateOf(mo, now) {
+        if (now > mo.settleAt && mo.settleAt) {
+          // The easing is over: carry on from where it got to, at the measured speed.
+          mo.anchorUtc += mo.rate * (mo.settleAt - mo.anchorWall);
+          mo.anchorWall = mo.settleAt;
+          mo.rate = mo.baseRate;
+          mo.settleAt = 0;
+        }
+        return mo.anchorUtc + mo.rate * (now - mo.anchorWall);
+      }
+
+      /** The ROV's position at a moment, along its track. */
+      function along(path, t) {
+        if (!path.length) return null;
+        if (t <= path[0][0]) return L.latLng(path[0][1], path[0][2]);
+        for (let i = 1; i < path.length; i++) {
+          if (t <= path[i][0]) {
+            const a = path[i - 1], b = path[i], k = (t - a[0]) / Math.max(1, b[0] - a[0]);
+            return L.latLng(a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+          }
+        }
+        const z = path[path.length - 1];
+        return L.latLng(z[1], z[2]);
+      }
+
+      /** Faded marks for what is not finished yet: each animal being tracked, each stretch growing. */
+      function marks(p, tracks, stretches) {
+        const keepTracks = new Set(), keepStretches = new Set();
+        const colour = OBS_COLOUR(p.sessionType);
+        for (const t of tracks) {
+          const key = `${p.attemptId}:${t.trackId}`;
+          keepTracks.add(key);
+          if (tracked.has(key)) continue;
+          tracked.set(key, L.circleMarker([t.lat, t.lon], { radius: 7, weight: 2, color: colour, opacity: 0.7, fillOpacity: 0.15, dashArray: '3 3' })
+            .bindTooltip(`tracking: ${esc(t.comname)}`).addTo(provLayer));
+          ping(t.lat, t.lon, colour, 0.5);
+        }
+        for (const g of stretches) {
+          const key = `${p.attemptId}:${g.substrate}:${g.startFrame}`;
+          keepStretches.add(key);
+          const pts = g.points.map(([a, b]) => [a, b]);
+          if (growing.has(key)) growing.get(key).setLatLngs(pts);
+          else growing.set(key, L.polyline(pts, { color: habitatColour(g.substrate), weight: 18, opacity: 0.25, lineCap: 'butt' })
+            .bindTooltip(`${esc(g.substrate)}, still growing`).addTo(provLayer));
+        }
+        clearMarks(p.attemptId, keepTracks, keepStretches);
+      }
+
+      /** Take away a piece's marks that are no longer reported: finished, or dropped. */
+      function clearMarks(attemptId, keepTracks, keepStretches) {
+        for (const [key, layer] of tracked) if (key.startsWith(`${attemptId}:`) && !keepTracks.has(key)) { provLayer.removeLayer(layer); tracked.delete(key); }
+        for (const [key, layer] of growing) if (key.startsWith(`${attemptId}:`) && !keepStretches.has(key)) { provLayer.removeLayer(layer); growing.delete(key); }
+      }
+
+      function ping(lat, lon, colour, opacity = 1) {
+        const ring = L.marker([lat, lon], { interactive: false, keyboard: false,
+          icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="live-ping" style="color:${colour};opacity:${opacity}"></span>` }) }).addTo(pingLayer);
+        setTimeout(() => pingLayer.removeLayer(ring), 2000);
+      }
+
+      function afterPlacing() {
+        keepInView(firstView);
+        if (rovs.size) firstView = false;
+      }
+
+      /** Move every marker: a live piece along its track, any other towards its last heartbeat. */
+      const GLIDE_MS = 2500;
+      (function animate() {
+        const now = performance.now();
+        for (const r of rovs.values()) {
+          if (r.motion && isLive(r)) {
+            const at = along(r.motion.path, estimateOf(r.motion, now));
+            if (at && !at.equals(r.marker.getLatLng())) {
+              r.marker.setLatLng(at);
+              const last = r.trail.getLatLngs().at(-1);
+              if (!last || last.distanceTo(at) > 0.5) r.trail.addLatLng(at);
+            }
+          } else {
+            const k = Math.min(1, (now - r.started) / GLIDE_MS);
+            if (k < 1 || !r.marker.getLatLng().equals(r.to)) {
+              r.marker.setLatLng([r.from.lat + (r.to.lat - r.from.lat) * k, r.from.lng + (r.to.lng - r.from.lng) * k]);
+            }
+          }
+        }
+        requestAnimationFrame(animate);
+      })();
+
+      /** Keep every ROV in view, moving only when one is near the edge or out of sight. */
+      let keepTimer = 0;
+      function keepInView(force) {
+        if (!following) return;
+        const placed = [...rovs.values()].map((r) => r.marker.getLatLng());
+        if (!placed.length) return;
+        const b = L.latLngBounds(placed);
+        // Everything worth seeing: the ROVs and the whole of each line being processed.
+        const all = L.latLngBounds(placed);
+        for (const layer of lines.values()) all.extend(layer.getBounds());
+        if (force) { map.fitBounds(all.pad(0.15), { maxZoom: 18 }); return; }
+        if (map.getBounds().pad(-0.2).contains(b)) return;
+        // Pan along at this zoom when the ROVs fit, so a closer look stays close; else frame it all again.
+        if (map.getBoundsZoom(b.pad(0.5)) >= map.getZoom()) map.panTo(b.getCenter());
+        else map.fitBounds(all.pad(0.15), { maxZoom: 18 });
+      }
+      // A ROV moving between reports can reach the edge, so the view is checked as it moves too.
+      setInterval(() => { if (on && ++keepTimer % 2 === 0) keepInView(false); }, 500);
+
+      /** New observations: drawn at once, whatever the zoom, each with a ring where it landed. */
+      function arrived(rows) {
+        for (const o of rows) {
+          seen += 1;
+          if (o.lat === null) continue;
+          drawObservation(o, obsNew);
+          ping(o.lat, o.lon, isHabitat(o) ? habitatColour(o.comname) : OBS_COLOUR(o.sessionType));
+        }
+        draw();
+      }
+
+      /* Which worker is processing a piece, and in which of its slots: one GPU runs several at once. */
+      const workerOf = (p) => `<i class="bi bi-gpu-card"></i> ${esc(p.worker || 'a worker')}${p.slot !== null && p.slot !== undefined ? `, slot ${Number(p.slot) + 1}` : ''}`;
+
+      function draw() {
+        const d = document.querySelector('.live-panel');
+        if (!d) return;
+        const list = [...rovs.values()].map((r) => r.piece);
+        const percent = (p) => Math.round(100 * (p.frame - p.startFrame) / Math.max(1, p.endFrame - p.startFrame));
+        // The header folds and unfolds the panel; folded, it is all that shows, with a count.
+        d.classList.toggle('folded', folded);
+        const head = `<div class="live-head d-flex justify-content-between gap-2" data-live-fold role="button" aria-expanded="${!folded}">`
+          + `<strong><i class="bi bi-broadcast"></i> Live${folded ? ` · ${list.length} running · ${seen.toLocaleString()} new` : ''}</strong>`
+          + `<span>${folded ? '' : `<span class="${connected ? '' : 'text-warning'}">${connected ? 'connected' : 'connecting…'}</span> `}`
+          + `<i class="bi bi-chevron-${folded ? 'up' : 'down'}"></i></span></div>`;
+        if (folded) { d.innerHTML = head; return; }
+        d.innerHTML = head
+          + `<div class="muted">${scope ? esc(scope.title) : query ? 'the ticked projects' : 'every project'}</div>`
+          + `<label class="d-flex gap-2 align-items-center my-1"><input type="checkbox" class="form-check-input mt-0" id="liveFollow"${following ? ' checked' : ''}> Follow the ROV</label>`
+          + (list.length || unplaced.length ? '' : '<div class="muted">Nothing is being processed here right now.</div>')
+          + list.map((p) => `<div class="live-piece" data-live-piece="${p.attemptId}">`
+            + `<span class="swatch" style="background:${modelColour(p.modelId)};border-radius:50%"></span>`
+            + `${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
+            + `<div class="muted ps-3">${workerOf(p)}</div>`
+            + `<div class="muted ps-3">${p.atUtc ? utc(p.atUtc).slice(11) + ' · ' : ''}${p.frame !== null ? percent(p) + '% of this piece' : esc(p.unplaced || '')}`
+            + `${alongLine(p) !== null ? ` · ${alongLine(p)}% along the line` : ''}`
+            + `${isLive(rovs.get(p.attemptId)) ? ` · live${p.tracking ? `, tracking ${p.tracking}` : ''}` : ''}</div></div>`).join('')
+          + unplaced.map((p) => `<div class="muted">${esc(p.modelName || 'model #' + p.modelId)} · dive ${esc(p.diveNumber)} transect ${esc(p.transect)}`
+            + ` · ${workerOf(p)}: not on the map, ${esc(p.unplaced)}</div>`).join('')
+          + `<div class="mt-1">${seen.toLocaleString()} new observation(s) since ${since ? since.toTimeString().slice(0, 5) : ''}</div>`;
+      }
+
+      map.on('dragstart', () => { if (on && following) setFollow(false); });
+      $('liveButton').addEventListener('click', () => (on ? stop() : start()));
+
+      return {
+        /** Called when what the map shows changes: the stream follows it. */
+        follow() { if (on && wanted() !== query) { obsNew.clearLayers(); connect(); draw(); } },
+      };
+    })();
+
+    $('sheetHandle').addEventListener('click', () => setSheet(!document.querySelector('.side').classList.contains('open')));
+
+    /*
+     * What the Mosaic sends (#393): `?mosaic=` its question, as the filters its page query takes,
+     * with `back` its own address; or `?observation=` one observation. Read before the projects
+     * load, since loading them rewrites the address.
+     */
+    const arrival = new URLSearchParams(location.search);
+    async function openFromAddress() {
+      if (arrival.has('mosaic')) {
+        await openScope(projects.map((p) => p.projectId), null, 'Query from the Mosaic',
+          `mosaic=${encodeURIComponent(arrival.get('mosaic'))}`, arrival.get('back') ?? '');
+        return;
+      }
+      const id = Number(arrival.get('observation'));
+      if (Number.isInteger(id) && id > 0) await showObservation(id);
+    }
+
+    /** Open one observation's dive, close in on it, and open its popup. */
+    async function showObservation(id) {
+      const o = await getJson(`/api/v2/position/observations/${id}`);
+      const box = $('projectList').querySelector(`input[value="${o.projectId}"]`);
+      if (box && !box.checked) { box.checked = true; await applySelection(); }
+      await openDive(o.diveId);
+      if (o.lat === null) throw new Error(`Observation ${id} is on this dive, but the ROV has no position within 5 seconds of when it was seen.`);
+      // Opening the project and the dive zoom the map with an animation; one still running when
+      // this sets the view ends by putting its own view back, so wait for it to finish.
+      while (map._animatingZoom) await new Promise((r) => map.once('zoomend', r));
+      map.setView([o.lat, o.lon], 20, { animate: false });
+      renderObservations();
+      obsMarkers.get(String(id))?.openPopup();
+    }
+
+    loadProjects().then(openFromAddress).catch(showError);
+  </script>
+</body>
+</html>

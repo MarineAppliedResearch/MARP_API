@@ -415,6 +415,42 @@ function registerGpuRoutes(app) {
     registerVersionedRoute(app, {
         method: 'post',
         permission: 'jobs:write',
+        path: '/api/gpu/attempts/:id/live',
+        summary: 'Report what a running attempt has found so far',
+        description:
+            'Sent about once a second while a piece runs (#393). `rows` are finished results, exactly as the results file gets them -- a species track once it has ended, a habitat stretch once later frames can no longer change it -- and each is written as an observation at once, keyed on its attempt and its track or stretch, so a resent report and the results file at the end write nothing twice. `through_frame` is the first frame whose results are not all in: an attempt that fails keeps what it wrote, and its job resumes from there. `frame` is the frame the engine has reached, `tracks` the animals it is tracking now, and `growing` the habitat stretches not yet settled; those are passed to the open Dive maps and never stored. A report for an attempt that is not live is answered `abandon` and writes nothing. Rows the end-of-piece ingest would also refuse are answered 200 with `not_written`, so the worker does not resend them.',
+        tags: [GPU_TAG],
+        parameters: [
+            { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'Attempt reporting.' },
+        ],
+        requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', required: ['worker_id', 'lease_epoch', 'through_frame'],
+                properties: {
+                    worker_id: { type: 'integer' }, lease_epoch: { type: 'integer' },
+                    through_frame: { type: 'integer', minimum: 0 }, frame: { type: 'integer', minimum: 0 },
+                    rows: { type: 'array', maxItems: 1000, items: { type: 'object' } },
+                    tracks: { type: 'array', maxItems: 500, items: { type: 'object' } },
+                    growing: { type: 'array', maxItems: 500, items: { type: 'object' } },
+                } } } },
+        },
+        responses: {
+            200: {
+                description: '`{action, written, already_held}`: `continue`, or `abandon` when the attempt is not live.',
+                content: { 'application/json': { schema: { type: 'object' } } },
+            },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            await workerProvisioningController.authorizeWorker(req.body && req.body.worker_id, req.principal);
+            res.json(await gpuController.recordLive(req.params.id, req.body || {}));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'jobs:write',
         path: '/api/gpu/attempts/:id/result',
         summary: 'Report an attempt\'s terminal outcome',
         description:

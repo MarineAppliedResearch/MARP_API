@@ -19,6 +19,7 @@ import {
   followQueryInVideoWindow, showInVideoWindow, onVideoWindowReview, renderVideoBlocked, tellVideoWindowCommitted
 } from './video-window.js';
 import { queryFilters } from '../model/filters.js';
+import { openDiveMap } from './dive-map-window.js';
 import { MARK_ACCEPT, MARK_EXCEPT } from '../model/modes.js';
 import { normalizeRect, idsInRect } from '../model/drag-selection.js';
 import {
@@ -185,7 +186,7 @@ function wireGrid() {
     if (gridDrag) { cancelGridDrag(); return; }
     const touch = lastPointerType === 'touch';
     if (!touch && (lastPointerType !== 'mouse' || (e.button !== 0 && e.button !== 2))) return;
-    if (state.picker || e.target.closest('[data-badge],[data-video],[data-changed],[data-act],a,input,select,textarea')) return;
+    if (state.picker || e.target.closest('[data-badge],[data-video],[data-map],[data-changed],[data-act],a,input,select,textarea')) return;
     if (!e.target.closest('.tile') && e.target !== grid) return;
 
     /* Stop native image dragging before Chromium can cancel our pointer gesture. */
@@ -276,6 +277,14 @@ function wireGrid() {
     if (video) {
       e.stopPropagation();
       showInVideoWindow(Number(video.dataset.video));
+      return;
+    }
+
+    /* The tile's map button (#393): the Dive map, at this observation. Marks nothing. */
+    const where = e.target.closest('[data-map]');
+    if (where) {
+      e.stopPropagation();
+      openDiveMap(`?observation=${Number(where.dataset.map)}`);
       return;
     }
 
@@ -493,6 +502,19 @@ export function mount() {
   /* Re-measure after every render: a single measurement is unreliable because the
      field settles after layout, and setPageSize no-ops when nothing changed, so this
      converges in one extra pass rather than looping. */
+  /* The observation the Dive map opened this from (#393): turn pages until it is on one, at
+     most FOCUS_PAGES, then bring it into view once. */
+  const FOCUS_PAGES = 40;
+  let focusShown = false, focusTurned = 0;
+  subscribe(() => {
+    if (state.focus && !focusShown && state.ready && !state.loading) {
+      const focused = document.querySelector(`.tile[data-id="${state.focus}"]`);
+      if (focused) { focusShown = true; focused.scrollIntoView({ block: 'center' }); }
+      else if (state.page < state.pageCount && focusTurned < FOCUS_PAGES) { focusTurned += 1; actions.goToPage(state.page + 1); }
+      else focusShown = true;
+    }
+  });
+
   subscribe(() => {
     if (touchChoice) {
       const context = touchChoice.selectionContext;

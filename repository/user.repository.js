@@ -37,7 +37,12 @@ class UserRepository {
     }
 
     /**
-     * Fetch every user record.
+     * Fetch every user who can still be chosen as a processor.
+     *
+     * Leaves out accounts that are `disabled` or `deleted` (#393). The survey import adds
+     * the archived surveys' processors as disabled accounts so their observations keep a
+     * name, and the annotation GUI offers this list as its processor picker -- they should
+     * not appear there. `pending` accounts stay: they are people about to start.
      *
      * Database errors are logged and converted to an empty array. As a
      * result, callers cannot distinguish between a successful query that
@@ -50,7 +55,9 @@ class UserRepository {
     async getUsers() {
 
         try {
-            const users = await this.db.users.findAll();
+            const users = await this.db.users.findAll({
+                where: { status: { [this.db.Sequelize.Op.notIn]: ['disabled', 'deleted'] } },
+            });
             console.log('users:::', users);
             return users;
         } catch (err) {

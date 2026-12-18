@@ -128,8 +128,15 @@ class ProjectRepository {
             const projects = await this.db.projects.findAll({
                 where: {name: projectName}
               });
-            //console.log('projects:::', projects);
-            return projects;
+            if (projects.length) return projects;
+
+            // A name a merged or renamed project used to have (#393). A GUI left open across the
+            // merge still sends it; without this, session creation made the duplicate again.
+            const [alias] = await this.db.sequelize.query(
+                'SELECT project_id FROM project_aliases WHERE alias = :name',
+                { replacements: { name: projectName }, type: this.db.Sequelize.QueryTypes.SELECT });
+            if (!alias) return projects;
+            return await this.db.projects.findAll({ where: { project_id: alias.project_id } });
         } catch (err) {
             console.log(err);
             return err;

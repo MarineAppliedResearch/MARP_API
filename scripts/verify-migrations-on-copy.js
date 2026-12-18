@@ -83,6 +83,91 @@ async function checksum(client, table, columns, key) {
     return `${row.digest} over ${row.n}`;
 }
 
+/**
+ * Every project's name, and how many rows in each referring table point at it.
+ *
+ * The referring tables are read from the database's own foreign keys, so a table
+ * that starts pointing at projects later is counted without anyone listing it.
+ * `project_aliases` is left out: it records merges rather than holding survey rows.
+ */
+async function projectReferences(client) {
+    const exists = (await rows(client, "SELECT to_regclass('projects') AS t"))[0].t;
+    if (!exists) return { names: new Map(), refs: new Map(), tables: [], digest: null };
+    const names = new Map((await rows(client, 'SELECT project_id, name FROM projects')).map((r) => [r.project_id, r.name]));
+    const fks = await rows(client, `
+        SELECT child.relname AS "table", col.attname AS "column"
+          FROM pg_constraint c
+          JOIN pg_class child ON child.oid = c.conrelid
+          JOIN pg_class parent ON parent.oid = c.confrelid
+          JOIN pg_attribute col ON col.attrelid = c.conrelid AND col.attnum = c.conkey[1]
+         WHERE c.contype = 'f' AND parent.relname = 'projects' AND child.relname <> 'project_aliases'
+         ORDER BY 1, 2`);
+    const refs = new Map();
+    for (const { table, column } of fks) {
+        for (const r of await rows(client, `SELECT "${column}" AS id, COUNT(*)::int AS n FROM "${table}" WHERE "${column}" IS NOT NULL GROUP BY 1`)) {
+            const key = `${table}.${column}`;
+            if (!refs.has(r.id)) refs.set(r.id, {});
+            refs.get(r.id)[key] = r.n;
+        }
+    }
+    const [d] = await rows(client, "SELECT md5(string_agg(project_id || '|' || name, ',' ORDER BY project_id)) AS digest FROM projects");
+    return { names, refs, tables: fks.map((f) => `${f.table}.${f.column}`), digest: d.digest };
+}
+
+/**
+ * Whether a drop in `projects` is a recorded merge rather than a loss (#393).
+ *
+ * Duplicate projects are merged: the extra rows go and everything that pointed at them
+ * is re-pointed at the survivor. That shrinks `projects` and loses nothing, but only if
+ * every part of it can be shown. Each removed project must be in `project_aliases` under
+ * its old name, pointing at a survivor that still exists; no table may hold fewer
+ * references to projects than before; each survivor must now hold exactly its own
+ * references plus those of the projects merged into it; and every other project's
+ * references must be untouched. Anything else is a loss and fails.
+ *
+ * @returns {Promise<Array<{ok: boolean, text: string}>>} One line per thing proven or not.
+ */
+async function proveProjectMerge(client, before, after) {
+    const removed = [...before.names.keys()].filter((id) => !after.names.has(id));
+    const out = [];
+    const aliasTable = (await rows(client, "SELECT to_regclass('project_aliases') AS t"))[0].t;
+    if (!aliasTable) return [{ ok: false, text: `${removed.length} project(s) removed with no project_aliases table to record them` }];
+
+    const aliases = await rows(client, 'SELECT alias, project_id, former_project_id FROM project_aliases');
+    const survivorOf = new Map();
+    for (const id of removed) {
+        const a = aliases.find((x) => x.former_project_id === id);
+        const ok = Boolean(a) && a.alias === before.names.get(id) && after.names.has(a.project_id);
+        out.push({ ok, text: `project ${id} "${before.names.get(id)}" recorded as an alias of ${a ? `${a.project_id} "${after.names.get(a.project_id)}"` : 'nothing'}` });
+        if (a) survivorOf.set(id, a.project_id);
+    }
+
+    const total = (snap, key) => [...snap.refs.values()].reduce((n, r) => n + (r[key] || 0), 0);
+    const tables = [...new Set([...before.tables, ...after.tables])];
+    for (const key of tables) {
+        const b = total(before, key);
+        const a = total(after, key);
+        out.push({ ok: a >= b, text: `${key}: ${b} -> ${a} rows pointing at a project` });
+    }
+
+    let moved = 0;
+    // Every surviving project: its own references, plus those of any project merged into it.
+    for (const id of after.names.keys()) {
+        // A table a pending migration created holds rows it seeded, not rows moved by a merge.
+        for (const key of before.tables) {
+            const expected = (before.refs.get(id)?.[key] || 0)
+                + removed.filter((r) => survivorOf.get(r) === id).reduce((n, r) => n + (before.refs.get(r)?.[key] || 0), 0);
+            const got = after.refs.get(id)?.[key] || 0;
+            if (got !== expected) {
+                out.push({ ok: false, text: `project ${id} "${after.names.get(id)}": ${key} holds ${got}, expected ${expected}` });
+            }
+        }
+    }
+    for (const r of removed) moved += Object.values(before.refs.get(r) || {}).reduce((n, x) => n + x, 0);
+    out.push({ ok: out.every((x) => x.ok), text: `${removed.length} project(s) merged; ${moved} row(s) that pointed at them now point at their survivor` });
+    return out;
+}
+
 /** What the copy holds now. */
 async function snapshot(client) {
     const counts = {};
@@ -94,11 +179,18 @@ async function snapshot(client) {
     const modelColumns = (await rows(client,
         "SELECT column_name FROM information_schema.columns WHERE table_name = 'ml_models' AND column_name NOT IN ('updated_at') ORDER BY ordinal_position"))
         .map((r) => `"${r.column_name}"`);
+    // Which rows each of these holds, so a row that goes can be named and looked for.
+    const ids = {};
+    for (const table of ['species', 'ml_models', 'model_species']) {
+        if (counts[table] !== null) ids[table] = new Set((await rows(client, `SELECT id FROM ${table}`)).map((r) => r.id));
+    }
     return {
         counts,
+        ids,
         observations: await checksum(client, 'observations', obsColumns, 'observation_id'),
         observationColumns: obsColumns,
         models: await checksum(client, 'ml_models', modelColumns, 'id'),
+        projects: await projectReferences(client),
     };
 }
 
@@ -150,6 +242,27 @@ async function main() {
         const after = await snapshot(client);
         say(`After: ${JSON.stringify(after.counts)}`);
         for (const table of COUNTED) {
+            if (table === 'projects' && after.counts[table] < before.counts[table]) {
+                say(`  ....  projects: ${before.counts[table]} -> ${after.counts[table]}, which is only right as a recorded merge:`);
+                for (const line of await proveProjectMerge(client, before.projects, after.projects)) check(line.ok, `  ${line.text}`);
+                continue;
+            }
+            // Migrations add species (#393's archived lists); none may take one away.
+            if (table === 'species' && after.counts[table] > before.counts[table]) {
+                const kept = [...before.ids.species].every((id) => after.ids.species.has(id));
+                check(kept, `species: ${before.counts[table]} -> ${after.counts[table]}, every species there before still there`);
+                continue;
+            }
+            // #379 removes models with no weights, copying each row into legacy_model_archive first.
+            if (['ml_models', 'model_species'].includes(table) && after.counts[table] < before.counts[table]) {
+                const goneIds = [...before.ids[table]].filter((id) => !after.ids[table].has(id));
+                const archived = new Set((await rows(client,
+                    "SELECT (row->>'id')::int AS id FROM legacy_model_archive WHERE source_table = $1", [table])).map((r) => r.id));
+                const lost = goneIds.filter((id) => !archived.has(id));
+                check(!lost.length, `${table}: ${before.counts[table]} -> ${after.counts[table]}, the ${goneIds.length} removed kept in legacy_model_archive (#379)`
+                    + (lost.length ? `; NOT archived: ${lost.slice(0, 10).join(', ')}` : ''));
+                continue;
+            }
             check(after.counts[table] === before.counts[table], `${table}: ${before.counts[table]} -> ${after.counts[table]}`);
         }
         check(after.observations === before.observations, `observations' scientific fields unchanged (${after.observations})`);
@@ -165,12 +278,16 @@ async function main() {
         say(`  ml_models rows rewritten by #321, originals in notes: ${rewritten}`);
 
         if (undo) {
-            say(`Undoing back to where the copy started (to ${pending[0]})...`);
-            cli(['db:migrate:undo:all', '--to', pending[0]]);
+            // Only what this run applied, newest first. `undo:all --to` would also undo a
+            // migration the copy already had that sorts after the first pending one -- production
+            // took 5.0.1's 20261007 hotfix before 20261006 -- and that is not this run's to undo.
+            say(`Undoing the ${pending.length} migration(s) this run applied, newest first...`);
+            for (const name of [...pending].reverse()) cli(['db:migrate:undo', '--name', name]);
             const restored = await snapshot(client);
             check(restored.observations === before.observations, 'observations checksum back to the start');
             check(restored.models === before.models, 'ml_models checksum back to the start: #321 lost nothing');
             for (const table of COUNTED) check(restored.counts[table] === before.counts[table], `${table} back to ${before.counts[table]}`);
+            check(restored.projects.digest === before.projects.digest, 'every project back under its own id and name');
         }
     }
 
