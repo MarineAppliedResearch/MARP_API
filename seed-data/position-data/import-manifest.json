@@ -65,6 +65,9 @@
     { "file": "NCMPA2014_15_Archived.mdb", "skip": "An earlier copy of NCMPA2014-15.mdb." },
     { "file": "CIAP_PositionCTD_Data_All.accdb", "skip": "CIAP 2014A-2016E's positions and CTD combined; imported from the five files themselves." },
     { "file": "CIAP_Video_Data_All.accdb", "skip": "CIAP 2014A-2016E's video observations combined; imported from the five files themselves." },
-    { "file": "CIAP_Ana_Hab_Bio_with_cruise_info.accdb", "skip": "An analysis built from the CIAP files, not a record of its own." }
+    { "file": "CIAP_Ana_Hab_Bio_with_cruise_info.accdb", "skip": "An analysis built from the CIAP files, not a record of its own." },
+    { "file": "Stingray_ROV_positions_per_second.csv", "layout": "persecond", "project": "BAJA 2026",
+      "diveSites": { "1": "A", "2": "B", "3": "C", "4": "D", "5": "D", "6": "E", "7": "F", "8": "G", "9": "H", "10": "I", "11": "J", "12": "G" },
+      "note": "One CSV, a row per second of video. Timed by the picture's clock, UTC; one transect a dive; dives 1 and 2, with no project or readings in the file, included. The file names no sites: they are lettered A to J until they have names, dives 4-5 and 8 and 12 each sharing one where they were within about 500 m (decided 2026-12-18)." }
   ]
 }

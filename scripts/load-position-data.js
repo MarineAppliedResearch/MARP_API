@@ -17,6 +17,7 @@
  * - `ocnms` -- OCNMS 2019. Dives, lines and transects; a date plus a time of day; a CTD
  *   table. Its latitude and longitude were converted from UTM in the wrong zone and are
  *   recalculated here from its UTM coordinates (zone 10).
+ * - `persecond` -- the Stingray survey's one CSV, a row per second of video. See {@link loadPerSecond}.
  *
  * - `archive` -- CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15. Dive, line; time is `Sec`;
  *   a CTD table; and the video observations: fish, invertebrates, habitat, invertebrate patches.
@@ -69,6 +70,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const db = require('../model');
+const videoClock = require('../service/video-clock.service');
 
 const { QueryTypes } = db.Sequelize;
 const { sequelize } = db;
@@ -1141,21 +1143,21 @@ async function loadTracks(t, dir, entry, source, lookup, aliases = {}) {
     }
     for (const [key, d] of diveRows) await dive(key, d);
 
-    // Sites per line. A dive with one site in this list lends it to the lines the list leaves
-    // out (SCMPA 2011), and a list that names no lines is a site per dive (OSUWE 2012).
-    const lineSite = new Map(); const diveSites = new Map();
-    if (tables.siteLines) for await (const r of readCsv(tables.siteLines)) {
-        const key = String(r.dive).trim();
-        const line = text(r.line) ?? text(r.transect) ?? text(r.lineid);
-        const id = site(r.site);
-        if (!dateOf.get(key)) dateOf.set(key, pick(r, 'date', 'date_', 'surveydate'));
-        if (line) lineSite.set(`${key}|${line}`, id);
-        if (!diveSites.has(key)) diveSites.set(key, new Set());
-        diveSites.get(key).add(id);
-    }
-    for (const [key, ids] of diveSites) if (ids.size === 1 && !siteOf.get(key)) siteOf.set(key, [...ids][0]);
-    // (Read before the positions: PRNS 2009's positions leave some dates blank, and this list has them.)
-
+    // Sites per line. A dive with one site in this list lends it to the lines the list leaves
+    // out (SCMPA 2011), and a list that names no lines is a site per dive (OSUWE 2012).
+    const lineSite = new Map(); const diveSites = new Map();
+    if (tables.siteLines) for await (const r of readCsv(tables.siteLines)) {
+        const key = String(r.dive).trim();
+        const line = text(r.line) ?? text(r.transect) ?? text(r.lineid);
+        const id = site(r.site);
+        if (!dateOf.get(key)) dateOf.set(key, pick(r, 'date', 'date_', 'surveydate'));
+        if (line) lineSite.set(`${key}|${line}`, id);
+        if (!diveSites.has(key)) diveSites.set(key, new Set());
+        diveSites.get(key).add(id);
+    }
+    for (const [key, ids] of diveSites) if (ids.size === 1 && !siteOf.get(key)) siteOf.set(key, [...ids][0]);
+    // (Read before the positions: PRNS 2009's positions leave some dates blank, and this list has them.)
+
     // Positions first: they are the record of when each dive was in the water, which places
     // the lines, transects and stops that give only a time of day.
     const writer = new PositionWriter(t);
@@ -1889,6 +1891,116 @@ async function loadGulfObservations(t, dir, entry, imp, source, aliases) {
  * @param {Object} t - Transaction.
  * @param {Array<number>} projectIds - Projects to link; empty means every project with dives.
  */
+/**
+ * `persecond` -- the Stingray survey: one CSV, a row per second of video (#393). Each row names
+ * its dive, its video file and the second into it, two clocks -- the time read off the picture
+ * (`osd_datetime`) and the file name's start plus the second (`filename_datetime`) -- and the
+ * ROV's depth, heading, camera angle, water temperature and, where it had a fix, position.
+ *
+ * Decided with Isaac, 2026-12-18:
+ * - **The picture's time is the record**, UTC as written. A second whose picture time is blank
+ *   takes its file-name time moved by its video's usual difference between the two; a video with
+ *   no picture times at all (dives 1 and 2) keeps its file-name time.
+ * - **One project for every dive**, those the file gives no project included.
+ * - **One transect a dive**, from its first second to its last, across all of its videos.
+ * - **Sites from the manifest**: the file names none, so `diveSites` says which site each dive was at.
+ *
+ * Each video's clock is set from the same times, where none is set yet, so a model run over it
+ * is placed on the map; observations already in it are timed by it, as setting a clock does.
+ */
+/** `Dive01` is dive 1, as MARP numbers dives. */
+const diveNumberOf = (v) => { const m = /(\d+)\s*$/.exec(String(v ?? '')); return m ? String(Number(m[1])) : text(v); };
+const utcOf = (v) => {
+    const s = text(v);
+    if (!s || !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(s)) return null;
+    const d = new Date(`${s.replace(' ', 'T').slice(0, 19)}Z`);
+    return Number.isNaN(d.getTime()) ? null : d;
+};
+const median = (xs) => { const a = [...xs].sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
+
+/**
+ * A second's moment: the picture's time as written; failing that, the file name's time moved by
+ * its video's usual difference between the two (`offsetMs`, null for a video with no picture times).
+ *
+ * @param {Object} r - A row, its headers normalised.
+ * @param {number|null} offsetMs
+ * @returns {Date|null}
+ */
+function pictureTime(r, offsetMs) {
+    const byName = utcOf(r.filename_datetime);
+    return utcOf(r.osd_datetime) ?? (byName && new Date(byName.getTime() + (offsetMs ?? 0)));
+}
+
+async function loadPerSecond(t, dir, entry, source, lookup) {
+    if (!entry.project) throw new Error('a project is required for a persecond file');
+    const file = fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.csv')).map((n) => path.join(dir, n))[0];
+    if (!file) throw new Error(`${dir} has no CSV`);
+    const project = await projectOrCreate(t, entry.project);
+    const imp = await importId(t, source, 'persecond');
+
+    // First pass: each video's usual difference between its picture's clock and its file name's.
+    const offsets = new Map();   // video -> [picture - file name, ms]
+    for await (const r of readCsv(file)) {
+        const a = utcOf(r.osd_datetime), b = utcOf(r.filename_datetime);
+        if (!a || !b) continue;
+        if (!offsets.has(r.video_file)) offsets.set(r.video_file, []);
+        offsets.get(r.video_file).push(a - b);
+    }
+    const offsetOf = new Map([...offsets].map(([v, xs]) => [v, median(xs)]));
+
+    // Second pass: every second, timed by the picture.
+    const dives = new Map();     // dive number -> { id, start, end }
+    const videoStarts = new Map();   // video -> [its start, ms, from each second]
+    const writer = new PositionWriter(t);
+    for await (const r of readCsv(file)) {
+        const key = diveNumberOf(r.dive);
+        if (!key) { report.problem(`a row with no dive (video ${r.video_file}); skipped`); continue; }
+        const at = pictureTime(r, offsetOf.get(r.video_file));
+        if (!at) { report.add('seconds with no time; skipped'); continue; }
+        if (!dives.has(key)) {
+            const site = entry.diveSites?.[key] ? resolveSite(lookup, entry.siteProgram ?? 'baja', entry.diveSites[key], null) : null;
+            if (!site) report.problem(`dive ${key}: no site in the manifest`);
+            dives.set(key, { id: await upsertDive(t, { project, dive: key, site, import: imp }), site, start: at, end: at });
+        }
+        const d = dives.get(key);
+        if (at < d.start) d.start = at;
+        if (at > d.end) d.end = at;
+        const second = num(r.video_second);
+        if (text(r.video_file) && second !== null) {
+            if (!videoStarts.has(r.video_file)) videoStarts.set(r.video_file, []);
+            videoStarts.get(r.video_file).push(at.getTime() - second * 1000);
+        }
+        const reading = { latitude: num(r.latitude), longitude: num(r.longitude), depth_m: num(r.depth_m),
+            heading: num(r.heading_deg), camera_tilt: num(r.camera_angle_deg), temperature: num(r.water_temp_c) };
+        // A second the ROV reported nothing for is not a position: it only marks the dive's span.
+        if (Object.values(reading).every((v) => v === null)) { report.add('seconds with no reading; not stored'); continue; }
+        await writer.add({ dive_id: d.id, recorded_at: at, ...reading, import_id: imp, source_id: second });
+    }
+    await writer.flush();
+
+    for (const [key, d] of dives) {
+        await upsertTransect(t, { dive: d.id, label: key, kind: 'survey', site: d.site, start: d.start, end: d.end, import: imp });
+        await q(t, 'UPDATE dives SET start_utc = COALESCE(start_utc, :s), end_utc = COALESCE(end_utc, :e) WHERE id = :id',
+            { s: d.start, e: d.end, id: d.id });
+    }
+
+    // Each video's clock, where none is set: the start its seconds agree on.
+    for (const [video, starts] of videoStarts) {
+        const start = new Date(median(starts));
+        const [held] = await q(t, 'SELECT recorded_start FROM videos WHERE video_source = :video', { video });
+        if (held && held.recorded_start) { report.add('video clocks already set; kept'); continue; }
+        await q(t, `INSERT INTO videos (video_source, recorded_start, start_source, start_set_at, created_at, updated_at)
+                     VALUES (:video, :start, 'synced', NOW(), NOW(), NOW())
+                     ON CONFLICT (video_source) DO UPDATE SET recorded_start = EXCLUDED.recorded_start,
+                        start_source = EXCLUDED.start_source, start_set_at = EXCLUDED.start_set_at, updated_at = NOW()
+                     RETURNING id`, { video, start });
+        const timed = await videoClock.applyClock(video, start, t);
+        report.add('video clocks set');
+        if (timed.observations) report.add('observations timed by a video clock', timed.observations);
+    }
+    return [project];
+}
+
 async function linkSessions(t, projectIds) {
     const scope = projectIds.length ? 'AND s.project_id IN (:projects)' : 'AND s.project_id IN (SELECT project_id FROM dives)';
     const r = { projects: projectIds.length ? projectIds : [0] };
@@ -2055,6 +2167,7 @@ async function loadOne(entry, dir, apply, seed, lookup, aliases) {
         else if (entry.layout === 'archive') projects = await loadArchive(t, dir, entry, source, lookup, aliases);
         else if (entry.layout === 'cimpa') projects = await loadCimpa(t, dir, entry, source, aliases);
         else if (entry.layout === 'tracks') projects = await loadTracks(t, dir, entry, source, lookup, aliases);
+        else if (entry.layout === 'persecond') projects = await loadPerSecond(t, dir, entry, source, lookup);
         else if (loaders[entry.layout]) {
             if (!entry.project) throw new Error(`a project is required for a ${entry.layout} file`);
             projects = await loaders[entry.layout](t, dir, entry.project, source, lookup);
@@ -2134,5 +2247,5 @@ if (require.main === module) {
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
-    realSec, DayRollover, span, ontoDive, isTransitLabel,
+    realSec, DayRollover, span, ontoDive, isTransitLabel, diveNumberOf, pictureTime,
 };

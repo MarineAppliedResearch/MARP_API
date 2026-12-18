@@ -254,3 +254,28 @@ describe('the position-only surveys (tracks)', () => {
         expect(s.end.toISOString()).toBe('2011-08-29T00:10:00.000Z');
     });
 });
+
+describe('the Stingray survey (persecond)', () => {
+    const { diveNumberOf, pictureTime } = require('../scripts/load-position-data');
+
+    test('Dive01 is dive 1', () => {
+        expect(diveNumberOf('Dive01')).toBe('1');
+        expect(diveNumberOf('Dive12')).toBe('12');
+    });
+
+    test("a second is timed by the picture's clock, as written in UTC", () => {
+        const r = { osd_datetime: '2026-11-11 15:41:09', filename_datetime: '2026-11-11 15:41:07' };
+        expect(pictureTime(r, 2000).toISOString()).toBe('2026-11-11T15:41:09.000Z');
+    });
+
+    test("a second with no picture time takes the file name's, moved by its video's usual difference", () => {
+        const r = { osd_datetime: '', filename_datetime: '2026-11-11 15:41:07' };
+        expect(pictureTime(r, 2000).toISOString()).toBe('2026-11-11T15:41:09.000Z');
+    });
+
+    test('a video with no picture times at all keeps its file-name time', () => {
+        const r = { osd_datetime: '', filename_datetime: '2026-11-10 09:57:50' };
+        expect(pictureTime(r, null).toISOString()).toBe('2026-11-10T09:57:50.000Z');
+        expect(pictureTime({ osd_datetime: '', filename_datetime: '' }, null)).toBeNull();
+    });
+});
