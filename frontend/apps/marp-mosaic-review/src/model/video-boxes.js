@@ -141,6 +141,27 @@ export function contentRect(elementWidth, elementHeight, pictureWidth, pictureHe
 }
 
 /**
+ * Where the picture's rectangle is once the player is zoomed in (marp-video-player#44).
+ *
+ * The player scales its canvas by `zoom.scale` from the top left and moves it by `zoom.x`
+ * and `zoom.y`, fractions of the canvas's own size. Boxes are placed against the rectangle
+ * this returns, so they follow the zoom while their lines and labels keep their usual size.
+ * No zoom, or a player too old to have one, leaves the rectangle as it was.
+ */
+export function zoomedArea(area, zoom, elementWidth, elementHeight) {
+  const scale = zoom && Number(zoom.scale) > 1 ? Number(zoom.scale) : 1;
+  if (scale === 1) return { ...area };
+  const x = Number(zoom.x) || 0;
+  const y = Number(zoom.y) || 0;
+  return {
+    left: x * elementWidth + scale * area.left,
+    top: y * elementHeight + scale * area.top,
+    width: scale * area.width,
+    height: scale * area.height
+  };
+}
+
+/**
  * Why this browser cannot play video in the inspector, or null when it can.
  *
  * The player decodes with WebCodecs, and signs in to Jellyfin with `crypto.randomUUID`,

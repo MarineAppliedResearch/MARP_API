@@ -18,7 +18,7 @@
  * the password: it goes from this form to Jellyfin and nowhere else.
  */
 import { MarpApi } from '../api/index.js';
-import { boxesAt, tracksOf, trackTolerance, contentRect, playbackBlocker, pictureTime, firstSeekTarget, frameTime } from '../model/video-boxes.js';
+import { boxesAt, tracksOf, trackTolerance, contentRect, zoomedArea, playbackBlocker, pictureTime, firstSeekTarget, frameTime } from '../model/video-boxes.js';
 import {
   windowsAround, windowRange, observationsIn, windowsToDrop, speciesColour, reviewColour, VIDEO_WINDOW, withSession,
   sessionLine, anchorAfter
@@ -134,7 +134,7 @@ let thenTo = null;
 
 /* What was last drawn, in draw order, and the picture's area: what a press is tested
    against. */
-let drawnNow = { rects: [], area: null };
+let drawnNow = { rects: [], area: null, scale: null };
 
 /* How long the last frame's boxes took to draw, for the console (`MARP_VIDEO.drawMs`). */
 let drawMs = 0;
@@ -179,7 +179,9 @@ function status(text, { stay = false } = {}) {
 function fitOverlay(overlay, element) {
   const host = overlay.offsetParent || playerRoot;
   const frame = host.getBoundingClientRect();
-  const rect = element.getBoundingClientRect();
+  // The picture's area, not the canvas: zoomed in, the canvas is scaled past its area and
+  // the overlay would grow with it (marp-video-player#44). The area is what is on screen.
+  const rect = (element.closest('.marp-viewport') || element).getBoundingClientRect();
   const ratio = window.devicePixelRatio || 1;
   const width = Math.round(rect.width * ratio);
   const height = Math.round(rect.height * ratio);
@@ -203,10 +205,12 @@ function fitOverlay(overlay, element) {
 function drawBoxes(overlay, element, pictureWidth, pictureHeight, t) {
   const started = performance.now();
   const { context, width, height } = fitOverlay(overlay, element);
-  drawnNow = { rects: [], area: null };
+  drawnNow = { rects: [], area: null, scale: null };
   if (!showing) return;
-  const area = contentRect(width, height, pictureWidth, pictureHeight);
-  const scale = labelScale(area.height);
+  const whole = contentRect(width, height, pictureWidth, pictureHeight);
+  // Labels and lines keep the size they have on the whole picture; positions follow the zoom.
+  const scale = labelScale(whole.height);
+  const area = zoomedArea(whole, typeof player.getZoom === 'function' ? player.getZoom() : null, width, height);
   showHabitatsNow(overlay, area, scale, t);
   const rate = showing.video.frame_rate || 25;
   const entries = boxesAt(drawable, t, trackTolerance(rate)).map((box) => {
@@ -259,7 +263,7 @@ function drawBoxes(overlay, element, pictureWidth, pictureHeight, t) {
     context.strokeRect(draft.left, draft.top, draft.width, draft.height);
     context.restore();
   }
-  drawnNow = { rects: entries, area };
+  drawnNow = { rects: entries, area, scale };
   drawMs = performance.now() - started;
 }
 
@@ -609,7 +613,7 @@ const editor = createBoxEditor({
     // take a press on it, now that the panel can be dragged over the picture (#364). Nor the
     // timeline's menu, which sits over the picture beside the panel rather than in the controls.
     isControls: (target) => Boolean(target && target.closest
-      && target.closest('.marp-controls-bar, .marp-settings-menu, .annotate-panel, .annotate-popup, .hstrip-menu')),
+      && target.closest('.marp-controls-bar, .marp-settings-menu, .marp-zoom-chip, .annotate-panel, .annotate-popup, .hstrip-menu')),
     // A habitat stretch's box is the habitat crop: never dragged or resized (#359).
     boxFixed: (id) => inHabitatSession(id),
     // Ctrl or Shift on a box picks it to be cut, and its menu offers the cut (#360).
@@ -1255,7 +1259,7 @@ window.MARP_VIDEO = {
   get time() { return shownAt; },
   /* Milliseconds the last frame's boxes took, and how many were drawn. */
   get drawMs() { return drawMs; },
-  get scale() { return drawnNow.area ? labelScale(drawnNow.area.height) : null; },
+  get scale() { return drawnNow.scale; },
   get paused() { return player.engine ? player.engine.paused : null; },
   get boxCount() { return drawnNow.rects.length; },
   get clock() { return clock; }
@@ -1267,6 +1271,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('resize', redraw);
+// Zooming or moving the zoomed picture moves the boxes, playing or paused (marp-video-player#44).
+$('player').addEventListener('marpzoom', () => redraw());
+
 // Entering or leaving fullscreen moves the picture; redraw once the layout has settled.
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(redraw));
 

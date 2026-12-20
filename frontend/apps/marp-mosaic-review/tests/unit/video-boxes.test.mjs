@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boxesAt, contentRect } from '../../src/model/video-boxes.js';
+import { boxesAt, contentRect, zoomedArea } from '../../src/model/video-boxes.js';
 
 /* A keyframe. `type` matters: a track whose last keyframe is not an `end` is unfinished, and
    its last box is drawn forward until somebody sets one, as the annotation GUI does. */
@@ -154,4 +154,22 @@ test('a moment a millisecond short of a frame opens on that frame and steps back
   // The step back is a whole frame before that frame, never the frame already shown.
   assert.ok(Math.abs(firstSeekTarget(1027.599, 25) - 1027.52) < 1e-9);
   assert.ok(Math.abs(firstSeekTarget(1027.6, 25) - 1027.56) < 1e-9);
+});
+
+test('zoomed in, the picture\'s rectangle is where the player puts it (marp-video-player#44)', () => {
+  // A 1600x900 picture letterboxed in a 1600x1000 element, zoomed 2x about the element's centre.
+  const whole = contentRect(1600, 1000, 1600, 900);
+  assert.deepEqual(whole, { left: 0, top: 50, width: 1600, height: 900 });
+  const zoom = { scale: 2, x: -0.5, y: -0.5 };
+  assert.deepEqual(zoomedArea(whole, zoom, 1600, 1000), { left: -800, top: -400, width: 3200, height: 1800 });
+  // The picture's centre stays at the element's centre.
+  const zoomed = zoomedArea(whole, zoom, 1600, 1000);
+  assert.equal(zoomed.left + zoomed.width / 2, 800);
+  assert.equal(zoomed.top + zoomed.height / 2, 500);
+});
+
+test('no zoom, or a player too old to report one, leaves the rectangle alone', () => {
+  const whole = { left: 10, top: 20, width: 300, height: 200 };
+  assert.deepEqual(zoomedArea(whole, { scale: 1, x: 0, y: 0 }, 320, 240), whole);
+  assert.deepEqual(zoomedArea(whole, null, 320, 240), whole);
 });
