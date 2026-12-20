@@ -282,6 +282,8 @@ const SUBSYSTEMS = {
             // clock, the dates, the quoting. Here because it is about getting
             // survey data into the schema without changing what it says.
             'position-data-loader',
+            // #393: the Beagle's raw OSD and Hypack logs, made into the loader's per-second CSV.
+            'osd-to-persecond',
             // #393: the Dive map's MPA lookup, which places a site with no recorded
             // designation by CDFW's boundaries. Beside the loader for the same reason.
             'dive-map-mpa',

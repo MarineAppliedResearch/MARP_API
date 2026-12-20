@@ -510,6 +510,8 @@ const POSITION_COLUMNS = [
     ['temperature', 'float8'], ['conductivity', 'float8'], ['total_dissolved_solids', 'float8'],
     ['salinity', 'float8'], ['specific_gravity', 'float8'], ['dissolved_oxygen', 'float8'],
     ['o2_saturation', 'float8'], ['import_id', 'int'], ['source_id', 'int'],
+    // A third entry is the value a row that does not say takes: a reading is not suspect unless marked.
+    ['suspect', 'bool', false],
 ];
 
 /** CTD columns, in insert order. */
@@ -540,7 +542,7 @@ class PositionWriter {
 
     async flush() {
         if (!this.rows.length) return;
-        const bind = this.columns.map(([c]) => this.rows.map((r) => (r[c] === undefined ? null : r[c])));
+        const bind = this.columns.map(([c, , unsaid = null]) => this.rows.map((r) => r[c] ?? unsaid));
         const cols = this.columns.map(([c]) => c).join(', ');
         const arrays = this.columns.map(([, type], i) => `$${i + 1}::${type}[]`).join(', ');
         const [, meta] = await sequelize.query(
@@ -1907,6 +1909,13 @@ async function loadGulfObservations(t, dir, entry, imp, source, aliases) {
  *
  * Each video's clock is set from the same times, where none is set yet, so a model run over it
  * is placed on the map; observations already in it are timed by it, as setting a clock does.
+ *
+ * The Beagle's dive in the same survey is the same layout, made from its raw logs by
+ * `osd-to-persecond.js`, and says more (decided with Isaac, 2026-12-18):
+ * - **`vehicle`** in the manifest names the ROV. Its dives are `<vehicle> <n>` -- "Beagle 1" -- so
+ *   they sit beside the Stingray's dive 1 in one project, with the vehicle and its own dive number.
+ * - **`utmZone`**: the Beagle's position is an easting and northing, converted here.
+ * - Attitude, ranges and the CTD's readings, and `suspect` on a reading the converter marked.
  */
 /** `Dive01` is dive 1, as MARP numbers dives. */
 const diveNumberOf = (v) => { const m = /(\d+)\s*$/.exec(String(v ?? '')); return m ? String(Number(m[1])) : text(v); };
@@ -1931,12 +1940,34 @@ function pictureTime(r, offsetMs) {
     return utcOf(r.osd_datetime) ?? (byName && new Date(byName.getTime() + (offsetMs ?? 0)));
 }
 
+/**
+ * A second's position: its latitude and longitude as written, or converted from its easting and
+ * northing in the manifest's zone. Easting and northing are kept either way.
+ *
+ * @param {Object} r - A row, its headers normalised.
+ * @param {number} [zone] - The manifest's `utmZone`.
+ */
+function perSecondPosition(r, zone) {
+    const easting = num(r.easting), northing = num(r.northing);
+    let latitude = num(r.latitude), longitude = num(r.longitude);
+    if ((latitude === null || longitude === null) && zone && easting !== null && northing !== null) {
+        const p = utmToLatLon(easting, northing, zone);
+        if (p) ({ lat: latitude, lon: longitude } = p);
+    }
+    const out = { latitude, longitude };
+    if (easting !== null && northing !== null) {
+        Object.assign(out, { easting, northing, utm_zone: zone ?? utmZoneOf(easting, northing, latitude, longitude) });
+    }
+    return out;
+}
+
 async function loadPerSecond(t, dir, entry, source, lookup) {
     if (!entry.project) throw new Error('a project is required for a persecond file');
     const file = fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.csv')).map((n) => path.join(dir, n))[0];
     if (!file) throw new Error(`${dir} has no CSV`);
     const project = await projectOrCreate(t, entry.project);
     const imp = await importId(t, source, 'persecond');
+    const vehicle = entry.vehicle ? await vehicleId(t, entry.vehicle) : null;
 
     // First pass: each video's usual difference between its picture's clock and its file name's.
     const offsets = new Map();   // video -> [picture - file name, ms]
@@ -1953,14 +1984,17 @@ async function loadPerSecond(t, dir, entry, source, lookup) {
     const videoStarts = new Map();   // video -> [its start, ms, from each second]
     const writer = new PositionWriter(t);
     for await (const r of readCsv(file)) {
-        const key = diveNumberOf(r.dive);
+        const number = diveNumberOf(r.dive);
+        const key = number && entry.vehicle ? `${entry.vehicle} ${number}` : number;
         if (!key) { report.problem(`a row with no dive (video ${r.video_file}); skipped`); continue; }
         const at = pictureTime(r, offsetOf.get(r.video_file));
         if (!at) { report.add('seconds with no time; skipped'); continue; }
         if (!dives.has(key)) {
-            const site = entry.diveSites?.[key] ? resolveSite(lookup, entry.siteProgram ?? 'baja', entry.diveSites[key], null) : null;
+            const site = entry.diveSites?.[number] ? resolveSite(lookup, entry.siteProgram ?? 'baja', entry.diveSites[number], null) : null;
             if (!site) report.problem(`dive ${key}: no site in the manifest`);
-            dives.set(key, { id: await upsertDive(t, { project, dive: key, site, import: imp }), site, start: at, end: at });
+            const dive = { project, dive: key, site, import: imp };
+            if (vehicle) Object.assign(dive, { vehicle, vehicleDiveNumber: Number(number) });
+            dives.set(key, { id: await upsertDive(t, dive), site, start: at, end: at });
         }
         const d = dives.get(key);
         if (at < d.start) d.start = at;
@@ -1970,11 +2004,15 @@ async function loadPerSecond(t, dir, entry, source, lookup) {
             if (!videoStarts.has(r.video_file)) videoStarts.set(r.video_file, []);
             videoStarts.get(r.video_file).push(at.getTime() - second * 1000);
         }
-        const reading = { latitude: num(r.latitude), longitude: num(r.longitude), depth_m: num(r.depth_m),
-            heading: num(r.heading_deg), camera_tilt: num(r.camera_angle_deg), temperature: num(r.water_temp_c) };
+        const reading = { ...perSecondPosition(r, entry.utmZone), depth_m: num(r.depth_m),
+            heading: num(r.heading_deg), camera_tilt: num(r.camera_angle_deg), temperature: num(r.water_temp_c),
+            pitch: num(r.pitch_deg), roll: num(r.roll_deg), altitude_m: num(r.altitude_m), forward_range_m: num(r.forward_range_m),
+            conductivity: num(r.conductivity), total_dissolved_solids: num(r.total_dissolved_solids), salinity: num(r.salinity),
+            specific_gravity: num(r.specific_gravity), dissolved_oxygen: num(r.dissolved_oxygen) };
         // A second the ROV reported nothing for is not a position: it only marks the dive's span.
         if (Object.values(reading).every((v) => v === null)) { report.add('seconds with no reading; not stored'); continue; }
-        await writer.add({ dive_id: d.id, recorded_at: at, ...reading, import_id: imp, source_id: second });
+        await writer.add({ dive_id: d.id, recorded_at: at, ...reading, suspect: bool(r.suspect),
+            import_id: imp, source_id: num(r.source_line) ?? second });
     }
     await writer.flush();
 
@@ -2247,5 +2285,5 @@ if (require.main === module) {
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
-    realSec, DayRollover, span, ontoDive, isTransitLabel, diveNumberOf, pictureTime,
+    realSec, DayRollover, span, ontoDive, isTransitLabel, diveNumberOf, pictureTime, perSecondPosition,
 };

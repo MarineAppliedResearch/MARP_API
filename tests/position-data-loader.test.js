@@ -273,6 +273,21 @@ describe('the Stingray survey (persecond)', () => {
         expect(pictureTime(r, 2000).toISOString()).toBe('2026-11-11T15:41:09.000Z');
     });
 
+    test("the Beagle's easting and northing become its latitude and longitude in the manifest's zone", () => {
+        const { perSecondPosition } = require('../scripts/load-position-data');
+        // 17:30:01 on 2026-11-09; Hypack's SM log prints the same point as 2506.5700 N 11030.7264 W.
+        const p = perSecondPosition({ easting: '549189.79', northing: '2777161.55' }, 12);
+        expect(p.latitude).toBeCloseTo(25 + 6.57 / 60, 5);
+        expect(p.longitude).toBeCloseTo(-(110 + 30.7264 / 60), 5);
+        expect(p).toMatchObject({ easting: 549189.79, northing: 2777161.55, utm_zone: 12 });
+    });
+
+    test("the Stingray's latitude and longitude are kept as written, and a second with neither has no position", () => {
+        const { perSecondPosition } = require('../scripts/load-position-data');
+        expect(perSecondPosition({ latitude: '25.1102', longitude: '-110.5089' }, undefined)).toEqual({ latitude: 25.1102, longitude: -110.5089 });
+        expect(perSecondPosition({ easting: '', northing: '' }, 12)).toEqual({ latitude: null, longitude: null });
+    });
+
     test('a video with no picture times at all keeps its file-name time', () => {
         const r = { osd_datetime: '', filename_datetime: '2026-11-10 09:57:50' };
         expect(pictureTime(r, null).toISOString()).toBe('2026-11-10T09:57:50.000Z');
