@@ -28,7 +28,7 @@ second, usable area, subunits and site details) comes later and is not part of t
 - **R2** — Upload accepts a cruise's Beagle files: OSD (one per day, so a dive can span two),
   SM (one per dive) and Hypack raw. Each file's name and SHA-256 are recorded.
 - **R3** — Uploaded files are kept in rotating storage holding the last few cruises (a
-  setting) and backed up to Cloudfish, through one storage interface that can later point at
+  setting on the admin dashboard) and backed up to Cloudfish, through one storage interface that can later point at
   a MARP file server. If a redo needs files that have rotated out, MARP asks for them.
 - **R4** — Reading the files is a step of its own: the readings are stored in the database
   exactly as recorded, each pointing at its file. Redoing any later step works from the
@@ -113,8 +113,8 @@ second, usable area, subunits and site details) comes later and is not part of t
 - [x] **A10 · scientific or data-meaning · blocking** — answered 2026-12-21: checked against the
   test survey within a tolerance (R17), not to the millimetre.
 - [x] **A11 · product/UI · blocking** — answered 2026-12-21: the dashboard steps in R1.
-- [ ] **A12 · product/UI · non-blocking** — How many cruises "the last few" is by default. Taken
-  as 3 until said otherwise; it is a setting.
+- [x] **A12 · product/UI · non-blocking** — answered 2026-12-21: how many cruises the rotating
+  storage keeps is a setting on the admin dashboard (3 to start).
 
 ## Decisions
 
