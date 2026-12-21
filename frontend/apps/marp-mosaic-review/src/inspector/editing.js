@@ -14,7 +14,9 @@
  * in-between box becomes a new middle keyframe at the picture's time. The last save wins.
  *
  * Presses that land on no box are left for the player, so its own controls go on working
- * underneath. The rules are `model/box-edit.js`; this file is the events and the saves.
+ * underneath. So is a second finger: a pinch zooms the picture, and lets go of the first
+ * finger's box (marp-video-player#44). The rules are `model/box-edit.js`; this file is the
+ * events and the saves.
  */
 import { MarpApi } from '../api/index.js';
 import {
@@ -98,6 +100,22 @@ export function createBoxEditor({ stage, overlay, menu, host }) {
   function cancelLongPress() {
     if (longPress) clearTimeout(longPress);
     longPress = null;
+  }
+
+  /* Fingers down on the stage. A second one is a pinch, which zooms the picture
+     (marp-video-player#44): whatever the first finger started -- moving a box, drawing one --
+     is let go, unsaved, and the press is left for the player. */
+  const touches = new Set();
+  function letGoForPinch() {
+    cancelLongPress();
+    for (const held of [gesture, draft]) {
+      if (held && stage.hasPointerCapture(held.pointerId)) stage.releasePointerCapture(held.pointerId);
+    }
+    gesture = null;
+    draft = null;
+    preview = null;
+    swallowClick = true;
+    host.redraw();
   }
 
   function select(key) {
@@ -239,6 +257,13 @@ export function createBoxEditor({ stage, overlay, menu, host }) {
   }
 
   function onPointerDown(event) {
+    if (event.pointerType === 'touch') {
+      touches.add(event.pointerId);
+      if (touches.size > 1) {
+        if (gesture || draft) letGoForPinch();
+        return;
+      }
+    }
     if (!enabled) return;
     if (menu.contains(event.target)) return;
     if (!menu.hidden) closeMenu();
@@ -360,6 +385,7 @@ export function createBoxEditor({ stage, overlay, menu, host }) {
   }
 
   function onPointerUp(event) {
+    touches.delete(event.pointerId);
     if (draft && event.pointerId === draft.pointerId) {
       const done = draft;
       draft = null;
