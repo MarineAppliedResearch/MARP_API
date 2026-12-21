@@ -118,6 +118,10 @@ second, usable area, subunits and site details) comes later and is not part of t
 - [x] **A12 · product/UI · non-blocking** — answered 2026-12-21: how many cruises the rotating
   storage keeps is a setting on the admin dashboard (3 to start).
 
+- [x] **A13 · scientific or data-meaning · blocking** — answered 2026-12-21: each second is
+  measured from the last second kept, and dropped when it is more than 3 m per second elapsed
+  since then (or did not move at all); a dive's first second is always kept.
+
 ## Decisions
 
 - **2026-12-21** — Beagle only now; inputs set up per vehicle so other ROVs can be added.
@@ -131,6 +135,13 @@ second, usable area, subunits and site details) comes later and is not part of t
   the delivered positions on the dive examined; rebuilt from Hypack raw with 5.8's extractor,
   0.33 m. No second matched exactly and the source and settings used are not known, so the
   tolerance in R17 was chosen over an exact match.
+- **2026-12-21** — Three places where 5.8's code does not do what was designed, decided with its
+  author: OSD gap filling interpolates heading the long way round across north (the unwrapped
+  heading is computed and discarded) -- MARP fills across the wrap; OSD gap filling drops each
+  dive's last second (`range(first, last)`) -- MARP keeps it; the outlier step drops the good
+  second after a spike, because distance is measured from the spike -- MARP fixes it (how: A13).
+  5.8's edge smoothing (3-point average for about the first and last 20 seconds of a dive, the
+  first and last seconds unsmoothed) is as designed and is copied.
 
 ## Plan
 
