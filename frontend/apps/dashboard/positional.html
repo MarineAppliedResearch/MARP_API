@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Positional processing</title>
+  <!-- #405: positional processing in MARP, a step at a time. Each step says what it needs and
+       whether it is done; every action goes through /api/v2/positional and is recorded there. -->
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <style>
+    :root { --bg: var(--navy-1000); --panel: var(--navy-900); --accent: var(--cyan-400); --accent-2: var(--cyan-500); }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    .navbar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+    .navbar .navbar-brand, .navbar .btn { color: var(--white) !important; }
+    .marp-brand-logo { height: 24px; width: auto; display: block; }
+    .layout { flex: 1; display: flex; min-height: 0; }
+    .steps { width: 260px; background: var(--panel); padding: 12px; border-right: 1px solid rgba(255,255,255,.06); }
+    .step { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; color: var(--text); }
+    .step:hover, .step.active { background: rgba(255,255,255,.06); }
+    .step .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+                 font-size: .75rem; border: 1px solid rgba(255,255,255,.3); flex: none; }
+    .step.done .num { background: var(--accent); border-color: var(--accent); color: var(--navy-1000); }
+    .step .hint { font-size: .78rem; color: var(--muted); }
+    .content { flex: 1; padding: 18px 24px; overflow-y: auto; max-width: 1200px; }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .card { background: var(--panel); border-color: rgba(255,255,255,.08); }
+    textarea, .form-control, .form-select { background-color: var(--bg) !important; color: var(--text) !important; border-color: rgba(255,255,255,.15) !important; }
+    table { font-size: .85rem; }
+    .field-chip { display: inline-block; padding: 2px 6px; margin: 2px; border-radius: 4px; background: rgba(255,255,255,.07); font-family: monospace; font-size: .8rem; }
+    .field-chip b { color: var(--accent); margin-right: 4px; }
+    .problems li { color: var(--warning, #f0ad4e); }
+    .finding-ok { color: #6ee7b7; } .finding-warning { color: #fbbf24; } .finding-info { color: var(--muted); }
+    .drop { border: 2px dashed rgba(255,255,255,.2); border-radius: 10px; padding: 24px; text-align: center; }
+    .drop.over { border-color: var(--accent); }
+    pre.sample { background: rgba(0,0,0,.25); padding: 8px; border-radius: 6px; font-size: .78rem; white-space: pre; overflow-x: auto; }
+    @media (max-width: 800px) { .layout { flex-direction: column; } .steps { width: 100%; } }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-expand sticky-top">
+    <div class="container-fluid">
+      <a class="navbar-brand d-flex align-items-center gap-2" href="/apps/dashboard/index.html">
+        <img src="/assets/images/marp-logo-compact.png" alt="MARP" class="marp-brand-logo">
+        <span>Positional processing</span> <span class="badge bg-dark ms-1">in development</span>
+      </a>
+      <div class="d-flex align-items-center gap-2">
+        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a>
+        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                  aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+            <hr class="account__rule">
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <div class="layout">
+    <nav class="steps" id="steps" aria-label="Steps"></nav>
+    <main class="content">
+      <div class="alert alert-danger" id="error" hidden></div>
+      <div id="stepBody"><p class="muted">Loading…</p></div>
+    </main>
+  </div>
+
+  <script>
+  'use strict';
+  const API = '/api/v2/positional';
+  const state = { projects: [], projectId: null, o: null, vehicles: [], step: 'cruise', mapKind: 'sm', layout: null, qaDive: null };
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 19) : '');
+
+  /** Every call to the API; an error comes back as its plain message. */
+  async function api(path, options = {}) {
+    const init = { credentials: 'same-origin', ...options };
+    if (options.json !== undefined) { init.method = init.method || 'POST'; init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(options.json); }
+    const r = await fetch(path.startsWith('/') ? path : `${API}/${path}`, init);
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  function showError(e) { const el = $('error'); el.textContent = e ? (e.message || String(e)) : ''; el.hidden = !e; if (e) window.scrollTo(0, 0); }
+  const act = (fn) => async (...a) => { showError(null); try { await fn(...a); } catch (e) { showError(e); } };
+  const problemsList = (ps) => (ps?.length ? `<ul class="problems small mt-2">${ps.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '');
+
+  // ------------------------------------------------------------------ the steps
+  const STEPS = [
+    ['cruise', 'Cruise and ROV', 'Choose or start a cruise; say which ROV and UTM zone.'],
+    ['tables', 'Dives, lines and stops', 'Paste, upload or type the dive, line and stop tables.'],
+    ['files', 'Raw files', 'Upload the OSD, SM and Hypack raw files.'],
+    ['mapping', 'Column mapping', 'Say which field is which, then read the files.'],
+    ['corrections', 'Corrections', 'Fix anything recorded wrong, such as a clock.'],
+    ['process', 'Process', "Run the positional processing on each dive."],
+    ['cleaning', 'Cleaning', 'Remove tracking errors on the map.'],
+    ['qa', 'QA/QC checks', "The manual's checks on each dive."],
+  ];
+  function done(step) {
+    const o = state.o;
+    if (!o) return false;
+    switch (step) {
+      case 'cruise': return !!o.setup;
+      case 'tables': return o.dives.some((d) => d.start) && o.lines.length > 0;
+      case 'files': return o.files.length > 0;
+      case 'mapping': return o.files.length > 0 && o.files.every((f) => f.readAt);
+      case 'corrections': return o.files.some((f) => f.readAt);
+      case 'process': return o.dives.length > 0 && o.dives.every((d) => d.lastRun?.status === 'succeeded');
+      default: return false;
+    }
+  }
+  function renderSteps() {
+    $('steps').innerHTML = STEPS.map(([key, title, hint], i) => `
+      <div class="step ${state.step === key ? 'active' : ''} ${done(key) ? 'done' : ''}" data-step="${key}" role="button" tabindex="0">
+        <span class="num">${done(key) ? '<i class="bi bi-check"></i>' : i + 1}</span>
+        <span><span>${title}</span><br><span class="hint">${hint}</span></span>
+      </div>`).join('');
+    $('steps').querySelectorAll('.step').forEach((el) => el.addEventListener('click', () => go(el.dataset.step)));
+  }
+  async function refresh() { if (state.projectId) state.o = await api(`projects/${state.projectId}`); renderSteps(); }
+  async function go(step) {
+    if (step !== 'cruise' && !state.projectId) { showError(new Error('Choose a cruise first.')); step = 'cruise'; }
+    else showError(null);
+    state.step = step; renderSteps();
+    const body = $('stepBody');
+    body.innerHTML = '<p class="muted">Loading…</p>';
+    try { await VIEWS[step](body); } catch (e) { showError(e); }
+  }
+
+  // ------------------------------------------------------------------ 1. cruise and ROV
+  async function viewCruise(body) {
+    state.projects = await api('projects');
+    state.vehicles = await api('vehicles');
+    const o = state.o;
+    body.innerHTML = `
+      <h4>Cruise and ROV</h4>
+      <div class="card p-3 mb-3">
+        <label class="form-label" for="projectPick">Cruise (project)</label>
+        <div class="d-flex gap-2">
+          <select id="projectPick" class="form-select"><option value="">Choose a cruise…</option>
+            ${state.projects.map((p) => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)}${p.imported ? ' (already processed: positions imported)' : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="d-flex gap-2 mt-2"><input id="newName" class="form-control" placeholder="Or start a new cruise: its name"><button class="btn btn-outline-primary" id="newBtn">Start</button></div>
+      </div>
+      ${state.projectId ? `
+      <div class="card p-3">
+        ${o.imported ? '<div class="alert alert-warning small">This cruise already has positions from an import. MARP will not process those dives again.</div>' : ''}
+        <div class="row g-2">
+          <div class="col-md-5"><label class="form-label" for="vehiclePick">ROV</label>
+            <select id="vehiclePick" class="form-select">${state.vehicles.map((v) => `<option value="${v.id}" ${o.setup?.vehicleId === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+          <div class="col-md-3"><label class="form-label" for="utmZone">UTM zone</label>
+            <input id="utmZone" type="number" min="1" max="60" class="form-control" value="${o.setup?.utmZone ?? 10}">
+            <div class="muted">Northern California is 10, southern 11. The Hypack header's PRO line says which.</div></div>
+          <div class="col-md-4 d-flex align-items-end"><button class="btn btn-primary w-100" id="saveSetup">Save</button></div>
+        </div>
+        <div class="muted mt-3" id="versions"></div>
+      </div>` : ''}`;
+    $('projectPick').addEventListener('change', act(async (e) => { state.projectId = Number(e.target.value) || null; state.o = null; await refresh(); await go('cruise'); }));
+    $('newBtn').addEventListener('click', act(async () => { const r = await api('projects', { json: { name: $('newName').value } }); state.projectId = r.id; await refresh(); await go('cruise'); }));
+    if (state.projectId) {
+      const showVersions = () => {
+        const v = state.vehicles.find((x) => x.id === Number($('vehiclePick').value));
+        $('versions').innerHTML = v ? `Screen-width constants for ${esc(v.name)}: ${v.versions.map((x) => `${esc(x.name)} (${x.from ? `from ${esc(x.from)}` : 'from the start'}: mid ${x.mid}, bottom ${x.bottom})`).join('; ') || 'none recorded'}. Each dive uses the version in force on its date.` : '';
+      };
+      $('vehiclePick').addEventListener('change', showVersions); showVersions();
+      $('saveSetup').addEventListener('click', act(async () => { state.o = await api(`projects/${state.projectId}/setup`, { method: 'PUT', json: { vehicleId: Number($('vehiclePick').value), utmZone: Number($('utmZone').value) } }); renderSteps(); await go('tables'); }));
+    }
+  }
+
+  // ------------------------------------------------------------------ 2. dives, lines and stops
+  const TABLES = {
+    dives: { title: 'Dives', cols: ['dive', 'start', 'end', 'notes'], example: 'Dive,BDate,BTC,EDate,ETC,Notes\n1,10/7/2025,16:40:00,10/7/2025,21:50:00,' },
+    lines: { title: 'Lines', cols: ['dive', 'line', 'start', 'end', 'notes'], example: 'Dive,Line,BDate,BTC,EDate,ETC,Notes\n1,940,10/7/2025,16:47:15,10/7/2025,17:27:06,' },
+    stops: { title: 'Stops, pulls and offs', cols: ['dive', 'line', 'type', 'start', 'end', 'notes'], example: 'Dive,Line,Type,BDate,BTC,EDate,ETC,Notes\n1,940,Stop,10/7/2025,17:01:00,10/7/2025,17:04:50,Restart tracking' },
+  };
+  state.table = 'dives';
+  async function viewTables(body) {
+    const o = state.o; const t = TABLES[state.table]; const rows = o[state.table];
+    body.innerHTML = `
+      <h4>Dives, lines and stops</h4>
+      <p class="muted">Times are UTC. Paste rows copied from a spreadsheet, upload a CSV, or type rows one at a time. A pasted or uploaded row that matches one already here updates it.</p>
+      <ul class="nav nav-tabs mb-3">${Object.entries(TABLES).map(([k, v]) => `<li class="nav-item"><a class="nav-link ${k === state.table ? 'active' : ''}" href="#" data-table="${k}">${v.title} <span class="badge bg-secondary">${o[k].length}</span></a></li>`).join('')}</ul>
+      <div class="row g-3">
+        <div class="col-lg-5"><div class="card p-3">
+          <label class="form-label" for="paste">Paste or upload ${t.title.toLowerCase()}</label>
+          <textarea id="paste" rows="7" class="form-control" placeholder="${esc(t.example)}"></textarea>
+          <div class="d-flex gap-2 mt-2"><input type="file" id="csvFile" accept=".csv,.txt" class="form-control form-control-sm"><button class="btn btn-primary" id="saveTable">Save</button></div>
+          <div class="muted mt-2">Columns are matched by name, ignoring case and spaces: Dive, Line, Type, BDate, BTC, EDate, ETC (or Bsec and Esec, or Start Date, Start Time…), Notes.</div>
+          <div id="tableResult"></div>
+        </div></div>
+        <div class="col-lg-7">
+          <div class="table-responsive"><table class="table table-dark table-sm align-middle"><thead><tr>${t.cols.map((c) => `<th>${c}</th>`).join('')}<th></th></tr></thead>
+          <tbody>${rows.map((r) => `<tr>${t.cols.map((c) => `<td>${esc(c === 'start' || c === 'end' ? when(r[c]) : r[c])}</td>`).join('')}
+            <td class="text-end text-nowrap"><button class="btn btn-link btn-sm p-0 me-2" data-edit="${r.id}">Edit</button><button class="btn btn-link btn-sm p-0 text-danger" data-del="${r.id}">Delete</button></td></tr>`).join('')
+            || `<tr><td colspan="${t.cols.length + 1}" class="muted">None yet.</td></tr>`}</tbody></table></div>
+          <div class="card p-3" id="rowForm"></div>
+        </div>
+      </div>`;
+    body.querySelectorAll('[data-table]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.table = a.dataset.table; go('tables'); }));
+    $('csvFile').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('paste').value = await f.text(); });
+    $('saveTable').addEventListener('click', act(async () => {
+      const r = await api(`projects/${state.projectId}/tables/${state.table}`, { json: { text: $('paste').value } });
+      if (r.problems.length) { $('tableResult').innerHTML = `<p class="small mt-2 mb-0">Nothing was saved:</p>${problemsList(r.problems)}`; return; }
+      await refresh(); await go('tables');
+    }));
+    body.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', act(async () => {
+      if (!confirm('Delete this row?')) return;
+      await api(`projects/${state.projectId}/rows/${state.table}/${b.dataset.del}`, { method: 'DELETE' }); await refresh(); await go('tables');
+    })));
+    body.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => rowForm(rows.find((r) => r.id === Number(b.dataset.edit)))));
+    rowForm(null);
+  }
+  function rowForm(row) {
+    const k = state.table; const iso = (v) => (v ? new Date(v).toISOString() : '');
+    const val = (v) => esc(v ?? '');
+    const date = (v) => (v ? iso(v).slice(0, 10) : ''); const time = (v) => (v ? iso(v).slice(11, 19) : '');
+    $('rowForm').innerHTML = `
+      <div class="fw-semibold mb-2">${row ? 'Change this row' : 'Add a row'}</div>
+      <div class="row g-2 small">
+        <div class="col-3"><input class="form-control form-control-sm" id="fDive" placeholder="Dive" value="${val(row?.dive)}"></div>
+        ${k !== 'dives' ? `<div class="col-3"><input class="form-control form-control-sm" id="fLine" placeholder="Line" value="${val(row?.line)}"></div>` : ''}
+        ${k === 'stops' ? `<div class="col-3"><select class="form-select form-select-sm" id="fType">${['Stop', 'Pull', 'Off', 'Sample', 'Snag'].map((x) => `<option ${row?.type === x.toLowerCase() ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : ''}
+        <div class="col-6 col-md-3"><input type="date" class="form-control form-control-sm" id="fSD" value="${date(row?.start)}" aria-label="Start date (UTC)"></div>
+        <div class="col-6 col-md-3"><input class="form-control form-control-sm" id="fST" placeholder="Start time hh:mm:ss" value="${time(row?.start)}"></div>
+        <div class="col-6 col-md-3"><input type="date" class="form-control form-control-sm" id="fED" value="${date(row?.end)}" aria-label="End date (UTC)"></div>
+        <div class="col-6 col-md-3"><input class="form-control form-control-sm" id="fET" placeholder="End time hh:mm:ss" value="${time(row?.end)}"></div>
+        <div class="col-12"><input class="form-control form-control-sm" id="fNotes" placeholder="Notes" value="${val(row?.notes)}"></div>
+      </div>
+      <div class="d-flex gap-2 mt-2"><button class="btn btn-primary btn-sm" id="fSave">${row ? 'Save changes' : 'Add'}</button>${row ? '<button class="btn btn-outline-secondary btn-sm" id="fCancel">Cancel</button>' : ''}</div>
+      <div id="rowResult"></div>`;
+    const ymd = (v) => v.replaceAll('-', '/');
+    $('fSave').addEventListener('click', act(async () => {
+      const r = { dive: $('fDive').value, line: $('fLine')?.value, type: $('fType')?.value, startDate: ymd($('fSD').value), startTime: $('fST').value, endDate: ymd($('fED').value), endTime: $('fET').value, notes: $('fNotes').value };
+      const res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: r });
+      if (res.problems?.length) { $('rowResult').innerHTML = problemsList(res.problems); return; }
+      await refresh(); await go('tables');
+    }));
+    $('fCancel')?.addEventListener('click', () => rowForm(null));
+  }
+
+  // ------------------------------------------------------------------ 3. raw files
+  async function viewFiles(body) {
+    const o = state.o;
+    body.innerHTML = `
+      <h4>Raw files</h4>
+      <p class="muted">OSD files (one a day, .txt), SM files (one a dive, .out) and, only for dives where SM or OSD was not recorded, the Hypack raw files (.RAW). Each file is kept in rotating storage and copied to the backup.</p>
+      <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="text-decoration-underline" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
+      <div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Read</th><th>Readings</th><th>Stored</th></tr></thead>
+      <tbody>${o.files.map((f) => `<tr><td>${esc(f.name)}</td><td>${f.kind.toUpperCase()}</td><td>${(Number(f.bytes) / 1048576).toFixed(1)} MB</td><td>${f.readAt ? when(f.readAt) : '<span class="text-warning">not yet</span>'}</td><td>${f.readings}</td><td>${f.stored ? 'yes' : '<span class="text-warning">rotated out</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No files yet.</td></tr>'}</tbody></table></div>`;
+    const send = act(async (files) => {
+      const list = [...files];
+      for (let i = 0; i < list.length; i += 10) {
+        $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, list.length)} of ${list.length}…`;
+        const form = new FormData(); list.slice(i, i + 10).forEach((f) => form.append('files', f));
+        const r = await api(`projects/${state.projectId}/files`, { method: 'POST', body: form });
+        const notes = r.filter((x) => x.duplicate || x.backupProblem).map((x) => x.message || `${x.name}: ${x.backupProblem}`);
+        if (notes.length) $('uploadStatus').innerHTML = [...new Set(notes)].map(esc).join('<br>');
+      }
+      await refresh(); await go('files');
+    });
+    $('pick').addEventListener('change', (e) => send(e.target.files));
+    const drop = $('drop');
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files); });
+  }
+
+  // ------------------------------------------------------------------ 4. column mapping
+  const READING_NAMES = { date: 'Date', time: 'Time', dive: 'Dive', x: 'X (easting)', y: 'Y (northing)', depth_m: 'Depth', heading: 'Heading',
+    pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', forward_range_m: 'Forward range', altitude_m: 'Down range (altitude)', temperature: 'Temperature',
+    conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity', specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation' };
+  const FOR_KIND = { sm: ['date', 'time', 'dive', 'x', 'y'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
+  async function viewMapping(body) {
+    const o = state.o; const kind = state.mapKind;
+    const files = o.files.filter((f) => f.kind === kind);
+    if (!state.layout || state.layout.kind !== kind) state.layout = { kind, ...(await api('layouts/default', { json: { kind } })) };
+    const L = state.layout.layout; const osdL = kind === 'hypack' ? L.osd : L;
+    const sampleFile = files.find((f) => f.id === state.sampleFileId) || files[0];
+    const s = sampleFile ? await api(`files/${sampleFile.id}/sample`) : null;
+    const fields = kind === 'hypack' ? s?.osdFields : s?.fields;
+    const pick = (name, current, max) => `<select class="form-select form-select-sm" data-reading="${name}"><option value="">not in these files</option>${Array.from({ length: Math.max(max, current || 0) }, (_, i) => `<option value="${i + 1}" ${current === i + 1 ? 'selected' : ''}>field ${i + 1}${fields?.[i] ? ` (${esc(fields[i].value)})` : ''}</option>`).join('')}</select>`;
+    const names = kind === 'sm' ? FOR_KIND.sm : FOR_KIND.osd;
+    const max = Math.max(fields?.length || 0, osdL.fieldCount || 0);
+    body.innerHTML = `
+      <h4>Column mapping</h4>
+      <ul class="nav nav-tabs mb-3">${['sm', 'osd', 'hypack'].map((k) => `<li class="nav-item"><a class="nav-link ${k === kind ? 'active' : ''}" href="#" data-kind="${k}">${k === 'hypack' ? 'Hypack raw' : k.toUpperCase()} <span class="badge bg-secondary">${o.files.filter((f) => f.kind === k).length}</span></a></li>`).join('')}</ul>
+      ${!files.length ? '<p class="muted">No files of this kind uploaded.</p>' : `
+      <div class="card p-3 mb-3">
+        <div class="d-flex gap-2 align-items-center mb-2"><span class="small">Sample from</span>
+          <select id="sampleFile" class="form-select form-select-sm w-auto">${files.map((f) => `<option value="${f.id}" ${f.id === sampleFile.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
+        <pre class="sample">${esc((s?.lines || []).join('\n'))}</pre>
+        ${fields?.length ? `<div>${fields.map((f) => `<span class="field-chip"><b>${f.number}</b>${esc(f.value)}</span>`).join('')}</div><div class="muted mt-1">This line has ${fields.length} fields.</div>` : ''}
+        ${kind === 'hypack' ? `<div class="muted mt-2">Devices in this file's Hypack setup:<br>${(s?.devices || []).map(esc).join('<br>')}</div>` : ''}
+      </div>
+      <div class="card p-3 mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-semibold">Which field is which</span>
+          <label class="small">Start from a 5.8 header config file <input type="file" id="headerFile" accept=".txt" class="form-control form-control-sm d-inline-block w-auto"></label></div>
+        ${state.layout.notes?.length ? problemsList(state.layout.notes) : ''}
+        ${kind === 'hypack' ? `<div class="row g-2 mb-2"><div class="col-md-4"><label class="form-label small" for="rovDevice">ROV tracking device number</label><input id="rovDevice" type="number" min="0" class="form-control form-control-sm" value="${L.rovDevice}"></div></div><div class="small mb-1">OSD sentences in the file:</div>` : ''}
+        <div class="row g-2">
+          <div class="col-md-3"><label class="form-label small" for="fieldCount">Fields on every line</label><input id="fieldCount" type="number" min="1" class="form-control form-control-sm" value="${osdL.fieldCount ?? ''}"></div>
+          ${names.map((n) => `<div class="col-6 col-md-3"><label class="form-label small">${READING_NAMES[n]}${['date', 'time', 'x', 'y'].includes(n) && (kind === 'sm' || ['date', 'time'].includes(n)) ? ' *' : ''}</label>${pick(n, osdL.fields[n], max)}</div>`).join('')}
+        </div>
+        <div class="muted mt-2">* needed. A line with a different number of fields is reported, not read.</div>
+      </div>
+      <div class="card p-3">
+        <div class="fw-semibold mb-2">Read the files with this mapping</div>
+        <div class="small mb-2">${files.map((f) => `<label class="me-3"><input type="checkbox" class="readPick" value="${f.id}" ${f.readAt ? '' : 'checked'}> ${esc(f.name)}${f.readAt ? ' <span class="muted">(read)</span>' : ''}</label>`).join('')}</div>
+        <div class="d-flex gap-2"><input id="layoutName" class="form-control form-control-sm w-auto" value="${esc(`${o.project.name} ${kind.toUpperCase()}`)}" aria-label="Mapping name"><button class="btn btn-primary btn-sm" id="readBtn">Save the mapping and read the ticked files</button></div>
+        <div id="readResult" class="mt-2 small"></div>
+      </div>`}`;
+    body.querySelectorAll('[data-kind]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.mapKind = a.dataset.kind; go('mapping'); }));
+    if (!files.length) return;
+    $('sampleFile').addEventListener('change', (e) => { state.sampleFileId = Number(e.target.value); go('mapping'); });
+    $('headerFile').addEventListener('change', act(async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      state.layout = { kind, ...(await api('layouts/default', { json: { kind, headerText: await f.text() } })) }; await go('mapping');
+    }));
+    $('readBtn').addEventListener('click', act(async () => {
+      const chosen = {}; body.querySelectorAll('[data-reading]').forEach((sel) => { if (sel.value) chosen[sel.dataset.reading] = Number(sel.value); });
+      const core = { separator: kind === 'sm' ? 'spaces' : 'comma', fieldCount: Number($('fieldCount').value) || undefined, fields: chosen };
+      if (kind === 'osd') core.lineStartsWith = '$PDOEC';
+      const fieldsToSave = kind === 'hypack' ? { rovDevice: Number($('rovDevice').value), osd: core } : core;
+      const saved = await api('layouts', { json: { vehicleId: o.setup?.vehicleId, kind, name: $('layoutName').value, fields: fieldsToSave } });
+      if (saved.problems.length) { $('readResult').innerHTML = `The mapping cannot be used yet:${problemsList(saved.problems)}`; return; }
+      const ids = [...body.querySelectorAll('.readPick:checked')].map((c) => Number(c.value));
+      if (!ids.length) { $('readResult').textContent = 'Tick at least one file.'; return; }
+      $('readResult').textContent = `Reading ${ids.length} file(s)…`;
+      const results = await api('files/read', { json: { fileIds: ids, layoutId: saved.id } });
+      await refresh();
+      $('readResult').innerHTML = results.map((r) => `<div><b>${esc(r.name || `file ${r.id}`)}</b>: ${r.stored} readings stored${r.problems.length ? problemsList(r.problems) : ''}</div>`).join('');
+    }));
+    if (!o.setup) showError(new Error('Set the cruise up first (step 1): the mapping belongs to its ROV.'));
+  }
+
+  // ------------------------------------------------------------------ 5. corrections
+  async function viewCorrections(body) {
+    const o = state.o;
+    body.innerHTML = `
+      <h4>Corrections</h4>
+      <p class="muted">A fix to what was recorded, applied every time the dives are processed. The files and readings are never changed, and every correction keeps who made it and why.</p>
+      <div class="card p-3 mb-3"><div class="fw-semibold mb-2">Shift a clock</div>
+        <div class="row g-2">
+          <div class="col-md-4"><select id="cTarget" class="form-select form-select-sm"><option value="">A file or a dive…</option>
+            <optgroup label="Dives">${o.dives.map((d) => `<option value="dive:${d.id}">Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
+            <optgroup label="Files">${o.files.map((f) => `<option value="file:${f.id}">${esc(f.name)}</option>`).join('')}</optgroup></select></div>
+          <div class="col-md-2"><input id="cHours" type="number" step="any" class="form-control form-control-sm" placeholder="Hours, e.g. -1"></div>
+          <div class="col-md-6"><input id="cReason" class="form-control form-control-sm" placeholder="Why, e.g. SM clock an hour ahead of OSD on 7 Oct"></div>
+        </div><button class="btn btn-primary btn-sm mt-2" id="cAdd">Record the correction</button></div>
+      <table class="table table-dark table-sm"><thead><tr><th>For</th><th>Shift</th><th>Why</th><th>Recorded</th><th></th></tr></thead>
+      <tbody>${o.corrections.map((c) => `<tr class="${c.withdrawnAt ? 'text-decoration-line-through muted' : ''}"><td>${c.dive ? `Dive ${esc(c.dive)}` : esc(c.fileName)}</td><td>${c.timeOffsetSeconds / 3600} h</td><td>${esc(c.reason)}${c.withdrawnAt ? `<br>Withdrawn: ${esc(c.withdrawnReason)}` : ''}</td><td>${when(c.createdAt)}</td>
+        <td>${c.withdrawnAt ? '' : `<button class="btn btn-link btn-sm p-0" data-withdraw="${c.id}">Withdraw</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No corrections.</td></tr>'}</tbody></table>`;
+    $('cAdd').addEventListener('click', act(async () => {
+      const [k, v] = $('cTarget').value.split(':');
+      await api(`projects/${state.projectId}/corrections`, { json: { [k === 'dive' ? 'diveId' : 'fileId']: Number(v), timeOffsetSeconds: Number($('cHours').value) * 3600, reason: $('cReason').value } });
+      await refresh(); await go('corrections');
+    }));
+    body.querySelectorAll('[data-withdraw]').forEach((b) => b.addEventListener('click', act(async () => {
+      const reason = prompt('Why is this correction withdrawn?'); if (!reason) return;
+      await api(`projects/${state.projectId}/corrections/${b.dataset.withdraw}/withdraw`, { json: { reason } }); await refresh(); await go('corrections');
+    })));
+  }
+
+  // ------------------------------------------------------------------ 6. process
+  async function viewProcess(body) {
+    const o = state.o;
+    body.innerHTML = `
+      <h4>Process</h4>
+      <p class="muted">Runs the positional processing on a dive: its readings with the corrections in force, PositionalProcessingScript 5.8's steps, and any cleaning. The dive's positions are replaced and the run is recorded.</p>
+      <div class="mb-2"><button class="btn btn-primary btn-sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
+      <table class="table table-dark table-sm align-middle"><thead><tr><th>Dive</th><th>Start</th><th>End</th><th>Source</th><th>Positions</th><th>Last run</th><th></th></tr></thead>
+      <tbody>${o.dives.map((d) => `<tr><td>${esc(d.dive)}</td><td>${when(d.start)}</td><td>${when(d.end)}</td>
+        <td><select class="form-select form-select-sm" data-src="${d.id}"><option value="sm_osd" ${d.lastRun?.source !== 'hypack' ? 'selected' : ''}>SM and OSD</option><option value="hypack" ${d.lastRun?.source === 'hypack' ? 'selected' : ''}>Hypack raw</option></select></td>
+        <td>${d.seconds}${d.importedSeconds ? ' <span class="badge bg-secondary">imported</span>' : ''}</td>
+        <td>${d.lastRun ? `${d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : '<span class="muted">never</span>'}</td>
+        <td><button class="btn btn-outline-primary btn-sm" data-run="${d.id}" ${d.importedSeconds ? 'disabled title="Already processed: positions imported"' : ''}>Process</button></td></tr>
+        <tr hidden id="res${d.id}"><td colspan="7" class="small"></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No dives yet.</td></tr>'}</tbody></table>`;
+    const runOne = async (id) => {
+      const out = $(`res${id}`); out.hidden = false; out.firstElementChild.textContent = 'Processing…';
+      try {
+        const r = await api(`dives/${id}/process`, { json: { source: body.querySelector(`[data-src="${id}"]`).value } });
+        out.firstElementChild.textContent = `Done: ${r.seconds} seconds (${r.filled} filled in${r.cleaned ? `, ${r.cleaned} cleaned` : ''}).`;
+        return true;
+      } catch (e) { out.firstElementChild.innerHTML = `<span class="text-warning">${esc(e.message)}</span>`; return false; }
+    };
+    body.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', act(async () => { await runOne(Number(b.dataset.run)); await refresh(); })));
+    $('all').addEventListener('click', act(async () => {
+      const todo = o.dives.filter((d) => !d.importedSeconds && d.lastRun?.status !== 'succeeded');
+      let i = 0; for (const d of todo) { i += 1; $('allStatus').textContent = `${i} of ${todo.length}…`; await runOne(d.id); }
+      $('allStatus').textContent = 'Finished.'; await refresh();
+    }));
+  }
+
+  // ------------------------------------------------------------------ 7. cleaning, 8. QA/QC
+  async function viewCleaning(body) {
+    body.innerHTML = `<h4>Cleaning</h4><p class="muted">Removing tracking errors happens on the Dive map: the track as points pointing in the ROV's heading, select a stretch, see the straight line that will replace it, and confirm. That part is being built next; until then, processed dives can be looked at on the <a href="/apps/dashboard/dive-map.html">Dive map</a>.</p>`;
+  }
+  async function viewQa(body) {
+    const o = state.o;
+    const dive = o.dives.find((d) => d.id === state.qaDive) || o.dives.find((d) => d.seconds) || o.dives[0];
+    const r = dive ? await api(`dives/${dive.id}/qa`) : { findings: [] };
+    const icon = { ok: 'bi-check-circle', warning: 'bi-exclamation-triangle', info: 'bi-info-circle' };
+    body.innerHTML = `
+      <h4>QA/QC checks</h4>
+      <div class="d-flex gap-2 align-items-center mb-3"><span class="small">Dive</span><select id="qaDive" class="form-select form-select-sm w-auto">${o.dives.map((d) => `<option value="${d.id}" ${d.id === dive?.id ? 'selected' : ''}>${esc(d.dive)}${d.seconds ? '' : ' (no positions)'}</option>`).join('')}</select></div>
+      ${r.message ? `<p class="muted">${esc(r.message)}</p>` : ''}
+      <table class="table table-dark table-sm"><tbody>${r.findings.map((f) => `<tr><td class="text-nowrap">${esc(f.scope)}</td><td class="text-nowrap">${esc(f.check)}</td><td class="finding-${f.status}"><i class="bi ${icon[f.status]}"></i> ${esc(f.message)}</td></tr>`).join('')}</tbody></table>`;
+    $('qaDive').addEventListener('change', (e) => { state.qaDive = Number(e.target.value); go('qa'); });
+  }
+
+  const VIEWS = { cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, corrections: viewCorrections, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
+  const fromUrl = Number(new URLSearchParams(location.search).get('project'));
+  if (fromUrl) state.projectId = fromUrl;
+  (async () => { try { await refresh(); } catch (e) { showError(e); } await go('cruise'); })();
+  </script>
+</body>
+</html>
