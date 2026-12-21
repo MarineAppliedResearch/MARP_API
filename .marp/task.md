@@ -90,16 +90,14 @@ second, usable area, subunits and site details) comes later and is not part of t
 
 ## Open assumptions
 
-- [ ] **A1 · destructive · blocking** — CAMPA 2025 (and other projects) already have positions
-  in `position_samples`, imported from the delivered Access files. When MARP processes a
-  project that already has imported positions, does its result replace them, or are imported
-  positions left alone and only projects without them processed?
-- [ ] **A2 · security/permissions · blocking** — Who may run positional processing and who may
-  clean: any signed-in biologist, or a new permission (for example "positional processing")
-  granted to some accounts?
-- [ ] **A3 · scientific or data-meaning · blocking** — The manual says the timecode is usually
-  UTC but can be local if the customer chooses. MARP stores time as UTC. Does each cruise need
-  a time base setting (UTC or a named local zone), or is Beagle's timecode always UTC?
+- [x] **A1 · destructive · blocking** — answered 2026-12-21: projects already processed
+  (with imported positions, such as CAMPA 2025) are not processed again. The test survey is
+  only there to compare before and after, so the R17 check never writes over its imported
+  positions; it runs on this machine against a disposable copy.
+- [x] **A2 · security/permissions · blocking** — answered 2026-12-21: any signed-in biologist
+  may run positional processing and clean. Permissions by project come from a separate issue.
+- [x] **A3 · scientific or data-meaning · blocking** — answered 2026-12-21: Beagle's timecode is
+  UTC; no per-cruise time base setting.
 - [x] **A4 · architectural · blocking** — answered 2026-12-21: the processing runs in MARP_API;
   the GPU worker has nothing to do with it.
 - [x] **A5 · behavioural · blocking** — answered 2026-12-21: where the manual and 5.8 disagree,
@@ -163,4 +161,4 @@ Written at G3.
 ## Status
 
 - **Gate:** design
-- **Notes:** research done with the scripts' designer; three blocking questions open (A1-A3).
+- **Notes:** research done with the scripts' designer; every blocking question answered.
