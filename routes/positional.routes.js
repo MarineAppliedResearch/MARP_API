@@ -1,0 +1,161 @@
+/**
+ * Positional processing routes: what the positional processing dashboard calls (#405).
+ *
+ * One route per thing a biologist does on the dashboard. Reading asks for `projects:read`;
+ * changing anything asks for `projects:write`, which any biologist account has (A2: permissions by
+ * project come from a separate issue). The rotating storage setting is the admin dashboard's.
+ *
+ * @fileoverview Positional processing routes and their OpenAPI documentation.
+ * @module routes/positional.routes
+ */
+
+'use strict';
+
+const multer = require('multer');
+const service = require('../service/positional.service');
+const storage = require('../service/positional-storage.service');
+const db = require('../model');
+const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
+const { registerVersionedRoute } = require('./lib/register-versioned-route');
+
+const TAGS = ['V1 · Positional processing'];
+const MAX_FILE_BYTES = 500 * 1024 * 1024;
+const KINDS = ['dives', 'lines', 'stops'];
+
+const userOf = (req) => (req.principal && req.principal.type === 'user' ? req.principal.id : null);
+const id = (v, name) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `${name} must be a positive whole number.`);
+    return n;
+};
+const kindOf = (v) => {
+    if (!KINDS.includes(v)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'The table is dives, lines or stops.');
+    return v;
+};
+
+/** A route handler whose plain-language refusals come back as 400 or 404 with their message. */
+const step = (fn) => asyncHandler(async (req, res) => {
+    try {
+        res.json(await fn(req));
+    } catch (error) {
+        if (error instanceof service.StepError) {
+            throw new ApiError(error.status, error.status === 404 ? ERROR_CODES.RESOURCE_NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, error.message);
+        }
+        if (error instanceof TypeError && /cruise/.test(error.message)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, error.message);
+        throw error;
+    }
+});
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: 500 } }).array('files');
+const ok = (description) => ({ 200: { description } });
+
+module.exports = function registerPositionalRoutes(app) {
+    const route = (method, permission, path, summary, description, handler, extra = {}) => registerVersionedRoute(app, {
+        method, permission, path, summary, description, tags: TAGS, responses: ok(summary), ...extra, handler,
+    });
+
+    route('get', 'projects:read', '/api/positional/projects', 'Projects to process',
+        'Every project, with whether it already has positions from an import (those are not processed again).',
+        step(() => db.sequelize.query(
+            `SELECT p.project_id AS id, p.name,
+                    EXISTS (SELECT 1 FROM positional_setups s WHERE s.project_id = p.project_id) AS "setUp",
+                    EXISTS (SELECT 1 FROM dives d JOIN position_samples ps ON ps.dive_id = d.id WHERE d.project_id = p.project_id AND ps.run_id IS NULL) AS imported
+               FROM projects p ORDER BY p.name`, { type: db.Sequelize.QueryTypes.SELECT })));
+
+    route('post', 'projects:write', '/api/positional/projects', 'Start a new cruise',
+        'Creates a project by name, for a cruise that has not been processed yet.',
+        step(async (req) => {
+            const name = String(req.body?.name ?? '').trim();
+            if (!name) throw new service.StepError('Give the cruise a name.');
+            const [found] = await db.sequelize.query('SELECT project_id FROM projects WHERE lower(name) = lower(:name)', { replacements: { name }, type: db.Sequelize.QueryTypes.SELECT });
+            if (found) throw new service.StepError(`A project called "${name}" already exists.`);
+            const [row] = await db.sequelize.query(`INSERT INTO projects (name, "createdAt", "updatedAt") VALUES (:name, NOW(), NOW()) RETURNING project_id AS id`,
+                { replacements: { name }, type: db.Sequelize.QueryTypes.SELECT });
+            return row;
+        }));
+
+    route('get', 'projects:read', '/api/positional/vehicles', 'ROVs and their versions',
+        "Each vehicle with its versions' screen-width constants and the date each took effect.", step(() => service.vehicles()));
+
+    route('get', 'projects:read', '/api/positional/projects/:projectId', "A project's positional processing",
+        'Its setup, dives, lines, stops, uploaded files, corrections and each dive\'s last run: everything the dashboard\'s steps show.',
+        step((req) => service.overview(id(req.params.projectId, 'projectId'))));
+
+    route('put', 'projects:write', '/api/positional/projects/:projectId/setup', 'Set a project up',
+        'The ROV and the UTM zone its positions are recorded in.',
+        step((req) => service.saveSetup(id(req.params.projectId, 'projectId'), { vehicleId: Number(req.body?.vehicleId), utmZone: Number(req.body?.utmZone) }, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/tables/:kind', 'Paste or upload a dive, line or stop table',
+        'Rows as CSV, or pasted from a spreadsheet (tab-separated), in `text`. Column names are matched loosely. Nothing is saved when any row cannot be read; `problems` says which and why.',
+        step((req) => service.importTable(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), String(req.body?.text ?? ''))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/rows/:kind', 'Add one dive, line or stop',
+        'One row typed on the page: dive, line, type, startDate, startTime, endDate, endTime, notes.',
+        step((req) => service.saveRow(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), req.body ?? {})));
+
+    route('put', 'projects:write', '/api/positional/projects/:projectId/rows/:kind/:rowId', 'Change one dive, line or stop',
+        'Changed in place, so a dive keeps its positions.',
+        step((req) => service.saveRow(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), req.body ?? {}, id(req.params.rowId, 'rowId'))));
+
+    route('delete', 'projects:write', '/api/positional/projects/:projectId/rows/:kind/:rowId', 'Delete one dive, line or stop',
+        'A dive with positions, or a line with video sessions linked, is refused.',
+        step((req) => service.deleteRow(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), id(req.params.rowId, 'rowId'))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/files', 'Upload raw files',
+        'Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from its name unless `kind` says otherwise.',
+        [(req, res, next) => upload(req, res, (error) => {
+            if (!error) return next();
+            const message = error.code === 'LIMIT_FILE_SIZE' ? 'A file is larger than 500 MB.' : `The upload failed: ${error.message}`;
+            return next(new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message));
+        }), step(async (req) => {
+            const projectId = id(req.params.projectId, 'projectId');
+            const out = [];
+            for (const f of req.files ?? []) out.push({ name: f.originalname, ...(await service.addFile(projectId, { name: f.originalname, buffer: f.buffer, kind: req.body?.kind || null }, userOf(req))) });
+            if (!out.length) throw new service.StepError('Choose at least one file.');
+            return out;
+        })]);
+
+    route('get', 'projects:read', '/api/positional/files/:fileId/sample', "A file's first lines, fields numbered",
+        'What the mapping screen shows: the first data lines and the first one split into numbered fields. For Hypack raw, its device list and a sample OSD sentence.',
+        step((req) => service.sample(id(req.params.fileId, 'fileId'))));
+
+    route('post', 'projects:read', '/api/positional/layouts/default', 'The starting column mapping',
+        "From a 5.8 header config file's text in `headerText`, or 5.8's own when there is none. `kind` is osd, sm or hypack.",
+        step((req) => service.defaultLayout(String(req.body?.kind ?? ''), req.body?.headerText || null)));
+
+    route('get', 'projects:read', '/api/positional/vehicles/:vehicleId/layouts', "A ROV's saved column mappings",
+        'Newest first, to reuse on the next cruise.', step((req) => service.layouts(id(req.params.vehicleId, 'vehicleId'))));
+
+    route('post', 'projects:write', '/api/positional/layouts', 'Save a column mapping',
+        'vehicleId, kind, name and fields. A mapping that cannot be used is not saved; `problems` says why.',
+        step((req) => service.saveLayout({ vehicleId: Number(req.body?.vehicleId), kind: req.body?.kind, name: String(req.body?.name ?? 'Mapping'), fields: req.body?.fields }, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/files/read', 'Read files with a column mapping',
+        "Each file in `fileIds` is read with `layoutId`, replacing its earlier readings. Each file's result: how many readings were stored, and its problems in plain words.",
+        step((req) => service.readFiles((req.body?.fileIds ?? []).map((v) => id(v, 'fileId')), id(req.body?.layoutId, 'layoutId'))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/corrections', 'Record a correction',
+        'A clock shift for a file or a dive (fileId or diveId, timeOffsetSeconds) with the reason. The readings stay as recorded; processing applies it.',
+        step((req) => service.addCorrection(id(req.params.projectId, 'projectId'), {
+            fileId: req.body?.fileId ? Number(req.body.fileId) : null, diveId: req.body?.diveId ? Number(req.body.diveId) : null,
+            timeOffsetSeconds: Number(req.body?.timeOffsetSeconds), reason: req.body?.reason,
+        }, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/corrections/:correctionId/withdraw', 'Withdraw a correction',
+        'It stops applying from the next run; the record of it stays, with who withdrew it and why.',
+        step((req) => service.withdrawCorrection(id(req.params.projectId, 'projectId'), id(req.params.correctionId, 'correctionId'), req.body?.reason, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/process', 'Process a dive',
+        "Runs 5.8's steps on the dive's readings with the corrections and cleaning in force, replaces its positions, and records the run. `source` is sm_osd (default) or hypack. A dive with imported positions is refused.",
+        step((req) => service.processDive(id(req.params.diveId, 'diveId'), { source: req.body?.source || 'sm_osd', reason: req.body?.reason || null }, userOf(req))));
+
+    route('get', 'projects:read', '/api/positional/dives/:diveId/qa', "A dive's QA/QC findings",
+        "The manual's checks on the dive's current positions, each a plain sentence.", step((req) => service.qa(id(req.params.diveId, 'diveId'))));
+
+    route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
+        'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
+
+    route('put', 'admin', '/api/admin/positional-storage', 'Change how many cruises rotating storage keeps',
+        'Older cruises\' files are removed from rotating storage at once; the backup keeps them.',
+        step((req) => storage.updateSettings(Number(req.body?.keepCruises), userOf(req))));
+};

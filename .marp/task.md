@@ -50,6 +50,10 @@ second, usable area, subunits and site details) comes later and is not part of t
   correction is applied when processing runs.
 - **R9** — The dive, line and stop/pull/off tables are MARP's own dives, transects and
   transect segments. Processing reads its crop windows and labels from them.
+- **R9a** — The dashboard takes a new cruise's dive, line and stop/pull/off tables both ways:
+  pasted or uploaded as CSV (columns matched loosely, so the biologists' existing CSVs and exports
+  of the old Line TCs tables go in as they are; times as date and time, or as 5.8's Sec), and
+  typed or edited row by row on the page. CSV is expected during the move to MARP, typing after.
 - **R10** — Processing follows the 5.8 main run, per dive: seconds since 2000-01-01; repeated
   seconds dropped, first kept; cropped to the dive's window; missing seconds filled by linear
   interpolation (heading across the 0/360 wrap), whatever the gap's length; distance moved
