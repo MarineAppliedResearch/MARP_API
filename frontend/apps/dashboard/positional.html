@@ -6,87 +6,157 @@
   <title>MARP Positional processing</title>
   <!-- #405: positional processing in MARP, a step at a time. Each step says what it needs and
        whether it is done; every action goes through /api/v2/positional and is recorded there. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <!-- MARP's own look: the palette (tokens.css) and the operational apps' shell and components,
+       which the ML dashboard's screens.css defines for the whole family. Nothing here restates a
+       colour: every one is a token. -->
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
   <script src="/assets/js/account-menu.js" defer></script>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
-  <!-- Tabulator: MARP_API#70's candidate table library, used directly here until its MARP package exists. -->
+  <!-- Tabulator: MARP_API#70's candidate table library, used directly here until its MARP package
+       exists, and drawn to the data-table mockup (docs/design/data-table). -->
   <link href="https://unpkg.com/tabulator-tables@6.5.2/dist/css/tabulator_midnight.min.css" rel="stylesheet"/>
   <script src="https://unpkg.com/tabulator-tables@6.5.2/dist/js/tabulator.min.js"></script>
   <style>
-    :root { --bg: var(--navy-1000); --panel: var(--navy-900); --accent: var(--cyan-400); --accent-2: var(--cyan-500); }
-    body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
-    .navbar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
-    .navbar .navbar-brand, .navbar .btn { color: var(--white) !important; }
-    .marp-brand-logo { height: 24px; width: auto; display: block; }
-    .layout { flex: 1; display: flex; min-height: 0; }
-    .steps { width: 260px; background: var(--panel); padding: 12px; border-right: 1px solid rgba(255,255,255,.06); }
-    .step { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; color: var(--text); }
-    .step:hover, .step.active { background: rgba(255,255,255,.06); }
-    .step .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-                 font-size: .75rem; border: 1px solid rgba(255,255,255,.3); flex: none; }
-    .step.done .num { background: var(--accent); border-color: var(--accent); color: var(--navy-1000); }
-    .step .hint { font-size: .78rem; color: var(--muted); }
-    .content { flex: 1; padding: 18px 24px; overflow-y: auto; max-width: 1200px; }
-    .muted { color: var(--muted); font-size: .85rem; }
-    .card { background: var(--panel); border-color: rgba(255,255,255,.08); }
-    textarea, .form-control, .form-select { background-color: var(--bg) !important; color: var(--text) !important; border-color: rgba(255,255,255,.15) !important; }
-    table { font-size: .85rem; }
-    .field-chip { display: inline-block; padding: 2px 6px; margin: 2px; border-radius: 4px; background: rgba(255,255,255,.07); font-family: monospace; font-size: .8rem; }
-    .field-chip b { color: var(--accent); margin-right: 4px; }
-    .problems li { color: var(--warning, #f0ad4e); }
-    .finding-ok { color: #6ee7b7; } .finding-warning { color: #fbbf24; } .finding-info { color: var(--muted); }
-    .drop { border: 2px dashed rgba(255,255,255,.2); border-radius: 10px; padding: 24px; text-align: center; }
-    .drop.over { border-color: var(--accent); }
-    pre.sample { background: rgba(0,0,0,.25); padding: 8px; border-radius: 6px; font-size: .78rem; white-space: pre; overflow-x: auto; }
-    /* Tutorial mode (#405, R1a): a guide box per step and the next thing to do outlined, with a note. */
-    .tut-guide { border-left: 4px solid var(--accent); background: rgba(34, 211, 238, .08); padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; }
-    .tut-guide .tut-title { font-weight: 600; margin-bottom: 4px; }
-    .tut-target { outline: 3px solid #facc15 !important; outline-offset: 3px; border-radius: 4px; }
-    /* In the page flow under what it points at, so it never covers anything. */
-    .tut-note { position: relative; display: block; max-width: 420px; margin: 10px 0 6px; background: #facc15; color: #111; padding: 8px 10px;
-                border-radius: 6px; font-size: .85rem; box-shadow: 0 4px 16px rgba(0,0,0,.4); white-space: normal; }
-    .tut-note::before { content: ''; position: absolute; top: -6px; left: 16px; border: 6px solid transparent; border-top: 0; border-bottom-color: #facc15; }
-    .tut-help { color: #facc15; font-size: .82rem; margin-top: 2px; }
-    .tabulator { font-size: .85rem; border-radius: 6px; margin-bottom: 12px; }
-    .tabulator .tabulator-cell.editable { cursor: text; }
-    .tabulator .tabulator-cell.editable:hover { background: rgba(34, 211, 238, .08); }
-    @media (max-width: 800px) { .layout { flex-direction: column; } .steps { width: 100%; } }
+    /* ---- layout helpers: spacing and grids only, never a colour ---------------------------- */
+    .row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; }
+    .row.g-3 { gap: 14px; }
+    .col-12 { grid-column: span 12; } .col-6 { grid-column: span 6; } .col-3 { grid-column: span 3; }
+    .col-md-2 { grid-column: span 2; } .col-md-3 { grid-column: span 3; } .col-md-4 { grid-column: span 4; }
+    .col-md-5 { grid-column: span 5; } .col-md-6 { grid-column: span 6; }
+    @media (max-width: 760px) { .row > * { grid-column: span 12 !important; } }
+    .d-flex { display: flex; } .gap-2 { gap: 8px; } .align-items-center { align-items: center; } .align-items-end { align-items: end; }
+    .justify-content-between { justify-content: space-between; } .flex-wrap { flex-wrap: wrap; }
+    .w-100 { width: 100%; } .w-auto { width: auto; } .d-inline-block { display: inline-block; }
+    .mt-1 { margin-top: 4px; } .mt-2 { margin-top: 8px; } .mt-3 { margin-top: 14px; }
+    .mb-0 { margin-bottom: 0; } .mb-1 { margin-bottom: 4px; } .mb-2 { margin-bottom: 8px; } .mb-3 { margin-bottom: 14px; }
+    .me-2 { margin-right: 8px; } .me-3 { margin-right: 14px; }
+    .small { font-size: 12px; } .fw-semibold { font-weight: 600; color: var(--white); } .text-nowrap { white-space: nowrap; }
+    .fs-3 { font-size: 26px; }
+    h4 { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--white); }
+    h5 { margin: 14px 0 8px; font-size: 13.5px; font-weight: 600; color: var(--white); }
+    p { margin: 0 0 8px; }
+
+    /* ---- controls, on the family's components ----------------------------------------------- */
+    .pad { padding: 16px; }
+    .lab { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+    .inp, .sel { width: 100%; }
+    textarea.inp { font-family: inherit; resize: vertical; }
+    .inp[type="file"] { padding: 5px 8px; }
+    .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
+    .linkbtn:hover { text-decoration: underline; }
+    .linkbtn.danger { color: var(--red-400); }
+    .warn-text { color: var(--amber-300); }
+    .msg { padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; }
+    .msg.warn { border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); color: var(--amber-300); }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
+    .tabstrip { margin-bottom: 14px; }
+    .tabstrip .tag { margin-left: 4px; }
+
+    /* ---- the steps, in the rail ------------------------------------------------------------- */
+    .rail-nav a { grid-template-columns: 22px 1fr; align-items: start; }
+    .rail-nav .num { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+                     font-size: 11px; border: 1px solid var(--hairline-2); color: var(--muted); margin-top: 1px; }
+    .rail-nav a.done .num { border-color: color-mix(in srgb, var(--green-400) 60%, transparent); color: var(--green-400); }
+    .rail-nav .hint { display: block; font-size: 11px; color: var(--faint); font-weight: 400; margin-top: 2px; line-height: 1.35; }
+    .rail-nav a[aria-current="page"] .hint { color: var(--muted); }
+    .topbar h1 { font-size: 17px; }
+    .content { max-width: 1280px; }
+
+    /* ---- page pieces -------------------------------------------------------------------------- */
+    .field-chip { display: inline-block; padding: 2px 6px; margin: 2px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline);
+                  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
+    .field-chip b { color: var(--cyan-300); margin-right: 4px; }
+    pre.sample { background: var(--sunk); border: 1px solid var(--hairline); padding: 8px; border-radius: var(--r-sm); font-size: 11.5px; white-space: pre; overflow-x: auto; margin: 0 0 8px; }
+    .problems { margin: 6px 0 0; padding-left: 18px; }
+    .problems li { color: var(--amber-300); }
+    .drop { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 24px; text-align: center; background: var(--sunk); }
+    .drop.over { border-color: var(--cyan-300); }
+    /* One colour per meaning, as the family decided (#318): done green, warning amber, information grey. */
+    .finding-ok { color: var(--green-400); } .finding-warning { color: var(--amber-300); } .finding-info { color: var(--muted); }
+
+    /* ---- tutorial mode (#405, R1a): guidance in the accent the family uses for focus ------------ */
+    .tut-guide { border: 1px solid var(--hairline-2); border-left: 3px solid var(--cyan-400); background: var(--card-flat);
+                 padding: 10px 14px; border-radius: var(--r-sm); margin-bottom: 14px; box-shadow: var(--lift); }
+    .tut-guide .tut-title { font-weight: 600; color: var(--white); margin-bottom: 4px; }
+    .tut-target { outline: 2px solid var(--cyan-300) !important; outline-offset: 3px; border-radius: 4px; }
+    .tut-note { position: relative; display: block; max-width: 440px; margin: 10px 0 6px; padding: 8px 11px; border-radius: var(--r-sm);
+                background: var(--navy-800); border: 1px solid var(--border-strong); color: var(--white); font-size: 12px; white-space: normal; box-shadow: var(--lift); }
+    .tut-note::before { content: ''; position: absolute; top: -6px; left: 16px; width: 10px; height: 10px; background: var(--navy-800);
+                        border-left: 1px solid var(--border-strong); border-top: 1px solid var(--border-strong); transform: rotate(45deg); }
+    .tut-help { color: var(--cyan-300); font-size: 12px; margin-top: 2px; }
+
+    /* ---- Tabulator, drawn as the data-table mockup draws a MARP table -------------------------- */
+    .tabulator { background: var(--navy-950); border: 1px solid var(--hairline); border-radius: var(--r-sm); font-size: 12.5px;
+                 color: var(--text); margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+    .tabulator .tabulator-header { background: var(--navy-800); border-bottom: 1px solid var(--border); color: var(--faint); }
+    .tabulator .tabulator-header .tabulator-col { background: var(--navy-800); border-right: 1px solid var(--line); }
+    .tabulator .tabulator-header .tabulator-col .tabulator-col-title { font-size: 10px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; color: var(--faint); }
+    .tabulator .tabulator-header .tabulator-col:hover { background: var(--navy-800); }
+    .tabulator .tabulator-header .tabulator-col.tabulator-sortable[aria-sort="ascending"] .tabulator-col-sorter .tabulator-arrow,
+    .tabulator .tabulator-header .tabulator-col.tabulator-sortable[aria-sort="descending"] .tabulator-col-sorter .tabulator-arrow { border-bottom-color: var(--cyan-300); border-top-color: var(--cyan-300); }
+    .tabulator .tabulator-header .tabulator-header-filter input, .tabulator .tabulator-header .tabulator-header-filter select {
+      background: var(--sunk); border: 1px solid var(--hairline-2); color: var(--text); border-radius: 4px; padding: 3px 6px; }
+    .tabulator .tabulator-tableholder { background: var(--navy-950); }
+    .tabulator .tabulator-tableholder .tabulator-placeholder span { color: var(--muted); font-size: 12.5px; font-weight: 400; }
+    .tabulator-row { background: var(--navy-950); color: var(--text); border-bottom: 1px solid var(--line); min-height: 30px; }
+    .tabulator-row.tabulator-row-even { background: var(--navy-900); }
+    .tabulator-row.tabulator-selectable:hover, .tabulator-row:hover { background: color-mix(in srgb, var(--blue-500) 8%, var(--navy-950)); cursor: default; }
+    .tabulator-row .tabulator-cell { border-right: 1px solid var(--line); padding: 7px 8px; }
+    .tabulator-row .tabulator-cell.editable { cursor: text; }
+    .tabulator-row .tabulator-cell.tabulator-editing { background: var(--navy-800); box-shadow: inset 0 0 0 2px var(--cyan-400); border: 0; padding: 0; }
+    .tabulator-row .tabulator-cell.tabulator-editing input, .tabulator-row .tabulator-cell.tabulator-editing select { background: transparent; color: var(--white); padding: 6px 8px; }
+    .tabulator-row.tabulator-group { background: var(--card-flat); border-bottom: 1px solid var(--hairline-2); border-top: 1px solid var(--hairline-2); color: var(--white); font-weight: 600; padding: 6px 8px; }
+    .tabulator-row.tabulator-group:hover { background: var(--card-flat); }
+    .tabulator-row.tabulator-group .tabulator-arrow { border-left-color: var(--cyan-300); }
+    .tabulator-row.tabulator-group.tabulator-group-visible .tabulator-arrow { border-top-color: var(--cyan-300); border-left-color: transparent; }
+    .tabulator .tabulator-footer { background: var(--navy-850); border-top: 1px solid var(--border); color: var(--muted); }
+    /* Tabulator's own theme reaches these with longer selectors; these match them so the palette wins. */
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group,
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group:hover {
+      background: var(--card-flat); color: var(--white); border-top: 1px solid var(--hairline-2); border-bottom: 1px solid var(--hairline-2); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group span { color: var(--muted); margin-left: 6px; }
+    .tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-header-filter input,
+    .tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-header-filter select {
+      background: var(--sunk); border: 1px solid var(--hairline-2); color: var(--text); border-radius: 4px; padding: 3px 6px; }
+    .tabulator-edit-list { background: var(--navy-900); border: 1px solid var(--border-strong); color: var(--text); }
+    .tabulator-edit-list .tabulator-edit-list-item.active, .tabulator-edit-list .tabulator-edit-list-item:hover { background: var(--blue-500); color: var(--white); }
   </style>
 </head>
 <body>
-  <nav class="navbar navbar-expand sticky-top">
-    <div class="container-fluid">
-      <a class="navbar-brand d-flex align-items-center gap-2" href="/apps/dashboard/index.html">
-        <img src="/assets/images/marp-logo-compact.png" alt="MARP" class="marp-brand-logo">
-        <span>Positional processing</span> <span class="badge bg-dark ms-1">in development</span>
-      </a>
-      <div class="d-flex align-items-center gap-2">
-        <button class="btn btn-outline-light btn-sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
-        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a>
-        <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
-        <div class="account" data-account data-account-signed-out="show">
-          <button class="account__button" type="button" data-account-button data-account-nobody="yes"
-                  aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
-          <div class="account__menu" role="menu" data-account-menu hidden>
-            <p class="account__who" data-account-who>Not signed in</p>
-            <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
-            <hr class="account__rule">
-            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
-            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
+      <div class="rail-sec">Positional processing</div>
+      <nav class="rail-nav" id="steps" aria-label="Steps"></nav>
+      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading"><h1 id="pageTitle">Positional processing</h1><div class="sub" id="pageSub"></div></div>
+        <div class="tools">
+          <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
           </div>
         </div>
-      </div>
+      </header>
+      <main class="content">
+        <div class="msg err" id="error" hidden></div>
+        <div id="stepBody"><p class="muted">Loading…</p></div>
+      </main>
     </div>
-  </nav>
-
-  <div class="layout">
-    <nav class="steps" id="steps" aria-label="Steps"></nav>
-    <main class="content">
-      <div class="alert alert-danger" id="error" hidden></div>
-      <div id="stepBody"><p class="muted">Loading…</p></div>
-    </main>
   </div>
 
   <script>
@@ -267,11 +337,14 @@
   }
   function renderSteps() {
     $('steps').innerHTML = STEPS.map(([key, title, hint], i) => `
-      <div class="step ${state.step === key ? 'active' : ''} ${done(key) ? 'done' : ''}" data-step="${key}" role="button" tabindex="0">
+      <a href="#" class="${done(key) ? 'done' : ''}" data-step="${key}" ${state.step === key ? 'aria-current="page"' : ''}>
         <span class="num">${done(key) ? '<i class="bi bi-check"></i>' : i + 1}</span>
-        <span><span>${title}</span><br><span class="hint">${hint}</span></span>
-      </div>`).join('');
-    $('steps').querySelectorAll('.step').forEach((el) => el.addEventListener('click', () => go(el.dataset.step)));
+        <span>${title}<span class="hint">${hint}</span></span>
+      </a>`).join('');
+    $('steps').querySelectorAll('[data-step]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); go(el.dataset.step); }));
+    const step = STEPS.find(([k]) => k === state.step);
+    $('pageTitle').textContent = step ? step[1] : 'Positional processing';
+    $('pageSub').textContent = state.o ? state.o.project.name : 'Positional processing';
   }
   async function refresh() { if (state.projectId) state.o = await api(`projects/${state.projectId}`); renderSteps(); }
   async function go(step) {
@@ -293,26 +366,25 @@
     state.vehicles = await api('vehicles');
     const o = state.o;
     body.innerHTML = `
-      <h4>Cruise and ROV</h4>
-      <div class="card p-3 mb-3">
-        <label class="form-label" for="projectPick">Cruise (project)</label>
+      <div class="panel pad mb-3">
+        <label class="lab" for="projectPick">Cruise (project)</label>
         <div class="d-flex gap-2">
-          <select id="projectPick" class="form-select"><option value="">Choose a cruise…</option>
+          <select id="projectPick" class="sel"><option value="">Choose a cruise…</option>
             ${state.projects.map((p) => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)}${p.imported ? ' (already processed: positions imported)' : ''}</option>`).join('')}
           </select>
         </div>
-        <div class="d-flex gap-2 mt-2"><input id="newName" class="form-control" placeholder="Or start a new cruise: its name"><button class="btn btn-outline-primary" id="newBtn">Start</button></div>
+        <div class="d-flex gap-2 mt-2"><input id="newName" class="inp" placeholder="Or start a new cruise: its name"><button class="btn" id="newBtn">Start</button></div>
       </div>
       ${state.projectId ? `
-      <div class="card p-3">
-        ${o.imported ? '<div class="alert alert-warning small">This cruise already has positions from an import. MARP will not process those dives again.</div>' : ''}
+      <div class="panel pad">
+        ${o.imported ? '<div class="msg warn">This cruise already has positions from an import. MARP will not process those dives again.</div>' : ''}
         <div class="row g-2">
-          <div class="col-md-5"><label class="form-label" for="vehiclePick">ROV</label>
-            <select id="vehiclePick" class="form-select">${state.vehicles.map((v) => `<option value="${v.id}" ${o.setup?.vehicleId === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
-          <div class="col-md-3"><label class="form-label" for="utmZone">UTM zone</label>
-            <input id="utmZone" type="number" min="1" max="60" class="form-control" value="${o.setup?.utmZone ?? 10}">
+          <div class="col-md-5"><label class="lab" for="vehiclePick">ROV</label>
+            <select id="vehiclePick" class="sel">${state.vehicles.map((v) => `<option value="${v.id}" ${o.setup?.vehicleId === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+          <div class="col-md-3"><label class="lab" for="utmZone">UTM zone</label>
+            <input id="utmZone" type="number" min="1" max="60" class="inp" value="${o.setup?.utmZone ?? 10}">
             <div class="muted">Northern California is 10, southern 11. The Hypack header's PRO line says which.</div></div>
-          <div class="col-md-4 d-flex align-items-end"><button class="btn btn-primary w-100" id="saveSetup">Save</button></div>
+          <div class="col-md-4 d-flex align-items-end"><button class="btn primary w-100" id="saveSetup">Save</button></div>
         </div>
         <div class="muted mt-3" id="versions"></div>
       </div>` : ''}`;
@@ -340,21 +412,20 @@
   async function viewTables(body) {
     const o = state.o; const t = TABLES[state.table]; const rows = o[state.table];
     body.innerHTML = `
-      <h4>Dives, lines and stops</h4>
       <p class="muted">Times are UTC. Paste rows copied from a spreadsheet, upload a CSV, or type rows one at a time. Click a cell in the table to change it. A pasted or uploaded row that matches one already here updates it.</p>
-      <ul class="nav nav-tabs mb-3">${Object.entries(TABLES).map(([k, v]) => `<li class="nav-item"><a class="nav-link ${k === state.table ? 'active' : ''}" href="#" data-table="${k}">${v.title} <span class="badge bg-secondary">${o[k].length}</span></a></li>`).join('')}</ul>
+      <div class="tabstrip" role="tablist">${Object.entries(TABLES).map(([k, v]) => `<button type="button" role="tab" class="${k === state.table ? 'on' : ''}" data-table="${k}">${v.title} <span class="tag">${o[k].length}</span></button>`).join('')}</div>
       <div class="row g-3">
-        <div class="col-12"><div class="card p-3">
-          <label class="form-label" for="paste">Paste or upload ${t.title.toLowerCase()}</label>
-          <textarea id="paste" rows="4" class="form-control" placeholder="${esc(t.example)}"></textarea>
-          <div class="d-flex gap-2 mt-2"><input type="file" id="csvFile" accept=".csv,.txt" class="form-control form-control-sm"><button class="btn btn-primary" id="saveTable">Save</button></div>
+        <div class="col-12"><div class="panel pad">
+          <label class="lab" for="paste">Paste or upload ${t.title.toLowerCase()}</label>
+          <textarea id="paste" rows="4" class="inp" placeholder="${esc(t.example)}"></textarea>
+          <div class="d-flex gap-2 mt-2"><input type="file" id="csvFile" accept=".csv,.txt" class="inp"><button class="btn primary" id="saveTable">Save</button></div>
           <div class="muted mt-2">Columns are matched by name, ignoring case and spaces: Dive, Line, Type, BDate, BTC, EDate, ETC (or Bsec and Esec, or Start Date, Start Time…), Notes.</div>
           <div id="tableResult"></div>
         </div></div>
         <div class="col-12">
           <div id="rowsGrid"></div>
           <div id="rowResult" class="small mb-2"></div>
-          <div class="card p-3" id="rowForm"></div>
+          <div class="panel pad" id="rowForm"></div>
         </div>
       </div>`;
     body.querySelectorAll('[data-table]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.table = a.dataset.table; go('tables'); }));
@@ -381,7 +452,7 @@
       ...(state.table === 'dives' ? [{ title: 'Seconds with a position', field: 'seconds', width: 170 }] : []),
       { title: 'Notes', field: 'notes', ...text, minWidth: 160, formatter: 'plaintext', tooltip: true },
       { title: '', field: 'id', headerSort: false, width: 80, hozAlign: 'center',
-        formatter: () => '<button class="btn btn-link btn-sm p-0 text-danger">Delete</button>',
+        formatter: () => '<button class="linkbtn danger">Delete</button>',
         cellClick: act(async (e, cell) => {
           if (!confirm('Delete this row?')) return;
           await api(`projects/${state.projectId}/rows/${state.table}/${cell.getValue()}`, { method: 'DELETE' }); await refresh(); await go('tables');
@@ -409,16 +480,16 @@
     $('rowForm').innerHTML = `
       <div class="fw-semibold mb-2">${row ? 'Change this row' : 'Add a row'}</div>
       <div class="row g-2 small">
-        <div class="col-3"><input class="form-control form-control-sm" id="fDive" placeholder="Dive" value="${val(row?.dive)}"></div>
-        ${k !== 'dives' ? `<div class="col-3"><input class="form-control form-control-sm" id="fLine" placeholder="Line" value="${val(row?.line)}"></div>` : ''}
-        ${k === 'stops' ? `<div class="col-3"><select class="form-select form-select-sm" id="fType">${['Stop', 'Pull', 'Off', 'Sample', 'Snag'].map((x) => `<option ${row?.type === x.toLowerCase() ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : ''}
-        <div class="col-6 col-md-3"><input type="date" class="form-control form-control-sm" id="fSD" value="${date(row?.start)}" aria-label="Start date (UTC)"></div>
-        <div class="col-6 col-md-3"><input class="form-control form-control-sm" id="fST" placeholder="Start time hh:mm:ss" value="${time(row?.start)}"></div>
-        <div class="col-6 col-md-3"><input type="date" class="form-control form-control-sm" id="fED" value="${date(row?.end)}" aria-label="End date (UTC)"></div>
-        <div class="col-6 col-md-3"><input class="form-control form-control-sm" id="fET" placeholder="End time hh:mm:ss" value="${time(row?.end)}"></div>
-        <div class="col-12"><input class="form-control form-control-sm" id="fNotes" placeholder="Notes" value="${val(row?.notes)}"></div>
+        <div class="col-3"><input class="inp" id="fDive" placeholder="Dive" value="${val(row?.dive)}"></div>
+        ${k !== 'dives' ? `<div class="col-3"><input class="inp" id="fLine" placeholder="Line" value="${val(row?.line)}"></div>` : ''}
+        ${k === 'stops' ? `<div class="col-3"><select class="sel" id="fType">${['Stop', 'Pull', 'Off', 'Sample', 'Snag'].map((x) => `<option ${row?.type === x.toLowerCase() ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : ''}
+        <div class="col-6 col-md-3"><input type="date" class="inp" id="fSD" value="${date(row?.start)}" aria-label="Start date (UTC)"></div>
+        <div class="col-6 col-md-3"><input class="inp" id="fST" placeholder="Start time hh:mm:ss" value="${time(row?.start)}"></div>
+        <div class="col-6 col-md-3"><input type="date" class="inp" id="fED" value="${date(row?.end)}" aria-label="End date (UTC)"></div>
+        <div class="col-6 col-md-3"><input class="inp" id="fET" placeholder="End time hh:mm:ss" value="${time(row?.end)}"></div>
+        <div class="col-12"><input class="inp" id="fNotes" placeholder="Notes" value="${val(row?.notes)}"></div>
       </div>
-      <div class="d-flex gap-2 mt-2"><button class="btn btn-primary btn-sm" id="fSave">${row ? 'Save changes' : 'Add'}</button>${row ? '<button class="btn btn-outline-secondary btn-sm" id="fCancel">Cancel</button>' : ''}</div>
+      <div class="d-flex gap-2 mt-2"><button class="btn primary sm" id="fSave">${row ? 'Save changes' : 'Add'}</button>${row ? '<button class="btn sm" id="fCancel">Cancel</button>' : ''}</div>
       <div id="rowResult"></div>`;
     const ymd = (v) => v.replaceAll('-', '/');
     $('fSave').addEventListener('click', act(async () => {
@@ -434,17 +505,16 @@
   async function viewFiles(body) {
     const o = state.o;
     body.innerHTML = `
-      <h4>Raw files</h4>
       <p class="muted">OSD files (one a day, .txt), SM files (one a dive, .out) and, only for dives where SM or OSD was not recorded, the Hypack raw files (.RAW). MARP keeps a copy of every file.</p>
-      <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="text-decoration-underline" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
+      <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="linkbtn" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
       <div id="filesGrid"></div>`;
     grid($('filesGrid'), [
       { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
       { title: 'Kind', field: 'kind', formatter: (c) => (c.getValue() === 'hypack' ? 'Hypack raw' : c.getValue().toUpperCase()), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw' } }, width: 120 },
       { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
-      { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="text-warning">not yet</span>'), width: 170 },
+      { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
       { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
-      { title: 'Copy on this server', field: 'stored', formatter: (c) => (c.getValue() ? 'yes' : '<span class="text-warning">removed (older cruise): upload again to re-read</span>'), widthGrow: 1 },
+      { title: 'Copy on this server', field: 'stored', formatter: (c) => (c.getValue() ? 'yes' : '<span class="warn-text">removed (older cruise): upload again to re-read</span>'), widthGrow: 1 },
     ], o.files, { placeholder: 'No files yet.' });
     const send = act(async (files) => {
       const list = [...files];
@@ -482,37 +552,36 @@
     const L = state.layout.layout; const osdL = kind === 'hypack' ? L.osd : L;
     const s = sampleFile ? await api(`files/${sampleFile.id}/sample`) : null;
     const fields = kind === 'hypack' ? s?.osdFields : s?.fields;
-    const pick = (name, current, max) => `<select class="form-select form-select-sm" data-reading="${name}"><option value="">not in these files</option>${Array.from({ length: Math.max(max, current || 0) }, (_, i) => `<option value="${i + 1}" ${current === i + 1 ? 'selected' : ''}>field ${i + 1}${fields?.[i] ? ` (${esc(fields[i].value)})` : ''}</option>`).join('')}</select>`;
+    const pick = (name, current, max) => `<select class="sel" data-reading="${name}"><option value="">not in these files</option>${Array.from({ length: Math.max(max, current || 0) }, (_, i) => `<option value="${i + 1}" ${current === i + 1 ? 'selected' : ''}>field ${i + 1}${fields?.[i] ? ` (${esc(fields[i].value)})` : ''}</option>`).join('')}</select>`;
     const names = kind === 'sm' ? FOR_KIND.sm : FOR_KIND.osd;
     const max = Math.max(fields?.length || 0, osdL.fieldCount || 0);
     body.innerHTML = `
-      <h4>Column mapping</h4>
-      <ul class="nav nav-tabs mb-3">${['sm', 'osd', 'hypack'].map((k) => `<li class="nav-item"><a class="nav-link ${k === kind ? 'active' : ''}" href="#" data-kind="${k}">${k === 'hypack' ? 'Hypack raw' : k.toUpperCase()} <span class="badge bg-secondary">${o.files.filter((f) => f.kind === k).length}</span></a></li>`).join('')}</ul>
+      <div class="tabstrip" role="tablist">${['sm', 'osd', 'hypack'].map((k) => `<button type="button" role="tab" class="${k === kind ? 'on' : ''}" data-kind="${k}">${k === 'hypack' ? 'Hypack raw' : k.toUpperCase()} <span class="tag">${o.files.filter((f) => f.kind === k).length}</span></button>`).join('')}</div>
       ${!files.length ? '<p class="muted">No files of this kind uploaded.</p>' : `
-      <div class="card p-3 mb-3">
+      <div class="panel pad mb-3">
         <div class="d-flex gap-2 align-items-center mb-2"><span class="small">Sample from</span>
-          <select id="sampleFile" class="form-select form-select-sm w-auto">${files.map((f) => `<option value="${f.id}" ${f.id === sampleFile.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
+          <select id="sampleFile" class="sel w-auto">${files.map((f) => `<option value="${f.id}" ${f.id === sampleFile.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
         <pre class="sample">${esc((s?.lines || []).join('\n'))}</pre>
         ${fields?.length ? `<div>${fields.map((f) => `<span class="field-chip"><b>${f.number}</b>${esc(f.value)}</span>`).join('')}</div><div class="muted mt-1">This line has ${fields.length} fields.</div>` : ''}
-        ${fields?.length && osdL.fieldCount && osdL.fieldCount !== fields.length ? `<div class="alert alert-warning small mt-2 mb-0">The mapping below expects ${osdL.fieldCount} fields on every line, but this line has ${fields.length}. Lines like it would not be read: change the mapping to fit this file, or use a separate mapping for files like it.</div>` : ''}
+        ${fields?.length && osdL.fieldCount && osdL.fieldCount !== fields.length ? `<div class="msg warn mt-2">The mapping below expects ${osdL.fieldCount} fields on every line, but this line has ${fields.length}. Lines like it would not be read: change the mapping to fit this file, or use a separate mapping for files like it.</div>` : ''}
         ${state.layout.name ? `<div class="muted mt-1">This file was read with the mapping "${esc(state.layout.name)}".</div>` : ''}
         ${kind === 'hypack' ? `<div class="muted mt-2">Devices in this file's Hypack setup:<br>${(s?.devices || []).map(esc).join('<br>')}</div>` : ''}
       </div>
-      <div class="card p-3 mb-3">
+      <div class="panel pad mb-3">
         <div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-semibold">Which field is which</span>
-          <label class="small">Start from a 5.8 header config file <input type="file" id="headerFile" accept=".txt" class="form-control form-control-sm d-inline-block w-auto"></label></div>
+          <label class="small">Start from a 5.8 header config file <input type="file" id="headerFile" accept=".txt" class="inp d-inline-block w-auto"></label></div>
         ${state.layout.notes?.length ? problemsList(state.layout.notes) : ''}
-        ${kind === 'hypack' ? `<div class="row g-2 mb-2"><div class="col-md-4"><label class="form-label small" for="rovDevice">ROV tracking device number</label><input id="rovDevice" type="number" min="0" class="form-control form-control-sm" value="${L.rovDevice}"></div></div><div class="small mb-1">OSD sentences in the file:</div>` : ''}
+        ${kind === 'hypack' ? `<div class="row g-2 mb-2"><div class="col-md-4"><label class="lab" for="rovDevice">ROV tracking device number</label><input id="rovDevice" type="number" min="0" class="inp" value="${L.rovDevice}"></div></div><div class="small mb-1">OSD sentences in the file:</div>` : ''}
         <div class="row g-2">
-          <div class="col-md-3"><label class="form-label small" for="fieldCount">Fields on every line</label><input id="fieldCount" type="number" min="1" class="form-control form-control-sm" value="${osdL.fieldCount ?? ''}"></div>
-          ${names.map((n) => `<div class="col-6 col-md-3"><label class="form-label small">${READING_NAMES[n]}${['date', 'time', 'x', 'y'].includes(n) && (kind === 'sm' || ['date', 'time'].includes(n)) ? ' *' : ''}</label>${pick(n, osdL.fields[n], max)}</div>`).join('')}
+          <div class="col-md-3"><label class="lab" for="fieldCount">Fields on every line</label><input id="fieldCount" type="number" min="1" class="inp" value="${osdL.fieldCount ?? ''}"></div>
+          ${names.map((n) => `<div class="col-6 col-md-3"><label class="lab">${READING_NAMES[n]}${['date', 'time', 'x', 'y'].includes(n) && (kind === 'sm' || ['date', 'time'].includes(n)) ? ' *' : ''}</label>${pick(n, osdL.fields[n], max)}</div>`).join('')}
         </div>
         <div class="muted mt-2">* needed. A line with a different number of fields is reported, not read.</div>
       </div>
-      <div class="card p-3">
+      <div class="panel pad">
         <div class="fw-semibold mb-2">Read the files with this mapping</div>
         <div class="small mb-2">${files.map((f) => `<label class="me-3"><input type="checkbox" class="readPick" value="${f.id}" ${f.readAt ? '' : 'checked'}> ${esc(f.name)}${f.readAt ? ' <span class="muted">(read)</span>' : ''}</label>`).join('')}</div>
-        <div class="d-flex gap-2"><input id="layoutName" class="form-control form-control-sm w-auto" value="${esc(`${o.project.name} ${kind.toUpperCase()}`)}" aria-label="Mapping name"><button class="btn btn-primary btn-sm" id="readBtn">Save the mapping and read the ticked files</button></div>
+        <div class="d-flex gap-2"><input id="layoutName" class="inp w-auto" value="${esc(`${o.project.name} ${kind.toUpperCase()}`)}" aria-label="Mapping name"><button class="btn primary sm" id="readBtn">Save the mapping and read the ticked files</button></div>
         <div id="readResult" class="mt-2 small"></div>
       </div>`}`;
     body.querySelectorAll('[data-kind]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.mapKind = a.dataset.kind; go('mapping'); }));
@@ -543,23 +612,22 @@
   async function viewCorrections(body) {
     const o = state.o;
     body.innerHTML = `
-      <h4>Corrections</h4>
       <p class="muted">A fix to what was recorded, applied every time the dives are processed. The files and readings are never changed, and every correction keeps who made it and why.</p>
-      <div class="card p-3 mb-3"><div class="fw-semibold mb-2">Shift a clock</div>
+      <div class="panel pad mb-3"><div class="fw-semibold mb-2">Shift a clock</div>
         <div class="row g-2">
-          <div class="col-md-4"><select id="cTarget" class="form-select form-select-sm"><option value="">A file or a dive…</option>
+          <div class="col-md-4"><select id="cTarget" class="sel"><option value="">A file or a dive…</option>
             <optgroup label="Dives">${o.dives.map((d) => `<option value="dive:${d.id}">Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
             <optgroup label="Files">${o.files.map((f) => `<option value="file:${f.id}">${esc(f.name)}</option>`).join('')}</optgroup></select></div>
-          <div class="col-md-2"><input id="cHours" type="number" step="any" class="form-control form-control-sm" placeholder="Hours, e.g. -1"></div>
-          <div class="col-md-6"><input id="cReason" class="form-control form-control-sm" placeholder="Why, e.g. SM clock an hour ahead of OSD on 7 Oct"></div>
-        </div><button class="btn btn-primary btn-sm mt-2" id="cAdd">Record the correction</button></div>
+          <div class="col-md-2"><input id="cHours" type="number" step="any" class="inp" placeholder="Hours, e.g. -1"></div>
+          <div class="col-md-6"><input id="cReason" class="inp" placeholder="Why, e.g. SM clock an hour ahead of OSD on 7 Oct"></div>
+        </div><button class="btn primary sm mt-2" id="cAdd">Record the correction</button></div>
       <div id="corrGrid"></div>`;
     grid($('corrGrid'), [
       { title: 'For', field: 'for', width: 160 },
       { title: 'Shift', field: 'timeOffsetSeconds', formatter: (c) => `${c.getValue() / 3600} h`, width: 80 },
       { title: 'Why', field: 'why', formatter: 'html', widthGrow: 3 },
       { title: 'Recorded', field: 'createdAt', formatter: (c) => when(c.getValue()), width: 170 },
-      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().withdrawnAt ? '' : '<button class="btn btn-link btn-sm p-0">Withdraw</button>'),
+      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().withdrawnAt ? '' : '<button class="linkbtn">Withdraw</button>'),
         cellClick: act(async (e, cell) => {
           if (cell.getRow().getData().withdrawnAt) return;
           const reason = prompt('Why is this correction withdrawn?'); if (!reason) return;
@@ -579,9 +647,8 @@
   async function viewProcess(body) {
     const o = state.o;
     body.innerHTML = `
-      <h4>Process</h4>
       <p class="muted">Turns each dive's raw readings into a clean track, one position per second. Processing a dive again replaces its track; every run is recorded.</p>
-      <div class="mb-2"><button class="btn btn-primary btn-sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
+      <div class="mb-2"><button class="btn primary sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
       <div id="processGrid"></div>`;
     const source = new Map(o.dives.map((d) => [d.id, d.lastRun?.source || 'sm_osd']));
     const last = (d) => (d.lastRun ? `${{ succeeded: 'done', failed: 'failed', running: 'running' }[d.lastRun.status] || d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : 'not yet');
@@ -594,7 +661,7 @@
       { title: 'Seconds', headerTooltip: 'Seconds with a position', field: 'seconds', sorter: 'number', minWidth: 110, formatter: (c) => `${c.getValue()}${c.getRow().getData().importedSeconds ? ' (imported)' : ''}` },
       { title: 'Last processed', field: 'last', minWidth: 150 },
       { title: 'Result', field: 'result', formatter: 'html', widthGrow: 2 },
-      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().importedSeconds ? '' : '<button class="btn btn-outline-primary btn-sm py-0">Process</button>'),
+      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().importedSeconds ? '' : '<button class="btn sm">Process</button>'),
         cellClick: act(async (e, cell) => { if (!cell.getRow().getData().importedSeconds) { await runOne(cell.getRow()); await refresh(); } }) },
     ], o.dives.map((d) => ({ ...d, source: source.get(d.id), last: last(d), result: '' })));
     g.on('cellEdited', (cell) => source.set(cell.getRow().getData().id, cell.getValue()));
@@ -607,7 +674,7 @@
         return true;
       } catch (e) {
         const help = tutorial.on ? explain(e.message) : null;
-        row.update({ result: `<span class="text-warning">${esc(e.message)}</span>${help ? `<div class="tut-help">${esc(help)}</div>` : ''}` });
+        row.update({ result: `<span class="warn-text">${esc(e.message)}</span>${help ? `<div class="tut-help">${esc(help)}</div>` : ''}` });
         return false;
       }
     };
@@ -620,10 +687,10 @@
 
   // ------------------------------------------------------------------ 7. cleaning, 8. QA/QC
   async function viewCleaning(body) {
-    body.innerHTML = `<h4>Cleaning</h4><p class="muted">Removing tracking errors happens on the Dive map: the track as points pointing in the ROV's heading, select a stretch, see the straight line that will replace it, and confirm. That part is being built next; until then, processed dives can be looked at on the <a href="/apps/dashboard/dive-map.html">Dive map</a>.</p>`;
+    body.innerHTML = `<p class="muted">Removing tracking errors happens on the Dive map: the track as points pointing in the ROV's heading, select a stretch, see the straight line that will replace it, and confirm. That part is being built next; until then, processed dives can be looked at on the <a href="/apps/dashboard/dive-map.html">Dive map</a>.</p>`;
   }
   async function viewQa(body) {
-    body.innerHTML = '<h4>QA/QC checks</h4><p class="muted">Checking every dive…</p>';
+    body.innerHTML = '<p class="muted">Checking every dive…</p>';
     const all = await api(`projects/${state.projectId}/qa`);
     const warnings = all.flatMap((d) => d.findings.filter((f) => f.status === 'warning').map((f) => ({ ...f, dive: d.dive, diveId: d.diveId })));
     const lines = new Map();
@@ -638,7 +705,6 @@
     const missing = all.filter((d) => !d.findings.length);
     const checked = all.length - missing.length;
     body.innerHTML = `
-      <h4>QA/QC checks</h4>
       <p>${checked} of ${all.length} dives checked. <b>${warnings.length ? `${warnings.length} things need a look` : 'Nothing needs a look'}</b>${missing.length ? `; ${missing.length} dive${missing.length === 1 ? ' has' : 's have'} no positions yet (${missing.map((d) => esc(d.dive)).join(', ')})` : ''}.</p>
       <h5 class="mt-3">Needs a look</h5>
       <div id="qaWarnings"></div>
