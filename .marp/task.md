@@ -163,6 +163,11 @@ second, usable area, subunits and site details) comes later and is not part of t
   position out of 1,718: its first second was off and nothing later came within the limit of it.
   Re-anchoring added, decided with 5.8's author: five fresh fixes in a row that are rejected against
   the last kept second but agree with each other restart the track.
+- **2026-12-21** — MARP must work offline. Every library and reference data a page uses is served
+  by MARP (`frontend/shared/vendor`, `frontend/shared/data`), checked by `tests/offline-assets.test.js`.
+  Two internet uses are accepted: base-map tiles, which MARP keeps once fetched so a viewed area
+  works offline afterwards (that is why the tile cache exists), and the one-time downloads at
+  install (base model weights, the GPU worker installer).
 
 ## Plan
 
