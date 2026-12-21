@@ -51,7 +51,8 @@ async function keep(projectId, rawFileId, name, buffer) {
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
     await fs.promises.writeFile(file, buffer);
     const backup = backupDir();
-    if (!backup) return { storageKey, backedUp: false, backupProblem: 'No backup location is set (POSITIONAL_BACKUP_DIR), so this file was not backed up.' };
+    // Said to a biologist: the setting's name is for the administrator, on the admin page.
+    if (!backup) return { storageKey, backedUp: false, backupProblem: 'This file was not backed up: the backup location has not been set up yet. Ask the MARP administrator.' };
     try {
         const copy = path.join(backup, storageKey);
         await fs.promises.mkdir(path.dirname(copy), { recursive: true });

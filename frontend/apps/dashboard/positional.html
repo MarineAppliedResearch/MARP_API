@@ -37,6 +37,15 @@
     .drop { border: 2px dashed rgba(255,255,255,.2); border-radius: 10px; padding: 24px; text-align: center; }
     .drop.over { border-color: var(--accent); }
     pre.sample { background: rgba(0,0,0,.25); padding: 8px; border-radius: 6px; font-size: .78rem; white-space: pre; overflow-x: auto; }
+    /* Tutorial mode (#405, R1a): a guide box per step and the next thing to do outlined, with a note. */
+    .tut-guide { border-left: 4px solid var(--accent); background: rgba(34, 211, 238, .08); padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; }
+    .tut-guide .tut-title { font-weight: 600; margin-bottom: 4px; }
+    .tut-target { outline: 3px solid #facc15 !important; outline-offset: 3px; border-radius: 4px; }
+    /* In the page flow under what it points at, so it never covers anything. */
+    .tut-note { position: relative; display: block; max-width: 420px; margin: 10px 0 6px; background: #facc15; color: #111; padding: 8px 10px;
+                border-radius: 6px; font-size: .85rem; box-shadow: 0 4px 16px rgba(0,0,0,.4); white-space: normal; }
+    .tut-note::before { content: ''; position: absolute; top: -6px; left: 16px; border: 6px solid transparent; border-top: 0; border-bottom-color: #facc15; }
+    .tut-help { color: #facc15; font-size: .82rem; margin-top: 2px; }
     @media (max-width: 800px) { .layout { flex-direction: column; } .steps { width: 100%; } }
   </style>
 </head>
@@ -48,6 +57,7 @@
         <span>Positional processing</span> <span class="badge bg-dark ms-1">in development</span>
       </a>
       <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-outline-light btn-sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
         <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a>
         <a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
         <div class="account" data-account data-account-signed-out="show">
@@ -91,9 +101,125 @@
     if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
     return body;
   }
-  function showError(e) { const el = $('error'); el.textContent = e ? (e.message || String(e)) : ''; el.hidden = !e; if (e) window.scrollTo(0, 0); }
+  function showError(e) {
+    const el = $('error'); const msg = e ? (e.message || String(e)) : '';
+    const help = msg && tutorial.on ? explain(msg) : null;
+    el.innerHTML = msg ? `${esc(msg)}${help ? `<div class="mt-2 small"><i class="bi bi-mortarboard"></i> ${esc(help)}</div>` : ''}` : '';
+    el.hidden = !e; if (e) window.scrollTo(0, 0);
+  }
   const act = (fn) => async (...a) => { showError(null); try { await fn(...a); } catch (e) { showError(e); } };
-  const problemsList = (ps) => (ps?.length ? `<ul class="problems small mt-2">${ps.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '');
+  const problemsList = (ps) => (ps?.length ? `<ul class="problems small mt-2">${ps.map((p) => {
+    const help = tutorial.on ? explain(p) : null;
+    return `<li>${esc(p)}${help ? `<div class="tut-help"><i class="bi bi-mortarboard"></i> ${esc(help)}</div>` : ''}</li>`;
+  }).join('')}</ul>` : '');
+
+  // ------------------------------------------------------------------ tutorial mode
+  /** What a message means and what to do about it, in plain words. */
+  const EXPLAIN = [
+    [/(\d+) fields; this mapping expects (\d+)|expects (\d+) fields on every line/, 'The lines in this file have a different number of fields than the mapping says. In Column mapping, change "Fields on every line" to match the sample, and check each reading still points at the right field. If only some files are like this, read them with their own mapping.'],
+    [/no longer in rotating storage/, 'This server only keeps the files of the most recent cruises. Upload the file again from the backup copy, then read it.'],
+    [/no (SM|Hypack raw) positions inside dive/, 'Check that the SM (or Hypack raw) files have been read in Column mapping, that the dive\'s start and end times are right, and that any clock correction is entered.'],
+    [/already has positions from an import/, 'This cruise was processed before MARP, and its positions came in from the finished database. There is nothing to process.'],
+    [/start or end time cannot be read/, 'Times need a date and a time, like 10/7/2025 and 16:47:15, in their own columns (BDate and BTC, EDate and ETC), or seconds since 2000 in Bsec and Esec.'],
+    [/needs start and end times/, 'Give the table its time columns: BDate, BTC, EDate and ETC (or Bsec and Esec). The column names must be in the first row.'],
+    [/not in the project yet|is not in the project/, 'Add the dives first (Dives tab), then the lines, then the stops. Stops belong to a line, and lines to a dive.'],
+    [/needs a "Dive"|needs a "Line"|needs a "Type"/, 'The first row of the table must name the columns. Dive, Line and Type are needed (Type only for stops).'],
+    [/Say which field is the/, 'Pick the field number for each reading marked with *, by matching it to the numbered sample above.'],
+    [/is used for both/, 'Two readings point at the same field. Change one of them.'],
+    [/UTM zone/, 'Northern California is zone 10 and southern California zone 11. The Hypack raw file header (the PRO line) says which: central meridian -123 is zone 10, -117 is zone 11.'],
+    [/Choose the ROV|Set the (cruise|project) up first/, 'Go to step 1, Cruise and ROV, choose the ROV and the UTM zone, and press Save.'],
+    [/Say why/, 'The reason is kept with the correction so anyone looking at the data later knows why it was changed.'],
+    [/Sign in first/, 'Use the round button at the top right to sign in with your MARP account.'],
+  ];
+  const explain = (msg) => (EXPLAIN.find(([re]) => re.test(msg)) || [])[1] || null;
+
+  /** Each step: what it is for, and the next thing to do on it (a CSS selector and a note). */
+  const GUIDE = {
+    cruise: {
+      about: 'Each cruise is a project. Choose the cruise you are processing, or start a new one. Then say which ROV recorded it and which UTM zone its positions are in.',
+      next: (o) => (!state.projectId ? ['#projectPick', 'Choose the cruise here, or type a new cruise name below and press Start.']
+        : !o.setup ? ['#saveSetup', 'Check the ROV and the UTM zone, then press Save.']
+          : ['[data-step="tables"]', 'This step is done. Go on to Dives, lines and stops.']),
+    },
+    tables: {
+      about: 'Processing needs to know when each dive started and ended, and when each line ran. Stops, pulls and off-transect times are optional. Paste the rows from your spreadsheet, upload the CSV, or type them one at a time. All times are UTC.',
+      next: (o) => (!o.dives.some((d) => d.start) ? (state.table === 'dives' ? ['#paste', 'Paste the dive table here (or choose its CSV file), then press Save. Use the example in the box for the column names.'] : ['[data-table="dives"]', 'Start with the dives: open this tab.'])
+        : !o.lines.length ? (state.table === 'lines' ? ['#paste', 'Paste the line table here (or choose its CSV file), then press Save.'] : ['[data-table="lines"]', 'Now the lines: open this tab.'])
+          : !o.stops.length && state.table !== 'stops' ? ['[data-table="stops"]', 'Add stops, pulls and off-transect times here if the cruise log has them. They are optional.']
+            : ['[data-step="files"]', 'The tables are in. You can still fix any row with Edit. Go on to Raw files.']),
+    },
+    files: {
+      about: 'Upload every SM file (one per dive, ending .out) and every OSD file (one per day, ending .txt). Only add the Hypack raw files (.RAW) if a dive\'s SM or OSD was not recorded. MARP keeps a copy of each file.',
+      next: (o) => (!o.files.length ? ['#drop', 'Drag the files here from Windows Explorer, or click "choose them". You can upload many at once.']
+        : !o.files.some((f) => f.kind === 'sm') ? ['#drop', 'There are no SM files yet. Add them here.']
+          : ['[data-step="mapping"]', 'Files are uploaded. Go on to Column mapping to read them.']),
+    },
+    mapping: {
+      about: 'Each kind of file has its readings in numbered fields. Tell MARP which field is the date, time, X, Y and so on, by matching them to the sample line, then read the files. It starts from your positional processing header files; you can load a cruise\'s own OSD_HEADER_CONFIG.txt or SM_HEADER_CONFIG.txt instead.',
+      next: (o) => {
+        const unread = o.files.filter((f) => !f.readAt);
+        if (!unread.length) return ['[data-step="corrections"]', 'Every file is read. Go on to Corrections.'];
+        if (!unread.some((f) => f.kind === state.mapKind)) return [`[data-kind="${unread[0].kind}"]`, 'These files still need reading: open this tab.'];
+        if (document.querySelector('.alert-warning')) return ['#fieldCount', 'The sample line does not match the mapping. Set this to the number of fields in the sample, and check each reading below.'];
+        return ['#readBtn', 'Check that each reading points at the right field in the sample. Then press this to save the mapping and read the ticked files.'];
+      },
+    },
+    corrections: {
+      about: 'Only needed when something was recorded wrong, for example an SM file whose clock is an hour off from the OSD. A correction never changes the files; it is applied every time the dive is processed, and it records who made it and why.',
+      next: () => ['[data-step="process"]', 'If nothing was recorded wrong, skip this and go on to Process. To fix a clock, choose the file or dive, give the shift in hours and say why.'],
+    },
+    process: {
+      about: 'This turns each dive\'s raw readings into a clean track: one position per second, with gaps filled in, jumps removed and the track smoothed, the same way the positional processing scripts did. Processing a dive again replaces its track, and MARP keeps a record of every run.',
+      next: (o) => (o.dives.some((d) => !d.importedSeconds && d.lastRun?.status !== 'succeeded') ? ['#all', 'Press this to process every dive. Use Hypack raw only for a dive whose SM or OSD is missing.']
+        : ['[data-step="qa"]', 'Every dive is processed. Go on to the QA/QC checks.']),
+    },
+    cleaning: {
+      about: 'Tracking errors are removed on the map: you select the bad stretch, see the straight line that will replace it, and confirm. This part is being built.',
+      next: () => ['[data-step="qa"]', 'Go on to the QA/QC checks for now.'],
+    },
+    qa: {
+      about: 'The checks from the positional processing manual, run on each dive. A green tick passed. A yellow triangle needs a look. Grey figures, like line length, are for you to judge against what the cruise should look like.',
+      next: () => (document.querySelector('.finding-warning') ? ['.finding-warning', 'Start with the yellow ones. Each says what was found; fix it at its step (tables, corrections, cleaning) and process the dive again.']
+        : ['#qaDive', 'Choose each dive in turn and look through its checks.']),
+    },
+  };
+
+  const tutorial = {
+    on: localStorage.getItem('positionalTutorial') !== 'off',
+    note: null,
+    toggle() { this.on = !this.on; localStorage.setItem('positionalTutorial', this.on ? 'on' : 'off'); this.button(); go(state.step); },
+    button() {
+      const b = $('tutorialButton'); if (!b) return;
+      b.setAttribute('aria-pressed', String(this.on));
+      b.querySelector('span').textContent = this.on ? 'Hide help' : 'Show me how';
+    },
+    clear() {
+      document.querySelectorAll('.tut-target').forEach((el) => el.classList.remove('tut-target'));
+      this.note?.remove(); this.note = null;
+    },
+    /** After a step is drawn: its guide box, and the next thing to do outlined with a note. */
+    apply(body) {
+      this.clear();
+      if (!this.on) return;
+      const g = GUIDE[state.step]; if (!g) return;
+      const box = document.createElement('div');
+      box.className = 'tut-guide';
+      box.innerHTML = `<div class="tut-title"><i class="bi bi-mortarboard"></i> What this step is for</div><div class="small">${esc(g.about)}</div>`;
+      body.prepend(box);
+      let next = null;
+      try { next = g.next(state.o || { dives: [], lines: [], stops: [], files: [] }); } catch { next = null; }
+      const target = next && document.querySelector(next[0]);
+      if (!target) return;
+      target.classList.add('tut-target');
+      const note = document.createElement('div');
+      note.className = 'tut-note'; note.setAttribute('role', 'note'); note.textContent = next[1];
+      // Inside a table cell it goes in the cell; in a row of controls, under the whole row.
+      if (target.tagName === 'TD' || target.tagName === 'TH') target.appendChild(note);
+      else (target.parentElement?.closest('.d-flex') || target).insertAdjacentElement('afterend', note);
+      this.note = note;
+      note.scrollIntoView({ block: 'nearest' });
+    },
+  };
 
   // ------------------------------------------------------------------ the steps
   const STEPS = [
@@ -134,7 +260,9 @@
     state.step = step; renderSteps();
     const body = $('stepBody');
     body.innerHTML = '<p class="muted">Loading…</p>';
+    tutorial.clear();
     try { await VIEWS[step](body); } catch (e) { showError(e); }
+    tutorial.apply(body);
   }
 
   // ------------------------------------------------------------------ 1. cruise and ROV
@@ -171,7 +299,9 @@
     if (state.projectId) {
       const showVersions = () => {
         const v = state.vehicles.find((x) => x.id === Number($('vehiclePick').value));
-        $('versions').innerHTML = v ? `Screen-width constants for ${esc(v.name)}: ${v.versions.map((x) => `${esc(x.name)} (${x.from ? `from ${esc(x.from)}` : 'from the start'}: mid ${x.mid}, bottom ${x.bottom})`).join('; ') || 'none recorded'}. Each dive uses the version in force on its date.` : '';
+        $('versions').innerHTML = v ? (v.versions.length
+          ? `Screen widths for ${esc(v.name)} (forward range times these numbers): ${v.versions.map((x, i) => `${x.from ? `from ${esc(x.from)}` : v.versions[i + 1] ? `before ${esc(v.versions[i + 1].from)}` : 'always'}, mid-screen ${x.mid} and bottom ${x.bottom} (${esc(x.name)})`).join('; ')}. Each dive uses the numbers for its date.`
+          : `No screen widths are recorded for ${esc(v.name)} yet; ask the MARP administrator to add them.`) : '';
       };
       $('vehiclePick').addEventListener('change', showVersions); showVersions();
       $('saveSetup').addEventListener('click', act(async () => { state.o = await api(`projects/${state.projectId}/setup`, { method: 'PUT', json: { vehicleId: Number($('vehiclePick').value), utmZone: Number($('utmZone').value) } }); renderSteps(); await go('tables'); }));
@@ -254,10 +384,10 @@
     const o = state.o;
     body.innerHTML = `
       <h4>Raw files</h4>
-      <p class="muted">OSD files (one a day, .txt), SM files (one a dive, .out) and, only for dives where SM or OSD was not recorded, the Hypack raw files (.RAW). Each file is kept in rotating storage and copied to the backup.</p>
+      <p class="muted">OSD files (one a day, .txt), SM files (one a dive, .out) and, only for dives where SM or OSD was not recorded, the Hypack raw files (.RAW). MARP keeps a copy of every file.</p>
       <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="text-decoration-underline" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
-      <div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Read</th><th>Readings</th><th>Stored</th></tr></thead>
-      <tbody>${o.files.map((f) => `<tr><td>${esc(f.name)}</td><td>${f.kind.toUpperCase()}</td><td>${(Number(f.bytes) / 1048576).toFixed(1)} MB</td><td>${f.readAt ? when(f.readAt) : '<span class="text-warning">not yet</span>'}</td><td>${f.readings}</td><td>${f.stored ? 'yes' : '<span class="text-warning">rotated out</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No files yet.</td></tr>'}</tbody></table></div>`;
+      <div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Read</th><th>Readings</th><th>Copy on this server</th></tr></thead>
+      <tbody>${o.files.map((f) => `<tr><td>${esc(f.name)}</td><td>${f.kind.toUpperCase()}</td><td>${(Number(f.bytes) / 1048576).toFixed(1)} MB</td><td>${f.readAt ? when(f.readAt) : '<span class="text-warning">not yet</span>'}</td><td>${f.readings}</td><td>${f.stored ? 'yes' : '<span class="text-warning">removed (older cruise): upload again to re-read</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No files yet.</td></tr>'}</tbody></table></div>`;
     const send = act(async (files) => {
       const list = [...files];
       for (let i = 0; i < list.length; i += 10) {
@@ -384,13 +514,13 @@
     const o = state.o;
     body.innerHTML = `
       <h4>Process</h4>
-      <p class="muted">Runs the positional processing on a dive: its readings with the corrections in force, PositionalProcessingScript 5.8's steps, and any cleaning. The dive's positions are replaced and the run is recorded.</p>
+      <p class="muted">Turns each dive's raw readings into a clean track, one position per second. Processing a dive again replaces its track; every run is recorded.</p>
       <div class="mb-2"><button class="btn btn-primary btn-sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
-      <table class="table table-dark table-sm align-middle"><thead><tr><th>Dive</th><th>Start</th><th>End</th><th>Source</th><th>Positions</th><th>Last run</th><th></th></tr></thead>
+      <table class="table table-dark table-sm align-middle"><thead><tr><th>Dive</th><th>Start (UTC)</th><th>End (UTC)</th><th>Read positions from</th><th>Seconds with a position</th><th>Last processed</th><th></th></tr></thead>
       <tbody>${o.dives.map((d) => `<tr><td>${esc(d.dive)}</td><td>${when(d.start)}</td><td>${when(d.end)}</td>
         <td><select class="form-select form-select-sm" data-src="${d.id}"><option value="sm_osd" ${d.lastRun?.source !== 'hypack' ? 'selected' : ''}>SM and OSD</option><option value="hypack" ${d.lastRun?.source === 'hypack' ? 'selected' : ''}>Hypack raw</option></select></td>
         <td>${d.seconds}${d.importedSeconds ? ' <span class="badge bg-secondary">imported</span>' : ''}</td>
-        <td>${d.lastRun ? `${d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : '<span class="muted">never</span>'}</td>
+        <td>${d.lastRun ? `${{ succeeded: 'done', failed: 'failed', running: 'running' }[d.lastRun.status] || d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : '<span class="muted">not yet</span>'}</td>
         <td><button class="btn btn-outline-primary btn-sm" data-run="${d.id}" ${d.importedSeconds ? 'disabled title="Already processed: positions imported"' : ''}>Process</button></td></tr>
         <tr hidden id="res${d.id}"><td colspan="7" class="small"></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No dives yet.</td></tr>'}</tbody></table>`;
     const runOne = async (id) => {
@@ -427,6 +557,8 @@
   }
 
   const VIEWS = { cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, corrections: viewCorrections, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
+  $('tutorialButton').addEventListener('click', () => tutorial.toggle());
+  tutorial.button();
   const fromUrl = Number(new URLSearchParams(location.search).get('project'));
   if (fromUrl) state.projectId = fromUrl;
   (async () => { try { await refresh(); } catch (e) { showError(e); } await go('cruise'); })();
