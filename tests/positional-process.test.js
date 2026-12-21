@@ -66,6 +66,20 @@ describe('the outlier step (A13)', () => {
     test("5.8's original rule, kept for the R17 check, gives what 5.8 gave: 0, 1, 2 and 6", () => {
         expect([...dropOutliers58(track, 3).keys()]).toEqual([0, 1, 2, 6]);
     });
+    test('a bad first second does not drop the rest of the dive: five agreeing fixes re-anchor the track', () => {
+        // The first fix is 500 m off; the real track starts after it and moves 1 m a second.
+        const t = map([[0, { x: 500, y: 0 }], ...[1, 2, 3, 4, 5, 6, 7].map((s) => [s, { x: s, y: 0 }])]);
+        expect([...dropOutliers(t, 3).keys()]).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    });
+    test('fewer than five agreeing fixes are not enough, and a lone spike is still dropped', () => {
+        const t = map([[0, { x: 0, y: 0 }], [1, { x: 1, y: 0 }], [2, { x: 90, y: 0 }], [3, { x: 3, y: 0 }],
+            [4, { x: 200, y: 0 }], [5, { x: 201, y: 0 }], [6, { x: 202, y: 0 }], [7, { x: 203, y: 0 }], [8, { x: 8, y: 0 }]]);
+        expect([...dropOutliers(t, 3).keys()]).toEqual([0, 1, 3, 8]);
+    });
+    test('repeats of a rejected fix do not count towards the five', () => {
+        const t = map([[0, { x: 0, y: 0 }], [1, { x: 100, y: 0 }], [2, { x: 100, y: 0 }], [3, { x: 100, y: 0 }], [4, { x: 100, y: 0 }], [5, { x: 100, y: 0 }]]);
+        expect([...dropOutliers(t, 3).keys()]).toEqual([0]);
+    });
     test("a dive's first second is always kept", () => {
         expect([...dropOutliers(map([[5, { x: 0, y: 0 }], [6, { x: 0, y: 0 }]]), 3).keys()]).toEqual([5]);
     });

@@ -31,7 +31,7 @@ const { utmToLatLon } = require('../scripts/load-position-data');
 const EPOCH_2000_MS = Date.UTC(2000, 0, 1);
 
 /** 5.8's defaults (CONFIG.csv and PositionalProcessing2.py). */
-const DEFAULTS = { outlierLimitM: 3, smoothWindow: 21, outlierRule: 'agreed' };
+const DEFAULTS = { outlierLimitM: 3, smoothWindow: 21, outlierRule: 'agreed', reanchorCount: 5 };
 
 /** The OSD readings 5.8 fills; heading is filled across north. */
 const SENSOR_FIELDS = [
@@ -132,21 +132,38 @@ function distances(rows, xField = 'x', yField = 'y') {
  * kept, and dropped when it moved further than `limitM` per second elapsed since then, or did not
  * move at all (the SM log repeating its last fix). The dive's first second is always kept.
  *
+ * Re-anchoring: if `reanchorCount` fresh fixes in a row are all rejected against the last kept
+ * second but agree with each other (each within the limit of the one before), the track restarts
+ * from them and they are kept. Without it a bad first second, or a real jump, would drop the rest
+ * of the dive (it did, on an aborted dive in the test survey). A lone spike is still dropped.
+ *
  * @param {Map<number, object>} rows - In time order, with x and y.
  * @param {number} limitM
+ * @param {number} [reanchorCount]
  * @returns {Map<number, object>}
  */
-function dropOutliers(rows, limitM) {
+function dropOutliers(rows, limitM, reanchorCount = DEFAULTS.reanchorCount) {
     const out = new Map();
     let kept = null; // [second, row]
+    let run = []; // rejected fresh fixes that agree with each other: [second, row]
+    const far = (a, b) => Math.hypot(b[1].x - a[1].x, b[1].y - a[1].y);
     for (const [s, r] of rows) {
         if (!kept) { out.set(s, r); kept = [s, r]; continue; }
-        const d = Math.hypot(r.x - kept[1].x, r.y - kept[1].y);
-        if (d <= 1e-11 || d > limitM * (s - kept[0])) continue;
-        out.set(s, r);
-        kept = [s, r];
+        const d = far(kept, [s, r]);
+        if (d <= 1e-11) continue;
+        if (d <= limitM * (s - kept[0])) { out.set(s, r); kept = [s, r]; run = []; continue; }
+        // Rejected. Does it carry on the run of rejected fixes, or start a new one?
+        const last = run[run.length - 1];
+        if (last && far(last, [s, r]) <= 1e-11) continue; // the log repeating a rejected fix
+        if (last && far(last, [s, r]) <= limitM * (s - last[0])) run.push([s, r]);
+        else run = [[s, r]];
+        if (run.length >= reanchorCount) {
+            for (const [rs, rr] of run) out.set(rs, rr);
+            kept = run[run.length - 1];
+            run = [];
+        }
     }
-    return out;
+    return new Map([...out].sort((a, b) => a[0] - b[0]));
 }
 
 /**
@@ -210,20 +227,20 @@ function smooth(values, window) {
  * @param {object[]} input.positions - Position readings, corrections already applied to stamped_at.
  * @param {object[]} input.sensors - Sensor readings, the same.
  * @param {{start: number, end: number}} input.window - The dive's first and last second (5.8's crop).
- * @param {object} [input.settings] - {outlierLimitM, smoothWindow, outlierRule}; outlierRule '5.8' is
+ * @param {object} [input.settings] - {outlierLimitM, smoothWindow, outlierRule, reanchorCount}; outlierRule '5.8' is
  *   for the R17 check only.
  * @returns {Map<number, object>} By second: x/y (smoothed), x_raw/y_raw (filled, before smoothing),
  *   the OSD readings, and origin ('measured' or 'filled').
  */
 function processDive({ positions, sensors, window, settings = {} }) {
-    const { outlierLimitM, smoothWindow, outlierRule } = { ...DEFAULTS, ...settings };
+    const { outlierLimitM, smoothWindow, outlierRule, reanchorCount } = { ...DEFAULTS, ...settings };
 
     // OSD: one a second, cropped, filled -- heading across north, last second kept.
     const osd = fill(crop(oneASecond(sensors), window.start, window.end), SENSOR_FIELDS, new Set(['heading'])).rows;
 
     // SM: one a second, cropped, filled, outliers dropped, filled again, smoothed.
     const first = fill(crop(oneASecond(positions), window.start, window.end), ['x', 'y']).rows;
-    const kept = (outlierRule === '5.8' ? dropOutliers58 : dropOutliers)(first, outlierLimitM);
+    const kept = outlierRule === '5.8' ? dropOutliers58(first, outlierLimitM) : dropOutliers(first, outlierLimitM, reanchorCount);
     const { rows: track, filled } = fill(kept, ['x', 'y']);
     const seconds = [...track.keys()];
     const xs = smooth(seconds.map((s) => track.get(s).x), smoothWindow);

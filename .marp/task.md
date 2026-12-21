@@ -25,6 +25,9 @@ second, usable area, subunits and site details) comes later and is not part of t
   steps in order: upload, map columns, corrections, check the dive/line/stop tables,
   process, clean on the map, QA/QC checks, done. Each step shows what it needs and whether
   it is complete.
+- **R1a** — The dashboard explains itself. A tutorial mode gives interactive instructions: it shows a
+  biologist what to do next on each step and where on the page to do it, for someone with no AI and
+  no manual to hand.
 - **R2** — Upload accepts a cruise's Beagle files: OSD (one per day, so a dive can span two),
   SM (one per dive) and Hypack raw. Each file's name and SHA-256 are recorded.
 - **R3** — Uploaded files are kept in rotating storage holding the last few cruises (a
@@ -70,6 +73,9 @@ second, usable area, subunits and site details) comes later and is not part of t
   recorded (who, when, which seconds, optional reason); a line's first and last points cannot
   be removed. Removed seconds are filled with a straight line between the good points on
   either side.
+- **R11a** — Cleaning uses two windows that stay in step, so a biologist can put one on each screen,
+  as they work now with a database on one and the map on the other: the map, and a table of the
+  dive's seconds. A stretch selected in either is highlighted in both.
 - **R12** — Changing any step, setting, correction or cleaning decision redoes processing from
   that step on. Only the current output is kept, plus a change record saying what changed,
   who changed it, when and why. Cleaning decisions are replayed on a redo, and a line is
@@ -153,6 +159,10 @@ second, usable area, subunits and site details) comes later and is not part of t
   output on 99.9% of 259,647 seconds; with the agreed rule it is closer to the delivered positions
   than 5.8 (SM: 47 of 124 lines within a 0.5 m median against 29 of 126; Hypack raw: 61 of 123
   either way). The 0.5 m median was replaced by R17's match-5.8 check.
+- **2026-12-21** — The agreed outlier rule left an aborted, badly tracked test dive with one
+  position out of 1,718: its first second was off and nothing later came within the limit of it.
+  Re-anchoring added, decided with 5.8's author: five fresh fixes in a row that are rejected against
+  the last kept second but agree with each other restart the track.
 
 ## Plan
 
