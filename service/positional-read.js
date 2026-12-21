@@ -261,4 +261,53 @@ function numberedFields(line, separator) {
     return fieldsOf(line, separator).map((value, i) => ({ number: i + 1, value }));
 }
 
-module.exports = { READINGS, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };
+/**
+ * The header config files of PositionalProcessingScript 5.8, as it ships them
+ * (CONFIG/OSD_HEADER_CONFIG.txt and CONFIG/SM_HEADER_CONFIG.txt). The dashboard offers these as
+ * the starting mapping when a biologist has no header file of the cruise's own.
+ */
+const DEFAULT_HEADER_CONFIG = {
+    osd: 'NA1,TC,Depth,Heading,Temperature,Forward_Range,Pitch,Roll,Tilt,NA2,NA3,NA4,Down_Range,Date',
+    sm: 'Date NA1 Dive Time NA2 NA3 X Y NA4 NA5 NA6 NA7 NA8 NA9 NA10 NA11 NA12 NA13 NA14 NA15 NA16',
+};
+
+/** Header-config names (case ignored) and the reading each one is. */
+const HEADER_NAMES = {
+    date: 'date', tc: 'time', time: 'time', dive: 'dive', x: 'x', y: 'y', depth: 'depth_m', heading: 'heading',
+    temperature: 'temperature', forward_range: 'forward_range_m', pitch: 'pitch', roll: 'roll', tilt: 'camera_tilt',
+    down_range: 'altitude_m', conductivity: 'conductivity', tds: 'total_dissolved_solids', salinity: 'salinity',
+    specificgravity: 'specific_gravity', specific_gravity: 'specific_gravity', do: 'dissolved_oxygen',
+    o2saturation: 'o2_saturation', o2_saturation: 'o2_saturation',
+};
+
+/**
+ * A 5.8 header config file as a column mapping: each name's position is its field number, and
+ * names of the form NA1, NA2... are fields not used, as in 5.8. OSD headers are comma-separated
+ * and SM headers space-separated, as 5.8 reads them.
+ *
+ * Unlike 5.8, a line with a different number of fields than the header names is reported rather
+ * than read into shifted columns.
+ *
+ * @param {string} text - The header file's contents.
+ * @param {'osd'|'sm'} fileKind
+ * @returns {{layout: object, notes: string[]}} `notes` names any header name MARP does not keep.
+ */
+function layoutFromHeaderConfig(text, fileKind) {
+    const separator = fileKind === 'osd' ? 'comma' : 'spaces';
+    const names = fieldsOf(String(text).split(/\r?\n/).find((l) => l.trim()) ?? '', separator);
+    const fields = {};
+    const notes = [];
+    names.forEach((name, i) => {
+        if (/^NA\d*$/i.test(name)) return;
+        const reading = HEADER_NAMES[name.toLowerCase()];
+        if (!reading) { notes.push(`"${name}" (field ${i + 1}) is not a reading MARP keeps, so it is left out.`); return; }
+        if (fields[reading]) { notes.push(`"${name}" (field ${i + 1}) repeats field ${fields[reading]}, so it is left out.`); return; }
+        fields[reading] = i + 1;
+    });
+    const layout = { separator, fieldCount: names.length, fields };
+    if (fileKind === 'osd') layout.lineStartsWith = '$PDOEC';
+    return { layout, notes };
+}
+
+module.exports = {
+    READINGS, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };

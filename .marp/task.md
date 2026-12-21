@@ -40,6 +40,8 @@ second, usable area, subunits and site details) comes later and is not part of t
   heading, temperature...), and the mapping is recorded. Layouts differ between cruises and
   even between dives. CTD fields (conductivity, TDS, salinity, specific gravity, DO, O2
   saturation) are optional; the mapping says which field is temperature.
+  The starting mapping is the cruise's 5.8 header config file (`OSD_HEADER_CONFIG.txt`,
+  `SM_HEADER_CONFIG.txt`) when there is one, otherwise 5.8's own; the biologist changes it from there.
 - **R7** — Each dive's position and sensor readings come from SM and OSD. When either was not
   recorded, they are rebuilt from the Hypack raw files (ROV fixes, `POS 1`, and the OSD
   sentences, `MSG 2 $PDOEC`). The source used for each dive is recorded.

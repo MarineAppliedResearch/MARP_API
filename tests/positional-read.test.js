@@ -8,7 +8,7 @@
 'use strict';
 
 const {
-    stamp, layoutProblems, readText, readHypackText, numberedFields,
+    stamp, layoutProblems, readText, readHypackText, numberedFields, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig,
 } = require('../service/positional-read');
 
 // An SM layout with 18 fields: date, dive, time, line, X, Y, then twelve not used.
@@ -150,5 +150,36 @@ describe('a Hypack raw file', () => {
     });
     test('without a device number nothing is read', () => {
         expect(readHypackText(text, {}).problems).toEqual(["Say which Hypack device number is the ROV's tracking system."]);
+    });
+});
+
+describe("a 5.8 header config file as the starting mapping", () => {
+    test("5.8's own OSD header becomes a usable mapping, NA fields left out", () => {
+        const { layout, notes } = layoutFromHeaderConfig(DEFAULT_HEADER_CONFIG.osd, 'osd');
+        expect(notes).toEqual([]);
+        expect(layout).toEqual({
+            separator: 'comma', lineStartsWith: '$PDOEC', fieldCount: 14,
+            fields: {
+                time: 2, depth_m: 3, heading: 4, temperature: 5, forward_range_m: 6, pitch: 7, roll: 8,
+                camera_tilt: 9, altitude_m: 13, date: 14,
+            },
+        });
+        expect(layoutProblems(layout, 'sensors')).toEqual([]);
+    });
+    test("5.8's own SM header becomes a usable mapping, read on spaces", () => {
+        const { layout } = layoutFromHeaderConfig(DEFAULT_HEADER_CONFIG.sm, 'sm');
+        expect(layout).toEqual({ separator: 'spaces', fieldCount: 21, fields: { date: 1, dive: 3, time: 4, x: 7, y: 8 } });
+        expect(layoutProblems(layout, 'position')).toEqual([]);
+    });
+    test("a cruise's own header, with the CTD fields after the date, maps them too", () => {
+        const header = 'NA1,TC,Depth,Heading,NA5,Forward_Range,Pitch,Roll,Tilt,NA2,NA3,NA4,Down_Range,Date,Temperature,Conductivity,TDS,Salinity,SpecificGravity,DO,O2Saturation';
+        const { layout } = layoutFromHeaderConfig(header, 'osd');
+        expect(layout.fields).toMatchObject({ temperature: 15, conductivity: 16, total_dissolved_solids: 17, dissolved_oxygen: 20, o2_saturation: 21 });
+        expect(readText('osd', osdLine('16:47:14'), layout).readings[0].temperature).toBe(11.25);
+    });
+    test('a name MARP does not keep is left out and said so, not guessed at', () => {
+        const { layout, notes } = layoutFromHeaderConfig('Date Dive Time X Y Speed', 'sm');
+        expect(layout.fields).toEqual({ date: 1, dive: 2, time: 3, x: 4, y: 5 });
+        expect(notes).toEqual(['"Speed" (field 6) is not a reading MARP keeps, so it is left out.']);
     });
 });
