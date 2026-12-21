@@ -4,14 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MARP Dive map</title>
-  <!-- Experimental (#393, R10): what can be drawn from the position tables. Leaflet and
-       OpenStreetMap tiles load from the internet, as the dashboard's mockup map already does. -->
+  <!-- Experimental (#393, R10): what can be drawn from the position tables. Every library and the
+       MPA boundaries are served by MARP itself; base-map tiles come through MARP's tile cache. -->
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/account-menu.css">
   <script src="/assets/js/account-menu.js" defer></script>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link href="/shared/vendor/bootstrap/bootstrap.min.css" rel="stylesheet"/>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css"/>
   <style>
     :root { --bg: var(--navy-1000); --panel: var(--navy-900); --accent: var(--cyan-400); --accent-2: var(--cyan-500); }
     html, body { height: 100%; }
@@ -230,7 +230,7 @@
     </section>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
   <script src="/apps/dashboard/mpa-at.js"></script>
   <script src="/apps/dashboard/depth-range.js"></script>
   <script>
@@ -307,10 +307,10 @@
     navigator.serviceWorker?.getRegistrations().then((all) => all.forEach((r) => r.unregister())).catch(() => {});
     window.caches?.keys().then((names) => names.filter((n) => n.startsWith('marp-map-tiles-')).forEach((n) => caches.delete(n))).catch(() => {});
 
-    // California MPAs: CDFW's official boundaries [ds582], fetched once: for the layer, and to
-    // place the sites no file gave a designation.
-    const MPA_URL = 'https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query'
-      + '?where=1%3D1&outFields=NAME,FULLNAME,Type,Study_Regi,Area_sq_mi&outSR=4326&maxAllowableOffset=0.0002&geometryPrecision=5&f=geojson';
+    // California MPAs: CDFW's official boundaries [ds582], for the layer and to place the sites no
+    // file gave a designation. Served by MARP from a copy (frontend/shared/data/README.md), so the
+    // map works with no internet.
+    const MPA_URL = '/shared/data/ca-mpa-boundaries.geojson';
     const MPA_COLOUR = { SMR: '#ef4444', FMR: '#b91c1c', SMCA: '#f59e0b', FMCA: '#d97706', 'SMCA (No-Take)': '#f97316',
       SMP: '#a78bfa', SMRMA: '#22c55e', 'Special Closure': '#64748b' };
     const mpaLayer = L.featureGroup();
