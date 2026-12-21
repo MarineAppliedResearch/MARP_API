@@ -22,11 +22,34 @@ on this machine, and every step was run that production will run.
    was compared field by field with the "before" picture.
 5. **New abilities.** The Dive map was opened on the result, and the live stream connected.
 
-**Scripts.** These are kept in `.marp/local/rollout-rehearsal/`, which is not checked in, along with their outputs:
-- `rehearsal-reset.sh` / `rehearsal-from-start.sh`: restore the backup;
-- `rehearsal-snapshot.js`: hashes every row that already existed, table by table;
-- `gui-compat.js` / `gui-diff.js`: the GUI replay and its comparison;
-- `rehearsal-full.sh`: the whole run.
+**Scripts.** On 2026-12-17 these were kept only in `.marp/local/`, so the checks the release
+depends on could not have been run on production. Since 2026-12-21 they are in the repository,
+and `docs/release/README.md` is the runbook that uses them:
+- `scripts/compare-existing-rows.js`: every existing row in every table, before and after
+  a step, with the expected changes in `docs/release/`. Read-only, so it runs on production;
+- `scripts/replay-gui-calls.js`: the GUI replay and its comparison (rehearsal only: it writes);
+- `scripts/verify-migrations-on-copy.js`: unchanged.
+
+## Rehearsal of 2026-12-21
+
+Run with the checked-in scripts on the same 2026-12-07 backup, with what has landed since:
+four more migrations, and the Stingray and Beagle per-second files in the package.
+
+- **Migrations:** pass against `expected-migration-changes.json`. Checking every table, not
+  the eight the first snapshot read, shows the #379 removal also empties `training_runs`,
+  `epochs`, `metrics_curves` and `metrics_summary` (62, 3,594, 289,000 and 387 rows, with the 307
+  model rows). Every removed row's id is in `legacy_model_archive`.
+- **Import:** it did change existing rows, which the first rehearsal could not see because it
+  read only production's original columns. It fills `sessions.transect_id` on 2,379 existing
+  sessions and `cruise_id`/`vessel` on 10 existing projects, all columns this release adds
+  empty. The check now proves every one was empty before (`expected-import-changes.json`,
+  rule `filled`). Nothing else changed. Added: 52 projects, 8,428 sessions, 869,408
+  observations, 7,242,073 positions. A second run adds nothing.
+- **GUI:** all 43 calls succeed; the differences are the ones judged in the runbook. The first
+  replay sent a timecode rate the GUI never sends ("29.97"); it now sends "29.97DF".
+- **Undo:** passes, and every row of every table comes back except project 72's `updatedAt`.
+- **Pictures:** the background sweeper would backfill about 1.37 million observations from
+  production's Jellyfin, 200 per pass. A decision for before the day, in the runbook.
 
 ## What production is actually running
 
@@ -114,6 +137,8 @@ All 43 GUI calls succeed on both versions. Compared with production's code:
   reporting itself was not exercised there; it was on the development database.
 
 ## The runbook
+
+**Superseded by `docs/release/README.md`,** which adds the row checks around each step.
 
 0. **Rehearse again, on a backup taken that day.** Production keeps changing, so this rehearsal
    is a week stale before rollout. The scripts make it about 15 minutes.

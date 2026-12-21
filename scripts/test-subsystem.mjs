@@ -278,6 +278,9 @@ const SUBSYSTEMS = {
             // another route: it watches what a suite leaves behind rather than
             // what a migration does.
             'corpus-guard',
+            // #393: the release's before/after check, which shows on production that
+            // the migrations and the survey import changed no row already there.
+            'compare-existing-rows',
             // #393: how the position-data loader reads an Access export -- the
             // clock, the dates, the quoting. Here because it is about getting
             // survey data into the schema without changing what it says.
