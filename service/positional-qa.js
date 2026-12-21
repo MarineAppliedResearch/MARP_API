@@ -30,12 +30,13 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  * @param {{label: string, start: number, end: number}[]} input.lines - The dive's lines, in seconds.
  * @param {{width_midscreen: number, width_bottomscreen: number}} input.version
  * @param {object} [input.settings]
- * @returns {{scope: string, check: string, status: 'ok'|'warning'|'info', message: string}[]}
+ * @returns {{scope: string, check: string, status: 'ok'|'warning'|'info', message: string, line?: string, data?: object}[]}
+ *   `line` names the line a finding is about; `data` carries its figures for a summary table.
  */
 function checkDive({ rows, derived, lines, version, settings = {} }) {
     const s = { ...QA_DEFAULTS, ...settings };
     const out = [];
-    const add = (scope, check, status, message) => out.push({ scope, check, status, message });
+    const add = (scope, check, status, message, extra = {}) => out.push({ scope, check, status, message, ...extra });
     const at = new Map(rows.map((r, i) => [r.second, i]));
 
     // The vehicle version's constants: bottom of the screen is narrower than mid-screen.
@@ -63,6 +64,7 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
 
     for (const line of lines) {
         const scope = `line ${line.label}`;
+        const about = { line: line.label };
         const idx = [];
         for (let t = line.start; t <= line.end; t++) if (at.has(t)) idx.push(at.get(t));
         const expected = line.end - line.start + 1;
@@ -72,7 +74,7 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
         const first = idx.length ? rows[idx[0]].second : null;
         const last = idx.length ? rows[idx[idx.length - 1]].second : null;
         if (first === line.start && last === line.end && withPosition.length === expected) {
-            add(scope, 'line times', 'ok', `All ${expected} seconds from the line table's start to its end have a position.`);
+            add(scope, 'line times', 'ok', `All ${expected} seconds from the line table's start to its end have a position.`, { ...about, data: { seconds: expected } });
         } else {
             const parts = [];
             if (first === null) parts.push('no processed seconds at all');
@@ -81,30 +83,31 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
                 if (last !== line.end) parts.push(`ends ${line.end - last} s before the line table's end`);
             }
             if (withPosition.length !== expected) parts.push(`${withPosition.length} of ${expected} seconds have a position`);
-            add(scope, 'line times', 'warning', `The line ${parts.join('; ')}.`);
+            add(scope, 'line times', 'warning', `The line ${parts.join('; ')}.`, { ...about, data: { seconds: withPosition.length, expected } });
         }
 
         // Distance moved: too far in a second, or not at all after the line's first second.
         const far = idx.filter((i) => (derived[i].distance_m ?? 0) > s.maxDistanceM);
         add(scope, 'distance moved', far.length ? 'warning' : 'ok', far.length
             ? `${plural(far.length, 'second')} moved more than ${s.maxDistanceM} m.`
-            : `No second moved more than ${s.maxDistanceM} m.`);
+            : `No second moved more than ${s.maxDistanceM} m.`, about);
         const still = idx.slice(1).filter((i) => derived[i].distance_m === 0);
         add(scope, 'no movement', still.length ? 'warning' : 'ok', still.length
             ? `${plural(still.length, 'second')} did not move at all.`
-            : 'Every second after the first moved.');
+            : 'Every second after the first moved.', about);
 
         // For a person to judge: length, and forward range.
         const length = idx.reduce((t, i) => t + (derived[i].distance_m ?? 0), 0);
-        add(scope, 'line length', 'info', `The line is ${Math.round(length)} m long.`);
+        add(scope, 'line length', 'info', `The line is ${Math.round(length)} m long.`, { ...about, data: { lengthM: Math.round(length) } });
         const fr = idx.map((i) => rows[i].forward_range_m).filter((v) => v !== null && v !== undefined);
         if (fr.length) {
             const zero = fr.filter((v) => v === 0).length;
             const outside = fr.filter((v) => v < s.forwardRangeMinM || v > s.forwardRangeMaxM).length;
             add(scope, 'forward range', 'info',
-                `${Math.round((outside / fr.length) * 100)}% of seconds have a forward range outside ${s.forwardRangeMinM}-${s.forwardRangeMaxM} m; ${Math.round((zero / fr.length) * 100)}% are exactly 0.`);
+                `${Math.round((outside / fr.length) * 100)}% of seconds have a forward range outside ${s.forwardRangeMinM}-${s.forwardRangeMaxM} m; ${Math.round((zero / fr.length) * 100)}% are exactly 0.`,
+                { ...about, data: { outsidePct: Math.round((outside / fr.length) * 100), zeroPct: Math.round((zero / fr.length) * 100) } });
         } else {
-            add(scope, 'forward range', 'warning', 'No second on this line has a forward range.');
+            add(scope, 'forward range', 'warning', 'No second on this line has a forward range.', about);
         }
     }
     return out;

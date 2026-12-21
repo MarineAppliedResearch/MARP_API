@@ -409,7 +409,23 @@ async function qa(did) {
     return { findings: checkDive({ rows, derived: derive(rows, constants), lines, version: constants }) };
 }
 
+/** Every dive's QA/QC findings for a whole cruise, so nobody has to open dives one at a time. */
+async function qaProject(projectId) {
+    await project(projectId);
+    const dives = await q(`SELECT d.id, d.dive_number AS dive, EXISTS (SELECT 1 FROM position_samples p WHERE p.dive_id = d.id) AS has
+                             FROM dives d WHERE d.project_id = :projectId
+                            ORDER BY CASE WHEN d.dive_number ~ '^[0-9]+$' THEN d.dive_number::int END, d.dive_number`, { projectId });
+    const out = [];
+    for (const d of dives) {
+        if (!d.has) { out.push({ diveId: d.id, dive: d.dive, findings: [], message: 'No positions yet.' }); continue; }
+        try { out.push({ diveId: d.id, dive: d.dive, ...(await qa(d.id)) }); }
+        catch (error) { if (!(error instanceof StepError)) throw error; out.push({ diveId: d.id, dive: d.dive, findings: [], message: error.message }); }
+    }
+    return out;
+}
+
 module.exports = {
+    qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, processDive, qa,
 };

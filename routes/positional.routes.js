@@ -152,6 +152,10 @@ module.exports = function registerPositionalRoutes(app) {
     route('get', 'projects:read', '/api/positional/dives/:diveId/qa', "A dive's QA/QC findings",
         "The manual's checks on the dive's current positions, each a plain sentence.", step((req) => service.qa(id(req.params.diveId, 'diveId'))));
 
+    route('get', 'projects:read', '/api/positional/projects/:projectId/qa', "A whole cruise's QA/QC findings",
+        "Every dive's checks at once, so problems can be found without opening each dive.",
+        step((req) => service.qaProject(id(req.params.projectId, 'projectId'))));
+
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
 
