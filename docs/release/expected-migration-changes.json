@@ -1,0 +1,23 @@
+{
+  "about": "What this release's migrations change in rows production already has, for scripts/compare-existing-rows.js (#393). Anything the check finds that is not here fails it. The survey import is compared separately, against expected-import-changes.json. Keys are production's.",
+  "changes": [
+    { "table": "projects", "gone": [44, 77, 78],
+      "reason": "duplicate projects merged: \"Salt 4\" (44) into \"SALT 4\" (41), \"CAMPA 2025\" (77) and \"2025 CAMPA\" (78) into 72; every old name kept in project_aliases (20261216130000)" },
+    { "table": "projects", "changed": [72],
+      "reason": "project 72, which the duplicates merge into, renamed from \"CAMPA-2025\" to \"CAMPA 2025\" (20261216130000)" },
+    { "table": "sessions", "columns": ["project_id"],
+      "reason": "sessions of the merged duplicate projects now point at the project they merged into (20261216130000)" },
+    { "table": "ml_models", "gone": "all",
+      "reason": "old models with no weights removed, each copied first into legacy_model_archive (#379, 20261207120000)" },
+    { "table": "model_species", "gone": "all",
+      "reason": "the removed models' species rows, copied first into legacy_model_archive (#379)" },
+    { "table": "training_runs", "gone": "all",
+      "reason": "the removed models' training runs, copied first into legacy_model_archive (#379)" },
+    { "table": "epochs", "gone": "all",
+      "reason": "the removed models' epochs, copied first into legacy_model_archive (#379)" },
+    { "table": "metrics_curves", "gone": "all",
+      "reason": "the removed models' training curves, copied first into legacy_model_archive (#379)" },
+    { "table": "metrics_summary", "gone": "all",
+      "reason": "the removed models' summaries, copied first into legacy_model_archive (#379)" }
+  ]
+}

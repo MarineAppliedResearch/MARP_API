@@ -1,0 +1,9 @@
+{
+  "about": "What the survey import changes in rows that exist before it runs, for scripts/compare-existing-rows.js (#393). It only fills columns this release adds, which are empty until the import, and the check holds it to that: a value written over one already recorded fails. Anything else the import changes or removes fails too.",
+  "changes": [
+    { "table": "sessions", "filled": ["transect_id"],
+      "reason": "each existing session linked to the transect its project, dive and line name (sessions.transect_id is added empty by 20261216120000)" },
+    { "table": "projects", "filled": ["cruise_id", "vessel"],
+      "reason": "the SALT/MERCI file's cruise id and vessel recorded on the existing projects it names (both added empty by 20261216120000)" }
+  ]
+}
