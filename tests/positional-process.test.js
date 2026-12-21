@@ -9,7 +9,7 @@
 'use strict';
 
 const {
-    secondOf, momentOf, oneASecond, crop, fill, distances, dropOutliers, smooth, processDive, applyCleaning, withLatLon,
+    secondOf, momentOf, oneASecond, crop, fill, distances, dropOutliers, dropOutliers58, smooth, processDive, applyCleaning, withLatLon,
 } = require('../service/positional-process');
 
 const T0 = 813861300; // a whole second since 2000, made up
@@ -62,6 +62,9 @@ describe('the outlier step (A13)', () => {
         // Tracking comes back 40 m on: too far after 1 s (3 m), allowed after 14 s (42 m).
         const jump = map([[0, { x: 0, y: 0 }], [1, { x: 40, y: 0 }], [14, { x: 40.5, y: 0 }], [15, { x: 41, y: 0 }]]);
         expect([...dropOutliers(jump, 3).keys()]).toEqual([0, 14, 15]);
+    });
+    test("5.8's original rule, kept for the R17 check, gives what 5.8 gave: 0, 1, 2 and 6", () => {
+        expect([...dropOutliers58(track, 3).keys()]).toEqual([0, 1, 2, 6]);
     });
     test("a dive's first second is always kept", () => {
         expect([...dropOutliers(map([[5, { x: 0, y: 0 }], [6, { x: 0, y: 0 }]]), 3).keys()]).toEqual([5]);

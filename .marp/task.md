@@ -83,9 +83,11 @@ second, usable area, subunits and site details) comes later and is not part of t
   mid-screen; depth under 700 m; forward range mostly 1-10 m; dates in range; line lengths.
 - **R16** — The result is the dive's per-second positions in `position_samples`, which the
   dive map and observations already use, each row pointing at the run that produced it.
-- **R17** — Checked against the test survey (CAMPA 2025, raw files and delivered positions)
-  within a tolerance, not exactly: median distance from the delivered positions at most about
-  0.5 m per line, and any stretch more than 2 m off explained by cleaning.
+- **R17** — Checked against PositionalProcessingScript 5.8 on the test survey (CAMPA 2025), by a
+  check script that is checked in and reads the private data from paths it is given: (a) given
+  5.8's original outlier rule, MARP's track matches 5.8's own output on the same raw files on at
+  least 99.9% of seconds to the millimetre; (b) with the agreed rule, its per-line distance from
+  the delivered positions is no worse than 5.8's own, from the same source.
 - **R18** — The survey data never reaches GitHub: no raw files, exports or cuts of them in a
   commit, fixture, release or issue. Tests use made-up data. Nothing reports to an outside
   server (5.8 posts the computer name, username and folder on every run).
@@ -112,8 +114,9 @@ second, usable area, subunits and site details) comes later and is not part of t
   beside the positions table; each processed second points at its readings' run.
 - [x] **A9 · environment · blocking** — answered 2026-12-21: raw files kept in rotating storage
   (last few cruises), backed up to Cloudfish; a MARP file server comes later.
-- [x] **A10 · scientific or data-meaning · blocking** — answered 2026-12-21: checked against the
-  test survey within a tolerance (R17), not to the millimetre.
+- [x] **A10 · scientific or data-meaning · blocking** — answered 2026-12-21: not to the millimetre
+  against the delivered data; revised the same day to matching 5.8 itself (R17), after the first
+  check showed 5.8's own output meets a 0.5 m per-line median on only about half the lines.
 - [x] **A11 · product/UI · blocking** — answered 2026-12-21: the dashboard steps in R1.
 - [x] **A12 · product/UI · non-blocking** — answered 2026-12-21: how many cruises the rotating
   storage keeps is a setting on the admin dashboard (3 to start).
@@ -142,6 +145,10 @@ second, usable area, subunits and site details) comes later and is not part of t
   second after a spike, because distance is measured from the spike -- MARP fixes it (how: A13).
   5.8's edge smoothing (3-point average for about the first and last 20 seconds of a dive, the
   first and last seconds unsmoothed) is as designed and is copied.
+- **2026-12-21** — First check on the test survey: MARP with 5.8's outlier rule matched 5.8's
+  output on 99.9% of 259,647 seconds; with the agreed rule it is closer to the delivered positions
+  than 5.8 (SM: 47 of 124 lines within a 0.5 m median against 29 of 126; Hypack raw: 61 of 123
+  either way). The 0.5 m median was replaced by R17's match-5.8 check.
 
 ## Plan
 

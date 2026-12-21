@@ -31,7 +31,7 @@ const { utmToLatLon } = require('../scripts/load-position-data');
 const EPOCH_2000_MS = Date.UTC(2000, 0, 1);
 
 /** 5.8's defaults (CONFIG.csv and PositionalProcessing2.py). */
-const DEFAULTS = { outlierLimitM: 3, smoothWindow: 21 };
+const DEFAULTS = { outlierLimitM: 3, smoothWindow: 21, outlierRule: 'agreed' };
 
 /** The OSD readings 5.8 fills; heading is filled across north. */
 const SENSOR_FIELDS = [
@@ -149,6 +149,22 @@ function dropOutliers(rows, limitM) {
     return out;
 }
 
+/**
+ * 5.8's original outlier step, kept only so a check can show MARP reproduces 5.8 (R17): each
+ * second measured from the second before it, dropped when further than `limitM` or not moved;
+ * the first second kept. Never the default.
+ */
+function dropOutliers58(rows, limitM) {
+    const out = new Map();
+    let prev = null;
+    for (const [s, r] of rows) {
+        const d = prev ? Math.hypot(r.x - prev.x, r.y - prev.y) : null;
+        prev = r;
+        if (d === null || (d > 1e-11 && d <= limitM)) out.set(s, r);
+    }
+    return out;
+}
+
 /** A centred rolling mean over `w` values; null where the window runs off either end, as pandas. */
 function rollingMean(values, w) {
     const half = Math.floor(w / 2);
@@ -194,19 +210,20 @@ function smooth(values, window) {
  * @param {object[]} input.positions - Position readings, corrections already applied to stamped_at.
  * @param {object[]} input.sensors - Sensor readings, the same.
  * @param {{start: number, end: number}} input.window - The dive's first and last second (5.8's crop).
- * @param {object} [input.settings] - {outlierLimitM, smoothWindow}.
+ * @param {object} [input.settings] - {outlierLimitM, smoothWindow, outlierRule}; outlierRule '5.8' is
+ *   for the R17 check only.
  * @returns {Map<number, object>} By second: x/y (smoothed), x_raw/y_raw (filled, before smoothing),
  *   the OSD readings, and origin ('measured' or 'filled').
  */
 function processDive({ positions, sensors, window, settings = {} }) {
-    const { outlierLimitM, smoothWindow } = { ...DEFAULTS, ...settings };
+    const { outlierLimitM, smoothWindow, outlierRule } = { ...DEFAULTS, ...settings };
 
     // OSD: one a second, cropped, filled -- heading across north, last second kept.
     const osd = fill(crop(oneASecond(sensors), window.start, window.end), SENSOR_FIELDS, new Set(['heading'])).rows;
 
     // SM: one a second, cropped, filled, outliers dropped, filled again, smoothed.
     const first = fill(crop(oneASecond(positions), window.start, window.end), ['x', 'y']).rows;
-    const kept = dropOutliers(first, outlierLimitM);
+    const kept = (outlierRule === '5.8' ? dropOutliers58 : dropOutliers)(first, outlierLimitM);
     const { rows: track, filled } = fill(kept, ['x', 'y']);
     const seconds = [...track.keys()];
     const xs = smooth(seconds.map((s) => track.get(s).x), smoothWindow);
@@ -258,6 +275,6 @@ function withLatLon(track, utmZone) {
 }
 
 module.exports = {
-    DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, oneASecond, crop, headingStep, fill, distances, dropOutliers,
+    DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
     rollingMean, smooth, processDive, applyCleaning, withLatLon,
 };
