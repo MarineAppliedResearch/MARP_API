@@ -11,6 +11,9 @@
   <script src="/assets/js/account-menu.js" defer></script>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <!-- Tabulator: MARP_API#70's candidate table library, used directly here until its MARP package exists. -->
+  <link href="https://unpkg.com/tabulator-tables@6.5.2/dist/css/tabulator_midnight.min.css" rel="stylesheet"/>
+  <script src="https://unpkg.com/tabulator-tables@6.5.2/dist/js/tabulator.min.js"></script>
   <style>
     :root { --bg: var(--navy-1000); --panel: var(--navy-900); --accent: var(--cyan-400); --accent-2: var(--cyan-500); }
     body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
@@ -46,6 +49,9 @@
                 border-radius: 6px; font-size: .85rem; box-shadow: 0 4px 16px rgba(0,0,0,.4); white-space: normal; }
     .tut-note::before { content: ''; position: absolute; top: -6px; left: 16px; border: 6px solid transparent; border-top: 0; border-bottom-color: #facc15; }
     .tut-help { color: #facc15; font-size: .82rem; margin-top: 2px; }
+    .tabulator { font-size: .85rem; border-radius: 6px; margin-bottom: 12px; }
+    .tabulator .tabulator-cell.editable { cursor: text; }
+    .tabulator .tabulator-cell.editable:hover { background: rgba(34, 211, 238, .08); }
     @media (max-width: 800px) { .layout { flex-direction: column; } .steps { width: 100%; } }
   </style>
 </head>
@@ -178,9 +184,8 @@
       next: () => ['[data-step="qa"]', 'Go on to the QA/QC checks for now.'],
     },
     qa: {
-      about: 'The checks from the positional processing manual, run on each dive. A green tick passed. A yellow triangle needs a look. Grey figures, like line length, are for you to judge against what the cruise should look like.',
-      next: () => (document.querySelector('.finding-warning') ? ['.finding-warning', 'Start with the yellow ones. Each says what was found; fix it at its step (tables, corrections, cleaning) and process the dive again.']
-        : ['#qaDive', 'Choose each dive in turn and look through its checks.']),
+      about: 'The checks from the positional processing manual, run on every dive at once. Anything that needs a look is listed first. Line lengths and forward range are shown for you to judge against what the cruise should look like.',
+      next: () => ['#qaWarnings', 'Everything that needs a look, for every dive, is in this list. Fix each at its step (tables, corrections, cleaning) and process the dive again. Then look down the line lengths below.'],
     },
   };
 
@@ -221,6 +226,21 @@
     },
   };
 
+  // ------------------------------------------------------------------ tables (Tabulator)
+  const grids = [];
+  /** A Tabulator table in an element; destroyed when the step changes. */
+  function grid(el, columns, data, options = {}) {
+    const t = new Tabulator(el, { data, columns, layout: 'fitColumns', placeholder: 'None yet.', maxHeight: '60vh', ...options });
+    grids.push(t);
+    return t;
+  }
+  const isoText = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 19) : '');
+  /** "2025-10-07 16:47:15" (or with a T, or slashes) to a date and a time for the API. */
+  function splitMoment(text) {
+    const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}:\d{2}:\d{2})$/.exec(String(text ?? '').trim());
+    return m ? { date: `${m[1]}/${m[2]}/${m[3]}`, time: m[4] } : null;
+  }
+
   // ------------------------------------------------------------------ the steps
   const STEPS = [
     ['cruise', 'Cruise and ROV', 'Choose or start a cruise; say which ROV and UTM zone.'],
@@ -258,6 +278,8 @@
     if (step !== 'cruise' && !state.projectId) { showError(new Error('Choose a cruise first.')); step = 'cruise'; }
     else showError(null);
     state.step = step; renderSteps();
+    // Tables go before their elements do: Tabulator cannot tidy up a table already taken off the page.
+    while (grids.length) { try { grids.pop().destroy(); } catch { /* already gone */ } }
     const body = $('stepBody');
     body.innerHTML = '<p class="muted">Loading…</p>';
     tutorial.clear();
@@ -319,21 +341,19 @@
     const o = state.o; const t = TABLES[state.table]; const rows = o[state.table];
     body.innerHTML = `
       <h4>Dives, lines and stops</h4>
-      <p class="muted">Times are UTC. Paste rows copied from a spreadsheet, upload a CSV, or type rows one at a time. A pasted or uploaded row that matches one already here updates it.</p>
+      <p class="muted">Times are UTC. Paste rows copied from a spreadsheet, upload a CSV, or type rows one at a time. Click a cell in the table to change it. A pasted or uploaded row that matches one already here updates it.</p>
       <ul class="nav nav-tabs mb-3">${Object.entries(TABLES).map(([k, v]) => `<li class="nav-item"><a class="nav-link ${k === state.table ? 'active' : ''}" href="#" data-table="${k}">${v.title} <span class="badge bg-secondary">${o[k].length}</span></a></li>`).join('')}</ul>
       <div class="row g-3">
-        <div class="col-lg-5"><div class="card p-3">
+        <div class="col-12"><div class="card p-3">
           <label class="form-label" for="paste">Paste or upload ${t.title.toLowerCase()}</label>
-          <textarea id="paste" rows="7" class="form-control" placeholder="${esc(t.example)}"></textarea>
+          <textarea id="paste" rows="4" class="form-control" placeholder="${esc(t.example)}"></textarea>
           <div class="d-flex gap-2 mt-2"><input type="file" id="csvFile" accept=".csv,.txt" class="form-control form-control-sm"><button class="btn btn-primary" id="saveTable">Save</button></div>
           <div class="muted mt-2">Columns are matched by name, ignoring case and spaces: Dive, Line, Type, BDate, BTC, EDate, ETC (or Bsec and Esec, or Start Date, Start Time…), Notes.</div>
           <div id="tableResult"></div>
         </div></div>
-        <div class="col-lg-7">
-          <div class="table-responsive"><table class="table table-dark table-sm align-middle"><thead><tr>${t.cols.map((c) => `<th>${c}</th>`).join('')}<th></th></tr></thead>
-          <tbody>${rows.map((r) => `<tr>${t.cols.map((c) => `<td>${esc(c === 'start' || c === 'end' ? when(r[c]) : r[c])}</td>`).join('')}
-            <td class="text-end text-nowrap"><button class="btn btn-link btn-sm p-0 me-2" data-edit="${r.id}">Edit</button><button class="btn btn-link btn-sm p-0 text-danger" data-del="${r.id}">Delete</button></td></tr>`).join('')
-            || `<tr><td colspan="${t.cols.length + 1}" class="muted">None yet.</td></tr>`}</tbody></table></div>
+        <div class="col-12">
+          <div id="rowsGrid"></div>
+          <div id="rowResult" class="small mb-2"></div>
           <div class="card p-3" id="rowForm"></div>
         </div>
       </div>`;
@@ -344,11 +364,42 @@
       if (r.problems.length) { $('tableResult').innerHTML = `<p class="small mt-2 mb-0">Nothing was saved:</p>${problemsList(r.problems)}`; return; }
       await refresh(); await go('tables');
     }));
-    body.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', act(async () => {
-      if (!confirm('Delete this row?')) return;
-      await api(`projects/${state.projectId}/rows/${state.table}/${b.dataset.del}`, { method: 'DELETE' }); await refresh(); await go('tables');
-    })));
-    body.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => rowForm(rows.find((r) => r.id === Number(b.dataset.edit)))));
+
+    // Each row as the API row form wants it, from what the table shows.
+    const asRow = (d) => {
+      const start = splitMoment(d.startText); const end = splitMoment(d.endText);
+      return { dive: d.dive, line: d.line, type: d.type, startDate: start?.date ?? '', startTime: start?.time ?? '', endDate: end?.date ?? '', endTime: end?.time ?? '', notes: d.notes ?? '', doNotProcess: d.doNotProcess };
+    };
+    const text = { editor: 'input', cssClass: 'editable' };
+    const columns = [
+      { title: 'Dive', field: 'dive', ...text, sorter: 'alphanum', width: 80 },
+      ...(state.table !== 'dives' ? [{ title: 'Line', field: 'line', ...text, sorter: 'alphanum', width: 90 }] : []),
+      ...(state.table === 'stops' ? [{ title: 'Type', field: 'type', editor: 'list', editorParams: { values: ['stop', 'pull', 'off', 'sample', 'snag'] }, cssClass: 'editable', width: 90 }] : []),
+      { title: 'Start (UTC)', field: 'startText', ...text, sorter: 'string', width: 170 },
+      { title: 'End (UTC)', field: 'endText', ...text, sorter: 'string', width: 170 },
+      ...(state.table === 'lines' ? [{ title: 'Do not process', field: 'doNotProcess', formatter: 'tickCross', editor: true, cssClass: 'editable', hozAlign: 'center', width: 120 }] : []),
+      ...(state.table === 'dives' ? [{ title: 'Seconds with a position', field: 'seconds', width: 170 }] : []),
+      { title: 'Notes', field: 'notes', ...text, minWidth: 160, formatter: 'plaintext', tooltip: true },
+      { title: '', field: 'id', headerSort: false, width: 80, hozAlign: 'center',
+        formatter: () => '<button class="btn btn-link btn-sm p-0 text-danger">Delete</button>',
+        cellClick: act(async (e, cell) => {
+          if (!confirm('Delete this row?')) return;
+          await api(`projects/${state.projectId}/rows/${state.table}/${cell.getValue()}`, { method: 'DELETE' }); await refresh(); await go('tables');
+        }) },
+    ];
+    const g = grid($('rowsGrid'), columns, rows.map((r) => ({ ...r, startText: isoText(r.start), endText: isoText(r.end) })),
+      { initialSort: [{ column: 'startText', dir: 'asc' }] });
+    // A changed cell is saved at once; a change MARP cannot accept is put back and explained.
+    g.on('cellEdited', act(async (cell) => {
+      const d = cell.getRow().getData();
+      $('rowResult').textContent = 'Saving…';
+      try {
+        const r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: asRow(d) });
+        if (r.problems?.length) { cell.restoreOldValue(); $('rowResult').innerHTML = `Not saved:${problemsList(r.problems)}`; return; }
+        $('rowResult').textContent = 'Saved.';
+        await refresh();
+      } catch (e) { cell.restoreOldValue(); $('rowResult').textContent = ''; throw e; }
+    }));
     rowForm(null);
   }
   function rowForm(row) {
@@ -386,8 +437,15 @@
       <h4>Raw files</h4>
       <p class="muted">OSD files (one a day, .txt), SM files (one a dive, .out) and, only for dives where SM or OSD was not recorded, the Hypack raw files (.RAW). MARP keeps a copy of every file.</p>
       <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="text-decoration-underline" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
-      <div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Read</th><th>Readings</th><th>Copy on this server</th></tr></thead>
-      <tbody>${o.files.map((f) => `<tr><td>${esc(f.name)}</td><td>${f.kind.toUpperCase()}</td><td>${(Number(f.bytes) / 1048576).toFixed(1)} MB</td><td>${f.readAt ? when(f.readAt) : '<span class="text-warning">not yet</span>'}</td><td>${f.readings}</td><td>${f.stored ? 'yes' : '<span class="text-warning">removed (older cruise): upload again to re-read</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No files yet.</td></tr>'}</tbody></table></div>`;
+      <div id="filesGrid"></div>`;
+    grid($('filesGrid'), [
+      { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
+      { title: 'Kind', field: 'kind', formatter: (c) => (c.getValue() === 'hypack' ? 'Hypack raw' : c.getValue().toUpperCase()), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw' } }, width: 120 },
+      { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
+      { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="text-warning">not yet</span>'), width: 170 },
+      { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
+      { title: 'Copy on this server', field: 'stored', formatter: (c) => (c.getValue() ? 'yes' : '<span class="text-warning">removed (older cruise): upload again to re-read</span>'), widthGrow: 1 },
+    ], o.files, { placeholder: 'No files yet.' });
     const send = act(async (files) => {
       const list = [...files];
       for (let i = 0; i < list.length; i += 10) {
@@ -495,18 +553,26 @@
           <div class="col-md-2"><input id="cHours" type="number" step="any" class="form-control form-control-sm" placeholder="Hours, e.g. -1"></div>
           <div class="col-md-6"><input id="cReason" class="form-control form-control-sm" placeholder="Why, e.g. SM clock an hour ahead of OSD on 7 Oct"></div>
         </div><button class="btn btn-primary btn-sm mt-2" id="cAdd">Record the correction</button></div>
-      <table class="table table-dark table-sm"><thead><tr><th>For</th><th>Shift</th><th>Why</th><th>Recorded</th><th></th></tr></thead>
-      <tbody>${o.corrections.map((c) => `<tr class="${c.withdrawnAt ? 'text-decoration-line-through muted' : ''}"><td>${c.dive ? `Dive ${esc(c.dive)}` : esc(c.fileName)}</td><td>${c.timeOffsetSeconds / 3600} h</td><td>${esc(c.reason)}${c.withdrawnAt ? `<br>Withdrawn: ${esc(c.withdrawnReason)}` : ''}</td><td>${when(c.createdAt)}</td>
-        <td>${c.withdrawnAt ? '' : `<button class="btn btn-link btn-sm p-0" data-withdraw="${c.id}">Withdraw</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No corrections.</td></tr>'}</tbody></table>`;
+      <div id="corrGrid"></div>`;
+    grid($('corrGrid'), [
+      { title: 'For', field: 'for', width: 160 },
+      { title: 'Shift', field: 'timeOffsetSeconds', formatter: (c) => `${c.getValue() / 3600} h`, width: 80 },
+      { title: 'Why', field: 'why', formatter: 'html', widthGrow: 3 },
+      { title: 'Recorded', field: 'createdAt', formatter: (c) => when(c.getValue()), width: 170 },
+      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().withdrawnAt ? '' : '<button class="btn btn-link btn-sm p-0">Withdraw</button>'),
+        cellClick: act(async (e, cell) => {
+          if (cell.getRow().getData().withdrawnAt) return;
+          const reason = prompt('Why is this correction withdrawn?'); if (!reason) return;
+          await api(`projects/${state.projectId}/corrections/${cell.getValue()}/withdraw`, { json: { reason } }); await refresh(); await go('corrections');
+        }) },
+    ], o.corrections.map((c) => ({ ...c, for: c.dive ? `Dive ${c.dive}` : c.fileName,
+      why: `${esc(c.reason)}${c.withdrawnAt ? `<br><span class="muted">Withdrawn: ${esc(c.withdrawnReason)}</span>` : ''}` })),
+    { placeholder: 'No corrections.', rowFormatter: (row) => { if (row.getData().withdrawnAt) row.getElement().style.opacity = 0.5; } });
     $('cAdd').addEventListener('click', act(async () => {
       const [k, v] = $('cTarget').value.split(':');
       await api(`projects/${state.projectId}/corrections`, { json: { [k === 'dive' ? 'diveId' : 'fileId']: Number(v), timeOffsetSeconds: Number($('cHours').value) * 3600, reason: $('cReason').value } });
       await refresh(); await go('corrections');
     }));
-    body.querySelectorAll('[data-withdraw]').forEach((b) => b.addEventListener('click', act(async () => {
-      const reason = prompt('Why is this correction withdrawn?'); if (!reason) return;
-      await api(`projects/${state.projectId}/corrections/${b.dataset.withdraw}/withdraw`, { json: { reason } }); await refresh(); await go('corrections');
-    })));
   }
 
   // ------------------------------------------------------------------ 6. process
@@ -516,25 +582,38 @@
       <h4>Process</h4>
       <p class="muted">Turns each dive's raw readings into a clean track, one position per second. Processing a dive again replaces its track; every run is recorded.</p>
       <div class="mb-2"><button class="btn btn-primary btn-sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
-      <table class="table table-dark table-sm align-middle"><thead><tr><th>Dive</th><th>Start (UTC)</th><th>End (UTC)</th><th>Read positions from</th><th>Seconds with a position</th><th>Last processed</th><th></th></tr></thead>
-      <tbody>${o.dives.map((d) => `<tr><td>${esc(d.dive)}</td><td>${when(d.start)}</td><td>${when(d.end)}</td>
-        <td><select class="form-select form-select-sm" data-src="${d.id}"><option value="sm_osd" ${d.lastRun?.source !== 'hypack' ? 'selected' : ''}>SM and OSD</option><option value="hypack" ${d.lastRun?.source === 'hypack' ? 'selected' : ''}>Hypack raw</option></select></td>
-        <td>${d.seconds}${d.importedSeconds ? ' <span class="badge bg-secondary">imported</span>' : ''}</td>
-        <td>${d.lastRun ? `${{ succeeded: 'done', failed: 'failed', running: 'running' }[d.lastRun.status] || d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : '<span class="muted">not yet</span>'}</td>
-        <td><button class="btn btn-outline-primary btn-sm" data-run="${d.id}" ${d.importedSeconds ? 'disabled title="Already processed: positions imported"' : ''}>Process</button></td></tr>
-        <tr hidden id="res${d.id}"><td colspan="7" class="small"></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No dives yet.</td></tr>'}</tbody></table>`;
-    const runOne = async (id) => {
-      const out = $(`res${id}`); out.hidden = false; out.firstElementChild.textContent = 'Processing…';
+      <div id="processGrid"></div>`;
+    const source = new Map(o.dives.map((d) => [d.id, d.lastRun?.source || 'sm_osd']));
+    const last = (d) => (d.lastRun ? `${{ succeeded: 'done', failed: 'failed', running: 'running' }[d.lastRun.status] || d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : 'not yet');
+    const g = grid($('processGrid'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
+      { title: 'Start (UTC)', field: 'start', formatter: (c) => when(c.getValue()), minWidth: 150 },
+      { title: 'End (UTC)', field: 'end', formatter: (c) => when(c.getValue()), minWidth: 150 },
+      { title: 'Read positions from', field: 'source', editor: 'list', cssClass: 'editable', minWidth: 130,
+        editorParams: { values: { sm_osd: 'SM and OSD', hypack: 'Hypack raw' } }, formatter: (c) => (c.getValue() === 'hypack' ? 'Hypack raw' : 'SM and OSD') },
+      { title: 'Seconds', headerTooltip: 'Seconds with a position', field: 'seconds', sorter: 'number', minWidth: 110, formatter: (c) => `${c.getValue()}${c.getRow().getData().importedSeconds ? ' (imported)' : ''}` },
+      { title: 'Last processed', field: 'last', minWidth: 150 },
+      { title: 'Result', field: 'result', formatter: 'html', widthGrow: 2 },
+      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().importedSeconds ? '' : '<button class="btn btn-outline-primary btn-sm py-0">Process</button>'),
+        cellClick: act(async (e, cell) => { if (!cell.getRow().getData().importedSeconds) { await runOne(cell.getRow()); await refresh(); } }) },
+    ], o.dives.map((d) => ({ ...d, source: source.get(d.id), last: last(d), result: '' })));
+    g.on('cellEdited', (cell) => source.set(cell.getRow().getData().id, cell.getValue()));
+    const runOne = async (row) => {
+      const d = row.getData();
+      row.update({ result: 'Processing…' });
       try {
-        const r = await api(`dives/${id}/process`, { json: { source: body.querySelector(`[data-src="${id}"]`).value } });
-        out.firstElementChild.textContent = `Done: ${r.seconds} seconds (${r.filled} filled in${r.cleaned ? `, ${r.cleaned} cleaned` : ''}).`;
+        const r = await api(`dives/${d.id}/process`, { json: { source: source.get(d.id) } });
+        row.update({ result: `Done: ${r.seconds} seconds (${r.filled} filled in${r.cleaned ? `, ${r.cleaned} cleaned` : ''}).`, seconds: r.seconds, last: `done ${when(new Date())}` });
         return true;
-      } catch (e) { out.firstElementChild.innerHTML = `<span class="text-warning">${esc(e.message)}</span>`; return false; }
+      } catch (e) {
+        const help = tutorial.on ? explain(e.message) : null;
+        row.update({ result: `<span class="text-warning">${esc(e.message)}</span>${help ? `<div class="tut-help">${esc(help)}</div>` : ''}` });
+        return false;
+      }
     };
-    body.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', act(async () => { await runOne(Number(b.dataset.run)); await refresh(); })));
     $('all').addEventListener('click', act(async () => {
-      const todo = o.dives.filter((d) => !d.importedSeconds && d.lastRun?.status !== 'succeeded');
-      let i = 0; for (const d of todo) { i += 1; $('allStatus').textContent = `${i} of ${todo.length}…`; await runOne(d.id); }
+      const todo = g.getRows().filter((r) => !r.getData().importedSeconds && !String(r.getData().last).startsWith('done'));
+      let i = 0; for (const r of todo) { i += 1; $('allStatus').textContent = `${i} of ${todo.length}…`; r.scrollTo(); await runOne(r); }
       $('allStatus').textContent = 'Finished.'; await refresh();
     }));
   }
@@ -544,16 +623,56 @@
     body.innerHTML = `<h4>Cleaning</h4><p class="muted">Removing tracking errors happens on the Dive map: the track as points pointing in the ROV's heading, select a stretch, see the straight line that will replace it, and confirm. That part is being built next; until then, processed dives can be looked at on the <a href="/apps/dashboard/dive-map.html">Dive map</a>.</p>`;
   }
   async function viewQa(body) {
-    const o = state.o;
-    const dive = o.dives.find((d) => d.id === state.qaDive) || o.dives.find((d) => d.seconds) || o.dives[0];
-    const r = dive ? await api(`dives/${dive.id}/qa`) : { findings: [] };
-    const icon = { ok: 'bi-check-circle', warning: 'bi-exclamation-triangle', info: 'bi-info-circle' };
+    body.innerHTML = '<h4>QA/QC checks</h4><p class="muted">Checking every dive…</p>';
+    const all = await api(`projects/${state.projectId}/qa`);
+    const warnings = all.flatMap((d) => d.findings.filter((f) => f.status === 'warning').map((f) => ({ ...f, dive: d.dive, diveId: d.diveId })));
+    const lines = new Map();
+    for (const d of all) for (const f of d.findings) {
+      if (!f.line) continue;
+      const key = `${d.dive}|${f.line}`;
+      if (!lines.has(key)) lines.set(key, { dive: d.dive, diveId: d.diveId, line: f.line, warnings: 0 });
+      const l = lines.get(key);
+      if (f.status === 'warning') l.warnings += 1;
+      Object.assign(l, f.data || {});
+    }
+    const missing = all.filter((d) => !d.findings.length);
+    const checked = all.length - missing.length;
     body.innerHTML = `
       <h4>QA/QC checks</h4>
-      <div class="d-flex gap-2 align-items-center mb-3"><span class="small">Dive</span><select id="qaDive" class="form-select form-select-sm w-auto">${o.dives.map((d) => `<option value="${d.id}" ${d.id === dive?.id ? 'selected' : ''}>${esc(d.dive)}${d.seconds ? '' : ' (no positions)'}</option>`).join('')}</select></div>
-      ${r.message ? `<p class="muted">${esc(r.message)}</p>` : ''}
-      <table class="table table-dark table-sm"><tbody>${r.findings.map((f) => `<tr><td class="text-nowrap">${esc(f.scope)}</td><td class="text-nowrap">${esc(f.check)}</td><td class="finding-${f.status}"><i class="bi ${icon[f.status]}"></i> ${esc(f.message)}</td></tr>`).join('')}</tbody></table>`;
-    $('qaDive').addEventListener('change', (e) => { state.qaDive = Number(e.target.value); go('qa'); });
+      <p>${checked} of ${all.length} dives checked. <b>${warnings.length ? `${warnings.length} things need a look` : 'Nothing needs a look'}</b>${missing.length ? `; ${missing.length} dive${missing.length === 1 ? ' has' : 's have'} no positions yet (${missing.map((d) => esc(d.dive)).join(', ')})` : ''}.</p>
+      <h5 class="mt-3">Needs a look</h5>
+      <div id="qaWarnings"></div>
+      <h5 class="mt-3">Lines at a glance</h5>
+      <p class="muted">Line length and forward range depend on the cruise, so they are shown for you to judge. Click a line to see every check on its dive.</p>
+      <div id="qaLines"></div>
+      <div id="qaDiveDetail"></div>`;
+    const showDive = (diveId) => {
+      const d = all.find((x) => x.diveId === diveId); if (!d) return;
+      $('qaDiveDetail').innerHTML = `<h5 class="mt-3">Every check on dive ${esc(d.dive)}</h5><div id="qaDiveGrid"></div>`;
+      const icon = { ok: '<i class="bi bi-check-circle finding-ok"></i>', warning: '<i class="bi bi-exclamation-triangle finding-warning"></i>', info: '<i class="bi bi-info-circle finding-info"></i>' };
+      grid($('qaDiveGrid'), [
+        { title: '', field: 'status', formatter: (c) => icon[c.getValue()], width: 40, hozAlign: 'center', headerSort: false },
+        { title: 'On', field: 'scope', width: 110 }, { title: 'Check', field: 'check', width: 150 }, { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
+      ], d.findings);
+      $('qaDiveDetail').scrollIntoView({ behavior: 'smooth' });
+    };
+    grid($('qaWarnings'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
+      { title: 'On', field: 'scope', width: 110 },
+      { title: 'Check', field: 'check', width: 150, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } },
+      { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
+    ], warnings, { placeholder: 'Nothing needs a look.', groupBy: 'dive', groupHeader: (v, count) => `Dive ${esc(v)} <span class="muted">(${count})</span>` })
+      .on('rowClick', (e, row) => showDive(row.getData().diveId));
+    grid($('qaLines'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
+      { title: 'Line', field: 'line', sorter: 'alphanum', width: 90 },
+      { title: 'Length (m)', field: 'lengthM', sorter: 'number', hozAlign: 'right', width: 110 },
+      { title: 'Seconds', field: 'seconds', sorter: 'number', hozAlign: 'right', width: 100 },
+      { title: 'Forward range outside 1-10 m', field: 'outsidePct', sorter: 'number', hozAlign: 'right', width: 220, formatter: (c) => (c.getValue() == null ? '' : `${c.getValue()}%`) },
+      { title: 'Forward range 0', field: 'zeroPct', sorter: 'number', hozAlign: 'right', width: 140, formatter: (c) => (c.getValue() == null ? '' : `${c.getValue()}%`) },
+      { title: 'Checks', field: 'warnings', sorter: 'number', width: 140, formatter: (c) => (c.getValue() ? `<span class="finding-warning"><i class="bi bi-exclamation-triangle"></i> ${c.getValue()} to look at</span>` : '<span class="finding-ok"><i class="bi bi-check-circle"></i> passed</span>') },
+    ], [...lines.values()], { placeholder: 'No lines with positions yet.' })
+      .on('rowClick', (e, row) => showDive(row.getData().diveId));
   }
 
   const VIEWS = { cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, corrections: viewCorrections, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
