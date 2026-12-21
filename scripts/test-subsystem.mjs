@@ -304,6 +304,8 @@ const SUBSYSTEMS = {
             // mapping, and storing the readings.
             'positional-read',
             'positional-read-store',
+            // #405: one dive's processing -- 5.8's steps, and the three its author decided to fix.
+            'positional-process',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in
