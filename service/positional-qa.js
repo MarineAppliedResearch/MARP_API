@@ -1,0 +1,113 @@
+/**
+ * The QA/QC checks from the positional processing manual's checklist, run on a processed dive
+ * (#405, R15). Each finding is a plain sentence for the biologist on the dashboard.
+ *
+ * Where the manual gives a number it is a check that passes or warns, with the number as a
+ * setting: depth under 700 m, distance moved under about 2 m a second. Where the manual says it
+ * depends on the project -- line lengths "around 500 m", forward range "mostly 1-10 m" -- the
+ * figures are shown for a person to judge, not graded against a threshold nobody set.
+ *
+ * Checks the old Access workflow needed and MARP cannot fail (a duplicate second, a date outside
+ * the dive) are not repeated here: one row per second per dive is the table's key, and processing
+ * crops to the dive.
+ *
+ * @fileoverview QA/QC checks for positional processing.
+ * @module service/positional-qa
+ */
+
+'use strict';
+
+/** The manual's numbers. */
+const QA_DEFAULTS = { maxDistanceM: 2, maxDepthM: 700, forwardRangeMinM: 1, forwardRangeMaxM: 10 };
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * @param {object} input
+ * @param {{second: number, x: ?number, y: ?number, depth_m: ?number, forward_range_m: ?number}[]} input.rows -
+ *   The dive's processed seconds in order.
+ * @param {{distance_m: ?number}[]} input.derived - positional-derived's result for the same rows.
+ * @param {{label: string, start: number, end: number}[]} input.lines - The dive's lines, in seconds.
+ * @param {{width_midscreen: number, width_bottomscreen: number}} input.version
+ * @param {object} [input.settings]
+ * @returns {{scope: string, check: string, status: 'ok'|'warning'|'info', message: string}[]}
+ */
+function checkDive({ rows, derived, lines, version, settings = {} }) {
+    const s = { ...QA_DEFAULTS, ...settings };
+    const out = [];
+    const add = (scope, check, status, message) => out.push({ scope, check, status, message });
+    const at = new Map(rows.map((r, i) => [r.second, i]));
+
+    // The vehicle version's constants: bottom of the screen is narrower than mid-screen.
+    if (!(version.width_bottomscreen < version.width_midscreen)) {
+        add('dive', 'screen widths', 'warning', `The bottom-screen constant (${version.width_bottomscreen}) is not smaller than the mid-screen constant (${version.width_midscreen}).`);
+    }
+
+    // Depth.
+    const deep = rows.filter((r) => r.depth_m !== null && r.depth_m !== undefined && r.depth_m > s.maxDepthM);
+    add('dive', 'depth', deep.length ? 'warning' : 'ok', deep.length
+        ? `${plural(deep.length, 'second')} deeper than ${s.maxDepthM} m (first at ${deep[0].second}).`
+        : `No second deeper than ${s.maxDepthM} m.`);
+
+    // The same position at two different seconds.
+    const seen = new Map();
+    let repeated = 0;
+    for (const r of rows) {
+        if (r.x === null || r.x === undefined) continue;
+        const key = `${r.x}|${r.y}`;
+        if (seen.has(key)) repeated += 1; else seen.set(key, r.second);
+    }
+    add('dive', 'repeated positions', repeated ? 'warning' : 'ok', repeated
+        ? `${plural(repeated, 'second')} share an exact position with an earlier second.`
+        : 'No two seconds share an exact position.');
+
+    for (const line of lines) {
+        const scope = `line ${line.label}`;
+        const idx = [];
+        for (let t = line.start; t <= line.end; t++) if (at.has(t)) idx.push(at.get(t));
+        const expected = line.end - line.start + 1;
+        const withPosition = idx.filter((i) => rows[i].x !== null && rows[i].x !== undefined);
+
+        // Start, end and number of seconds against the line table.
+        const first = idx.length ? rows[idx[0]].second : null;
+        const last = idx.length ? rows[idx[idx.length - 1]].second : null;
+        if (first === line.start && last === line.end && withPosition.length === expected) {
+            add(scope, 'line times', 'ok', `All ${expected} seconds from the line table's start to its end have a position.`);
+        } else {
+            const parts = [];
+            if (first === null) parts.push('no processed seconds at all');
+            else {
+                if (first !== line.start) parts.push(`starts ${first - line.start} s after the line table's start`);
+                if (last !== line.end) parts.push(`ends ${line.end - last} s before the line table's end`);
+            }
+            if (withPosition.length !== expected) parts.push(`${withPosition.length} of ${expected} seconds have a position`);
+            add(scope, 'line times', 'warning', `The line ${parts.join('; ')}.`);
+        }
+
+        // Distance moved: too far in a second, or not at all after the line's first second.
+        const far = idx.filter((i) => (derived[i].distance_m ?? 0) > s.maxDistanceM);
+        add(scope, 'distance moved', far.length ? 'warning' : 'ok', far.length
+            ? `${plural(far.length, 'second')} moved more than ${s.maxDistanceM} m.`
+            : `No second moved more than ${s.maxDistanceM} m.`);
+        const still = idx.slice(1).filter((i) => derived[i].distance_m === 0);
+        add(scope, 'no movement', still.length ? 'warning' : 'ok', still.length
+            ? `${plural(still.length, 'second')} did not move at all.`
+            : 'Every second after the first moved.');
+
+        // For a person to judge: length, and forward range.
+        const length = idx.reduce((t, i) => t + (derived[i].distance_m ?? 0), 0);
+        add(scope, 'line length', 'info', `The line is ${Math.round(length)} m long.`);
+        const fr = idx.map((i) => rows[i].forward_range_m).filter((v) => v !== null && v !== undefined);
+        if (fr.length) {
+            const zero = fr.filter((v) => v === 0).length;
+            const outside = fr.filter((v) => v < s.forwardRangeMinM || v > s.forwardRangeMaxM).length;
+            add(scope, 'forward range', 'info',
+                `${Math.round((outside / fr.length) * 100)}% of seconds have a forward range outside ${s.forwardRangeMinM}-${s.forwardRangeMaxM} m; ${Math.round((zero / fr.length) * 100)}% are exactly 0.`);
+        } else {
+            add(scope, 'forward range', 'warning', 'No second on this line has a forward range.');
+        }
+    }
+    return out;
+}
+
+module.exports = { QA_DEFAULTS, checkDive };
