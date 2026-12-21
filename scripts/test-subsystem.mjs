@@ -300,6 +300,10 @@ const SUBSYSTEMS = {
             'position-query',
             'position-live',
             'map-tile-cache',
+            // #405: positional processing -- reading raw ROV files with a biologist's column
+            // mapping, and storing the readings.
+            'positional-read',
+            'positional-read-store',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in

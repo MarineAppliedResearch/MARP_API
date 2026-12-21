@@ -1,0 +1,264 @@
+/**
+ * Reading a cruise's raw ROV files into readings (#405).
+ *
+ * A biologist sets a column mapping on the positional processing dashboard -- "time is field 2,
+ * X is field 5" -- by looking at a sample line, and these functions read every line of a file
+ * with it. There is no AI to fall back on, so nothing here guesses: a line that does not fit
+ * the mapping is reported with its line number and a plain sentence, and is not stored.
+ *
+ * Three Beagle files:
+ * - **OSD**: comma-separated `$PDOEC` lines, one a second, one file a day.
+ * - **SM**: Hypack's shared-memory log, space-separated, one file a dive. Its layout changes
+ *   between cruises and even between dives (an empty field makes a line one field shorter).
+ * - **Hypack raw**: only used when SM or OSD was not recorded. The ROV's fixes are `POS <n>`
+ *   lines (n is the ROV's device number in that cruise's Hypack setup) timed in seconds since
+ *   the midnight of the file's `TND` date; the OSD sentences ride along as `MSG` lines.
+ *
+ * Readings are stored as recorded: the time as stamped (to the millisecond), the values as
+ * written. Corrections, rounding to the second and everything else happen when processing runs.
+ *
+ * Pure functions only; storing the readings is positional-read.service.js.
+ *
+ * @fileoverview Raw-file readers for positional processing.
+ * @module service/positional-read
+ */
+
+'use strict';
+
+/** Every value a mapping can name, as raw_readings stores it, with the words the dashboard uses. */
+const READINGS = {
+    dive: 'Dive',
+    x: 'X (easting)',
+    y: 'Y (northing)',
+    depth_m: 'Depth',
+    heading: 'Heading',
+    pitch: 'Pitch',
+    roll: 'Roll',
+    camera_tilt: 'Camera tilt',
+    forward_range_m: 'Forward range',
+    altitude_m: 'Down range (altitude)',
+    temperature: 'Temperature',
+    conductivity: 'Conductivity',
+    total_dissolved_solids: 'TDS',
+    salinity: 'Salinity',
+    specific_gravity: 'Specific gravity',
+    dissolved_oxygen: 'Dissolved oxygen',
+    o2_saturation: 'O2 saturation',
+};
+
+/** What each kind of line has to carry to be any use. */
+const REQUIRED = {
+    position: ['date', 'time', 'x', 'y'],
+    sensors: ['date', 'time'],
+};
+
+/** A day-rollover is assumed when Hypack's clock drops from late evening to early morning. */
+const LATE_SECONDS = 50000;
+const EARLY_SECONDS = 10000;
+
+/**
+ * A date and a time of day, as the ROV's computers write them, to a moment (UTC, to the
+ * millisecond). Month/day/year or year/month/day, as 5.8 accepted; the four-digit year says
+ * which. Access's `12/30/1899` prefix on a time is dropped, as 5.8 did.
+ *
+ * @param {string} date - `10/15/2025`, `2025/10/15`.
+ * @param {string} time - `16:47:14`, `16:47:14.746`.
+ * @returns {Date|null}
+ */
+function stamp(date, time) {
+    const t = /^(?:12\/30\/1899\s+)?(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?$/.exec(String(time ?? '').trim());
+    const ds = String(date ?? '').trim();
+    const mdy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(ds);
+    const ymd = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(ds);
+    if (!t || !(mdy || ymd)) return null;
+    const [y, m, d] = mdy ? [+mdy[3], +mdy[1], +mdy[2]] : [+ymd[1], +ymd[2], +ymd[3]];
+    const ms = t[4] ? Math.round(Number(`0.${t[4]}`) * 1000) : 0;
+    const at = new Date(Date.UTC(y, m - 1, d, +t[1], +t[2], +t[3], ms));
+    // Reject 2/30 and 25:00 rather than letting Date roll them over.
+    return at.getUTCMonth() === m - 1 && at.getUTCDate() === d && +t[1] < 24 && +t[2] < 60 && +t[3] < 60 ? at : null;
+}
+
+/** A line's fields, by the mapping's separator. */
+function fieldsOf(line, separator) {
+    const s = String(line).trim();
+    if (!s) return [];
+    return separator === 'comma' ? s.split(',').map((f) => f.trim()) : s.split(/\s+/);
+}
+
+/**
+ * What is wrong with a mapping, in the dashboard's words. Empty when it can be used.
+ *
+ * @param {object} layout - {separator, lineStartsWith?, fieldCount?, fields}
+ * @param {'position'|'sensors'} kind - What its lines carry.
+ * @returns {string[]}
+ */
+function layoutProblems(layout, kind) {
+    const out = [];
+    if (!layout || typeof layout !== 'object') return ['There is no column mapping.'];
+    if (!['comma', 'spaces'].includes(layout.separator)) out.push('Choose whether fields are separated by commas or by spaces.');
+    const fields = layout.fields ?? {};
+    for (const name of REQUIRED[kind]) {
+        if (!fields[name]) out.push(`Say which field is the ${name === 'x' || name === 'y' ? READINGS[name] : name}.`);
+    }
+    const used = new Map();
+    for (const [name, n] of Object.entries(fields)) {
+        if (name !== 'date' && name !== 'time' && !READINGS[name]) { out.push(`"${name}" is not a reading MARP keeps.`); continue; }
+        if (!Number.isInteger(n) || n < 1) { out.push(`The field number for ${READINGS[name] ?? name} must be 1 or more.`); continue; }
+        if (layout.fieldCount && n > layout.fieldCount) {
+            out.push(`${READINGS[name] ?? name} is field ${n}, but lines have only ${layout.fieldCount} fields.`);
+        }
+        if (used.has(n)) out.push(`Field ${n} is used for both ${used.get(n)} and ${READINGS[name] ?? name}.`);
+        used.set(n, READINGS[name] ?? name);
+    }
+    return out;
+}
+
+/**
+ * One line read with a mapping.
+ *
+ * @param {string} line
+ * @param {object} layout
+ * @param {'position'|'sensors'} kind
+ * @returns {{reading: object}|{problem: string}|null} null for a line that is not data
+ *   (blank, or not starting with the mapping's marker).
+ */
+function readLine(line, layout, kind) {
+    const f = fieldsOf(line, layout.separator);
+    if (!f.length) return null;
+    if (layout.lineStartsWith && f[0] !== layout.lineStartsWith) return null;
+    if (layout.fieldCount && f.length !== layout.fieldCount) {
+        return { problem: `has ${f.length} fields; this mapping expects ${layout.fieldCount}` };
+    }
+    const at = (name) => f[layout.fields[name] - 1];
+    const stampedAt = stamp(at('date'), at('time'));
+    if (!stampedAt) return { problem: `has a date or time that cannot be read ("${at('date') ?? ''}" "${at('time') ?? ''}")` };
+    const reading = { reading_kind: kind, stamped_at: stampedAt };
+    for (const name of Object.keys(READINGS)) {
+        if (!layout.fields[name]) continue;
+        const raw = at(name);
+        if (name === 'dive') { reading.dive = raw === undefined || raw === '' ? null : raw; continue; }
+        if (raw === undefined || raw === '') { reading[name] = null; continue; }
+        const n = Number(raw);
+        if (!Number.isFinite(n)) return { problem: `has "${raw}" where ${READINGS[name]} should be a number` };
+        reading[name] = n;
+    }
+    if (kind === 'position' && (reading.x == null || reading.y == null)) return { problem: 'has no X or Y' };
+    return { reading };
+}
+
+/**
+ * Problems gathered into a short list a person can act on: each kind of problem once, with how
+ * many lines had it and the first few line numbers.
+ */
+function summarise(problems) {
+    const by = new Map();
+    for (const { line, problem } of problems) {
+        const key = problem.replace(/"[^"]*"/g, '"…"');
+        if (!by.has(key)) by.set(key, { problem: key, count: 0, lines: [] });
+        const e = by.get(key);
+        e.count += 1;
+        if (e.lines.length < 5) e.lines.push(line);
+    }
+    return [...by.values()].sort((a, b) => b.count - a.count)
+        // "2 lines have", not "2 lines has": the problems are written for one line.
+        .map((e) => `${e.count} line${e.count === 1 ? '' : 's'} ${e.count === 1 ? e.problem : e.problem.replace(/^has /, 'have ').replace(/^comes /, 'come ')} (line${e.lines.length === 1 ? '' : 's'} ${e.lines.join(', ')}${e.count > e.lines.length ? ', …' : ''}).`);
+}
+
+/**
+ * An SM or OSD file's text, read with its mapping.
+ *
+ * @param {'sm'|'osd'} fileKind
+ * @param {string} text
+ * @param {object} layout
+ * @returns {{readings: object[], problems: string[], skipped: number}} Each reading carries its
+ *   1-based line_number. `skipped` counts lines that are not data at all.
+ */
+function readText(fileKind, text, layout) {
+    const kind = fileKind === 'sm' ? 'position' : 'sensors';
+    const bad = layoutProblems(layout, kind);
+    if (bad.length) return { readings: [], problems: bad, skipped: 0 };
+    const readings = [];
+    const problems = [];
+    let skipped = 0;
+    String(text).split(/\r?\n/).forEach((line, i) => {
+        const r = readLine(line, layout, kind);
+        if (r === null) skipped += 1;
+        else if (r.problem) problems.push({ line: i + 1, problem: r.problem });
+        else readings.push({ ...r.reading, line_number: i + 1 });
+    });
+    return { readings, problems: summarise(problems), skipped };
+}
+
+/**
+ * A Hypack raw file's text: the ROV's fixes and the OSD sentences in it.
+ *
+ * The mapping is `{rovDevice, osd}`: the device number of the ROV's tracking system in this
+ * cruise's Hypack setup, and the OSD mapping for the `$PDOEC` sentences (numbered from
+ * `$PDOEC` as field 1, as in an OSD file). Fixes are timed by Hypack's clock: seconds since
+ * the midnight of the file's `TND` date, moving to the next day when the clock wraps.
+ *
+ * @param {string} text
+ * @param {{rovDevice: number, osd?: object}} layout
+ * @returns {{readings: object[], problems: string[], skipped: number}}
+ */
+function readHypackText(text, layout) {
+    const problems = [];
+    if (!Number.isInteger(layout?.rovDevice) || layout.rovDevice < 0) {
+        return { readings: [], problems: ["Say which Hypack device number is the ROV's tracking system."], skipped: 0 };
+    }
+    const osdLayout = layout.osd ? { separator: 'comma', lineStartsWith: '$PDOEC', ...layout.osd } : null;
+    if (osdLayout) {
+        const bad = layoutProblems(osdLayout, 'sensors');
+        if (bad.length) return { readings: [], problems: bad.map((p) => `OSD sentences: ${p}`), skipped: 0 };
+    }
+    const readings = [];
+    let day = null; // midnight of the current day, ms
+    let lastSeconds = null;
+    let skipped = 0;
+    const pos = `POS ${layout.rovDevice} `;
+    String(text).split(/\r?\n/).forEach((line, i) => {
+        const n = i + 1;
+        if (line.startsWith('TND ')) {
+            const [, , date] = line.trim().split(/\s+/);
+            const midnight = stamp(date, '00:00:00');
+            if (!midnight) problems.push({ line: n, problem: `has a file date that cannot be read ("${date ?? ''}")` });
+            else { day = midnight.getTime(); lastSeconds = null; }
+            return;
+        }
+        if (line.startsWith(pos)) {
+            const f = line.trim().split(/\s+/);
+            const seconds = Number(f[2]);
+            const x = Number(f[3]);
+            const y = Number(f[4]);
+            if (day === null) { problems.push({ line: n, problem: 'comes before the file\'s date line (TND)' }); return; }
+            if (![seconds, x, y].every(Number.isFinite)) { problems.push({ line: n, problem: 'has a time or position that is not a number' }); return; }
+            if (lastSeconds !== null && lastSeconds > LATE_SECONDS && seconds < EARLY_SECONDS) day += 86400000;
+            lastSeconds = seconds;
+            readings.push({ reading_kind: 'position', stamped_at: new Date(day + Math.round(seconds * 1000)), x, y, line_number: n });
+            return;
+        }
+        const sentence = osdLayout && /^MSG \d+ \S+ (\$PDOEC,.*)$/.exec(line.trim());
+        if (sentence) {
+            const r = readLine(sentence[1], osdLayout, 'sensors');
+            if (r?.problem) problems.push({ line: n, problem: `(an OSD sentence) ${r.problem}` });
+            else if (r) readings.push({ ...r.reading, line_number: n });
+            return;
+        }
+        skipped += 1;
+    });
+    return { readings, problems: summarise(problems), skipped };
+}
+
+/**
+ * A sample line split into numbered fields, for the dashboard's mapping screen: the biologist
+ * sees "1: 10/15/2025, 2: 11, 3: 16:47:14.746, ..." and picks numbers from it.
+ *
+ * @param {string} line
+ * @param {'comma'|'spaces'} separator
+ * @returns {{number: number, value: string}[]}
+ */
+function numberedFields(line, separator) {
+    return fieldsOf(line, separator).map((value, i) => ({ number: i + 1, value }));
+}
+
+module.exports = { READINGS, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };
