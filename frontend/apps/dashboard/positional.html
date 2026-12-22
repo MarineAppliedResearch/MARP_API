@@ -149,6 +149,45 @@
     .dives-wrap { max-height: 56vh; overflow: auto; }
     .tbl td .st { white-space: nowrap; }
     .needs { color: var(--muted); font-size: 12.5px; }
+    /* ---- Process as stages (2026-12-22): the pipeline, dives by stages, one stage's panel. */
+    .pipe { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+    .pstage { display: block; padding: 7px 8px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--card-flat); font-size: 11.5px; color: var(--muted); text-decoration: none; min-width: 0; }
+    .pstage:hover { border-color: var(--border-strong); text-decoration: none; }
+    .pstage b { display: block; color: var(--white); font-size: 12px; font-weight: 600; line-height: 1.25; }
+    .pstage .script { display: block; color: var(--faint); font-size: 10px; font-family: ui-monospace, Consolas, monospace; margin: 2px 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pstage .st { font-size: 10.5px; }
+    .pstage.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .pstage .pn { color: var(--faint); margin-right: 3px; }
+    @media (max-width: 1100px) { .pipe { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+    .runbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+    .settings-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+    .procgrid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+    /* On a narrower screen the table keeps the width and the stage panel slides in over it. */
+    .drawer-close { display: none; }
+    @media (max-width: 1100px) {
+      .procgrid { grid-template-columns: 1fr; }
+      #stagePanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(360px, 92vw); z-index: 60; overflow-y: auto; border-radius: 0; background: var(--navy-900); box-shadow: -16px 0 40px rgba(1, 5, 13, .6); }
+      #stagePanel:not(.open) { display: none; }
+      .drawer-close { display: inline-flex; }
+    }
+    .proc-wrap { max-height: 64vh; overflow: auto; }
+    .matrix td, .matrix th { text-align: center; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+    .matrix td:nth-child(-n+3), .matrix th:nth-child(-n+3) { text-align: left; }
+    .matrix td[colspan] { text-align: left; }
+    .pcell { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 2px 5px; border-radius: 6px; color: inherit; text-decoration: none; }
+    .pcell:hover { background: color-mix(in srgb, var(--cyan-300) 8%, transparent); text-decoration: none; }
+    .pcell.picked { outline: 2px solid var(--blue-500); }
+    .pcell small { color: var(--muted); font-size: 10.5px; }
+    .sel.mini { padding: 2px 18px 2px 6px; font-size: 11.5px; width: auto; }
+    .stage-bd { display: grid; gap: 10px; align-content: start; }
+    .stage-bd .btn { align-self: start; }
+    .bigval { font-size: 22px; color: var(--white); font-weight: 600; }
+    .check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; font-size: 12.5px; margin-bottom: 3px; }
+    .timeline { position: relative; height: 16px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline); overflow: hidden; }
+    .timeline span { position: absolute; top: 0; bottom: 0; background: var(--amber-300); opacity: .8; }
+    .ticks { display: flex; justify-content: space-between; color: var(--faint); font-size: 10.5px; margin-top: 2px; }
+    .setting { padding: 9px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); }
+    .w { color: var(--white); }
     details.more { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
     details.more summary { cursor: pointer; color: var(--cyan-300); }
 
@@ -281,7 +320,7 @@
     },
     process: {
       about: 'This turns each dive\'s raw readings into a clean track: one position per second, with gaps filled in, jumps removed and the track smoothed, the same way the positional processing scripts did. Processing a dive again replaces its track, and MARP keeps a record of every run.',
-      next: (o) => (o.dives.some((d) => !d.importedSeconds && d.lastRun?.status !== 'succeeded') ? ['#all', 'Press this to process every dive. Use Hypack raw only for a dive whose SM or OSD is missing.']
+      next: (o) => (o.dives.some((d) => !d.importedSeconds && d.lastRun?.status !== 'succeeded') ? ['#runNeeded', 'Press this to run every dive that needs it. Pick Hypack in the From column only for a dive whose SM or OSD is missing.']
         : ['[data-step="qa"]', 'Every dive is processed. Go on to the QA/QC checks.']),
     },
     cleaning: {
@@ -636,11 +675,19 @@
       </div>`;
     body.querySelectorAll('[data-table]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.table = a.dataset.table; go('tables'); }));
     $('csvFile').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('paste').value = await f.text(); });
-    $('saveTable').addEventListener('click', act(async () => {
-      const r = await api(`projects/${state.projectId}/tables/${state.table}`, { json: { text: $('paste').value } });
-      if (r.problems.length) { $('tableResult').innerHTML = `<p class="small mt-2 mb-0">Nothing was saved:</p>${problemsList(r.problems)}`; return; }
+    // A row ending before it starts on the same date is asked about: past midnight? (2026-12-22)
+    const saveTable = act(async (pastMidnight = false) => {
+      const r = await api(`projects/${state.projectId}/tables/${state.table}`, { json: { text: $('paste').value, pastMidnight } });
+      if (r.problems.length) {
+        const n = r.pastMidnight?.length || 0;
+        $('tableResult').innerHTML = `<p class="small mt-2 mb-0">Nothing was saved:</p>${problemsList(r.problems)}`
+          + (n ? `<button class="btn sm mt-2" id="nextDay" title="Their end is moved to the next day, and the move is noted on each row"><i class="bi bi-moon-stars"></i> End ${n === 1 ? 'it' : `these ${n}`} the next day and save</button>` : '');
+        $('nextDay')?.addEventListener('click', () => saveTable(true));
+        return;
+      }
       await refresh(); await go('tables');
-    }));
+    });
+    $('saveTable').addEventListener('click', () => saveTable(false));
 
     // Each row as the API row form wants it, from what the table shows.
     const asRow = (d) => {
@@ -671,7 +718,10 @@
       const d = cell.getRow().getData();
       $('rowResult').textContent = 'Saving…';
       try {
-        const r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: asRow(d) });
+        let r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: asRow(d) });
+        if (r.pastMidnight?.length && confirm('It ends before it starts on the same date. Did it run past midnight? OK moves the end to the next day.')) {
+          r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: { ...asRow(d), pastMidnight: true } });
+        }
         if (r.problems?.length) { cell.restoreOldValue(); $('rowResult').innerHTML = `Not saved:${problemsList(r.problems)}`; return; }
         $('rowResult').textContent = 'Saved.';
         await refresh();
@@ -700,7 +750,10 @@
     const ymd = (v) => v.replaceAll('-', '/');
     $('fSave').addEventListener('click', act(async () => {
       const r = { dive: $('fDive').value, line: $('fLine')?.value, type: $('fType')?.value, startDate: ymd($('fSD').value), startTime: $('fST').value, endDate: ymd($('fED').value), endTime: $('fET').value, notes: $('fNotes').value };
-      const res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: r });
+      let res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: r });
+      if (res.pastMidnight?.length && confirm('It ends before it starts on the same date. Did it run past midnight? OK moves the end to the next day.')) {
+        res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: { ...r, pastMidnight: true } });
+      }
       if (res.problems?.length) { $('rowResult').innerHTML = problemsList(res.problems); return; }
       await refresh(); await go('tables');
     }));
@@ -1066,54 +1119,204 @@
     box.scrollIntoView({ behavior: 'smooth' });
   }
 
-  // ------------------------------------------------------------------ 6. process
+  // ------------------------------------------------------------------ 6. process, as stages (2026-12-22)
+  // The 5.8 scripts' steps, every dive against every stage. Words on the page are a few per item;
+  // every explanation is a hover pop-up (title), never a paragraph.
+  const STAGE_TIPS = {
+    fixes: 'Your saved fixes, applied to copies of the readings before anything else runs.',
+    crop: 'Keeps the readings between the dive\'s start and end times.',
+    repeats: 'Drops readings that repeat the last tracking fix, and readings stamped at the same moment.',
+    jumps: 'Drops readings that moved further than the limit in a second, measured from the last good reading.',
+    fill: 'Every second between the first and last reading gets a value, interpolated from the readings either side.',
+    smooth: 'A running average of X and Y over the smoothing window, 5.8\'s edges and all.',
+    sensors: 'The OSD readings (depth, heading, ...) joined to each second.',
+    labels: 'Each second labelled with its line, and any stop, pull or off.',
+    distance: 'Distance moved each second, and latitude and longitude from the cruise\'s UTM zone.',
+  };
+  const ICON = { ok: '<i class="bi bi-check-circle finding-ok"></i>', look: '<i class="bi bi-exclamation-triangle finding-warning"></i>', none: '<i class="bi bi-dash-circle finding-info"></i>' };
+  const hms = (sec) => (sec === null || sec === undefined ? '' : new Date((sec + 946684800) * 1000).toISOString().slice(11, 19));
+
+  /** A stage still waiting for a look: its check asks, and nobody has looked since it last changed. */
+  const waiting = (d, key) => d.stages[key]?.status === 'look' && !(d.looked[key] && !d.looked[key].changed.length);
   async function viewProcess(body) {
-    const o = state.o;
-    body.innerHTML = `
-      <p class="muted">One position a second for each dive. Every run is recorded.</p>
-      <div class="mb-2"><button class="btn primary sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
-      <div id="processGrid"></div>`;
-    const source = new Map(o.dives.map((d) => [d.id, d.lastRun?.source || 'sm_osd']));
-    const last = (d) => (d.lastRun ? `${{ succeeded: 'done', failed: 'failed', running: 'running' }[d.lastRun.status] || d.lastRun.status} ${when(d.lastRun.finishedAt || d.lastRun.startedAt)}` : 'not yet');
-    const g = grid($('processGrid'), [
-      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
-      { title: 'Start (UTC)', field: 'start', formatter: (c) => when(c.getValue()), minWidth: 150 },
-      { title: 'End (UTC)', field: 'end', formatter: (c) => when(c.getValue()), minWidth: 150 },
-      { title: 'Read positions from', field: 'source', editor: 'list', cssClass: 'editable', minWidth: 130,
-        editorParams: { values: { sm_osd: 'SM and OSD', hypack: 'Hypack raw' } }, formatter: (c) => (c.getValue() === 'hypack' ? 'Hypack raw' : 'SM and OSD') },
-      { title: 'Seconds', headerTooltip: 'Seconds with a position', field: 'seconds', sorter: 'number', minWidth: 110, formatter: (c) => `${c.getValue()}${c.getRow().getData().importedSeconds ? ' (imported)' : ''}` },
-      { title: 'Last processed', field: 'last', minWidth: 150 },
-      { title: 'Result', field: 'result', formatter: 'html', widthGrow: 2 },
-      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().importedSeconds ? '' : '<button class="btn sm">Process</button>'),
-        cellClick: act(async (e, cell) => { if (!cell.getRow().getData().importedSeconds) { await runOne(cell.getRow()); await refresh(); } }) },
-    ], o.dives.map((d) => ({ ...d, source: source.get(d.id), last: last(d), result: '' })));
-    g.on('cellEdited', (cell) => source.set(cell.getRow().getData().id, cell.getValue()));
-    if (state.processDive) {
-      const want = state.processDive; state.processDive = null;
-      g.on('tableBuilt', () => { const row = g.getRows().find((r) => r.getData().id === want); if (row) { row.scrollTo(); row.select?.(); row.getElement().style.outline = '2px solid var(--blue-500)'; } });
+    const v = await api(`projects/${state.projectId}/process`);
+    state.proc = v;
+    const dives = v.dives;
+    if (!state.procPick || !dives.some((d) => d.id === state.procPick.dive)) {
+      const want = state.processDive && dives.find((d) => d.id === state.processDive);
+      const firstLook = dives.find((d) => Object.keys(d.stages).some((k) => waiting(d, k)));
+      const d = want || firstLook || dives[0];
+      const stage = d && (Object.keys(d.stages).find((k) => waiting(d, k)) || 'jumps');
+      state.procPick = d ? { dive: d.id, stage } : null;
     }
-    const runOne = async (row) => {
-      const d = row.getData();
-      row.update({ result: 'Processing…' });
-      try {
-        const r = await api(`dives/${d.id}/process`, { json: { source: source.get(d.id) } });
-        // Which fixes caught readings on this dive, and any that caught a different number than last time (R8).
-        const fixed = (r.fixes || []).filter((f) => f.caught).map((f) => `${esc(f.words || `fix ${f.stepId}`)}: ${f.caught} readings`);
-        row.update({ result: `Done: ${r.seconds} seconds (${r.filled} filled in${r.cleaned ? `, ${r.cleaned} cleaned` : ''}).`
-            + (fixed.length ? `<div class="small muted">Fixes applied: ${fixed.join('; ')}</div>` : '')
-            + (r.warnings || []).map((w) => `<div class="small warn-text">${esc(w)}</div>`).join(''), seconds: r.seconds, last: `done ${when(new Date())}` });
-        return true;
-      } catch (e) {
-        const help = tutorial.on ? explain(e.message) : null;
-        row.update({ result: `<span class="warn-text">${esc(e.message)}</span>${help ? `<div class="tut-help">${esc(help)}</div>` : ''}` });
-        return false;
-      }
+    state.processDive = null;
+    state.procSel = state.procSel || new Set();
+    const stageCount = (key) => {
+      const ran = dives.filter((d) => d.stages[key]);
+      const look = ran.filter((d) => waiting(d, key)).length;
+      return { ok: ran.length - look, look };
     };
-    $('all').addEventListener('click', act(async () => {
-      const todo = g.getRows().filter((r) => !r.getData().importedSeconds && !String(r.getData().last).startsWith('done'));
-      let i = 0; for (const r of todo) { i += 1; $('allStatus').textContent = `${i} of ${todo.length}…`; r.scrollTo(); await runOne(r); }
-      $('allStatus').textContent = 'Finished.'; await refresh();
+    const needing = dives.filter((d) => d.needs && !d.imported && d.start);
+    const pipe = v.stages.map((s, i) => {
+      const c = stageCount(s.key);
+      return `<a class="pstage${state.procPick?.stage === s.key ? ' on' : ''}" href="#" data-stage="${s.key}" title="${esc(STAGE_TIPS[s.key])}">
+        <span class="pn">${i + 1}</span><b>${esc(s.name)}</b><span class="script">${esc(s.script)}</span>
+        <span class="st" data-state="${c.look ? 'issues' : c.ok ? 'done' : 'idle'}"><span class="dot"></span>${c.look ? `${c.look} to look at` : c.ok ? `${c.ok} ok` : '—'}</span></a>`;
+    }).join('');
+    const cell = (d, s) => {
+      const x = d.stages[s.key];
+      const picked = state.procPick?.dive === d.id && state.procPick?.stage === s.key;
+      const seen = d.looked[s.key] && !d.looked[s.key].changed.length;
+      if (!x) return '<td class="pc"><span class="needs">—</span></td>';
+      const icon = x.status === 'look' && seen ? '<i class="bi bi-check2-circle finding-ok"></i>' : ICON[x.status] || '';
+      return `<td class="pc"><a href="#" class="pcell${picked ? ' picked' : ''}" data-dive="${d.id}" data-stage="${s.key}"
+        title="${esc((x.findings || []).map((f) => f.text).join(' · '))}${seen ? ` · looked at by ${esc(d.looked[s.key].by || 'someone')}` : ''}">${icon}<small>${esc(x.value)}</small></a></td>`;
+    };
+    const rows = dives.map((d) => {
+      const pick = `<input type="checkbox" data-sel="${d.id}" ${state.procSel.has(d.id) ? 'checked' : ''} ${d.imported ? 'disabled' : ''}>`;
+      const src = d.imported ? '' : `<select class="sel mini" data-source="${d.id}" title="Where this dive's positions come from">
+          ${[['sm_osd', 'SM'], ['hypack', 'Hypack']].map(([k, t]) => `<option value="${k}" ${(state.procSource?.[d.id] || d.run?.source || 'sm_osd') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+      const left = `<td>${pick}</td><td class="text-nowrap"><b>${esc(d.dive)}</b></td><td>${src}</td>`;
+      if (d.imported) return `<tr>${left}<td colspan="${v.stages.length}"><span class="st" data-state="idle"><span class="dot"></span>imported</span></td></tr>`;
+      if (d.run?.status === 'failed') return `<tr class="attn">${left}<td colspan="${v.stages.length}"><span class="st" data-state="failed"><span class="dot"></span>failed</span> <span class="needs" title="${esc(d.run.error || '')}">${esc((d.run.error || '').slice(0, 90))}</span></td></tr>`;
+      if (!Object.keys(d.stages).length) return `<tr>${left}<td colspan="${v.stages.length}"><span class="st" data-state="queued"><span class="dot"></span>${esc(d.needs || 'not run yet')}</span></td></tr>`;
+      return `<tr>${left}${v.stages.map((s) => cell(d, s)).join('')}<td>${d.needs ? `<span class="st" data-state="queued" title="Run this dive again: ${esc(d.needs)}"><span class="dot"></span>${esc(d.needs)}</span>` : ''}</td></tr>`;
+    }).join('');
+
+    body.innerHTML = `
+      <nav class="pipe" aria-label="Stages">${pipe}</nav>
+      <div class="runbar">
+        <button class="btn primary sm" id="runNeeded" ${needing.length ? '' : 'disabled'} title="Runs every dive whose fixes, settings or files changed since its last run"><i class="bi bi-play-fill"></i> Run the dives that need it (${needing.length})</button>
+        <button class="btn sm" id="runPicked" ${state.procSel.size ? '' : 'disabled'}><i class="bi bi-play"></i> Run ticked (${state.procSel.size})</button>
+        <span class="muted small" id="runStatus"></span>
+        <span class="settings-chips">${v.settings.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key].replace(/ \(.*\)/, ''))} ${x.value}${x.scope?.diveIds?.length ? ` · dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : ' · cruise'}${x.scope?.from ? ' · stretch' : ''}</span>`).join('')}</span>
+      </div>
+      <div class="procgrid">
+        <section class="panel">
+          <header class="panel-hd"><h2>Dives <span class="count">(${dives.length})</span></h2>
+            <div class="seg" id="procFilter">${[['all', 'All'], ['look', `To look at (${dives.filter((d) => Object.keys(d.stages).some((k) => waiting(d, k))).length})`], ['needs', `Needs a run (${needing.length})`]]
+              .map(([k, t]) => `<button type="button" data-filter="${k}" class="${(state.procFilter || 'all') === k ? 'on' : ''}">${t}</button>`).join('')}</div></header>
+          <div class="panel-bd flush"><div class="tblwrap proc-wrap">
+            <table class="tbl matrix"><thead><tr><th><input type="checkbox" id="selAll" title="Tick every dive"></th><th>Dive</th><th title="Where the positions come from">From</th>
+              ${v.stages.map((s, i) => `<th title="${esc(s.name)}: ${esc(STAGE_TIPS[s.key])}">${i + 1}</th>`).join('')}<th></th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="13" class="needs">No dives yet.</td></tr>'}</tbody></table>
+          </div></div>
+        </section>
+        <aside class="panel" id="stagePanel"></aside>
+      </div>`;
+
+    // Filter rows by what needs doing.
+    const filter = state.procFilter || 'all';
+    if (filter !== 'all') body.querySelectorAll('.matrix tbody tr').forEach((tr, i) => {
+      const d = dives[i]; if (!d) return;
+      const keep = filter === 'look' ? Object.keys(d.stages).some((k) => waiting(d, k)) : !!d.needs && !d.imported;
+      tr.hidden = !keep;
+    });
+    body.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { state.procFilter = b.dataset.filter; go('process'); }));
+    body.querySelectorAll('[data-stage]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const dive = a.dataset.dive ? Number(a.dataset.dive) : state.procPick?.dive;
+      state.procPick = { dive, stage: a.dataset.stage };
+      if (a.dataset.dive) $('stagePanel').classList.add('open');
+      body.querySelectorAll('.pcell.picked, .pstage.on').forEach((x) => x.classList.remove('picked', 'on'));
+      body.querySelector(`.pstage[data-stage="${a.dataset.stage}"]`)?.classList.add('on');
+      body.querySelector(`.pcell[data-dive="${dive}"][data-stage="${a.dataset.stage}"]`)?.classList.add('picked');
+      stagePanel();
     }));
+    body.querySelectorAll('[data-sel]').forEach((c) => c.addEventListener('change', () => {
+      const id = Number(c.dataset.sel); if (c.checked) state.procSel.add(id); else state.procSel.delete(id);
+      $('runPicked').disabled = !state.procSel.size; $('runPicked').innerHTML = `<i class="bi bi-play"></i> Run ticked (${state.procSel.size})`;
+    }));
+    $('selAll').addEventListener('change', (e) => { body.querySelectorAll('[data-sel]:not(:disabled)').forEach((c) => { c.checked = e.target.checked; c.dispatchEvent(new Event('change')); }); });
+    body.querySelectorAll('[data-source]').forEach((s) => s.addEventListener('change', () => { state.procSource = { ...(state.procSource || {}), [s.dataset.source]: s.value }; }));
+    const runDives = act(async (ids) => {
+      let i = 0;
+      for (const id of ids) {
+        i += 1; const d = dives.find((x) => x.id === id);
+        $('runStatus').textContent = `Dive ${d?.dive}: ${i} of ${ids.length}…`;
+        try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || 'sm_osd' } }); }
+        catch (e) { $('runStatus').textContent = `Dive ${d?.dive}: ${e.message}`; }
+      }
+      await refresh(); await go('process');
+    });
+    $('runNeeded').addEventListener('click', () => runDives(needing.map((d) => d.id)));
+    $('runPicked').addEventListener('click', () => runDives([...state.procSel]));
+    stagePanel();
+  }
+
+  /** One stage on one dive: its findings, where in the dive, its setting, and saying it is right. */
+  function stagePanel() {
+    const v = state.proc; const box = $('stagePanel'); if (!box) return;
+    const pick = state.procPick;
+    const d = pick && v.dives.find((x) => x.id === pick.dive);
+    const s = pick && v.stages.find((x) => x.key === pick.stage);
+    if (!d || !s) { box.innerHTML = '<div class="panel-bd needs">Click a cell.</div>'; return; }
+    const x = d.stages[s.key];
+    const seen = d.looked[s.key];
+    const mapAt = (sec) => `/apps/dashboard/positional-clean.html?dive=${d.id}${sec ? `&second=${sec}` : ''}`;
+    const span = d.start && d.end ? [Math.floor((new Date(d.start).getTime() - 946684800000) / 1000), Math.floor((new Date(d.end).getTime() - 946684800000) / 1000)] : null;
+    const pct = (sec) => (span ? Math.max(0, Math.min(100, ((sec - span[0]) / (span[1] - span[0] || 1)) * 100)) : 0);
+    const marks = [...(x?.where || []).map(([a, b]) => [a, b]), ...(x?.findings || []).filter((f) => f.at && f.status === 'look').map((f) => [f.at, f.at + 1])];
+    const timeline = span && marks.length ? `<div class="timeline" title="Where in the dive">${marks.map(([a, b]) => `<span style="left:${pct(a)}%;width:${Math.max(0.4, pct(b) - pct(a))}%"></span>`).join('')}</div>
+      <div class="ticks"><span>${hms(span[0]).slice(0, 5)}</span><span>${hms(Math.round((span[0] + span[1]) / 2)).slice(0, 5)}</span><span>${hms(span[1]).slice(0, 5)}</span></div>` : '';
+    const setting = s.setting ? (() => {
+      const inForce = v.settings.filter((y) => y.key === s.setting && (!y.scope?.diveIds?.length || y.scope.diveIds.includes(d.id)));
+      const current = inForce.length ? inForce[inForce.length - 1].value : v.defaults[s.setting];
+      return `<div class="setting">
+        <label class="lab" title="${esc(v.settingNames[s.setting])}">${esc(v.settingNames[s.setting].replace(/ \((.*)\)/, ''))}</label>
+        <div class="d-flex gap-2 align-items-center"><input class="inp" id="setVal" type="number" step="any" value="${current}" style="width:80px"><span class="muted small">${s.setting === 'outlierLimitM' ? 'm' : 's'}</span>
+          <select class="sel" id="setScope" style="width:auto"><option value="cruise">cruise</option><option value="dive" selected>dive ${esc(d.dive)}</option><option value="stretch">a stretch</option></select></div>
+        <div class="d-flex gap-2 mt-1" id="setStretch" hidden><input class="inp" id="setFrom" placeholder="from 16:10:00"><input class="inp" id="setTo" placeholder="to 16:20:00"></div>
+        <div class="d-flex gap-2 mt-1"><input class="inp" id="setWhy" placeholder="Why"><button class="btn sm" id="setSave">Save</button></div>
+        ${inForce.map((y) => `<div class="small mt-1" title="${esc(y.reason)} · ${esc(y.createdBy || '')}"><span class="tag">${y.value} · ${y.scope?.from ? 'stretch' : y.scope?.diveIds?.length ? 'this dive' : 'cruise'}</span> <button class="linkbtn danger" data-unset="${y.id}">withdraw</button></div>`).join('')}
+      </div>`;
+    })() : '';
+    box.innerHTML = `
+      <header class="panel-hd"><h2 title="${esc(STAGE_TIPS[s.key])}">Dive ${esc(d.dive)} · <span class="w">${esc(s.name)}</span></h2>
+        <button class="linkbtn drawer-close" id="closePanel" title="Close"><i class="bi bi-x-lg"></i></button>
+        ${x ? `<span class="st" data-state="${x.status === 'look' ? (seen && !seen.changed.length ? 'done' : 'issues') : 'done'}"><span class="dot"></span>${x.status === 'look' ? (seen && !seen.changed.length ? 'looked at' : 'to look at') : x.status === 'none' ? 'nothing to do' : 'ok'}</span>` : ''}</header>
+      <div class="panel-bd stage-bd">
+        ${!x ? `<span class="needs">${esc(d.needs || 'Not run')}</span>` : `
+        <div class="bigval">${esc(x.value)}</div>
+        ${timeline}
+        <div>${(x.findings || []).map((f) => `<div class="check">${ICON[f.status] || ''}<span>${esc(f.text)}${f.at ? ` <a href="${mapAt(f.at)}" target="marp-cleaning-map" title="Open the map at ${hms(f.at)}"><i class="bi bi-geo-alt"></i></a>` : ''}</span></div>`).join('')}</div>
+        ${setting}
+        <div class="d-flex gap-2 flex-wrap">
+          ${waiting(d, s.key) ? `<button class="btn primary sm" id="looked" title="Recorded against this run, with your name"><i class="bi bi-check2"></i> Looked at: right</button>` : ''}
+          <button class="btn sm" id="runOne"><i class="bi bi-arrow-repeat"></i> Run again</button>
+          <a class="btn sm" href="${mapAt(x.findings?.find((f) => f.at)?.at)}" target="marp-cleaning-map"><i class="bi bi-map"></i> Map</a>
+        </div>
+        ${seen ? `<div class="small muted" title="${esc(seen.note || '')}">${seen.changed.length ? `<span class="warn-text"><i class="bi bi-exclamation-triangle"></i> looked at before: ${esc(seen.changed[0])}</span>` : `<i class="bi bi-check2-circle finding-ok"></i> ${esc(seen.by || 'someone')} · ${when(seen.at).slice(0, 16)}`}</div>` : ''}`}
+      </div>`;
+    $('closePanel')?.addEventListener('click', () => box.classList.remove('open'));
+    $('looked')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/stages/${s.key}/review`, { json: {} }); await go('process'); }));
+    $('runOne')?.addEventListener('click', act(async () => {
+      $('runOne').disabled = true; $('runOne').textContent = 'Running…';
+      await api(`dives/${d.id}/process`, { json: { source: state.procSource?.[d.id] || d.run?.source || 'sm_osd' } }); await refresh(); await go('process');
+    }));
+    if ($('setScope')) {
+      $('setScope').addEventListener('change', () => { $('setStretch').hidden = $('setScope').value !== 'stretch'; });
+      $('setSave').addEventListener('click', act(async () => {
+        const where = $('setScope').value; const scope = {};
+        if (where !== 'cruise') scope.diveIds = [d.id];
+        if (where === 'stretch') {
+          const day = new Date(d.start).toISOString().slice(0, 10);
+          for (const [k, id] of [['from', 'setFrom'], ['to', 'setTo']]) {
+            const t = $(id).value.trim(); if (!t) continue;
+            const full = /^\d{4}-/.test(t) ? t : `${day} ${t}`;
+            const ms = Date.parse(`${full.replace(' ', 'T')}Z`);
+            if (Number.isNaN(ms)) throw new Error(`"${t}" is not a time (hh:mm:ss, UTC).`);
+            scope[k] = new Date(ms).toISOString();
+          }
+        }
+        await api(`projects/${state.projectId}/settings`, { json: { key: s.setting, value: Number($('setVal').value), scope, reason: $('setWhy').value } });
+        await go('process');
+      }));
+      box.querySelectorAll('[data-unset]').forEach((b) => b.addEventListener('click', act(async () => {
+        const reason = prompt('Why is it withdrawn? It stays in the record.'); if (reason === null) return;
+        await api(`projects/${state.projectId}/settings/${b.dataset.unset}/withdraw`, { json: { reason } }); await go('process');
+      })));
+    }
   }
 
   // ------------------------------------------------------------------ 7. cleaning, 8. QA/QC

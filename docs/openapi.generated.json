@@ -10502,7 +10502,7 @@
     "/v2/positional/projects/{projectId}/tables/{kind}": {
       "post": {
         "summary": "Paste or upload a dive, line or stop table",
-        "description": "Rows as CSV, or pasted from a spreadsheet (tab-separated), in `text`. Column names are matched loosely. Nothing is saved when any row cannot be read; `problems` says which and why. Requires the `projects:write` permission.",
+        "description": "Rows as CSV, or pasted from a spreadsheet (tab-separated), in `text`. Column names are matched loosely. Nothing is saved when any row cannot be read; `problems` says which and why. A row ending before it starts on the same date is listed in `pastMidnight`; sending again with `pastMidnight: true` moves those ends to the next day and notes it on the row. Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
@@ -11143,6 +11143,104 @@
         "responses": {
           "200": {
             "description": "Take back a dive's cleaned mark"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/process": {
+      "get": {
+        "summary": "Every dive against every stage",
+        "description": "For each dive: the latest run's stages (what each did, its check, a short value), who looked at which stage and whether anything changed since, and whether the dive needs running again and why. With the stage list, the check limits and the processing settings in force. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every dive against every stage"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/stages/{stage}/review": {
+      "post": {
+        "summary": "Say a stage is right",
+        "description": "An optional `note`. Recorded against the dive's current run; a later change to what went into the dive asks for another look. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Say a stage is right"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/settings": {
+      "get": {
+        "summary": "A cruise's processing settings",
+        "description": "Settings changed for the cruise, a dive or a stretch: in force, or with `all=true` every one, withdrawn included. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's processing settings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Change a processing setting",
+        "description": "`key` (outlierLimitM or smoothWindow), `value`, `scope` ({} the cruise, {diveIds}, optionally with from/to for a stretch) and `reason`. The dives it touches need running again. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Change a processing setting"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/settings/{settingId}/withdraw": {
+      "post": {
+        "summary": "Withdraw a processing setting",
+        "description": "An optional `reason`. The setting is kept, with who withdrew it and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdraw a processing setting"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"

@@ -22,6 +22,7 @@ const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutPro
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
+const stagesOf = require('./positional-stages');
 const { derive } = require('./positional-derived');
 const { checkDive } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
@@ -131,10 +132,10 @@ async function diveId(projectId, dive, t, create = false, vehicleId = null) {
  * Pasted or uploaded rows of one table, saved: a row matching an existing dive, line or stop
  * updates it, a new one is added. Nothing is saved when any row cannot be read.
  */
-async function importTable(projectId, kind, text) {
+async function importTable(projectId, kind, text, options = {}) {
     await project(projectId);
-    const { rows, problems } = parseTable(kind, text);
-    if (problems.length) return { saved: 0, problems };
+    const { rows, problems, pastMidnight } = parseTable(kind, text, options);
+    if (problems.length) return { saved: 0, problems, pastMidnight };
     const [setup] = await q('SELECT vehicle_id FROM positional_setups WHERE project_id = :projectId', { projectId });
     const vehicleId = setup?.vehicle_id ?? null;
     const missing = [];
@@ -179,9 +180,10 @@ async function saveRow(projectId, kind, row, id = null) {
         lines: [row.dive, row.line, row.startDate, row.startTime, row.endDate, row.endTime, row.doNotProcess ? 1 : 0, row.notes],
         stops: [row.dive, row.line, row.type, row.startDate, row.startTime, row.endDate, row.endTime, row.notes] }[kind];
     const text = `${header}\n${cells.map(csvCell).join(',')}`;
-    if (!id) return importTable(projectId, kind, text);
-    const { rows, problems } = parseTable(kind, text);
-    if (problems.length) return { saved: 0, problems: problems.map((p) => p.replace(/^Row 2: /, '')) };
+    const options = { pastMidnight: row.pastMidnight === true };
+    if (!id) return importTable(projectId, kind, text, options);
+    const { rows, problems, pastMidnight } = parseTable(kind, text, options);
+    if (problems.length) return { saved: 0, problems: problems.map((p) => p.replace(/^Row 2: /, '')), pastMidnight };
     const [r] = rows;
     if (kind === 'dives') {
         const [hit] = await q(`UPDATE dives SET dive_number = :dive, start_utc = :start, end_utc = :end, notes = :notes
@@ -486,16 +488,16 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
 
     const cleaning = await q(`SELECT c.id, s.start_utc, s.end_utc FROM cleaning_decisions c JOIN cleaning_stretches s ON s.decision_id = c.id
                                WHERE c.dive_id = :did AND c.withdrawn_at IS NULL`, { did });
-    const settings = { ...DEFAULTS, utmZone: d.utmZone };
     const window = { start: secondOf(d.start), end: secondOf(d.end) };
+    const settings = { ...DEFAULTS, utmZone: d.utmZone, ...(await settingsFor(d.projectId, did)) };
     return { d, source, version, positions, sensors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
         cleaningIds: [...new Set(cleaning.map((c) => c.id))],
         removals: cleaning.map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })) };
 }
 
 /** The dive's track from what `gather` found, with the given seconds removed and refilled. */
-function trackOf(g, removals) {
-    let track = runDive({ positions: g.positions, sensors: g.sensors, window: g.window, settings: g.settings });
+function trackOf(g, removals, report = null) {
+    let track = runDive({ positions: g.positions, sensors: g.sensors, window: g.window, settings: g.settings, report });
     if (removals.length) track = applyCleaning(track, removals);
     return withLatLon(track, g.d.utmZone);
 }
@@ -522,7 +524,12 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
                                   VALUES (:did, :source, :version, :settings, :code, '[]', :fixes, :clean, :reason, :userId) RETURNING id`,
         { did, source, version: g.version?.id ?? null, settings: JSON.stringify(g.settings), code: CODE_VERSION,
             fixes: JSON.stringify(g.fixReport), clean: JSON.stringify(g.cleaningIds), reason, userId }, t);
-        const track = trackOf(g, g.removals);
+        const report = {};
+        const track = trackOf(g, g.removals, report);
+        report.fixes = { applied: g.fixReport.map((f) => ({ stepId: f.stepId, caught: f.caught, name: nameOf(f.stepId) })), warnings };
+        Object.assign(report, await labelsAndDistance(did, track));
+        // What each stage did is kept; it is judged when shown, so a changed limit needs no new run.
+        await run('UPDATE positional_runs SET stages = :stages WHERE id = :id', { id: runRow.id, stages: JSON.stringify({ report, window: g.window }) }, t);
         await run('DELETE FROM position_samples WHERE dive_id = :did', { did }, t);
         const cols = [['dive_id', 'int'], ['recorded_at', 'timestamptz'], ['latitude', 'float8'], ['longitude', 'float8'], ['utm_zone', 'int2'],
             ['easting', 'float8'], ['northing', 'float8'], ['easting_raw', 'float8'], ['northing_raw', 'float8'], ['depth_m', 'float8'],
@@ -768,6 +775,141 @@ async function withdrawCleaning(did, decisionId, reason, userId) {
     return { withdrawn: decisionId, ...result };
 }
 
+// ---------------------------------------------------------------------------------- process stages
+
+/** Stage 8 and 9 of a run: the lines and stops against the track, and how far each second moved. */
+async function labelsAndDistance(did, track) {
+    const seconds = [...track.keys()];
+    const first = seconds[0]; const last = seconds[seconds.length - 1];
+    const lines = await linesOf(did);
+    const [{ n: stops }] = await q(`SELECT COUNT(*)::int AS n FROM transect_segments g JOIN transects x ON x.id = g.transect_id WHERE x.dive_id = :did`, { did });
+    const empty = []; const clipped = [];
+    for (const l of lines) {
+        if (first === undefined || l.end < first || l.start > last) { empty.push(l.label); continue; }
+        if (l.start < first) clipped.push({ line: l.label, which: 'start', at: first });
+        if (l.end > last) clipped.push({ line: l.label, which: 'end', at: last });
+    }
+    let prev = null; let fast = 0; let fastAt = null; let max = { m: 0, at: null }; let noLatLon = 0;
+    for (const [sec, r] of track) {
+        if (r.latitude === null || r.latitude === undefined) noLatLon += 1;
+        if (prev && r.x !== null && prev.x !== null) {
+            const m = Math.hypot(r.x - prev.x, r.y - prev.y);
+            if (m > stagesOf.LIMITS.fastMPerS) { fast += 1; if (fastAt === null) fastAt = sec; }
+            if (m > max.m) max = { m, at: sec };
+        }
+        prev = r;
+    }
+    return { labels: { lines: lines.length, stops, empty, clipped }, distance: { fast, fastAt, maxStepM: Math.round(max.m * 100) / 100, maxAt: max.at, noLatLon } };
+}
+
+const SETTING_NAMES = { outlierLimitM: 'Largest move in a second (m)', smoothWindow: 'Smoothing window (seconds)' };
+
+/** The processing settings changed on a cruise, in force or (with `all`) every one, for the record. */
+async function settingsOf(projectId, { all = false } = {}) {
+    return q(`SELECT s.id, s.scope, s.key, s.value, s.reason, s.created_at AS "createdAt", cu.name AS "createdBy",
+                     s.withdrawn_at AS "withdrawnAt", wu.name AS "withdrawnBy", s.withdrawn_reason AS "withdrawnReason"
+                FROM positional_settings s LEFT JOIN users cu ON cu.user_id = s.created_by_user_id LEFT JOIN users wu ON wu.user_id = s.withdrawn_by_user_id
+               WHERE s.project_id = :projectId ${all ? '' : 'AND s.withdrawn_at IS NULL'} ORDER BY s.created_at, s.id`, { projectId });
+}
+
+/**
+ * The settings one dive is processed with: for each, the cruise's value, then the dive's, then any
+ * stretch's, the most particular winning and the newest among equals. A setting changed on a
+ * stretch becomes (second) => value; `overrides` is what the run records.
+ */
+async function settingsFor(projectId, did) {
+    const rows = (await settingsOf(projectId)).filter((r) => !r.scope?.diveIds?.length || r.scope.diveIds.includes(did));
+    const rank = (r) => (r.scope?.from || r.scope?.to ? 2 : r.scope?.diveIds?.length ? 1 : 0);
+    // Only a run with changed settings records them, so older runs still compare as unchanged.
+    const out = rows.length ? { overrides: rows.map((r) => ({ id: r.id, key: r.key, value: r.value, scope: r.scope })) } : {};
+    for (const key of Object.keys(SETTING_NAMES)) {
+        const mine = rows.filter((r) => r.key === key).sort((a, b) => (rank(a) - rank(b)) || (new Date(a.createdAt) - new Date(b.createdAt)));
+        if (!mine.length) continue;
+        const flat = mine.filter((r) => rank(r) < 2);
+        const base = flat.length ? flat[flat.length - 1].value : DEFAULTS[key];
+        const stretches = mine.filter((r) => rank(r) === 2).map((r) => ({ from: r.scope.from ? secondOf(new Date(r.scope.from)) : -Infinity, to: r.scope.to ? secondOf(new Date(r.scope.to)) : Infinity, value: r.value }));
+        out[key] = stretches.length ? (sec) => { let v = base; for (const st of stretches) if (sec >= st.from && sec <= st.to) v = st.value; return v; } : base;
+    }
+    return out;
+}
+
+/** Change a processing setting for the whole cruise, some dives, or a stretch. */
+async function addSetting(projectId, { key, value, scope = {}, reason }, userId) {
+    if (!SETTING_NAMES[key]) throw new StepError('That is not a setting MARP has.');
+    const v = Number(value);
+    if (!Number.isFinite(v) || v <= 0) throw new StepError(`${SETTING_NAMES[key]} must be a number above 0.`);
+    if (key === 'smoothWindow' && (!Number.isInteger(v) || v % 2 === 0)) throw new StepError('The smoothing window is an odd number of seconds, like 21.');
+    if (!String(reason ?? '').trim()) throw new StepError('Say why, so it is kept with the setting.');
+    await checkScope(projectId, scope);
+    const [row] = await q(`INSERT INTO positional_settings (project_id, scope, key, value, reason, created_by_user_id) VALUES (:projectId, :scope, :key, :v, :reason, :userId) RETURNING id`,
+        { projectId, scope: JSON.stringify(scope), key, v, reason: String(reason).trim(), userId });
+    return { id: row.id };
+}
+
+async function withdrawSetting(projectId, id, reason, userId) {
+    const [row] = await q(`UPDATE positional_settings SET withdrawn_at = NOW(), withdrawn_by_user_id = :userId, withdrawn_reason = :reason
+                            WHERE id = :id AND project_id = :projectId AND withdrawn_at IS NULL RETURNING id`, { id, projectId, userId, reason: String(reason ?? '').trim() || 'Withdrawn' });
+    if (!row) throw new StepError('There is no such setting in force.', 404);
+    return { withdrawn: id };
+}
+
+/** Somebody looked at a stage on the dive's current run and says it is right. */
+async function reviewStage(did, stage, note, userId) {
+    if (!stagesOf.STAGES.some((x) => x.key === stage)) throw new StepError('There is no such stage.', 404);
+    const now = await currentRun(did);
+    await q(`INSERT INTO positional_stage_reviews (dive_id, run_id, stage, note, reviewed_by_user_id) VALUES (:did, :runId, :stage, :note, :userId) RETURNING id`,
+        { did, runId: now.id, stage, note: String(note ?? '').trim() || null, userId });
+    return { reviewed: stage, runId: now.id };
+}
+
+/**
+ * Every dive of a cruise against every stage: the latest run's results and checks, who looked at
+ * which stage, and whether the dive needs running again (and why, in a few words).
+ */
+async function processView(projectId) {
+    const p = await project(projectId);
+    const dives = await q(`SELECT d.id, d.dive_number AS dive, d.start_utc AS start, d.end_utc AS "end",
+                                  (SELECT COUNT(*)::int FROM position_samples ps WHERE ps.dive_id = d.id AND ps.run_id IS NULL) AS imported
+                             FROM dives d WHERE d.project_id = :projectId
+                            ORDER BY CASE WHEN d.dive_number ~ '^[0-9]+$' THEN d.dive_number::int END, d.dive_number`, { projectId });
+    const ids = dives.map((d) => d.id);
+    const latest = ids.length ? await q(`SELECT DISTINCT ON (dive_id) * FROM positional_runs WHERE dive_id IN (:ids) ORDER BY dive_id, started_at DESC, id DESC`, { ids }) : [];
+    const reviews = ids.length ? await q(`SELECT r.dive_id, r.run_id, r.stage, r.note, r.reviewed_at, u.name FROM positional_stage_reviews r
+                                           LEFT JOIN users u ON u.user_id = r.reviewed_by_user_id WHERE r.dive_id IN (:ids) ORDER BY r.reviewed_at`, { ids }) : [];
+    const runIds = [...new Set(reviews.map((r) => r.run_id).filter(Boolean))];
+    const reviewRuns = runIds.length ? await q('SELECT * FROM positional_runs WHERE id IN (:runIds)', { runIds }) : [];
+    const steps = await stepsOf(projectId);
+    const stepIds = JSON.stringify(steps.map((x) => x.id).sort((a, b) => a - b));
+    const lastRead = (await q('SELECT MAX(read_at) AS at FROM raw_files WHERE project_id = :projectId', { projectId }))[0]?.at;
+    const settings = await settingsOf(projectId);
+    const out = [];
+    for (const d of dives) {
+        const run = latest.find((r) => r.dive_id === d.id) || null;
+        let needs = null;
+        if (d.imported) needs = null;
+        else if (!run) needs = d.start ? 'not run yet' : 'no start or end time';
+        else if (run.status === 'failed') needs = 'last run failed';
+        else if (JSON.stringify((run.fixes_applied || []).map((f) => f.stepId).sort((a, b) => a - b)) !== stepIds) needs = 'fixes changed';
+        else {
+            const mine = settings.filter((x) => !x.scope?.diveIds?.length || x.scope.diveIds.includes(d.id)).map((x) => x.id).sort((a, b) => a - b);
+            const had = (run.settings?.overrides || []).map((x) => x.id).sort((a, b) => a - b);
+            if (JSON.stringify(mine) !== JSON.stringify(had)) needs = 'settings changed';
+            else if (lastRead && new Date(lastRead) > new Date(run.started_at)) needs = 'files read again';
+            else if (!run.stages?.report) needs = 'run again for stages';
+        }
+        const looked = {};
+        for (const r of reviews.filter((x) => x.dive_id === d.id)) {
+            const was = reviewRuns.find((x) => x.id === r.run_id);
+            looked[r.stage] = { by: r.name, at: r.reviewed_at, note: r.note, changed: run && was ? whatChanged(was, run) : [] };
+        }
+        out.push({ id: d.id, dive: d.dive, imported: d.imported > 0, start: d.start, end: d.end, needs,
+            run: run ? { id: run.id, status: run.status, error: run.error, source: run.source, at: run.finished_at || run.started_at } : null,
+            stages: run?.status === 'succeeded' && run.stages?.report ? stagesOf.judge(run.stages.report, run.stages.window) : {}, looked });
+    }
+    return { project: p, stages: stagesOf.STAGES, limits: stagesOf.LIMITS, defaults: { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow },
+        settingNames: SETTING_NAMES, settings, dives: out };
+}
+
 // ---------------------------------------------------------------------------------- cleaned marks
 
 /**
@@ -912,5 +1054,5 @@ module.exports = {
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
-    cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines,
+    cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
 };

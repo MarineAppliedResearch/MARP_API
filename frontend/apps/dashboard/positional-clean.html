@@ -736,6 +736,10 @@
       if (rawWanted) { rawLayer.addTo(map); loadRaw(); }
       if (wanted(SHIP_KEY, true)) shipLayer.addTo(map);
       if (wanted(DEPTH_KEY, false)) depthLayer.addTo(map);
+      // Opened at a second (from the Process page): that second selected, in the middle of the map.
+      const at = Number(params.get('second'));
+      const near = Number.isInteger(at) ? state.view.track.reduce((best, r) => (r.lat !== null && (!best || Math.abs(r.second - at) < Math.abs(best.second - at)) ? r : best), null) : null;
+      if (near) { map.setView([near.lat, near.lon], Math.max(map.getZoom(), 19)); setSelection(new Set([near.second])); }
       channel.postMessage({ type: 'hello', diveId, from: me });
     }).catch(showError);
   }

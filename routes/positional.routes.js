@@ -86,8 +86,8 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.saveSetup(id(req.params.projectId, 'projectId'), { vehicleId: Number(req.body?.vehicleId), utmZone: Number(req.body?.utmZone) }, userOf(req))));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/tables/:kind', 'Paste or upload a dive, line or stop table',
-        'Rows as CSV, or pasted from a spreadsheet (tab-separated), in `text`. Column names are matched loosely. Nothing is saved when any row cannot be read; `problems` says which and why.',
-        step((req) => service.importTable(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), String(req.body?.text ?? ''))));
+        'Rows as CSV, or pasted from a spreadsheet (tab-separated), in `text`. Column names are matched loosely. Nothing is saved when any row cannot be read; `problems` says which and why. A row ending before it starts on the same date is listed in `pastMidnight`; sending again with `pastMidnight: true` moves those ends to the next day and notes it on the row.',
+        step((req) => service.importTable(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), String(req.body?.text ?? ''), { pastMidnight: req.body?.pastMidnight === true })));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/rows/:kind', 'Add one dive, line or stop',
         'One row typed on the page: dive, line, type, startDate, startTime, endDate, endTime, notes.',
@@ -232,6 +232,26 @@ module.exports = function registerPositionalRoutes(app) {
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaned/withdraw', 'Take back a dive\'s cleaned mark',
         'An optional `reason`. The mark is kept, with who took it back and why.',
         step((req) => service.unmarkCleaned(id(req.params.diveId, 'diveId'), req.body?.reason, userOf(req))));
+
+    route('get', 'projects:read', '/api/positional/projects/:projectId/process', 'Every dive against every stage',
+        "For each dive: the latest run's stages (what each did, its check, a short value), who looked at which stage and whether anything changed since, and whether the dive needs running again and why. With the stage list, the check limits and the processing settings in force.",
+        step((req) => service.processView(id(req.params.projectId, 'projectId'))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/stages/:stage/review', 'Say a stage is right',
+        "An optional `note`. Recorded against the dive's current run; a later change to what went into the dive asks for another look.",
+        step((req) => service.reviewStage(id(req.params.diveId, 'diveId'), String(req.params.stage), req.body?.note, userOf(req))));
+
+    route('get', 'projects:read', '/api/positional/projects/:projectId/settings', "A cruise's processing settings",
+        'Settings changed for the cruise, a dive or a stretch: in force, or with `all=true` every one, withdrawn included.',
+        step((req) => service.settingsOf(id(req.params.projectId, 'projectId'), { all: req.query.all === 'true' })));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/settings', 'Change a processing setting',
+        '`key` (outlierLimitM or smoothWindow), `value`, `scope` ({} the cruise, {diveIds}, optionally with from/to for a stretch) and `reason`. The dives it touches need running again.',
+        step((req) => service.addSetting(id(req.params.projectId, 'projectId'), req.body || {}, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/settings/:settingId/withdraw', 'Withdraw a processing setting',
+        'An optional `reason`. The setting is kept, with who withdrew it and why.',
+        step((req) => service.withdrawSetting(id(req.params.projectId, 'projectId'), id(req.params.settingId, 'settingId'), req.body?.reason, userOf(req))));
 
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));

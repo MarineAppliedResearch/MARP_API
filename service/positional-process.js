@@ -204,30 +204,39 @@ function distances(rows, xField = 'x', yField = 'y') {
  * of the dive (it did, on an aborted dive in the test survey). A lone spike is still dropped.
  *
  * @param {Map<number, object>} rows - In time order, with x and y.
- * @param {number} limitM
+ * @param {number|Function} limitM - Metres per second; or (second) => metres, for a limit set on a stretch.
  * @param {number} [reanchorCount]
+ * @param {{repeats: number[], jumps: number[]}} [notes] - Filled with the keys dropped, by why.
  * @returns {Map<number, object>}
  */
-function dropOutliers(rows, limitM, reanchorCount = DEFAULTS.reanchorCount) {
+function dropOutliers(rows, limitM, reanchorCount = DEFAULTS.reanchorCount, notes = null) {
+    const limitAt = typeof limitM === 'function' ? limitM : () => limitM;
     const out = new Map();
+    const repeats = [];
     let kept = null; // [second, row]
     let run = []; // rejected fresh fixes that agree with each other: [second, row]
     const far = (a, b) => Math.hypot(b[1].x - a[1].x, b[1].y - a[1].y);
     for (const [s, r] of rows) {
         if (!kept) { out.set(s, r); kept = [s, r]; continue; }
         const d = far(kept, [s, r]);
-        if (d <= 1e-11) continue;
-        if (d <= limitM * (s - kept[0])) { out.set(s, r); kept = [s, r]; run = []; continue; }
+        if (d <= 1e-11) { repeats.push(s); continue; }
+        if (d <= limitAt(s) * (s - kept[0])) { out.set(s, r); kept = [s, r]; run = []; continue; }
         // Rejected. Does it carry on the run of rejected fixes, or start a new one?
         const last = run[run.length - 1];
-        if (last && far(last, [s, r]) <= 1e-11) continue; // the log repeating a rejected fix
-        if (last && far(last, [s, r]) <= limitM * (s - last[0])) run.push([s, r]);
+        if (last && far(last, [s, r]) <= 1e-11) { repeats.push(s); continue; } // the log repeating a rejected fix
+        if (last && far(last, [s, r]) <= limitAt(s) * (s - last[0])) run.push([s, r]);
         else run = [[s, r]];
         if (run.length >= reanchorCount) {
             for (const [rs, rr] of run) out.set(rs, rr);
             kept = run[run.length - 1];
             run = [];
         }
+    }
+    if (notes) {
+        // A repeat that was later kept by a re-anchoring run is not dropped.
+        notes.repeats = repeats.filter((k) => !out.has(k));
+        const rep = new Set(notes.repeats);
+        notes.jumps = [...rows.keys()].filter((k) => !out.has(k) && !rep.has(k));
     }
     return new Map([...out].sort((a, b) => a[0] - b[0]));
 }
@@ -287,6 +296,35 @@ function smooth(values, window) {
 }
 
 /**
+ * Smoothing where the window is set per stretch: each second takes its value from the smoothing
+ * with its own window, so a stretch smoothed differently does not change the rest of the dive.
+ */
+function smoothAlong(values, seconds, windowOf) {
+    if (typeof windowOf !== 'function') return smooth(values, windowOf);
+    const wins = seconds.map((s) => windowOf(s));
+    const by = new Map([...new Set(wins)].map((w) => [w, smooth(values, w)]));
+    return values.map((_, i) => by.get(wins[i])[i]);
+}
+
+/** Consecutive keys (no more than `gap` apart) as stretches: [{start, end, n}]. */
+function stretchesIn(keys, gap = 1) {
+    const sorted = [...keys].sort((a, b) => a - b);
+    const out = [];
+    for (const k of sorted) {
+        const last = out[out.length - 1];
+        if (last && k - last.end <= gap) { last.end = k; last.n += 1; } else out.push({ start: k, end: k, n: 1 });
+    }
+    return out;
+}
+
+/** The longest stretch, as {start (whole second), seconds}; null when there is none. */
+function longest(stretches) {
+    if (!stretches.length) return null;
+    const l = stretches.reduce((a, b) => ((b.end - b.start) > (a.end - a.start) ? b : a));
+    return { start: Math.floor(l.start), seconds: Math.round((l.end - l.start + 1) * 10) / 10, n: l.n };
+}
+
+/**
  * One dive's main run: SM (or Hypack) positions and OSD sensors to a smoothed per-second track.
  *
  * @param {object} input
@@ -294,19 +332,33 @@ function smooth(values, window) {
  * @param {object[]} input.sensors - Sensor readings, the same.
  * @param {{start: number, end: number}} input.window - The dive's first and last second (5.8's crop).
  * @param {object} [input.settings] - {outlierLimitM, smoothWindow, outlierRule, reanchorCount, timing}; outlierRule '5.8'
- *   and timing '5.8' are for the R17 check only.
+ *   and timing '5.8' are for the R17 check only. outlierLimitM and smoothWindow may be (second) => value,
+ *   for a setting changed on a stretch.
+ * @param {object} [input.report] - When given, filled with what each stage did (the Process page's stages).
  * @returns {Map<number, object>} By second: x/y (smoothed), x_raw/y_raw (filled, before smoothing),
  *   the OSD readings, and origin ('measured' or 'filled').
  */
-function processDive({ positions, sensors, window, settings = {} }) {
+function processDive({ positions, sensors, window, settings = {}, report = null }) {
     const { outlierLimitM, smoothWindow, outlierRule, reanchorCount, timing } = { ...DEFAULTS, ...settings };
     const parts = timing === '5.8'
         ? perSecond58({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount })
-        : perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount });
+        : perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount, report });
     const { osd, track, filled } = parts;
     const seconds = [...track.keys()];
-    const xs = smooth(seconds.map((s) => track.get(s).x), smoothWindow);
-    const ys = smooth(seconds.map((s) => track.get(s).y), smoothWindow);
+    const xs = smoothAlong(seconds.map((s) => track.get(s).x), seconds, smoothWindow);
+    const ys = smoothAlong(seconds.map((s) => track.get(s).y), seconds, smoothWindow);
+    if (report) {
+        // Fill: how much of the dive is made up, and the longest stretch made up in one go.
+        report.fill = { seconds: seconds.length, filled: filled.size, filledPct: seconds.length ? Math.round((filled.size / seconds.length) * 1000) / 10 : 0,
+            longestGap: longest(stretchesIn(filled)) };
+        // Smooth: the furthest smoothing moved any second from the filled track.
+        let far = { m: 0, second: null }; let over = 0;
+        seconds.forEach((s, i) => { const d = Math.hypot(xs[i] - track.get(s).x, ys[i] - track.get(s).y); if (d > 5) over += 1; if (d > far.m) far = { m: d, second: s }; });
+        report.smooth = { maxShiftM: Math.round(far.m * 100) / 100, at: far.second, over };
+        // Sensors: the seconds with a position and no sensor readings.
+        const missing = seconds.filter((s) => { const o = osd.get(s); return !o || o.heading === null || o.heading === undefined; });
+        report.sensors = { missing: missing.length, longestGap: longest(stretchesIn(missing)) };
+    }
 
     // Joined by second; a second with no OSD keeps its position and has no readings.
     const out = new Map();
@@ -336,14 +388,27 @@ function perSecond58({ positions, sensors, window, outlierLimitM, outlierRule, r
  * to each exact second. A reading up to a second outside the window still shapes the seconds at its
  * edges.
  */
-function perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount }) {
+function perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount, report = null }) {
     const near = (rs) => rs.filter((r) => { const e = exactOf(r.stamped_at); return e >= window.start - 1 && e <= window.end + 1; });
     const o = atEachSecond(near(sensors), SENSOR_FIELDS, new Set(['heading']));
     const osd = fill(crop(o.rows, window.start, window.end), SENSOR_FIELDS, new Set(['heading'])).rows;
 
-    const byTime = new Map(inTimeOrder(near(positions)).filter((r) => r.x !== null && r.x !== undefined && r.y !== null && r.y !== undefined)
-        .map((r) => [exactOf(r.stamped_at), r]));
-    const kept = outlierRule === '5.8' ? dropOutliers58(byTime, outlierLimitM) : dropOutliers(byTime, outlierLimitM, reanchorCount);
+    const inside = near(positions);
+    const withXY = inTimeOrder(inside).filter((r) => r.x !== null && r.x !== undefined && r.y !== null && r.y !== undefined);
+    const byTime = new Map(withXY.map((r) => [exactOf(r.stamped_at), r]));
+    const notes = { repeats: [], jumps: [] };
+    const kept = outlierRule === '5.8' ? dropOutliers58(byTime, outlierLimitM) : dropOutliers(byTime, outlierLimitM, reanchorCount, notes);
+    if (report) {
+        const times = inside.map((r) => exactOf(r.stamped_at));
+        report.crop = { readings: positions.length, inside: inside.length, outside: positions.length - inside.length, windowSeconds: window.end - window.start + 1,
+            firstReading: times.length ? Math.floor(Math.min(...times)) : null, lastReading: times.length ? Math.floor(Math.max(...times)) : null };
+        report.repeats = { readings: withXY.length, sameTime: withXY.length - byTime.size, noXY: inside.length - withXY.length, repeated: notes.repeats.length,
+            repeatedPct: withXY.length ? Math.round((notes.repeats.length / withXY.length) * 1000) / 10 : 0 };
+        const jumpStretches = stretchesIn(notes.jumps, 2);
+        report.jumps = { removed: notes.jumps.length, removedPct: byTime.size ? Math.round((notes.jumps.length / byTime.size) * 1000) / 10 : 0,
+            stretches: jumpStretches.length, longest: longest(jumpStretches),
+            where: jumpStretches.slice(0, 200).map((x) => [Math.floor(x.start), Math.ceil(x.end)]) };
+    }
     const p = atEachSecond([...kept.values()], ['x', 'y']);
     const { rows: track, filled } = fill(crop(p.rows, window.start, window.end), ['x', 'y']);
     for (const s of track.keys()) if (!p.measured.has(s)) filled.add(s);
@@ -386,5 +451,5 @@ function withLatLon(track, utmZone) {
 
 module.exports = {
     DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, exactOf, atEachSecond, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
-    rollingMean, smooth, processDive, applyCleaning, withLatLon,
+    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, withLatLon,
 };

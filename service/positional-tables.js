@@ -105,13 +105,16 @@ const yes = (v) => ['1', 'true', 'yes', 'y', '-1'].includes(String(v ?? '').trim
  *
  * @param {'dives'|'lines'|'stops'} kind
  * @param {string} text - Pasted or uploaded.
- * @returns {{rows: object[], problems: string[]}} Rows: {dive, line?, type?, types?, start, end, notes,
- *   doNotProcess?}. Each problem names the row (counting the header as row 1, as a spreadsheet does).
+ * @param {{pastMidnight?: boolean}} [options] - pastMidnight: a row ending before it starts on the same
+ *   date is taken to have run past midnight, its end moved to the next day and the move noted on it.
+ * @returns {{rows: object[], problems: string[], pastMidnight: number[]}} Rows: {dive, line?, type?, types?,
+ *   start, end, notes, doNotProcess?}. Each problem names the row (counting the header as row 1, as a
+ *   spreadsheet does); pastMidnight lists the rows that end before they start on the same date.
  */
-function parseTable(kind, text) {
+function parseTable(kind, text, options = {}) {
     const { header, rows } = parseDelimited(text);
     const problems = [];
-    if (!header.length) return { rows: [], problems: ['There is nothing to read.'] };
+    if (!header.length) return { rows: [], problems: ['There is nothing to read.'], pastMidnight: [] };
     const cols = {
         dive: column(header, 'Dive', 'Dive Number', 'Dive No'),
         line: column(header, 'Line', 'Transect', 'Line Number', 'Label'),
@@ -126,9 +129,11 @@ function parseTable(kind, text) {
     if (kind === 'stops' && cols.dive < 0 && cols.lineId < 0) problems.push('The table needs a "Dive" and "Line" column, or a "Line ID" column like 1_940.');
     const hasTimes = (cols.startSec >= 0 || (cols.startDate >= 0 && cols.startTime >= 0)) && (cols.endSec >= 0 || (cols.endDate >= 0 && cols.endTime >= 0));
     if (!hasTimes) problems.push('The table needs start and end times: Bsec and Esec, or a start date and time and an end date and time (for example BDate, BTC, EDate, ETC).');
-    if (problems.length) return { rows: [], problems };
+    if (problems.length) return { rows: [], problems, pastMidnight: [] };
 
     const out = [];
+    const pastMidnight = [];
+    const hhmm = (d) => d.toISOString().slice(11, 16);
     rows.forEach((r, i) => {
         const n = i + 2;
         const start = momentFrom(r, cols, 'start');
@@ -136,6 +141,13 @@ function parseTable(kind, text) {
         if (!start || !end) { problems.push(`Row ${n}: the start or end time cannot be read.`); return; }
         // An end earlier than its start crossed midnight in a table with one date column.
         if (end < start && cols.endSec < 0 && cols.endDate === cols.startDate) end = new Date(end.getTime() + 86400000);
+        // A dive past midnight whose end was written with the start's date (Isaac, 2026-12-22): asked
+        // about, never moved silently; moved to the next day only when the person says so.
+        let moved = false;
+        if (end < start && start.toISOString().slice(0, 10) === end.toISOString().slice(0, 10)) {
+            if (options.pastMidnight) { end = new Date(end.getTime() + 86400000); moved = true; }
+            else { pastMidnight.push(n); problems.push(`Row ${n}: ends ${hhmm(end)} before it starts ${hhmm(start)} on the same date. Past midnight?`); return; }
+        }
         if (end < start) { problems.push(`Row ${n}: ends before it starts.`); return; }
         let dive = cols.dive >= 0 ? String(r[cols.dive] ?? '').trim() : '';
         let line = cols.line >= 0 ? String(r[cols.line] ?? '').trim() : '';
@@ -146,7 +158,9 @@ function parseTable(kind, text) {
         // 1.00 in an Access export is dive 1.
         if (/^\d+\.0+$/.test(dive)) dive = String(parseInt(dive, 10));
         if (!dive) { problems.push(`Row ${n}: has no dive.`); return; }
-        const row = { dive, start, end, notes: cols.notes >= 0 ? (String(r[cols.notes] ?? '').trim() || null) : null };
+        const given = cols.notes >= 0 ? (String(r[cols.notes] ?? '').trim() || null) : null;
+        const note = moved ? 'End moved to the next day: ran past midnight.' : null;
+        const row = { dive, start, end, notes: [given, note].filter(Boolean).join(' ') || null };
         if (kind !== 'dives') {
             if (!line) { problems.push(`Row ${n}: has no line.`); return; }
             row.line = line;
@@ -162,7 +176,7 @@ function parseTable(kind, text) {
         }
         out.push(row);
     });
-    return { rows: out, problems };
+    return { rows: out, problems, pastMidnight };
 }
 
 module.exports = { SEGMENT_TYPES, key, parseDelimited, parseTable };
