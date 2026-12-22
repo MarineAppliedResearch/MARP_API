@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Cleaning map</title>
+  <!-- #405, R11: removing tracking errors from a processed dive. One window of two: this is the
+       map; positional-seconds.html is the dive's seconds as a table, for the other screen. What is
+       selected in either shows in both (R11a). Every library is served by MARP; base-map tiles come
+       through MARP's tile cache, so a viewed area works offline. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css"/>
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <style>
+    body { margin: 0; }
+    .shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    .topbar h1 { font-size: 17px; }
+    .topbar { padding: 10px 14px; }
+    .topbar .tools { flex-shrink: 0; }
+    .topbar .seg button, .topbar .btn { white-space: nowrap; }
+    .work { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
+    #map { min-height: 0; background: var(--navy-1000); }
+    #map.selecting { cursor: crosshair; }
+    .side { border-left: 1px solid var(--hairline); background: var(--navy-900); overflow-y: auto; padding: 14px; display: grid; gap: 12px; align-content: start; }
+    .side h5 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--white); }
+    .side p { margin: 0 0 6px; font-size: 12.5px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .card { background: var(--card-flat); border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 10px 12px; }
+    .msg { padding: 9px 12px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
+    .msg.warn { border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); color: var(--amber-300); }
+    .warn-text { color: var(--amber-300); }
+    .ok-text { color: var(--green-400); }
+    .inp { width: 100%; box-sizing: border-box; }
+    .row-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
+    .linkbtn:hover { text-decoration: underline; }
+    .stretch { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .stretch:first-child { border-top: 0; }
+    .decision { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+    .decision:first-child { border-top: 0; }
+    .decision .who { color: var(--muted); }
+    .decision.undone { opacity: .6; }
+    .legend { display: grid; grid-template-columns: 18px 1fr; gap: 4px 8px; align-items: center; font-size: 12px; }
+    .legend svg { display: block; }
+    kbd { font: 11px ui-monospace, Consolas, monospace; padding: 1px 5px; border: 1px solid var(--hairline-2); border-radius: 4px; background: var(--sunk); color: var(--white); }
+    .tut-guide { border: 1px solid var(--hairline-2); border-left: 3px solid var(--cyan-400); background: var(--card-flat); padding: 10px 12px; border-radius: var(--r-sm); font-size: 12.5px; }
+    .tut-guide b { color: var(--white); }
+    /* The box being drawn over the map. */
+    .pick-box { position: absolute; z-index: 650; border: 1px dashed var(--cyan-300); background: color-mix(in srgb, var(--cyan-300) 10%, transparent); pointer-events: none; }
+    /* Leaflet's controls, in the family's colours. */
+    .leaflet-container { font-family: var(--body-font); }
+    .leaflet-control-layers, .leaflet-bar a { background: var(--navy-900); color: var(--text); border-color: var(--hairline-2); }
+    .leaflet-control-layers-expanded { color: var(--text); }
+    .leaflet-bar a:hover { background: var(--navy-800); color: var(--white); }
+    .leaflet-control-attribution { background: rgba(3, 16, 31, .7) !important; color: var(--muted); }
+    .leaflet-control-attribution a { color: var(--cyan-300); }
+    .leaflet-tooltip { background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); font-size: 12px; }
+    .leaflet-tooltip-top:before { border-top-color: var(--border-strong); }
+    @media (max-width: 900px) { .work { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } .side { border-left: 0; border-top: 1px solid var(--hairline); } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="heading"><h1 id="pageTitle">Cleaning map</h1><div class="sub" id="pageSub"></div></div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="What dragging on the map does">
+          <button type="button" id="toolMove" class="on" title="Drag to move the map. Click points to select them."><i class="bi bi-arrows-move"></i> Move</button>
+          <button type="button" id="toolBox" title="Drag a box to select every point in it. Ctrl adds another box."><i class="bi bi-bounding-box"></i> Select with a box</button>
+        </div>
+        <button class="btn sm" type="button" id="openTable"><i class="bi bi-table"></i> Open the seconds table</button>
+        <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
+        <a class="btn sm" id="backLink" href="/apps/dashboard/positional.html"><i class="bi bi-arrow-left"></i> Positional processing</a>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes" aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="work">
+      <div id="map"></div>
+      <aside class="side">
+        <div class="msg err" id="error" hidden></div>
+        <div class="tut-guide" id="guide" hidden></div>
+        <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
+        <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
+        <div class="card"><h5>Key</h5><div class="legend" id="legend"></div></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+  'use strict';
+  const API = '/api/v2/positional';
+  const params = new URLSearchParams(location.search);
+  const diveId = Number(params.get('dive'));
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clock = (second) => new Date((second + 946684800) * 1000).toISOString().slice(11, 19);
+  const when = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 16) : '');
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  async function api(path, options = {}) {
+    const init = { credentials: 'same-origin', ...options };
+    if (options.json !== undefined) { init.method = init.method || 'POST'; init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(options.json); }
+    const r = await fetch(`${API}/${path}`, init);
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  function showError(e) { $('error').textContent = e ? (e.message || String(e)) : ''; $('error').hidden = !e; }
+  const act = (fn) => async (...a) => { showError(null); try { await fn(...a); } catch (e) { showError(e); } };
+
+  // ------------------------------------------------------------------ colours
+  /* A line's colour is its identity: a fixed order, and never a status colour (green, amber and
+     red mean done, warning and failed across the family). Text never wears these. The base maps
+     are pale, so these are the family's mid and deep steps, with neighbours in different hues. */
+  const LINE_TOKENS = ['--blue-500', '--violet-400', '--mint-500', '--cyan-500', '--violet-500', '--blue-400', '--mint-400', '--cyan-400', '--violet-300'];
+  const C = {};
+  function readColours() {
+    C.lines = LINE_TOKENS.map(token);
+    C.between = token('--grey-400'); C.white = token('--white'); C.pick = token('--cyan-300');
+    C.raw = token('--muted'); C.ground = token('--navy-1000'); C.focus = token('--cyan-400');
+  }
+
+  // ------------------------------------------------------------------ the map
+  const MAX_ZOOM = 23;
+  const map = L.map('map', { renderer: L.canvas({ tolerance: 4 }), maxZoom: MAX_ZOOM, boxZoom: false }).setView([36, -121], 6);
+  const tiles = (layer, nativeZoom, options) => L.tileLayer(`/api/v2/position/tiles/${layer}/{z}/{x}/{y}`, { maxZoom: MAX_ZOOM, maxNativeZoom: nativeZoom, ...options });
+  const BASEMAPS = {
+    'Ocean (Esri)': tiles('ocean', 13, { attribution: 'Tiles &copy; Esri, GEBCO, NOAA' }),
+    'OpenStreetMap': tiles('osm', 19, { attribution: '&copy; OpenStreetMap contributors' }),
+    'Bathymetry (GEBCO)': tiles('gebco', 12, { attribution: 'Bathymetry &copy; GEBCO Compilation Group' }),
+  };
+  // The same remembered base map as the Dive map, in this browser only.
+  const BASEMAP_KEY = 'marp.diveMap.basemap';
+  let chosen = null; try { chosen = localStorage.getItem(BASEMAP_KEY); } catch (e) { /* the default */ }
+  (BASEMAPS[chosen] || BASEMAPS['Ocean (Esri)']).addTo(map);
+  map.on('baselayerchange', (e) => { try { localStorage.setItem(BASEMAP_KEY, e.name); } catch (err) { /* not kept */ } });
+
+  /** One processed second: an arrow pointing the ROV's heading (0 is north, clockwise). */
+  const Arrow = L.CircleMarker.extend({
+    _updatePath() {
+      const r = this._renderer;
+      if (!r._drawing || this._empty()) return;
+      const ctx = r._ctx; const p = this._point; const s = this._radius;
+      const h = ((this.options.heading ?? 0) * Math.PI) / 180;
+      const at = (turn, len) => [p.x + Math.sin(h + turn) * len, p.y - Math.cos(h + turn) * len];
+      ctx.beginPath();
+      if (this.options.heading === null || this.options.heading === undefined) ctx.arc(p.x, p.y, s, 0, Math.PI * 2);
+      else { ctx.moveTo(...at(0, s * 1.7)); ctx.lineTo(...at(2.45, s)); ctx.lineTo(...at(Math.PI, s * 0.35)); ctx.lineTo(...at(-2.45, s)); ctx.closePath(); }
+      r._fillStroke(ctx, this);
+    },
+  });
+
+  const trackLayer = L.featureGroup().addTo(map);
+  const rawLayer = L.featureGroup();
+  const previewLayer = L.featureGroup().addTo(map);
+  const RAW_KEY = 'marp.cleaning.rawFixes';
+  let rawWanted = true; try { rawWanted = localStorage.getItem(RAW_KEY) !== 'off'; } catch (e) { /* default on */ }
+  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Raw tracking fixes': rawLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
+  map.on('overlayadd', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'on'); } catch (err) { /* */ } loadRaw(); } });
+  map.on('overlayremove', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'off'); } catch (err) { /* */ } } });
+
+  // ------------------------------------------------------------------ state
+  const state = { view: null, bySecond: new Map(), markers: new Map(), selected: new Set(), anchor: null, preview: null, rawLoaded: false, lineColour: new Map() };
+  const channel = new BroadcastChannel('marp-cleaning');
+  const me = Math.random().toString(36).slice(2);
+
+  function segmentAt(second) { return state.view.segments.find((g) => second >= g.start && second <= g.end) || null; }
+
+  function styleFor(row) {
+    const sel = state.selected.has(row.second);
+    const seg = segmentAt(row.second);
+    const colour = row.line ? state.lineColour.get(row.line) : C.between;
+    const off = seg && seg.type === 'off';
+    const held = seg && (seg.type === 'stop' || seg.type === 'pull');
+    // Selected: dark with the focus accent round it, which stands out on a pale map and a dark one.
+    if (sel) return { radius: 6, stroke: true, color: C.focus, weight: 2.5, fillColor: C.ground, fillOpacity: 1, opacity: 1 };
+    return {
+      radius: row.line && !off ? 4.5 : 3.5,
+      // A stop or pull has a dark ring; a cleaned second is an outline only.
+      stroke: Boolean(held || row.origin === 'cleaned'),
+      color: held ? C.ground : colour,
+      weight: held ? 1.5 : 2,
+      fillColor: off ? C.between : colour,
+      // Filled-in seconds are a little fainter; cleaned ones are outlines.
+      fillOpacity: row.origin === 'cleaned' ? 0 : (row.origin === 'filled' ? 0.55 : 0.95),
+      opacity: 1,
+    };
+  }
+
+  function drawTrack() {
+    trackLayer.clearLayers(); state.markers.clear();
+    for (const row of state.view.track) {
+      if (row.lat === null) continue;
+      const m = new Arrow([row.lat, row.lon], { ...styleFor(row), heading: row.heading });
+      m.second = row.second;
+      m.bindTooltip(() => tip(row), { direction: 'top', offset: [0, -6] });
+      m.on('click', (e) => { L.DomEvent.stopPropagation(e); clickPoint(row.second, e.originalEvent); });
+      m.addTo(trackLayer);
+      state.markers.set(row.second, m);
+    }
+  }
+
+  function tip(row) {
+    const seg = segmentAt(row.second);
+    const how = { measured: 'measured', filled: 'filled in', cleaned: 'cleaned (straight line)' }[row.origin] || row.origin;
+    return `<b>${clock(row.second)} UTC</b>${row.line ? ` · line ${esc(row.line)}` : ' · between lines'}${seg ? ` · ${esc(seg.type)}` : ''}<br>`
+      + `${how}${row.heading !== null ? ` · heading ${Math.round(row.heading)}°` : ''}${row.depth !== null ? ` · ${row.depth.toFixed(1)} m deep` : ''}${row.moved !== null ? ` · moved ${row.moved} m` : ''}`;
+  }
+
+  function restyle(seconds) {
+    for (const s of seconds) { const m = state.markers.get(s); const row = state.bySecond.get(s); if (m && row) m.setStyle(styleFor(row)); }
+  }
+
+  // ------------------------------------------------------------------ selecting
+  /** Change the selection, redraw what changed, tell the table window, and ask for a preview. */
+  function setSelection(next, { tell = true } = {}) {
+    const changed = new Set([...state.selected, ...next].filter((s) => state.selected.has(s) !== next.has(s)));
+    state.selected = next;
+    restyle(changed);
+    if (tell) channel.postMessage({ type: 'select', diveId, seconds: [...next], from: me });
+    schedulePreview();
+  }
+
+  function clickPoint(second, ev) {
+    const next = new Set(state.selected);
+    if (ev.shiftKey && state.anchor !== null) {
+      // First to last: every second between the two clicks, in time.
+      const [a, b] = [Math.min(state.anchor, second), Math.max(state.anchor, second)];
+      for (const row of state.view.track) if (row.second >= a && row.second <= b) next.add(row.second);
+    } else if (ev.ctrlKey || ev.metaKey) {
+      if (next.has(second)) next.delete(second); else next.add(second);
+      state.anchor = second;
+    } else {
+      next.clear(); next.add(second); state.anchor = second;
+    }
+    setSelection(next);
+  }
+
+  // A box: in "Select with a box", or with Ctrl held in either tool. Ctrl adds to what is selected.
+  let tool = 'move';
+  function setTool(t) {
+    tool = t; $('toolMove').classList.toggle('on', t === 'move'); $('toolBox').classList.toggle('on', t === 'box');
+    $('map').classList.toggle('selecting', t === 'box'); renderGuide();
+  }
+  $('toolMove').onclick = () => setTool('move');
+  $('toolBox').onclick = () => setTool('box');
+
+  (function boxSelect() {
+    const el = $('map'); let start = null; let box = null; let adding = false;
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !(tool === 'box' || e.ctrlKey || e.metaKey)) return;
+      if (e.target.closest('.leaflet-control')) return;
+      e.preventDefault(); e.stopPropagation();
+      map.dragging.disable();
+      adding = e.ctrlKey || e.metaKey;
+      const r = el.getBoundingClientRect(); start = { x: e.clientX - r.left, y: e.clientY - r.top };
+      box = L.DomUtil.create('div', 'pick-box', el); Object.assign(box.style, { left: `${start.x}px`, top: `${start.y}px`, width: '0px', height: '0px' });
+    }, true);
+    window.addEventListener('mousemove', (e) => {
+      if (!start) return;
+      const r = el.getBoundingClientRect(); const x = e.clientX - r.left; const y = e.clientY - r.top;
+      Object.assign(box.style, { left: `${Math.min(x, start.x)}px`, top: `${Math.min(y, start.y)}px`, width: `${Math.abs(x - start.x)}px`, height: `${Math.abs(y - start.y)}px` });
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (!start) return;
+      const r = el.getBoundingClientRect(); const end = { x: e.clientX - r.left, y: e.clientY - r.top };
+      box.remove(); map.dragging.enable();
+      const small = Math.abs(end.x - start.x) < 4 && Math.abs(end.y - start.y) < 4;
+      const bounds = L.latLngBounds(map.containerPointToLatLng([start.x, start.y]), map.containerPointToLatLng([end.x, end.y]));
+      start = null;
+      if (small) return;
+      const next = adding ? new Set(state.selected) : new Set();
+      for (const row of state.view.track) if (row.lat !== null && bounds.contains([row.lat, row.lon])) next.add(row.second);
+      setSelection(next);
+    });
+  }());
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected.size) setSelection(new Set()); });
+
+  // ------------------------------------------------------------------ preview and confirm
+  let previewTimer = null; let previewAsk = 0;
+  function schedulePreview() {
+    clearTimeout(previewTimer); previewLayer.clearLayers(); state.preview = null; renderSelection();
+    if (!state.selected.size) return;
+    previewTimer = setTimeout(preview, 250);
+  }
+  async function preview() {
+    const ask = ++previewAsk; const seconds = [...state.selected];
+    try {
+      const p = await api(`dives/${diveId}/cleaning/preview`, { json: { seconds } });
+      if (ask !== previewAsk) return;
+      state.preview = p; state.previewError = null;
+      previewLayer.clearLayers();
+      // A dark casing under the dashes, so the line reads on any base map.
+      for (const path of p.paths) {
+        if (path.length < 2) continue;
+        L.polyline(path, { color: C.ground, weight: 5, opacity: 0.85, interactive: false }).addTo(previewLayer);
+        L.polyline(path, { color: C.pick, weight: 2.5, dashArray: '6 5', opacity: 1, interactive: false }).addTo(previewLayer);
+      }
+    } catch (e) {
+      if (ask !== previewAsk) return;
+      state.preview = null; state.previewError = e.message;
+    }
+    renderSelection();
+  }
+
+  function renderSelection() {
+    const card = $('selectionCard');
+    if (!state.selected.size) {
+      card.innerHTML = `<h5>Nothing selected</h5><p class="muted">Select the seconds that are tracking errors: click a point, <kbd>Ctrl</kbd>-click to add more,
+        click the first and <kbd>Shift</kbd>-click the last for everything between, or drag a box (<i class="bi bi-bounding-box"></i>, or <kbd>Ctrl</kbd>-drag; <kbd>Ctrl</kbd> adds another box).
+        <kbd>Esc</kbd> clears the selection.</p>`;
+      return;
+    }
+    const p = state.preview;
+    const n = state.selected.size;
+    let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>`;
+    if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
+    else if (!p) body += '<p class="muted">Working out the straight line…</p>';
+    else {
+      const removing = p.stretches.reduce((t, s) => t + s.seconds, 0);
+      body += `<p class="muted small">The dashed line is what will replace ${removing === n ? 'them' : `the ${removing} that will be removed`}: a straight line between the good points either side.</p>`;
+      body += p.stretches.map((s) => `<div class="stretch"><span>${clock(s.start)}${s.seconds > 1 ? `–${clock(s.end)}` : ''} UTC${s.line ? ` · line ${esc(s.line)}` : ''}</span><span>${s.seconds} s</span>
+        <span class="muted">${s.drawn ? `line ${s.lengthM} m · moves the track up to ${s.maxShiftM} m` : '<span class="warn-text">at the start or end of the dive: there is nothing to draw a line from, so these seconds will have no position</span>'}</span><span></span></div>`).join('');
+      if (p.protected.length) body += `<p class="small mt-2">Kept, because a line's first and last points are never removed: ${p.protected.map((x) => `the ${x.which} point of line ${esc(x.line)} (${clock(x.second)})`).join('; ')}.</p>`;
+      body += `<label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: tracking jumped to the ship">
+        <div class="row-btns"><button class="btn primary" type="button" id="confirm"><i class="bi bi-eraser"></i> Remove ${removing} second${removing === 1 ? '' : 's'}</button>
+        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
+    }
+    card.innerHTML = body;
+    if ($('clearSel')) $('clearSel').onclick = () => setSelection(new Set());
+    if ($('confirm')) $('confirm').onclick = act(confirm);
+    renderGuide();
+  }
+
+  async function confirm() {
+    $('confirm').disabled = true; $('confirm').textContent = 'Removing and processing again…';
+    try {
+      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason').value } });
+    } finally { if ($('confirm')) $('confirm').disabled = false; }
+    state.selected = new Set(); previewLayer.clearLayers(); state.preview = null;
+    channel.postMessage({ type: 'changed', diveId, from: me });
+    channel.postMessage({ type: 'select', diveId, seconds: [], from: me });
+    await load({ keepView: true });
+  }
+
+  // ------------------------------------------------------------------ decisions
+  function renderDecisions() {
+    const ds = state.view.decisions;
+    const active = ds.filter((d) => !d.withdrawnAt); const undone = ds.filter((d) => d.withdrawnAt);
+    const one = (d) => `<div class="decision${d.withdrawnAt ? ' undone' : ''}" data-id="${d.id}">
+        <div><b>${d.seconds} second${d.seconds === 1 ? '' : 's'}</b> in ${d.stretches.length} stretch${d.stretches.length === 1 ? '' : 'es'}${d.lines.length ? ` · line${d.lines.length === 1 ? '' : 's'} ${d.lines.map(esc).join(', ')}` : ''}</div>
+        <div class="who">${esc(d.createdBy || 'unknown')} · ${when(d.createdAt)}${d.reason ? ` · ${esc(d.reason)}` : ''}</div>
+        ${d.withdrawnAt ? `<div class="who">Undone by ${esc(d.withdrawnBy || 'unknown')} · ${when(d.withdrawnAt)}${d.withdrawnReason && d.withdrawnReason !== 'Undone' ? ` · ${esc(d.withdrawnReason)}` : ''}</div>` : ''}
+        ${d.changed.length ? `<div class="warn-text mt-1"><i class="bi bi-exclamation-triangle"></i> Needs another look: ${esc(d.changed.join(', and '))} after this was made.</div>` : ''}
+        ${!d.withdrawnAt && d.checkedAt && !d.changed.length ? `<div class="who"><i class="bi bi-check-circle ok-text"></i> Looked at again by ${esc(d.checkedBy || 'unknown')} · ${when(d.checkedAt)}</div>` : ''}
+        <div class="row-btns"><button class="linkbtn" data-show="${d.id}">Show on the map</button>
+        ${d.withdrawnAt ? '' : `<button class="linkbtn" data-undo="${d.id}">Undo</button>${d.changed.length ? `<button class="linkbtn" data-check="${d.id}">Still right</button>` : ''}`}</div></div>`;
+    $('decisions').innerHTML = (active.length ? active.map(one).join('') : '<p class="muted">Nothing removed yet.</p>')
+      + (undone.length ? `<details class="mt-2"><summary class="small muted">Undone (${undone.length})</summary>${undone.map(one).join('')}</details>` : '');
+    $('decisions').querySelectorAll('[data-show]').forEach((b) => { b.onclick = () => showDecision(Number(b.dataset.show)); });
+    $('decisions').querySelectorAll('[data-undo]').forEach((b) => { b.onclick = () => undo(Number(b.dataset.undo)); });
+    $('decisions').querySelectorAll('[data-check]').forEach((b) => { b.onclick = act(() => check(Number(b.dataset.check))); });
+  }
+  function showDecision(id) {
+    const d = state.view.decisions.find((x) => x.id === id); if (!d) return;
+    const pts = d.stretches.flatMap((s) => state.view.track.filter((r) => r.second >= s.start - 1 && r.second <= s.end + 1 && r.lat !== null).map((r) => [r.lat, r.lon]));
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 21 });
+  }
+  /** Undo asks for an optional reason in place, then withdraws the decision and processes the dive again. */
+  function undo(id) {
+    const box = $('decisions').querySelector(`.decision[data-id="${id}"] .row-btns`);
+    box.innerHTML = `<input class="inp" placeholder="Why (optional, kept with the record)" data-why>
+      <button class="btn sm primary" type="button" data-go>Undo it</button><button class="btn sm" type="button" data-cancel>Keep it</button>`;
+    box.querySelector('[data-why]').focus();
+    box.querySelector('[data-cancel]').onclick = renderDecisions;
+    box.querySelector('[data-go]').onclick = act(async () => {
+      box.querySelector('[data-go]').disabled = true; box.querySelector('[data-go]').textContent = 'Undoing and processing again…';
+      await withdraw(id, box.querySelector('[data-why]').value);
+    });
+  }
+  async function withdraw(id, reason) {
+    await api(`dives/${diveId}/cleaning/${id}/withdraw`, { json: { reason } });
+    channel.postMessage({ type: 'changed', diveId, from: me });
+    await load({ keepView: true });
+  }
+  async function check(id) {
+    await api(`dives/${diveId}/cleaning/${id}/check`, { json: {} });
+    channel.postMessage({ type: 'changed', diveId, from: me });
+    await load({ keepView: true });
+  }
+
+  // ------------------------------------------------------------------ key
+  function renderLegend() {
+    const arrow = (fill, stroke = 'none', sw = 0, op = 1) => `<svg width="16" height="16" viewBox="-8 -8 16 16"><path d="M0,-7 L5,5 L0,2 L-5,5 Z" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="${sw}"/></svg>`;
+    const lines = state.view.lines.map((l) => `${arrow(state.lineColour.get(l.label))}<span>Line ${esc(l.label)}</span>`).join('');
+    $('legend').innerHTML = `${lines}${arrow(C.between)}<span>Between lines, or off transect</span>
+      ${arrow(C.lines[0], C.ground, 1.5)}<span>A stop or a pull</span>
+      ${arrow(C.lines[0], 'none', 0, 0.55)}<span>Filled in (no fix that second)</span>
+      ${arrow('none', C.lines[0], 1.5)}<span>Cleaned: a straight line</span>
+      ${arrow(C.ground, C.focus, 1.5)}<span>Selected</span>
+      <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
+      <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading.</span>`;
+  }
+
+  // ------------------------------------------------------------------ tutorial
+  const tutorial = { on: localStorage.getItem('positionalTutorial') !== 'off' };
+  function renderGuide() {
+    const g = $('guide'); g.hidden = !tutorial.on;
+    $('tutorialButton').setAttribute('aria-pressed', String(tutorial.on));
+    $('tutorialButton').querySelector('span').textContent = tutorial.on ? 'Hide help' : 'Show me how';
+    if (!tutorial.on || !state.view) return;
+    const step = !state.selected.size
+      ? (tool === 'box'
+        ? 'Drag a box over the points that are tracking errors. Hold <kbd>Ctrl</kbd> and drag again to add another box. Switch back to <b>Move</b> to pan the map.'
+        : 'Look along the track for points that jump away from where the ROV went. Click one to select it, or use <b>Select with a box</b> above to drag over a tangle. Turn <b>Raw tracking fixes</b> on in the layers button (top right of the map) to see what the tracking recorded.')
+      : !state.preview
+        ? 'Working out the straight line that would replace what you selected…'
+        : 'The dashed line is what the selection will become. If it follows where the ROV really went, give a reason if you like and press <b>Remove</b>. MARP processes the dive again straight away. You can undo it later in the list below.';
+    g.innerHTML = `<b>Cleaning a dive.</b> ${step}<div class="small muted mt-1">On two screens: press <b>Open the seconds table</b> and drag that window to the other screen. Selecting in either window selects in both.</div>`;
+  }
+  $('tutorialButton').onclick = () => { tutorial.on = !tutorial.on; localStorage.setItem('positionalTutorial', tutorial.on ? 'on' : 'off'); renderGuide(); };
+
+  // ------------------------------------------------------------------ the other window
+  $('openTable').onclick = () => window.open(`/apps/dashboard/positional-seconds.html?dive=${diveId}`, `marp-seconds-${diveId}`, 'popup,width=980,height=900');
+  channel.onmessage = (e) => {
+    const m = e.data; if (!m || m.from === me || m.diveId !== diveId) return;
+    if (m.type === 'select') setSelection(new Set(m.seconds), { tell: false });
+    if (m.type === 'changed') load({ keepView: true }).catch(showError);
+    if (m.type === 'hello') channel.postMessage({ type: 'select', diveId, seconds: [...state.selected], from: me });
+    if (m.type === 'focus') {
+      const row = state.bySecond.get(m.second);
+      if (row && row.lat !== null) map.panTo([row.lat, row.lon]);
+    }
+  };
+
+  // ------------------------------------------------------------------ loading
+  async function loadRaw() {
+    if (state.rawLoaded || !map.hasLayer(rawLayer)) return;
+    state.rawLoaded = true;
+    try {
+      const fixes = await api(`dives/${diveId}/raw-fixes`);
+      rawLayer.clearLayers();
+      for (const f of fixes) L.circleMarker([f.lat, f.lon], { radius: 2.2, stroke: false, fillColor: C.raw, fillOpacity: 0.7, interactive: false }).addTo(rawLayer);
+      rawLayer.bringToBack();
+    } catch (e) { state.rawLoaded = false; showError(e); }
+  }
+
+  async function load({ keepView = false } = {}) {
+    const v = await api(`dives/${diveId}/cleaning`);
+    state.view = v;
+    state.bySecond = new Map(v.track.map((r) => [r.second, r]));
+    state.lineColour = new Map(v.lines.map((l, i) => [l.label, C.lines[i % C.lines.length]]));
+    state.selected = new Set([...state.selected].filter((s) => state.bySecond.has(s)));
+    document.title = `MARP Cleaning · dive ${v.dive}`;
+    $('pageTitle').textContent = `Cleaning dive ${v.dive}`;
+    const flagged = v.decisions.filter((d) => d.changed.length).length;
+    $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${v.source === 'hypack' ? 'Hypack raw' : 'SM and OSD'}`
+      + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
+    $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
+    drawTrack(); renderDecisions(); renderLegend(); renderSelection();
+    if (!keepView) {
+      const pts = v.track.filter((r) => r.lat !== null).map((r) => [r.lat, r.lon]);
+      if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
+    }
+    if (state.selected.size) schedulePreview();
+  }
+
+  readColours();
+  renderGuide();
+  if (!Number.isInteger(diveId) || diveId < 1) showError(new Error('Open this page from the Cleaning step: it needs a dive.'));
+  else {
+    load().then(() => {
+      if (rawWanted) { rawLayer.addTo(map); loadRaw(); }
+      channel.postMessage({ type: 'hello', diveId, from: me });
+    }).catch(showError);
+  }
+  </script>
+</body>
+</html>

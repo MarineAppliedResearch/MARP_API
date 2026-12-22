@@ -310,6 +310,7 @@ const SUBSYSTEMS = {
             'positional-derived',
             // #405: the manual's QA/QC checklist, run on a processed dive.
             'positional-qa',
+            'positional-clean',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in

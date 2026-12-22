@@ -23,6 +23,8 @@ const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const { derive } = require('./positional-derived');
 const { checkDive } = require('./positional-qa');
+const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged } = require('./positional-clean');
+const { utmToLatLon } = require('../scripts/load-position-data');
 const { version: CODE_VERSION } = require('../package.json');
 
 const { sequelize } = db;
@@ -323,14 +325,10 @@ async function withdrawCorrection(projectId, id, reason, userId) {
 // ---------------------------------------------------------------------------------- processing
 
 /**
- * Process one dive: its readings, with the corrections in force, through 5.8's steps; its cleaning
- * decisions applied; latitude and longitude added. The dive's positions are replaced by the result
- * and the run is recorded with everything it used.
- *
- * @param {number} did - The dive.
- * @param {{source?: 'sm_osd'|'hypack', reason?: string}} options
+ * Everything processing a dive needs: the dive, its ROV version, the corrections in force, its
+ * readings near its window with each file's clock correction applied, and its cleaning.
  */
-async function processDive(did, { source = 'sm_osd', reason = null } = {}, userId = null) {
+async function gather(did, source = 'sm_osd') {
     const [d] = await q(`SELECT d.id, d.project_id AS "projectId", d.dive_number AS dive, d.start_utc AS start, d.end_utc AS "end",
                                 s.vehicle_id AS "vehicleId", s.utm_zone AS "utmZone"
                            FROM dives d LEFT JOIN positional_setups s ON s.project_id = d.project_id WHERE d.id = :did`, { did });
@@ -360,19 +358,40 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
     const sensors = shifted.filter((r) => r.reading_kind === 'sensors' && sensorKinds.includes(r.file_kind));
     if (!positions.length) throw new StepError(`There are no ${source === 'hypack' ? 'Hypack raw' : 'SM'} positions inside dive ${d.dive}'s times. Check the files are read and any clock correction.`);
 
-    const cleaning = await q('SELECT id, start_utc, end_utc FROM cleaning_decisions WHERE dive_id = :did AND withdrawn_at IS NULL', { did });
+    const cleaning = await q(`SELECT c.id, s.start_utc, s.end_utc FROM cleaning_decisions c JOIN cleaning_stretches s ON s.decision_id = c.id
+                               WHERE c.dive_id = :did AND c.withdrawn_at IS NULL`, { did });
     const settings = { ...DEFAULTS, utmZone: d.utmZone };
     const window = { start: secondOf(d.start), end: secondOf(d.end) };
+    const usedCorrections = corrections.filter((c) => c.dive_id === did || positions.concat(sensors).some((r) => r.raw_file_id === c.raw_file_id)).map((c) => c.id);
+    return { d, source, version, positions, sensors, settings, window, usedCorrections,
+        cleaningIds: [...new Set(cleaning.map((c) => c.id))],
+        removals: cleaning.map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })) };
+}
 
+/** The dive's track from what `gather` found, with the given seconds removed and refilled. */
+function trackOf(g, removals) {
+    let track = runDive({ positions: g.positions, sensors: g.sensors, window: g.window, settings: g.settings });
+    if (removals.length) track = applyCleaning(track, removals);
+    return withLatLon(track, g.d.utmZone);
+}
+
+/**
+ * Process one dive: its readings, with the corrections in force, through 5.8's steps; its cleaning
+ * decisions applied; latitude and longitude added. The dive's positions are replaced by the result
+ * and the run is recorded with everything it used.
+ *
+ * @param {number} did - The dive.
+ * @param {{source?: 'sm_osd'|'hypack', reason?: string}} options
+ */
+async function processDive(did, { source = 'sm_osd', reason = null } = {}, userId = null) {
+    const g = await gather(did, source);
+    const { d } = g;
     return sequelize.transaction(async (t) => {
         const [runRow] = await q(`INSERT INTO positional_runs (dive_id, source, vehicle_version_id, settings, code_version, corrections_applied, cleaning_applied, reason, started_by_user_id)
                                   VALUES (:did, :source, :version, :settings, :code, :corr, :clean, :reason, :userId) RETURNING id`,
-        { did, source, version: version?.id ?? null, settings: JSON.stringify(settings), code: CODE_VERSION,
-            corr: JSON.stringify(corrections.filter((c) => c.dive_id === did || positions.concat(sensors).some((r) => r.raw_file_id === c.raw_file_id)).map((c) => c.id)),
-            clean: JSON.stringify(cleaning.map((c) => c.id)), reason, userId }, t);
-        let track = runDive({ positions, sensors, window, settings });
-        if (cleaning.length) track = applyCleaning(track, cleaning.map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })));
-        withLatLon(track, d.utmZone);
+        { did, source, version: g.version?.id ?? null, settings: JSON.stringify(g.settings), code: CODE_VERSION,
+            corr: JSON.stringify(g.usedCorrections), clean: JSON.stringify(g.cleaningIds), reason, userId }, t);
+        const track = trackOf(g, g.removals);
         await run('DELETE FROM position_samples WHERE dive_id = :did', { did }, t);
         const cols = [['dive_id', 'int'], ['recorded_at', 'timestamptz'], ['latitude', 'float8'], ['longitude', 'float8'], ['utm_zone', 'int2'],
             ['easting', 'float8'], ['northing', 'float8'], ['easting_raw', 'float8'], ['northing_raw', 'float8'], ['depth_m', 'float8'],
@@ -393,6 +412,181 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
     });
 }
 
+// ---------------------------------------------------------------------------------- cleaning
+
+/** The dive's latest successful run, or a refusal saying to process it first. */
+async function currentRun(did) {
+    const [r] = await q(`SELECT r.*, d.dive_number AS dive FROM positional_runs r JOIN dives d ON d.id = r.dive_id
+                          WHERE r.dive_id = :did AND r.status = 'succeeded' ORDER BY r.started_at DESC, r.id DESC LIMIT 1`, { did });
+    if (!r) {
+        const [d] = await q('SELECT dive_number AS dive FROM dives WHERE id = :did', { did });
+        if (!d) throw new StepError('There is no such dive.', 404);
+        throw new StepError(`Process dive ${d.dive} first: there is no track to clean yet.`);
+    }
+    return r;
+}
+
+async function linesOf(did) {
+    return (await q(`SELECT label, start_utc, end_utc FROM transects WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL ORDER BY start_utc`, { did }))
+        .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc) }));
+}
+
+/** The dive's cleaning decisions, each with its stretches and whether it needs another look. */
+async function decisionsOf(did, now) {
+    const rows = await q(
+        `SELECT c.id, c.reason, c.created_at AS "createdAt", cu.name AS "createdBy",
+                c.withdrawn_at AS "withdrawnAt", wu.name AS "withdrawnBy", c.withdrawn_reason AS "withdrawnReason",
+                c.checked_at AS "checkedAt", ku.name AS "checkedBy", COALESCE(c.checked_on_run_id, c.made_on_run_id) AS "againstRun",
+                (SELECT json_agg(json_build_object('start', s.start_utc, 'end', s.end_utc) ORDER BY s.start_utc) FROM cleaning_stretches s WHERE s.decision_id = c.id) AS stretches
+           FROM cleaning_decisions c
+           LEFT JOIN users cu ON cu.user_id = c.created_by_user_id
+           LEFT JOIN users wu ON wu.user_id = c.withdrawn_by_user_id
+           LEFT JOIN users ku ON ku.user_id = c.checked_by_user_id
+          WHERE c.dive_id = :did ORDER BY c.created_at DESC, c.id DESC`, { did });
+    const runIds = [...new Set(rows.map((r) => r.againstRun).filter(Boolean))];
+    const runs = runIds.length ? await q('SELECT * FROM positional_runs WHERE id IN (:runIds)', { runIds }) : [];
+    const lines = await linesOf(did);
+    return rows.map((r) => {
+        const stretches = (r.stretches || []).map((s) => ({ start: secondOf(new Date(s.start)), end: secondOf(new Date(s.end)) }));
+        const touched = [...new Set(stretches.flatMap((s) => lines.filter((l) => s.start <= l.end && s.end >= l.start).map((l) => l.label)))];
+        const changed = r.withdrawnAt ? [] : whatChanged(runs.find((x) => x.id === r.againstRun) || null, now);
+        return { ...r, againstRun: undefined, stretches, lines: touched, seconds: stretches.reduce((t, s) => t + s.end - s.start + 1, 0), changed };
+    });
+}
+
+/**
+ * Everything the cleaning map and its seconds table show for a dive: the track, one row per
+ * second, with the lines, stops and pulls and the cleaning decisions.
+ */
+async function cleaningView(did) {
+    const now = await currentRun(did);
+    const [d] = await q(`SELECT d.id, d.project_id AS "projectId", d.dive_number AS dive, p.name AS project
+                           FROM dives d JOIN projects p ON p.project_id = d.project_id WHERE d.id = :did`, { did });
+    const lines = await linesOf(did);
+    const segments = (await q(`SELECT g.type, g.start_utc, g.end_utc, x.label AS line FROM transect_segments g JOIN transects x ON x.id = g.transect_id
+                                WHERE x.dive_id = :did AND g.start_utc IS NOT NULL ORDER BY g.start_utc`, { did }))
+        .map((g) => ({ type: g.type, line: g.line, start: secondOf(g.start_utc), end: secondOf(g.end_utc ?? g.start_utc) }));
+    const samples = await q(`SELECT recorded_at, latitude AS lat, longitude AS lon, easting AS x, northing AS y, heading, depth_m AS depth, origin
+                               FROM position_samples WHERE dive_id = :did ORDER BY recorded_at`, { did });
+    let prev = null;
+    const track = samples.map((p) => {
+        const second = secondOf(p.recorded_at);
+        const moved = prev && prev.x !== null && p.x !== null ? Math.round(Math.hypot(p.x - prev.x, p.y - prev.y) * 100) / 100 : null;
+        prev = p;
+        return { second, time: p.recorded_at, lat: p.lat, lon: p.lon, heading: p.heading, depth: p.depth, origin: p.origin, moved, line: lineOf(second, lines) };
+    });
+    return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now) };
+}
+
+/** The raw tracking fixes inside the dive's window, as measured: before jumps are removed or anything is smoothed. */
+async function rawFixes(did) {
+    const now = await currentRun(did);
+    const g = await gather(did, now.source);
+    const out = [];
+    for (const r of g.positions) {
+        const second = secondOf(r.stamped_at);
+        if (second < g.window.start || second > g.window.end || r.x === null || r.y === null) continue;
+        const p = utmToLatLon(r.x, r.y, g.d.utmZone);
+        if (p) out.push({ second, lat: p.lat, lon: p.lon });
+    }
+    return out.sort((a, b) => a.second - b.second);
+}
+
+/** A pick of seconds, with line ends kept, as stretches; refused when nothing is left to remove. */
+async function pick(did, seconds) {
+    if (!Array.isArray(seconds) || !seconds.length) throw new StepError('Select the seconds to remove first.');
+    const lines = await linesOf(did);
+    const kept = protectLineEnds(seconds.map(Number).filter(Number.isInteger), lines);
+    const stretches = stretchesOf(kept.seconds);
+    if (!stretches.length) throw new StepError("Only lines' first and last points are selected, and those are never removed.");
+    return { lines, stretches, protected: kept.protected };
+}
+
+/**
+ * What removing these seconds would do, without doing it: the dive is processed in memory with
+ * its cleaning and this pick, so the preview is exactly what confirming will store.
+ */
+async function previewCleaning(did, seconds) {
+    const now = await currentRun(did);
+    const { lines, stretches, protected: kept } = await pick(did, seconds);
+    const g = await gather(did, now.source);
+    const after = trackOf(g, g.removals.concat(stretches));
+    const samples = await q('SELECT recorded_at, easting AS x, northing AS y FROM position_samples WHERE dive_id = :did', { did });
+    const before = new Map(samples.map((p) => [secondOf(p.recorded_at), p]));
+    const summary = summarise(before, after, stretches, lines);
+    const paths = stretches.map((st) => {
+        const path = [];
+        for (let s = st.start - 1; s <= st.end + 1; s += 1) {
+            const p = after.get(s);
+            if (p && p.latitude !== null && p.latitude !== undefined) path.push([p.latitude, p.longitude]);
+        }
+        return path;
+    });
+    return { stretches: summary, paths, protected: kept };
+}
+
+/** Remove the seconds: record the decision and process the dive again with it. */
+async function addCleaning(did, { seconds, reason = null }, userId) {
+    const now = await currentRun(did);
+    const { stretches, protected: kept } = await pick(did, seconds);
+    const decisionId = await sequelize.transaction(async (t) => {
+        const [row] = await q(`INSERT INTO cleaning_decisions (dive_id, reason, created_by_user_id, made_on_run_id)
+                               VALUES (:did, :reason, :userId, :runId) RETURNING id`,
+        { did, reason: String(reason ?? '').trim() || null, userId, runId: now.id }, t);
+        for (const st of stretches) {
+            await run('INSERT INTO cleaning_stretches (decision_id, start_utc, end_utc) VALUES (:id, :start, :end)',
+                { id: row.id, start: momentOf(st.start), end: momentOf(st.end) }, t);
+        }
+        return row.id;
+    });
+    try {
+        const result = await processDive(did, { source: now.source, reason: `Cleaning: removed ${stretches.length} stretch${stretches.length === 1 ? '' : 'es'} (decision ${decisionId})` }, userId);
+        // The person approved the preview, which used today's corrections and settings -- exactly what
+        // this run used. So that run, not the one on screen before, is what later changes are measured from.
+        await run('UPDATE cleaning_decisions SET made_on_run_id = :runId WHERE id = :decisionId', { runId: result.runId, decisionId });
+        return { id: decisionId, protected: kept, ...result };
+    } catch (error) {
+        // A decision that never took effect is not part of the record.
+        await run('DELETE FROM cleaning_decisions WHERE id = :decisionId', { decisionId });
+        throw error;
+    }
+}
+
+/** Undo: the decision is withdrawn (kept, with who and why) and the dive processed again without it. */
+async function withdrawCleaning(did, decisionId, reason, userId) {
+    const now = await currentRun(did);
+    const [row] = await q(`UPDATE cleaning_decisions SET withdrawn_at = NOW(), withdrawn_by_user_id = :userId, withdrawn_reason = :reason
+                            WHERE id = :decisionId AND dive_id = :did AND withdrawn_at IS NULL RETURNING id`,
+    { decisionId, did, userId, reason: String(reason ?? '').trim() || 'Undone' });
+    if (!row) throw new StepError('There is no such cleaning in force on this dive.', 404);
+    const result = await processDive(did, { source: now.source, reason: `Cleaning: undid decision ${decisionId}` }, userId);
+    return { withdrawn: decisionId, ...result };
+}
+
+/** For each dive of a cruise with cleaning in force: how many decisions need another look. */
+async function cleaningOverview(projectId) {
+    await project(projectId);
+    const dives = await q(`SELECT DISTINCT c.dive_id AS id FROM cleaning_decisions c JOIN dives d ON d.id = c.dive_id
+                            WHERE d.project_id = :projectId AND c.withdrawn_at IS NULL`, { projectId });
+    const out = [];
+    for (const { id: did } of dives) {
+        const [now] = await q(`SELECT * FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
+        if (!now) continue;
+        out.push({ diveId: did, flagged: (await decisionsOf(did, now)).filter((x) => x.changed.length).length });
+    }
+    return out;
+}
+
+/** Somebody looked again after an earlier step changed, and the decision still stands. */
+async function checkCleaning(did, decisionId, userId) {
+    const now = await currentRun(did);
+    const [row] = await q(`UPDATE cleaning_decisions SET checked_on_run_id = :runId, checked_by_user_id = :userId, checked_at = NOW()
+                            WHERE id = :decisionId AND dive_id = :did AND withdrawn_at IS NULL RETURNING id`,
+    { decisionId, did, userId, runId: now.id });
+    if (!row) throw new StepError('There is no such cleaning in force on this dive.', 404);
+    return { checked: decisionId, runId: now.id };
+}
+
 /** The dive's QA/QC findings, from its current positions. */
 async function qa(did) {
     const [d] = await q(`SELECT d.id, d.start_utc AS start, s.vehicle_id AS "vehicleId" FROM dives d LEFT JOIN positional_setups s ON s.project_id = d.project_id WHERE d.id = :did`, { did });
@@ -406,7 +600,17 @@ async function qa(did) {
     const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m }));
     const lines = (await q(`SELECT label, start_utc, end_utc FROM transects WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL ORDER BY start_utc`, { did }))
         .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc) }));
-    return { findings: checkDive({ rows, derived: derive(rows, constants), lines, version: constants }) };
+    const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants });
+    // Cleaning made before an earlier step changed needs another look (R12).
+    const [now] = await q(`SELECT * FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
+    if (now) {
+        for (const c of (await decisionsOf(did, now)).filter((x) => x.changed.length)) {
+            const where = c.lines.length ? `line${c.lines.length === 1 ? '' : 's'} ${c.lines.join(', ')}` : 'this dive';
+            findings.push({ status: 'warning', scope: c.lines.length === 1 ? `line ${c.lines[0]}` : 'dive', line: c.lines.length === 1 ? c.lines[0] : undefined, check: 'cleaning',
+                message: `Cleaning on ${where} needs another look: ${c.changed.join(', and ')} after it was made. Check it on the cleaning map; undo it, or mark it still right.` });
+        }
+    }
+    return { findings };
 }
 
 /** Every dive's QA/QC findings for a whole cruise, so nobody has to open dives one at a time. */
@@ -428,4 +632,5 @@ module.exports = {
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, processDive, qa,
+    cleaningView, cleaningOverview, rawFixes, previewCleaning, addCleaning, withdrawCleaning, checkCleaning,
 };

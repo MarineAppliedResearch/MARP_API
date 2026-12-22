@@ -20,6 +20,7 @@
        by MARP itself, from /shared/vendor: nothing loads from the internet. -->
   <link href="/shared/vendor/tabulator/tabulator_midnight.min.css" rel="stylesheet"/>
   <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
+  <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
   <style>
     /* ---- layout helpers: spacing and grids only, never a colour ---------------------------- */
     .row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; }
@@ -89,41 +90,6 @@
                         border-left: 1px solid var(--border-strong); border-top: 1px solid var(--border-strong); transform: rotate(45deg); }
     .tut-help { color: var(--cyan-300); font-size: 12px; margin-top: 2px; }
 
-    /* ---- Tabulator, drawn as the data-table mockup draws a MARP table -------------------------- */
-    .tabulator { background: var(--navy-950); border: 1px solid var(--hairline); border-radius: var(--r-sm); font-size: 12.5px;
-                 color: var(--text); margin-bottom: 12px; font-variant-numeric: tabular-nums; }
-    .tabulator .tabulator-header { background: var(--navy-800); border-bottom: 1px solid var(--border); color: var(--faint); }
-    .tabulator .tabulator-header .tabulator-col { background: var(--navy-800); border-right: 1px solid var(--line); }
-    .tabulator .tabulator-header .tabulator-col .tabulator-col-title { font-size: 10px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; color: var(--faint); }
-    .tabulator .tabulator-header .tabulator-col:hover { background: var(--navy-800); }
-    .tabulator .tabulator-header .tabulator-col.tabulator-sortable[aria-sort="ascending"] .tabulator-col-sorter .tabulator-arrow,
-    .tabulator .tabulator-header .tabulator-col.tabulator-sortable[aria-sort="descending"] .tabulator-col-sorter .tabulator-arrow { border-bottom-color: var(--cyan-300); border-top-color: var(--cyan-300); }
-    .tabulator .tabulator-header .tabulator-header-filter input, .tabulator .tabulator-header .tabulator-header-filter select {
-      background: var(--sunk); border: 1px solid var(--hairline-2); color: var(--text); border-radius: 4px; padding: 3px 6px; }
-    .tabulator .tabulator-tableholder { background: var(--navy-950); }
-    .tabulator .tabulator-tableholder .tabulator-placeholder span { color: var(--muted); font-size: 12.5px; font-weight: 400; }
-    .tabulator-row { background: var(--navy-950); color: var(--text); border-bottom: 1px solid var(--line); min-height: 30px; }
-    .tabulator-row.tabulator-row-even { background: var(--navy-900); }
-    .tabulator-row.tabulator-selectable:hover, .tabulator-row:hover { background: color-mix(in srgb, var(--blue-500) 8%, var(--navy-950)); cursor: default; }
-    .tabulator-row .tabulator-cell { border-right: 1px solid var(--line); padding: 7px 8px; }
-    .tabulator-row .tabulator-cell.editable { cursor: text; }
-    .tabulator-row .tabulator-cell.tabulator-editing { background: var(--navy-800); box-shadow: inset 0 0 0 2px var(--cyan-400); border: 0; padding: 0; }
-    .tabulator-row .tabulator-cell.tabulator-editing input, .tabulator-row .tabulator-cell.tabulator-editing select { background: transparent; color: var(--white); padding: 6px 8px; }
-    .tabulator-row.tabulator-group { background: var(--card-flat); border-bottom: 1px solid var(--hairline-2); border-top: 1px solid var(--hairline-2); color: var(--white); font-weight: 600; padding: 6px 8px; }
-    .tabulator-row.tabulator-group:hover { background: var(--card-flat); }
-    .tabulator-row.tabulator-group .tabulator-arrow { border-left-color: var(--cyan-300); }
-    .tabulator-row.tabulator-group.tabulator-group-visible .tabulator-arrow { border-top-color: var(--cyan-300); border-left-color: transparent; }
-    .tabulator .tabulator-footer { background: var(--navy-850); border-top: 1px solid var(--border); color: var(--muted); }
-    /* Tabulator's own theme reaches these with longer selectors; these match them so the palette wins. */
-    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group,
-    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group:hover {
-      background: var(--card-flat); color: var(--white); border-top: 1px solid var(--hairline-2); border-bottom: 1px solid var(--hairline-2); }
-    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group span { color: var(--muted); margin-left: 6px; }
-    .tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-header-filter input,
-    .tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-header-filter select {
-      background: var(--sunk); border: 1px solid var(--hairline-2); color: var(--text); border-radius: 4px; padding: 3px 6px; }
-    .tabulator-edit-list { background: var(--navy-900); border: 1px solid var(--border-strong); color: var(--text); }
-    .tabulator-edit-list .tabulator-edit-list-item.active, .tabulator-edit-list .tabulator-edit-list-item:hover { background: var(--blue-500); color: var(--white); }
   </style>
 </head>
 <body>
@@ -251,8 +217,10 @@
         : ['[data-step="qa"]', 'Every dive is processed. Go on to the QA/QC checks.']),
     },
     cleaning: {
-      about: 'Tracking errors are removed on the map: you select the bad stretch, see the straight line that will replace it, and confirm. This part is being built.',
-      next: () => ['[data-step="qa"]', 'Go on to the QA/QC checks for now.'],
+      about: 'Tracking errors are removed on a map of each dive: you select the bad points, see the straight line that will replace them, and confirm. The dive is processed again straight away, and every removal can be undone. If you use two screens, open the seconds table too and put it on the other one.',
+      next: () => (document.querySelector('[data-flagged]') ? ['[data-flagged]', 'This dive has cleaning made before an earlier step changed. Open it and check each one: undo it, or mark it still right.']
+        : document.querySelector('[data-open]') ? ['[data-open]', 'Open a dive on the cleaning map. Work through the dives one at a time; the ones you have cleaned show how many removals they have.']
+          : ['[data-step="process"]', 'No dive has been processed yet. Process the dives first.']),
     },
     qa: {
       about: 'The checks from the positional processing manual, run on every dive at once. Anything that needs a look is listed first. Line lengths and forward range are shown for you to judge against what the cruise should look like.',
@@ -688,7 +656,21 @@
 
   // ------------------------------------------------------------------ 7. cleaning, 8. QA/QC
   async function viewCleaning(body) {
-    body.innerHTML = `<p class="muted">Removing tracking errors happens on the Dive map: the track as points pointing in the ROV's heading, select a stretch, see the straight line that will replace it, and confirm. That part is being built next; until then, processed dives can be looked at on the <a href="/apps/dashboard/dive-map.html">Dive map</a>.</p>`;
+    const flags = await api(`projects/${state.projectId}/cleaning`);
+    const byDive = new Map(flags.map((f) => [f.diveId, f]));
+    body.innerHTML = `<p class="muted">Each dive opens on its own cleaning map, in a new window. Select the points that are tracking errors, check the straight line that will replace them, and confirm.
+      On two screens, press <b>Open the seconds table</b> on the map and put that window on the other screen: selecting in either selects in both.</p><div id="cleanGrid"></div>`;
+    const open = (id) => window.open(`/apps/dashboard/positional-clean.html?dive=${id}`, 'marp-cleaning-map');
+    grid($('cleanGrid'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 80 },
+      { title: 'Seconds', field: 'seconds', sorter: 'number', hozAlign: 'right', width: 110, formatter: (c) => (c.getValue() ? c.getValue().toLocaleString() : '') },
+      { title: 'Removals', field: 'cleanings', sorter: 'number', hozAlign: 'right', width: 110, formatter: (c) => c.getValue() || '' },
+      { title: 'To look at again', field: 'flagged', sorter: 'number', widthGrow: 2,
+        formatter: (c) => (c.getValue() ? `<span class="finding-warning" data-flagged><i class="bi bi-exclamation-triangle"></i> ${c.getValue()} made before an earlier step changed</span>` : '') },
+      { title: '', field: 'id', headerSort: false, width: 150,
+        formatter: (c) => { const d = c.getRow().getData(); return d.importedSeconds ? '<span class="muted small">imported</span>' : d.lastRun?.status === 'succeeded' ? '<button class="btn sm" data-open><i class="bi bi-map"></i> Open the map</button>' : '<span class="muted small">process it first</span>'; },
+        cellClick: (e, cell) => { const d = cell.getRow().getData(); if (!d.importedSeconds && d.lastRun?.status === 'succeeded') open(d.id); } },
+    ], state.o.dives.map((d) => ({ ...d, flagged: byDive.get(d.id)?.flagged || 0 })), { placeholder: 'No dives yet.' });
   }
   async function viewQa(body) {
     body.innerHTML = '<p class="muted">Checking every dive…</p>';
@@ -747,7 +729,9 @@
   tutorial.button();
   const fromUrl = Number(new URLSearchParams(location.search).get('project'));
   if (fromUrl) state.projectId = fromUrl;
-  (async () => { try { await refresh(); } catch (e) { showError(e); } await go('cruise'); })();
+  // ?step= lets the cleaning map send a person back to the step they came from.
+  const stepFromUrl = new URLSearchParams(location.search).get('step');
+  (async () => { try { await refresh(); } catch (e) { showError(e); } await go(fromUrl && VIEWS[stepFromUrl] ? stepFromUrl : 'cruise'); })();
   </script>
 </body>
 </html>

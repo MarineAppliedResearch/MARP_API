@@ -156,6 +156,34 @@ module.exports = function registerPositionalRoutes(app) {
         "Every dive's checks at once, so problems can be found without opening each dive.",
         step((req) => service.qaProject(id(req.params.projectId, 'projectId'))));
 
+    route('get', 'projects:read', '/api/positional/dives/:diveId/cleaning', "A dive's track for cleaning",
+        'One row per second (time, position, heading, depth, how it was made, distance from the second before, line), with the lines, stops and pulls, and the cleaning decisions -- each saying whether an earlier step changed since it was made.',
+        step((req) => service.cleaningView(id(req.params.diveId, 'diveId'))));
+
+    route('get', 'projects:read', '/api/positional/projects/:projectId/cleaning', "A cruise's cleaning at a glance",
+        'For each dive with cleaning in force, how many decisions need another look because an earlier step changed.',
+        step((req) => service.cleaningOverview(id(req.params.projectId, 'projectId'))));
+
+    route('get', 'projects:read', '/api/positional/dives/:diveId/raw-fixes', "A dive's raw tracking fixes",
+        "The positions as the tracking recorded them inside the dive's times, from the source its last run used: before jumps are removed or anything is smoothed.",
+        step((req) => service.rawFixes(id(req.params.diveId, 'diveId'))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/preview', 'Preview removing seconds',
+        "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Returns each stretch with the straight line that would replace it, its length and the furthest it moves the track. Nothing is stored.",
+        step((req) => service.previewCleaning(id(req.params.diveId, 'diveId'), req.body?.seconds)));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning', 'Remove seconds as tracking errors',
+        '`seconds` and an optional `reason`. Records one decision covering every stretch, then processes the dive again with it.',
+        step((req) => service.addCleaning(id(req.params.diveId, 'diveId'), { seconds: req.body?.seconds, reason: req.body?.reason }, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/:decisionId/withdraw', 'Undo a cleaning decision',
+        'The decision is kept, with who undid it and why, and the dive is processed again without it.',
+        step((req) => service.withdrawCleaning(id(req.params.diveId, 'diveId'), id(req.params.decisionId, 'decisionId'), req.body?.reason, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/:decisionId/check', 'Mark a cleaning decision still right',
+        'After an earlier step changed, somebody looked again and it stands. Clears the flag until the next change.',
+        step((req) => service.checkCleaning(id(req.params.diveId, 'diveId'), id(req.params.decisionId, 'decisionId'), userOf(req))));
+
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
 

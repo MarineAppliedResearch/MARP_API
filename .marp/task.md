@@ -65,10 +65,11 @@ second, usable area, subunits and site details) comes later and is not part of t
   5.8's edge handling; lines and stops/pulls labelled; OSD readings joined by second; UTM
   converted to latitude/longitude in the cruise's zone. It does not reproduce 5.8's
   whole-cruise outlier defect (index labels repeat across dives).
-- **R11** — Cleaning happens on the dive map: the processed track as per-second points
+- **R11** — Cleaning happens on its own dive map: the processed track as per-second points
   pointing in the ROV's heading, coloured by line, with stops, pulls and off-transect
-  stretches shown and the video reachable at that moment. A person selects a stretch of
-  seconds as a tracking error, sees a preview of the straight line that will replace it (its
+  stretches shown, the raw tracking fixes as a layer that can be switched on, and the video
+  reachable at that moment. A person selects seconds as tracking errors -- a box, several boxes,
+  single points, or first-to-last -- sees a preview of the straight line that will replace it (its
   length and how far it moves from the original track), and confirms. The decision is
   recorded (who, when, which seconds, optional reason); a line's first and last points cannot
   be removed. Removed seconds are filled with a straight line between the good points on
@@ -168,6 +169,14 @@ second, usable area, subunits and site details) comes later and is not part of t
   Two internet uses are accepted: base-map tiles, which MARP keeps once fetched so a viewed area
   works offline afterwards (that is why the tile cache exists), and the one-time downloads at
   install (base model weights, the GPU worker installer).
+- **2026-12-21** — Cleaning, decided with 5.8's author: it is its own map page, opened from the
+  Cleaning step, not a mode of the Dive map. The raw tracking fixes (as measured, before jumps
+  are removed and before smoothing) are a layer that can be switched on and off under the
+  track. A stretch is chosen by drawing a box (Ctrl adds another box), by clicking points (Ctrl
+  adds one), or by clicking the first and shift-clicking the last -- a box can catch seconds
+  from more than one pass, which is wanted when a tangle has no clear first and last. One
+  confirmation is one decision, however many stretches it covers. Confirming processes the dive
+  again straight away; undo withdraws the decision and processes it again.
 
 ## Plan
 
