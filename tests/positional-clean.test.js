@@ -5,7 +5,7 @@
 
 'use strict';
 
-const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged } = require('../service/positional-clean');
+const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('../service/positional-clean');
 const { applyCleaning } = require('../service/positional-process');
 
 const LINES = [{ label: '1_100', start: 100, end: 120 }, { label: '1_200', start: 200, end: 230 }];
@@ -74,5 +74,27 @@ describe('a decision needs another look when an earlier step changed', () => {
             "the ROV's version changed",
             "MARP's processing was updated (5.0.0 to 5.1.0)",
         ]);
+    });
+});
+
+describe('the video at a moment (R11)', () => {
+    const at = new Date('2025-10-15T15:43:21Z');
+    const video = (name, start, lengthS, inServer = true) => ({ videoSource: name, jellyfinItemId: inServer ? `id-${name}` : null, recordedStart: new Date(start), clockFrom: 'file-name', lengthS, inServer });
+
+    test('finds the recording that covers it, and how far in', () => {
+        const { videos, message } = videosAt(at, [video('b.mp4', '2025-10-15T15:27:28Z', 1759), video('a.mp4', '2025-10-15T14:54:39Z', 1800)]);
+        expect(message).toBeNull();
+        expect(videos.map((v) => [v.videoSource, v.momentS])).toEqual([['b.mp4', 953]]);
+    });
+    test('a recording that ended before it is not offered, and says why', () => {
+        expect(videosAt(at, [video('a.mp4', '2025-10-15T14:54:39Z', 1800)])).toEqual({ videos: [], message: 'No video MARP knows was recording at 15:43:21 UTC.' });
+    });
+    test('names a video the video server does not have rather than offering it', () => {
+        expect(videosAt(at, [video('c.mp4', '2025-10-15T15:30:00Z', null, false)]).message)
+            .toBe('No video in the video server was recording at 15:43:21 UTC. MARP knows c.mp4, but the video server does not have it.');
+    });
+    test('two cameras recording at once are both offered', () => {
+        const { videos } = videosAt(at, [video('fwd.mp4', '2025-10-15T15:30:00Z', 1800), video('down.mp4', '2025-10-15T15:31:00Z', 1800)]);
+        expect(videos.map((v) => v.videoSource)).toEqual(['fwd.mp4', 'down.mp4']);
     });
 });

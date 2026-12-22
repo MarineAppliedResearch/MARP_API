@@ -177,6 +177,10 @@ second, usable area, subunits and site details) comes later and is not part of t
   from more than one pass, which is wanted when a tangle has no clear first and last. One
   confirmation is one decision, however many stretches it covers. Confirming processes the dive
   again straight away; undo withdraws the decision and processes it again.
+- **2026-12-21** — The video at a moment (R11): nothing links a video to a dive, so the video
+  is found by time -- a video whose recorded start plus its length in the video server covers
+  the second. It opens in a third window beside the map and the seconds table, follows what is
+  selected in either (it can be switched off), and can send the second on screen back to them.
 
 ## Plan
 

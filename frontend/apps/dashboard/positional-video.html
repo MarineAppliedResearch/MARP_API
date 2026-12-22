@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Cleaning video</title>
+  <!-- #405, R11: the dive's video at the moment picked while cleaning. The third window beside the
+       cleaning map and the seconds table: it follows what is selected in either, and can send the
+       moment on screen back to them. Nothing links a video to a dive, so the server finds the one
+       recording at that second by its clock. The player is the Mosaic's, built the same way. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/marp-video-player/dist/marp-video-player.standalone.js"></script>
+  <style>
+    body { margin: 0; }
+    .shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    .topbar h1 { font-size: 17px; }
+    .topbar { padding: 10px 14px; }
+    .topbar .tools { flex-shrink: 0; }
+    .topbar .btn { white-space: nowrap; }
+    .strip { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--hairline); background: var(--navy-900); font-size: 12.5px; }
+    .strip .now { font-variant-numeric: tabular-nums; color: var(--white); font-weight: 600; }
+    .muted { color: var(--muted); }
+    .follow { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+    .pick { background: none; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); color: var(--text); font: inherit; font-size: 12px; padding: 2px 8px; cursor: pointer; }
+    .pick.on { border-color: var(--cyan-400); color: var(--white); }
+    .stage { position: relative; min-height: 0; background: var(--navy-1000); }
+    #player { position: absolute; inset: 0; }
+    .status { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 520px; text-align: center; font-size: 13px; color: var(--text); background: var(--card-flat); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 10px 14px; }
+    .status:empty { display: none; }
+    .signin { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); display: grid; gap: 8px; width: 300px; background: var(--card-flat); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 14px; font-size: 13px; }
+    .signin[hidden] { display: none; }
+    .signin input { width: 100%; box-sizing: border-box; }
+    .err { color: var(--red-400); font-size: 12px; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="heading"><h1 id="pageTitle">Cleaning video</h1><div class="sub" id="pageSub"></div></div>
+      <div class="tools">
+        <button class="btn sm" type="button" id="toMap" disabled title="Select the second on screen on the cleaning map and in the seconds table"><i class="bi bi-geo-alt"></i> Show this moment on the map</button>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes" aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="strip">
+      <span>On screen: <span class="now" id="now">–</span></span>
+      <span id="videos"></span>
+      <label class="follow" title="When on, selecting seconds on the map or in the table moves the video to the first of them"><input type="checkbox" id="follow" checked> Follow the selection</label>
+    </div>
+    <main class="stage">
+      <div id="player"></div>
+      <p class="status" id="status" role="status">Finding the video…</p>
+      <form class="signin" id="signIn" hidden>
+        <p style="margin:0">Sign in to the video server with your own Jellyfin account.</p>
+        <label>User <input name="username" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary" type="submit">Sign in</button>
+        <p class="err" id="signInError" role="alert"></p>
+      </form>
+    </main>
+  </div>
+
+  <script type="module">
+  import { createInspectorPlayer, applyBudgets } from '/apps/marp-mosaic-review/src/inspector/player-setup.js';
+  import { playbackBlocker, frameTime } from '/apps/marp-mosaic-review/src/model/video-boxes.js';
+
+  const API = '/api/v2/positional';
+  const EPOCH_2000_MS = Date.UTC(2000, 0, 1);
+  const params = new URLSearchParams(location.search);
+  const diveId = Number(params.get('dive'));
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const me = Math.random().toString(36).slice(2);
+  const channel = new BroadcastChannel('marp-cleaning');
+  const status = (text) => { $('status').textContent = text || ''; };
+
+  const { player, budgets, quality } = createInspectorPlayer($('player'));
+
+  // What is showing: the lookup's answer and the video chosen from it.
+  let shown = null;
+  // A newer request makes an older one's answer stale.
+  let ask = 0;
+
+  async function api(path) {
+    const r = await fetch(`${API}/${path}`, { credentials: 'same-origin' });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in to MARP first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+
+  /** Find the video recording at `second` and show it there. */
+  async function showSecond(second) {
+    const mine = ++ask;
+    status('Finding the video…');
+    let found;
+    try { found = await api(`dives/${diveId}/video?second=${second}`); } catch (e) { if (mine === ask) status(e.message); return; }
+    if (mine !== ask) return;
+    if (!found.videos.length) { shown = null; renderVideos(); $('toMap').disabled = true; status(found.message); return; }
+    // Stay on the video already open when it covers the moment too: a seek, not a reload.
+    const video = found.videos.find((v) => v.jellyfinItemId === player.currentItemId) || found.videos[0];
+    shown = { ...found, video };
+    renderVideos();
+    await play(mine);
+  }
+
+  function renderVideos() {
+    const subject = shown ? shown.video.videoSource : '';
+    $('pageSub').textContent = subject;
+    if (!shown || shown.videos.length < 2) { $('videos').textContent = ''; return; }
+    // More than one camera recording at once: let the person choose.
+    $('videos').innerHTML = 'Recording then: ' + shown.videos.map((v, i) => `<button class="pick${v === shown.video ? ' on' : ''}" type="button" data-i="${i}">${esc(v.videoSource)}</button>`).join(' ');
+    $('videos').querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { shown.video = shown.videos[Number(b.dataset.i)]; renderVideos(); play(++ask); }; });
+  }
+
+  async function play(mine) {
+    const blocker = playbackBlocker({ secureContext: window.isSecureContext, hasVideoDecoder: typeof window.VideoDecoder === 'function' });
+    if (blocker) { status(blocker); return; }
+    if (!player.jellyfinClient.isAuthenticated()) { status(''); $('signIn').hidden = false; $('signIn').elements.username.focus(); return; }
+    const { video } = shown;
+    const moment = frameTime(video.momentS);
+    if (player.currentItemId !== video.jellyfinItemId || !player.engine) {
+      status('Opening the video…');
+      // Opened at the moment itself, so the start of the recording is neither fetched nor shown first.
+      const engine = await player.loadItem(video.jellyfinItemId, quality, { startTime: moment });
+      if (mine !== ask) return;
+      if (!engine) { status('The video could not be opened. The player\'s own log says why.'); return; }
+      applyBudgets(engine, budgets, player);
+    } else {
+      player.engine.currentTime = moment;
+    }
+    player.engine.pause();
+    $('toMap').disabled = false;
+    status('');
+  }
+
+  $('signIn').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    $('signInError').textContent = '';
+    try {
+      await player.jellyfinClient.login(shown.jellyfinServer, form.elements.username.value, form.elements.password.value);
+    } catch (error) { $('signInError').textContent = error.message; return; }
+    finally { form.elements.password.value = ''; }
+    form.hidden = true;
+    if (typeof player.updateLoginStatus === 'function') player.updateLoginStatus();
+    await play(++ask);
+  });
+
+  /** The second of the dive on screen, by the video's clock, or null. */
+  function secondOnScreen() {
+    if (!shown || !player.engine || player.currentItemId !== shown.video.jellyfinItemId) return null;
+    const ms = new Date(shown.video.recordedStart).getTime() + player.engine.currentTime * 1000;
+    return Math.floor((ms - EPOCH_2000_MS) / 1000);
+  }
+  setInterval(() => {
+    const s = secondOnScreen();
+    $('now').textContent = s === null ? '–' : `${new Date(EPOCH_2000_MS + s * 1000).toISOString().slice(11, 19)} UTC`;
+  }, 250);
+
+  $('toMap').onclick = () => {
+    const s = secondOnScreen(); if (s === null) return;
+    channel.postMessage({ type: 'select', diveId, seconds: [s], from: me });
+    channel.postMessage({ type: 'focus', diveId, second: s, from: me });
+  };
+
+  channel.onmessage = (e) => {
+    const m = e.data; if (!m || m.from === me || m.diveId !== diveId) return;
+    if (m.type === 'video') showSecond(m.second);
+    if (m.type === 'select' && $('follow').checked && m.seconds.length) showSecond(Math.min(...m.seconds));
+  };
+
+  const first = Number(params.get('second'));
+  if (!Number.isInteger(diveId) || diveId < 1 || !Number.isInteger(first)) status('Open this window from the cleaning map: it needs a dive and a moment.');
+  else showSecond(first);
+  </script>
+</body>
+</html>

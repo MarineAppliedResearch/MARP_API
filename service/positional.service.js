@@ -23,8 +23,11 @@ const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const { derive } = require('./positional-derived');
 const { checkDive } = require('./positional-qa');
-const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged } = require('./positional-clean');
+const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
 const { utmToLatLon } = require('../scripts/load-position-data');
+const jellyfinRepository = require('../repository/jellyfin.repository');
+const { PROXY_PATH } = require('../middleware/jellyfin-proxy.middleware');
+const { MEDIA_CLIENT_IDENTITY } = require('../config/gpu-orchestration');
 const { version: CODE_VERSION } = require('../package.json');
 
 const { sequelize } = db;
@@ -563,6 +566,38 @@ async function withdrawCleaning(did, decisionId, reason, userId) {
     return { withdrawn: decisionId, ...result };
 }
 
+/** How far back a recording may have started and still cover a second: longer than any one file. */
+const VIDEO_LOOKBACK_HOURS = 6;
+
+/**
+ * The videos that were recording at one second of a dive, and how far into each it is.
+ *
+ * Nothing links a video to a dive directly, so this goes by time: each video's recorded start
+ * (its clock, `videos.recorded_start`) plus its length in Jellyfin has to cover the second.
+ */
+async function videoAt(did, second) {
+    const [d] = await q('SELECT id FROM dives WHERE id = :did', { did });
+    if (!d) throw new StepError('There is no such dive.', 404);
+    const sec = Number(second);
+    if (!Number.isInteger(sec)) throw new StepError('Say which second to find the video for.');
+    const at = momentOf(sec);
+    const candidates = await q(`SELECT video_source, jellyfin_item_id, recorded_start, start_source FROM videos
+                                 WHERE recorded_start <= :at AND recorded_start > :at::timestamptz - make_interval(hours => :hours)
+                                 ORDER BY recorded_start DESC`, { at, hours: VIDEO_LOOKBACK_HOURS });
+    const known = [];
+    for (const v of candidates) {
+        let item = null;
+        if (v.jellyfin_item_id) {
+            try { item = await jellyfinRepository.getItem(v.jellyfin_item_id, MEDIA_CLIENT_IDENTITY); }
+            catch (error) { throw new StepError(`The video server could not be reached to check ${v.video_source}: ${error.message}`, 502); }
+        }
+        known.push({ videoSource: v.video_source, jellyfinItemId: v.jellyfin_item_id, recordedStart: v.recorded_start, clockFrom: v.start_source,
+            inServer: Boolean(item), lengthS: item && item.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null });
+    }
+    const { videos, message } = videosAt(at, known);
+    return { second: sec, time: at.toISOString(), jellyfinServer: jellyfinRepository.baseUrl ? PROXY_PATH : null, videos, message };
+}
+
 /** For each dive of a cruise with cleaning in force: how many decisions need another look. */
 async function cleaningOverview(projectId) {
     await project(projectId);
@@ -632,5 +667,5 @@ module.exports = {
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, processDive, qa,
-    cleaningView, cleaningOverview, rawFixes, previewCleaning, addCleaning, withdrawCleaning, checkCleaning,
+    cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning,
 };

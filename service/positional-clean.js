@@ -113,4 +113,32 @@ function whatChanged(then, now) {
     return out;
 }
 
-module.exports = { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged };
+/**
+ * Of the videos that started before a moment, the ones still recording at it, and how far into
+ * each it is (R11). `lengthS` is the length the video server reports; a video it does not have
+ * (`inServer` false) cannot be played, so it is named rather than offered.
+ *
+ * @param {Date} at - The moment.
+ * @param {Array<{videoSource, jellyfinItemId, recordedStart, clockFrom, lengthS, inServer}>} candidates
+ * @returns {{videos: Array, message: (string|null)}}
+ */
+function videosAt(at, candidates) {
+    const videos = [];
+    const missing = [];
+    for (const v of candidates) {
+        const intoS = (at.getTime() - new Date(v.recordedStart).getTime()) / 1000;
+        if (intoS < 0) continue;
+        if (!v.inServer) { missing.push(v.videoSource); continue; }
+        // A length the server does not know is not a reason to hide the video.
+        if (v.lengthS == null || intoS < v.lengthS) {
+            videos.push({ videoSource: v.videoSource, jellyfinItemId: v.jellyfinItemId, recordedStart: v.recordedStart, clockFrom: v.clockFrom, momentS: intoS, lengthS: v.lengthS });
+        }
+    }
+    const time = at.toISOString().slice(11, 19);
+    const message = videos.length ? null : missing.length
+        ? `No video in the video server was recording at ${time} UTC. MARP knows ${missing.join(', ')}, but the video server does not have ${missing.length === 1 ? 'it' : 'them'}.`
+        : `No video MARP knows was recording at ${time} UTC.`;
+    return { videos, message };
+}
+
+module.exports = { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt };

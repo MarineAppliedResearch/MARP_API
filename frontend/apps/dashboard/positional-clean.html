@@ -76,6 +76,7 @@
           <button type="button" id="toolBox" title="Drag a box to select every point in it. Ctrl adds another box."><i class="bi bi-bounding-box"></i> Select with a box</button>
         </div>
         <button class="btn sm" type="button" id="openTable"><i class="bi bi-table"></i> Open the seconds table</button>
+        <button class="btn sm" type="button" id="openVideo" title="The dive's video at the first selected second, or at the start of the dive"><i class="bi bi-play-circle"></i> Watch the video</button>
         <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
         <a class="btn sm" id="backLink" href="/apps/dashboard/positional.html"><i class="bi bi-arrow-left"></i> Positional processing</a>
         <div class="account" data-account data-account-signed-out="show">
@@ -329,6 +330,8 @@
     const p = state.preview;
     const n = state.selected.size;
     let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>`;
+    // The video at the first of them, whatever the preview says (R11).
+    body += `<p class="small"><button class="linkbtn" type="button" id="selVideo"><i class="bi bi-play-circle"></i> Watch the video at ${clock(Math.min(...state.selected))} UTC</button></p>`;
     if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
     else if (!p) body += '<p class="muted">Working out the straight line…</p>';
     else {
@@ -344,6 +347,7 @@
     card.innerHTML = body;
     if ($('clearSel')) $('clearSel').onclick = () => setSelection(new Set());
     if ($('confirm')) $('confirm').onclick = act(confirm);
+    if ($('selVideo')) $('selVideo').onclick = () => openVideo(Math.min(...state.selected));
     renderGuide();
   }
 
@@ -432,15 +436,34 @@
       : !state.preview
         ? 'Working out the straight line that would replace what you selected…'
         : 'The dashed line is what the selection will become. If it follows where the ROV really went, give a reason if you like and press <b>Remove</b>. MARP processes the dive again straight away. You can undo it later in the list below.';
-    g.innerHTML = `<b>Cleaning a dive.</b> ${step}<div class="small muted mt-1">On two screens: press <b>Open the seconds table</b> and drag that window to the other screen. Selecting in either window selects in both.</div>`;
+    g.innerHTML = `<b>Cleaning a dive.</b> ${step}<div class="small muted mt-1">On two screens: press <b>Open the seconds table</b> and drag that window to the other screen. Selecting in either window selects in both. <b>Watch the video</b> opens the dive's video at the first selected second; it follows what you select, and <b>Show this moment on the map</b> there selects the second on screen.</div>`;
   }
   $('tutorialButton').onclick = () => { tutorial.on = !tutorial.on; localStorage.setItem('positionalTutorial', tutorial.on ? 'on' : 'off'); renderGuide(); };
 
   // ------------------------------------------------------------------ the other window
+  /**
+   * The video window, reused: one already showing the video is told the moment, so the loaded
+   * player seeks rather than starting cold; otherwise it is sent to the page.
+   */
+  function openVideo(second) {
+    const name = `marp-video-${diveId}`;
+    let win = null;
+    try { win = window.open('', name, 'popup,width=1100,height=720'); } catch (e) { win = null; }
+    if (!win) { showError(new Error('The browser blocked the video window. Allow pop-ups for MARP, then press the button again.')); return; }
+    let showing = false;
+    try { showing = win.location.pathname.endsWith('/positional-video.html'); } catch (e) { showing = false; }
+    if (showing) channel.postMessage({ type: 'video', diveId, second, from: me });
+    else win.location.href = `/apps/dashboard/positional-video.html?dive=${diveId}&second=${second}`;
+    win.focus();
+  }
+  $('openVideo').onclick = () => {
+    const second = state.selected.size ? Math.min(...state.selected) : state.view?.track[0]?.second;
+    if (second !== undefined) openVideo(second);
+  };
   $('openTable').onclick = () => window.open(`/apps/dashboard/positional-seconds.html?dive=${diveId}`, `marp-seconds-${diveId}`, 'popup,width=980,height=900');
   channel.onmessage = (e) => {
     const m = e.data; if (!m || m.from === me || m.diveId !== diveId) return;
-    if (m.type === 'select') setSelection(new Set(m.seconds), { tell: false });
+    if (m.type === 'select') setSelection(new Set(m.seconds.filter((s) => state.bySecond.has(s))), { tell: false });
     if (m.type === 'changed') load({ keepView: true }).catch(showError);
     if (m.type === 'hello') channel.postMessage({ type: 'select', diveId, seconds: [...state.selected], from: me });
     if (m.type === 'focus') {

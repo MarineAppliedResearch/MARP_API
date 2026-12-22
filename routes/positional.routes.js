@@ -168,6 +168,10 @@ module.exports = function registerPositionalRoutes(app) {
         "The positions as the tracking recorded them inside the dive's times, from the source its last run used: before jumps are removed or anything is smoothed.",
         step((req) => service.rawFixes(id(req.params.diveId, 'diveId'))));
 
+    route('get', 'projects:read', '/api/positional/dives/:diveId/video', 'The video at one second of a dive',
+        "`second`: seconds since 2000-01-01 UTC, as the track's rows give them. Returns every video recording at that moment -- found by its recorded start and its length in the video server, since nothing links a video to a dive directly -- with how far into it the second is, and the address the player reaches the video server through. `message` says why when there is none.",
+        step((req) => service.videoAt(id(req.params.diveId, 'diveId'), req.query.second)));
+
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/preview', 'Preview removing seconds',
         "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Returns each stretch with the straight line that would replace it, its length and the furthest it moves the track. Nothing is stored.",
         step((req) => service.previewCleaning(id(req.params.diveId, 'diveId'), req.body?.seconds)));
