@@ -479,7 +479,8 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
         // A fix step catching a different number of readings than last time is said (R8).
         const [prev] = await q(`SELECT fixes_applied FROM positional_runs WHERE dive_id = :did AND status = 'succeeded'
                                  ORDER BY started_at DESC, id DESC LIMIT 1`, { did }, t);
-        const nameOf = (id) => { const st = g.steps.find((x) => x.id === id); return st ? `Fix step ${st.position} (${st.words})` : `Fix step ${id}`; };
+        // Fixes are numbered by their order among those in force, as the dashboard shows them.
+        const nameOf = (id) => { const i = g.steps.findIndex((x) => x.id === id); return i >= 0 ? `Fix ${i + 1} (${g.steps[i].words})` : `Fix step ${id}`; };
         const warnings = fixes.countWarnings(g.fixReport, prev?.fixes_applied, nameOf);
         const [runRow] = await q(`INSERT INTO positional_runs (dive_id, source, vehicle_version_id, settings, code_version, corrections_applied, fixes_applied, cleaning_applied, reason, started_by_user_id)
                                   VALUES (:did, :source, :version, :settings, :code, '[]', :fixes, :clean, :reason, :userId) RETURNING id`,

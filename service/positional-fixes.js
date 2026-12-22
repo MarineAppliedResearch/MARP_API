@@ -135,8 +135,8 @@ const KINDS = {
         readings: () => null,
     },
     mark_bad: {
-        words: (d) => `${d.readings} readings with ${d.when.map(conditionWords).join(' and ')} marked bad (${markedColumns(d).join(', ')}), `
-            + (d.fill === 'hold' ? 'held at the last good value' : 'filled by interpolation'),
+        words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'} where ${d.when.map(conditionWords).join(' and ')}: `
+            + `${markedColumns(d).join(', ')} marked bad and ${d.fill === 'hold' ? 'held at the last good value' : 'filled by interpolation'}`,
         problem: (d) => {
             if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
             if (!Array.isArray(d.when) || !d.when.length) return 'Give the rule: which column, and what makes a reading bad.';

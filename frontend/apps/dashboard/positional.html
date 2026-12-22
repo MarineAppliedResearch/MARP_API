@@ -35,6 +35,9 @@
     .col-12 { grid-column: span 12; } .col-6 { grid-column: span 6; } .col-3 { grid-column: span 3; }
     .col-md-2 { grid-column: span 2; } .col-md-3 { grid-column: span 3; } .col-md-4 { grid-column: span 4; }
     .col-md-5 { grid-column: span 5; } .col-md-6 { grid-column: span 6; }
+    .col-md-1 { grid-column: span 1; } .col-md-8 { grid-column: span 8; } .col-md-9 { grid-column: span 9; }
+    /* A table cell holding a sentence wraps rather than cutting it off. */
+    .tabulator-cell.wrap { white-space: normal; line-height: 1.4; }
     @media (max-width: 760px) { .row > * { grid-column: span 12 !important; } }
     .d-flex { display: flex; } .gap-2 { gap: 8px; } .align-items-center { align-items: center; } .align-items-end { align-items: end; }
     .justify-content-between { justify-content: space-between; } .flex-wrap { flex-wrap: wrap; }
@@ -208,15 +211,16 @@
       about: 'Each kind of file has its readings in numbered fields. Tell MARP which field is the date, time, X, Y and so on, by matching them to the sample line, then read the files. It starts from your positional processing header files; you can load a cruise\'s own OSD_HEADER_CONFIG.txt or SM_HEADER_CONFIG.txt instead.',
       next: (o) => {
         const unread = o.files.filter((f) => !f.readAt);
-        if (!unread.length) return ['[data-step="corrections"]', 'Every file is read. Go on to Corrections.'];
+        if (!unread.length) return ['[data-step="fixes"]', 'Every file is read. Go on to Fixes.'];
         if (!unread.some((f) => f.kind === state.mapKind)) return [`[data-kind="${unread[0].kind}"]`, 'These files still need reading: open this tab.'];
         if (document.querySelector('.alert-warning')) return ['#fieldCount', 'The sample line does not match the mapping. Set this to the number of fields in the sample, and check each reading below.'];
         return ['#readBtn', 'Check that each reading points at the right field in the sample. Then press this to save the mapping and read the ticked files.'];
       },
     },
-    corrections: {
-      about: 'Only needed when something was recorded wrong, for example an SM file whose clock is an hour off from the OSD. A correction never changes the files; it is applied every time the dive is processed, and it records who made it and why.',
-      next: () => ['[data-step="process"]', 'If nothing was recorded wrong, skip this and go on to Process. To fix a clock, choose the file or dive, give the shift in hours and say why.'],
+    fixes: {
+      about: 'Only needed when something was recorded wrong: an SM clock an hour off, a compass stuck or jumping, tracking fixes that jump or sit still although the ROV was moving. A fix never changes the files or the readings; it is a step applied every time the dives are processed, in the order of this list, and it keeps who made it and why. Editing a fix keeps the old version; withdrawing it keeps it in the record.',
+      next: () => (state.fixesNote ? ['#fxProcess', 'The fix is recorded. It takes effect when the dives are processed again: press this, or go to Process.']
+        : ['#fxKind', 'If nothing was recorded wrong, skip this and go on to Process. Otherwise choose the kind of fix here, say what it applies to, and say why.']),
     },
     process: {
       about: 'This turns each dive\'s raw readings into a clean track: one position per second, with gaps filled in, jumps removed and the track smoothed, the same way the positional processing scripts did. Processing a dive again replaces its track, and MARP keeps a record of every run.',
@@ -231,7 +235,7 @@
     },
     qa: {
       about: 'The checks from the positional processing manual, run on every dive at once. Anything that needs a look is listed first. Line lengths and forward range are shown for you to judge against what the cruise should look like.',
-      next: () => ['#qaWarnings', 'Everything that needs a look, for every dive, is in this list. Fix each at its step (tables, corrections, cleaning) and process the dive again. Then look down the line lengths below.'],
+      next: () => ['#qaWarnings', 'Everything that needs a look, for every dive, is in this list. Fix each at its step (tables, fixes, cleaning) and process the dive again. Then look down the line lengths below.'],
     },
   };
 
@@ -293,7 +297,7 @@
     ['tables', 'Dives, lines and stops', 'Paste, upload or type the dive, line and stop tables.'],
     ['files', 'Raw files', 'Upload the OSD, SM and Hypack raw files.'],
     ['mapping', 'Column mapping', 'Say which field is which, then read the files.'],
-    ['corrections', 'Corrections', 'Fix anything recorded wrong, such as a clock.'],
+    ['fixes', 'Fixes', 'Fix anything recorded wrong: a clock, a stuck compass, jumps.'],
     ['process', 'Process', "Run the positional processing on each dive."],
     ['cleaning', 'Cleaning', 'Remove tracking errors on the map.'],
     ['qa', 'QA/QC checks', "The manual's checks on each dive."],
@@ -306,7 +310,7 @@
       case 'tables': return o.dives.some((d) => d.start) && o.lines.length > 0;
       case 'files': return o.files.length > 0;
       case 'mapping': return o.files.length > 0 && o.files.every((f) => f.readAt);
-      case 'corrections': return o.files.some((f) => f.readAt);
+      case 'fixes': return o.files.some((f) => f.readAt);
       case 'process': return o.dives.length > 0 && o.dives.every((d) => d.lastRun?.status === 'succeeded');
       default: return false;
     }
@@ -584,39 +588,221 @@
     if (!o.setup) showError(new Error('Set the cruise up first (step 1): the mapping belongs to its ROV.'));
   }
 
-  // ------------------------------------------------------------------ 5. corrections
-  async function viewCorrections(body) {
+  // ------------------------------------------------------------------ 5. fixes (R8)
+  // Readings a rule can look at, in the words the page uses.
+  const FIX_COLUMNS = {
+    position: [['position', 'Position (the fix: X and Y together)'], ['x', 'X (easting)'], ['y', 'Y (northing)'], ['depth_m', 'Depth'], ['heading', 'Heading']],
+    sensors: [['heading', 'Heading'], ['depth_m', 'Depth'], ['pitch', 'Pitch'], ['roll', 'Roll'], ['camera_tilt', 'Camera tilt'], ['forward_range_m', 'Forward range'],
+      ['altitude_m', 'Down range (altitude)'], ['temperature', 'Temperature'], ['conductivity', 'Conductivity'], ['total_dissolved_solids', 'TDS'], ['salinity', 'Salinity'],
+      ['specific_gravity', 'Specific gravity'], ['dissolved_oxygen', 'Dissolved oxygen'], ['o2_saturation', 'O2 saturation']],
+  };
+  const FIX_TESTS = [['>', 'is over'], ['>=', 'is at least'], ['<', 'is under'], ['<=', 'is at most'], ['=', 'equals'], ['!=', 'is not'],
+    ['outside', 'is outside'], ['jump_over', 'jumps more than, per second'], ['unchanged_for', 'stays unchanged for, seconds']];
+  const POSITION_TESTS = ['jump_over', 'unchanged_for'];
+  const opts = (pairs, chosen) => pairs.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(chosen) ? 'selected' : ''}>${esc(t)}</option>`).join('');
+
+  /** The form's rule rows, from the conditions given (or one empty one). */
+  function ruleRows(readings, when) {
+    const rows = (when?.length ? when : [{ column: readings === 'position' ? 'position' : 'heading', op: readings === 'position' ? 'jump_over' : 'outside', value: readings === 'position' ? 10 : [0, 360] }]);
+    return rows.map((c, i) => {
+      const tests = c.column === 'position' ? FIX_TESTS.filter(([v]) => POSITION_TESTS.includes(v)) : FIX_TESTS;
+      const lo = Array.isArray(c.value) ? c.value[0] : c.value;
+      const hi = Array.isArray(c.value) ? c.value[1] : '';
+      return `<div class="row g-2 mb-1 align-items-end" data-rule="${i}">
+        <div class="col-md-4">${i === 0 ? '<label class="lab">Reading</label>' : '<label class="lab">and</label>'}<select class="sel" data-col>${opts(FIX_COLUMNS[readings], c.column)}</select></div>
+        <div class="col-md-4">${i === 0 ? '<label class="lab">Bad when it</label>' : '<label class="lab">&nbsp;</label>'}<select class="sel" data-op>${opts(tests, c.op)}</select></div>
+        <div class="col-md-3 d-flex gap-2">
+          <div class="w-100">${i === 0 ? '<label class="lab">Value</label>' : '<label class="lab">&nbsp;</label>'}<input class="inp" type="number" step="any" data-v1 value="${esc(lo ?? '')}" placeholder="${c.op === 'outside' ? 'low' : ''}"></div>
+          ${c.op === 'outside' ? `<div class="w-100"><label class="lab">&nbsp;</label><input class="inp" type="number" step="any" data-v2 value="${esc(hi ?? '')}" placeholder="high"></div>` : ''}
+        </div>
+        <div class="col-md-1">${i > 0 ? '<button class="linkbtn danger" data-drop>Remove</button>' : ''}</div>
+      </div>`;
+    }).join('');
+  }
+
+  /** What the form says, as a step: {kind, scope, definition, reason}. */
+  function readFixForm() {
+    const kind = state.fixKind;
+    const target = $('fxTarget').value;
+    const scope = {};
+    if (target.startsWith('dive:')) scope.diveIds = [Number(target.slice(5))];
+    else if (target.startsWith('file:')) scope.fileId = Number(target.slice(5));
+    for (const [k, id] of [['from', 'fxFrom'], ['to', 'fxTo']]) {
+      const text = $(id).value.trim();
+      if (!text) continue;
+      const t = Date.parse(`${text.replace(' ', 'T')}${/Z$|[+-]\d\d:?\d\d$/.test(text) ? '' : 'Z'}`);
+      if (Number.isNaN(t)) throw new Error(`"${text}" is not a time. Write it as 2025-10-07 16:47:15 (UTC).`);
+      scope[k] = new Date(t).toISOString();
+    }
+    let definition;
+    if (kind === 'time_offset') {
+      definition = { seconds: Number($('fxShift').value) * Number($('fxUnit').value) };
+    } else {
+      const when = [...document.querySelectorAll('[data-rule]')].map((row) => {
+        const op = row.querySelector('[data-op]').value;
+        const v1 = Number(row.querySelector('[data-v1]').value);
+        const v2 = row.querySelector('[data-v2]') ? Number(row.querySelector('[data-v2]').value) : null;
+        return { column: row.querySelector('[data-col]').value, op, value: op === 'outside' ? [v1, v2] : v1 };
+      });
+      definition = { readings: $('fxReadings').value, when, fill: $('fxFill').value };
+    }
+    return { kind, scope, definition, reason: $('fxReason').value };
+  }
+
+  async function viewFixes(body) {
     const o = state.o;
+    const editing = state.fixEditing ? o.fixSteps.find((f) => f.id === state.fixEditing) : null;
+    state.fixKind = editing ? editing.kind : (state.fixKind || 'time_offset');
+    const def = editing ? editing.definition : (state.fixKind === 'mark_bad' ? { readings: state.fixReadings || 'sensors', when: null, fill: 'interpolate' } : { seconds: '' });
+    const sc = editing ? editing.scope : {};
+    const target = sc.fileId ? `file:${sc.fileId}` : sc.diveIds?.length ? `dive:${sc.diveIds[0]}` : '';
+    const shiftHours = state.fixKind === 'time_offset' && Number.isFinite(def.seconds) && def.seconds % 3600 === 0;
+    const inForce = o.fixSteps.filter((f) => !f.supersededAt && !f.withdrawnAt);
     body.innerHTML = `
-      <p class="muted">A fix to what was recorded, applied every time the dives are processed. The files and readings are never changed, and every correction keeps who made it and why.</p>
-      <div class="panel pad mb-3"><div class="fw-semibold mb-2">Shift a clock</div>
+      <p class="muted">A fix corrects what was recorded wrong. It never changes the files or the readings: it is a step applied every time the dives are processed, in the order below, and it keeps who made it and why.</p>
+      <div class="panel pad mb-3" id="fxForm">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <div class="fw-semibold">${editing ? `Edit fix ${inForce.findIndex((f) => f.id === editing.id) + 1}` : 'Add a fix'}</div>
+          ${editing ? '<button class="linkbtn" id="fxCancel">Cancel the edit</button>' : ''}
+        </div>
+        <div class="seg mb-3" id="fxKind" role="group" aria-label="Kind of fix">
+          <button type="button" data-kind="time_offset" class="${state.fixKind === 'time_offset' ? 'on' : ''}" ${editing ? 'disabled' : ''}>Shift a clock</button>
+          <button type="button" data-kind="mark_bad" class="${state.fixKind === 'mark_bad' ? 'on' : ''}" ${editing ? 'disabled' : ''}>Mark readings bad and fill them</button>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-4"><label class="lab">Applies to</label><select id="fxTarget" class="sel">
+            <option value="">The whole cruise</option>
+            <optgroup label="One dive">${o.dives.map((d) => `<option value="dive:${d.id}" ${target === `dive:${d.id}` ? 'selected' : ''}>Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
+            <optgroup label="One file">${o.files.map((f) => `<option value="file:${f.id}" ${target === `file:${f.id}` ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</optgroup></select></div>
+          <div class="col-md-4"><label class="lab">From (UTC, optional)</label><input id="fxFrom" class="inp" placeholder="2025-10-07 16:47:15" value="${esc(sc.from ? isoText(sc.from) : '')}"></div>
+          <div class="col-md-4"><label class="lab">To (UTC, optional)</label><input id="fxTo" class="inp" placeholder="2025-10-07 17:02:00" value="${esc(sc.to ? isoText(sc.to) : '')}"></div>
+        </div>
+        ${state.fixKind === 'time_offset' ? `
+        <div class="row g-2 mb-2">
+          <div class="col-md-3"><label class="lab">Shift the clock by</label><input id="fxShift" class="inp" type="number" step="any" placeholder="-1"
+            value="${esc(def.seconds === '' ? '' : shiftHours ? def.seconds / 3600 : def.seconds)}"></div>
+          <div class="col-md-3"><label class="lab">&nbsp;</label><select id="fxUnit" class="sel">${opts([[3600, 'hours'], [1, 'seconds']], shiftHours || def.seconds === '' ? 3600 : 1)}</select></div>
+          <div class="col-md-6 small muted" style="align-self:end">A negative shift moves the readings earlier: -1 hour for a clock an hour ahead.</div>
+        </div>` : `
+        <div class="row g-2 mb-2">
+          <div class="col-md-4"><label class="lab">Which readings</label><select id="fxReadings" class="sel" ${editing ? 'disabled' : ''}>
+            ${opts([['sensors', 'Sensors (OSD): heading, depth…'], ['position', 'Tracking fixes (SM or Hypack)']], def.readings)}</select></div>
+          <div class="col-md-4"><label class="lab">Fill the bad values with</label><select id="fxFill" class="sel">
+            ${opts([['interpolate', 'a straight line between good readings'], ['hold', 'the last good value']], def.fill || 'interpolate')}</select></div>
+        </div>
+        <div id="fxRules">${ruleRows(def.readings, def.when)}</div>
+        <button class="linkbtn mb-2" id="fxAddRule">+ Another condition (every condition must hold)</button>
+        <div class="small muted mb-2">The values tested are the ones cleared. A jump is measured from the last good reading, so the reading back on track after a spike is kept; a change that lasts is not a jump. "Unchanged" keeps the first reading of a run.</div>`}
         <div class="row g-2">
-          <div class="col-md-4"><select id="cTarget" class="sel"><option value="">A file or a dive…</option>
-            <optgroup label="Dives">${o.dives.map((d) => `<option value="dive:${d.id}">Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
-            <optgroup label="Files">${o.files.map((f) => `<option value="file:${f.id}">${esc(f.name)}</option>`).join('')}</optgroup></select></div>
-          <div class="col-md-2"><input id="cHours" type="number" step="any" class="inp" placeholder="Hours, e.g. -1"></div>
-          <div class="col-md-6"><input id="cReason" class="inp" placeholder="Why, e.g. SM clock an hour ahead of OSD on 7 Oct"></div>
-        </div><button class="btn primary sm mt-2" id="cAdd">Record the correction</button></div>
-      <div id="corrGrid"></div>`;
-    grid($('corrGrid'), [
-      { title: 'For', field: 'for', width: 160 },
-      { title: 'Shift', field: 'timeOffsetSeconds', formatter: (c) => `${c.getValue() / 3600} h`, width: 80 },
-      { title: 'Why', field: 'why', formatter: 'html', widthGrow: 3 },
-      { title: 'Recorded', field: 'createdAt', formatter: (c) => when(c.getValue()), width: 170 },
-      { title: '', field: 'id', headerSort: false, width: 100, formatter: (c) => (c.getRow().getData().withdrawnAt ? '' : '<button class="linkbtn">Withdraw</button>'),
-        cellClick: act(async (e, cell) => {
-          if (cell.getRow().getData().withdrawnAt) return;
-          const reason = prompt('Why is this correction withdrawn?'); if (!reason) return;
-          await api(`projects/${state.projectId}/corrections/${cell.getValue()}/withdraw`, { json: { reason } }); await refresh(); await go('corrections');
-        }) },
-    ], o.corrections.map((c) => ({ ...c, for: c.dive ? `Dive ${c.dive}` : c.fileName,
-      why: `${esc(c.reason)}${c.withdrawnAt ? `<br><span class="muted">Withdrawn: ${esc(c.withdrawnReason)}</span>` : ''}` })),
-    { placeholder: 'No corrections.', rowFormatter: (row) => { if (row.getData().withdrawnAt) row.getElement().style.opacity = 0.5; } });
-    $('cAdd').addEventListener('click', act(async () => {
-      const [k, v] = $('cTarget').value.split(':');
-      await api(`projects/${state.projectId}/corrections`, { json: { [k === 'dive' ? 'diveId' : 'fileId']: Number(v), timeOffsetSeconds: Number($('cHours').value) * 3600, reason: $('cReason').value } });
-      await refresh(); await go('corrections');
+          <div class="col-md-9"><label class="lab">${editing ? 'Why it changed' : 'Why'}</label><input id="fxReason" class="inp" placeholder="${state.fixKind === 'time_offset' ? 'e.g. SM clock an hour ahead of the OSD on 7 Oct' : 'e.g. compass stuck on dive 11 after the snag'}"></div>
+          <div class="col-md-3" style="align-self:end"><button class="btn primary w-100" id="fxSave">${editing ? 'Save as a new version' : 'Record the fix'}</button></div>
+        </div>
+      </div>
+      ${state.fixesNote ? `<div class="msg mb-3 d-flex justify-content-between align-items-center"><span>${esc(state.fixesNote)}</span>
+        <button class="btn sm" id="fxProcess">Go to Process</button></div>` : ''}
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="mb-0">The fixes, in the order they are applied (${inForce.length} in force)</h5>
+        <label class="small"><input type="checkbox" id="fxRecord" ${state.fixRecord ? 'checked' : ''}> Show the record: earlier versions and withdrawn fixes</label>
+      </div>
+      <div id="fxGrid"></div>
+      <div id="fxChanges"></div>`;
+
+    // Numbered by their order among the fixes in force; earlier versions and withdrawn ones have none.
+    const order = new Map(inForce.map((f, i) => [f.id, i + 1]));
+    const rows = (state.fixRecord ? o.fixSteps : inForce).map((f) => ({
+      ...f,
+      n: order.get(f.id) ?? '',
+      status: f.withdrawnAt ? 'withdrawn' : f.supersededAt ? 'earlier version' : 'in force',
+      why: `${esc(f.reason)}${f.withdrawnAt ? `<br><span class="muted">Withdrawn by ${esc(f.withdrawnBy || 'someone')}: ${esc(f.withdrawnReason)}</span>` : ''}`,
+      by: `${esc(f.createdBy || '')}<br><span class="muted">${when(f.createdAt)}</span>`,
     }));
+    grid($('fxGrid'), [
+      { title: '#', field: 'n', width: 50, hozAlign: 'right' },
+      { title: 'What it does', field: 'words', widthGrow: 3, formatter: 'textarea', cssClass: 'wrap' },
+      { title: 'Why', field: 'why', formatter: 'html', widthGrow: 2, cssClass: 'wrap' },
+      { title: 'By', field: 'by', formatter: 'html', width: 160, cssClass: 'wrap' },
+      ...(state.fixRecord ? [{ title: 'Status', field: 'status', width: 120 }] : []),
+      { title: '', field: 'id', headerSort: false, width: 150, cssClass: 'wrap', formatter: (c) => {
+        const f = c.getRow().getData();
+        if (f.withdrawnAt || f.supersededAt) return '<button class="linkbtn" data-act="changes">What it changed</button>';
+        return '<button class="linkbtn" data-act="changes">What it changes</button><br><button class="linkbtn" data-act="edit">Edit</button> · <button class="linkbtn danger" data-act="withdraw">Withdraw</button>';
+      }, cellClick: act(async (e, cell) => {
+        const f = cell.getRow().getData();
+        const a = e.target.closest('[data-act]')?.dataset.act;
+        if (a === 'edit') { state.fixEditing = f.id; state.fixesNote = null; await go('fixes'); $('fxForm').scrollIntoView({ behavior: 'smooth' }); }
+        else if (a === 'withdraw') {
+          const reason = prompt(`Why is fix ${f.n} withdrawn? It stays in the record.`); if (!reason) return;
+          await api(`projects/${state.projectId}/fix-steps/${f.id}/withdraw`, { json: { reason } });
+          state.fixesNote = `Fix ${f.n} is withdrawn. The dives it applied to keep it until they are processed again.`;
+          await refresh(); await go('fixes');
+        } else if (a === 'changes') showChanges(f);
+      }) },
+    ], rows, { placeholder: 'No fixes: nothing was recorded wrong, or nothing has been fixed yet.',
+      rowFormatter: (row) => { const d = row.getData(); if (d.withdrawnAt || d.supersededAt) row.getElement().style.opacity = 0.55; } });
+
+    // ---- the form
+    document.querySelectorAll('#fxKind [data-kind]').forEach((b) => b.addEventListener('click', () => { state.fixKind = b.dataset.kind; go('fixes'); }));
+    if ($('fxCancel')) $('fxCancel').addEventListener('click', () => { state.fixEditing = null; go('fixes'); });
+    if ($('fxProcess')) $('fxProcess').addEventListener('click', () => { state.fixesNote = null; go('process'); });
+    $('fxRecord').addEventListener('change', (e) => { state.fixRecord = e.target.checked; go('fixes'); });
+    if (state.fixKind === 'mark_bad') {
+      const redraw = (when) => { $('fxRules').innerHTML = ruleRows($('fxReadings').value, when); wireRules(); };
+      const current = () => readFixForm().definition.when;
+      function wireRules() {
+        document.querySelectorAll('[data-rule] [data-col], [data-rule] [data-op]').forEach((el) => el.addEventListener('change', () => {
+          const w = current();
+          // The position can only jump or stay still; other tests need a single reading.
+          w.forEach((c) => { if (c.column === 'position' && !POSITION_TESTS.includes(c.op)) c.op = 'jump_over'; if (c.op === 'outside' && !Array.isArray(c.value)) c.value = [c.value, '']; });
+          redraw(w);
+        }));
+        document.querySelectorAll('[data-rule] [data-drop]').forEach((b) => b.addEventListener('click', () => {
+          const w = current(); w.splice(Number(b.closest('[data-rule]').dataset.rule), 1); redraw(w);
+        }));
+      }
+      wireRules();
+      $('fxReadings').addEventListener('change', () => { state.fixReadings = $('fxReadings').value; redraw(null); });
+      $('fxAddRule').addEventListener('click', () => { const w = current(); w.push({ column: FIX_COLUMNS[$('fxReadings').value][0][0], op: '>', value: '' }); redraw(w); });
+    }
+    $('fxSave').addEventListener('click', act(async () => {
+      const f = readFixForm();
+      if (editing) {
+        await api(`projects/${state.projectId}/fix-steps/${editing.id}/edit`, { json: { scope: f.scope, definition: f.definition, reason: f.reason } });
+        state.fixesNote = `Fix ${inForce.findIndex((x) => x.id === editing.id) + 1} is saved as a new version; the old one stays in the record. Process the dives again for it to take effect.`;
+        state.fixEditing = null;
+      } else {
+        await api(`projects/${state.projectId}/fix-steps`, { json: f });
+        state.fixesNote = 'The fix is recorded. Process the dives it applies to again for it to take effect.';
+      }
+      await refresh(); await go('fixes');
+    }));
+  }
+
+  /** What one fix changes on a dive, worked out again by MARP when asked. */
+  function showChanges(f) {
+    const o = state.o;
+    const dives = f.scope.diveIds?.length ? o.dives.filter((d) => f.scope.diveIds.includes(d.id)) : o.dives.filter((d) => d.lastRun?.status === 'succeeded');
+    const box = $('fxChanges');
+    box.innerHTML = `<div class="panel pad mt-3">
+      <div class="d-flex justify-content-between align-items-center mb-2"><div class="fw-semibold">What fix ${f.n || '(not in force)'} changes</div><button class="linkbtn" id="chClose">Close</button></div>
+      <div class="small muted mb-2">${esc(f.words)}. Worked out again from the stored readings each time you ask, so it is always what the fix does now.</div>
+      <div class="d-flex gap-2 align-items-end mb-2"><div style="width:220px"><label class="lab">On dive</label><select id="chDive" class="sel">
+        ${dives.map((d) => `<option value="${d.id}">Dive ${esc(d.dive)}</option>`).join('')}</select></div>
+        <button class="btn sm" id="chShow">Show</button></div>
+      <div id="chSummary" class="small mb-2"></div><div id="chGrid"></div></div>`;
+    $('chClose').addEventListener('click', () => { box.innerHTML = ''; });
+    const names = new Map(o.files.map((x) => [x.id, x.name]));
+    const fmt = (v) => (v === null || v === undefined ? '— (cleared)' : /^\d{4}-\d\d-\d\dT/.test(String(v)) ? isoText(v) : String(v));
+    $('chShow').addEventListener('click', act(async () => {
+      if (!$('chDive').value) throw new Error('No dive to show: process a dive first.');
+      const r = await api(`dives/${$('chDive').value}/fix-steps/${f.id}/changes?limit=1000`);
+      $('chSummary').textContent = r.total ? `${r.total} value${r.total === 1 ? '' : 's'} changed${r.total > r.shown ? `; the first ${r.shown} are listed` : ''}.` : 'Nothing on this dive: the fix catches no readings here.';
+      grid($('chGrid'), [
+        { title: 'File', field: 'file', width: 170 }, { title: 'Line', field: 'line', width: 80, hozAlign: 'right' },
+        { title: 'Reading', field: 'column', width: 130 }, { title: 'Before', field: 'b' }, { title: 'After', field: 'a' },
+      ], r.changes.map((c) => ({ file: names.get(c.fileId) || `file ${c.fileId}`, line: c.line, column: c.column === 'stamped_at' ? 'time' : c.column, b: fmt(c.before), a: fmt(c.after) })),
+      { maxHeight: '40vh', placeholder: 'Nothing changed.' });
+    }));
+    box.scrollIntoView({ behavior: 'smooth' });
   }
 
   // ------------------------------------------------------------------ 6. process
@@ -646,7 +832,11 @@
       row.update({ result: 'Processing…' });
       try {
         const r = await api(`dives/${d.id}/process`, { json: { source: source.get(d.id) } });
-        row.update({ result: `Done: ${r.seconds} seconds (${r.filled} filled in${r.cleaned ? `, ${r.cleaned} cleaned` : ''}).`, seconds: r.seconds, last: `done ${when(new Date())}` });
+        // Which fixes caught readings on this dive, and any that caught a different number than last time (R8).
+        const fixed = (r.fixes || []).filter((f) => f.caught).map((f) => `${esc(f.words || `fix ${f.stepId}`)}: ${f.caught} readings`);
+        row.update({ result: `Done: ${r.seconds} seconds (${r.filled} filled in${r.cleaned ? `, ${r.cleaned} cleaned` : ''}).`
+            + (fixed.length ? `<div class="small muted">Fixes applied: ${fixed.join('; ')}</div>` : '')
+            + (r.warnings || []).map((w) => `<div class="small warn-text">${esc(w)}</div>`).join(''), seconds: r.seconds, last: `done ${when(new Date())}` });
         return true;
       } catch (e) {
         const help = tutorial.on ? explain(e.message) : null;
@@ -731,13 +921,13 @@
       .on('rowClick', (e, row) => showDive(row.getData().diveId));
   }
 
-  const VIEWS = { cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, corrections: viewCorrections, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
+  const VIEWS = { cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, fixes: viewFixes, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
   $('tutorialButton').addEventListener('click', () => tutorial.toggle());
   tutorial.button();
   const fromUrl = Number(new URLSearchParams(location.search).get('project'));
   if (fromUrl) state.projectId = fromUrl;
   // ?step= lets the cleaning map send a person back to the step they came from.
-  const stepFromUrl = new URLSearchParams(location.search).get('step');
+  const stepFromUrl = ({ corrections: 'fixes' })[new URLSearchParams(location.search).get('step')] || new URLSearchParams(location.search).get('step');
   (async () => { try { await refresh(); } catch (e) { showError(e); } await go(fromUrl && VIEWS[stepFromUrl] ? stepFromUrl : 'cruise'); })();
   </script>
 </body>
