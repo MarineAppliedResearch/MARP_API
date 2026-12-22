@@ -502,7 +502,7 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
             { bind: cols.map(([c]) => part.map((r) => r[c] ?? null)), transaction: t });
         }
         await run(`UPDATE positional_runs SET status = 'succeeded', finished_at = NOW() WHERE id = :id`, { id: runRow.id }, t);
-        return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length, warnings };
+        return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length, fixes: g.fixReport.map((f) => ({ ...f, words: g.steps.find((x) => x.id === f.stepId)?.words })), warnings };
     });
 }
 
