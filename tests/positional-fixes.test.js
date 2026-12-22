@@ -72,7 +72,7 @@ describe('what a step says', () => {
     test('a clock shift needs a number of seconds that is not zero; an unknown kind is refused', () => {
         expect(stepProblem('time_offset', { seconds: -3600 })).toBeNull();
         expect(stepProblem('time_offset', { seconds: 0 })).toMatch(/clock shift/);
-        expect(stepProblem('formula', {})).toMatch(/not a kind/);
+        expect(stepProblem('nonsense', {})).toMatch(/not a kind/);
     });
     test('what it applies to, in words', () => {
         expect(scopeWords({})).toBe('the whole cruise');

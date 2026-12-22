@@ -10,8 +10,9 @@
  * The full before and after of one step is not stored: `changesOf` works it out again from the
  * same readings and steps, which gives the same answer every time.
  *
- * Two kinds so far, each a case of `KINDS`: a clock shift (`time_offset`), and marking readings bad
- * by a rule and filling them (`mark_bad`). The other kinds of R8 add a case each.
+ * Three kinds so far, each a case of `KINDS`: a clock shift (`time_offset`), marking readings bad
+ * by a rule and filling them (`mark_bad`), and changing a column with a formula (`formula`). The
+ * other kinds of R8 add a case each.
  *
  * Pure functions only; reading and storing the steps is positional.service.js.
  *
@@ -20,6 +21,8 @@
  */
 
 'use strict';
+
+const formula = require('./positional-formula');
 
 /** What a step applies to, in words, for the dashboard and the warnings. */
 function scopeWords(scope, names = {}) {
@@ -119,6 +122,38 @@ const conditionWords = ({ column, op, value }) => {
     if (op === 'unchanged_for') return `${c} unchanged for ${value} s or more`;
     return `${c} ${OP_WORDS[op]} ${value}`;
 };
+/** What is wrong with a list of conditions, or null. */
+function conditionsProblem(readings, when) {
+    for (const c of when) {
+        if (!COLUMNS[readings].includes(c?.column)) return `"${c?.column}" is not a ${readings} reading MARP keeps.`;
+        if (!OPS.includes(c.op)) return `"${c.op}" is not a test MARP knows.`;
+        if (c.op === 'outside' ? !(Array.isArray(c.value) && c.value.length === 2 && c.value.every(Number.isFinite) && c.value[0] < c.value[1]) : !Number.isFinite(c.value)) {
+            return c.op === 'outside' ? 'Give the range as two numbers, low then high.' : `Give a number for "${conditionWords({ ...c, value: '…' })}".`;
+        }
+        if ((c.op === 'jump_over' || c.op === 'unchanged_for') && c.value <= 0) return 'The limit has to be more than 0.';
+        if (c.column === 'position' && !['jump_over', 'unchanged_for'].includes(c.op)) return 'The position can be tested for jumping or staying unchanged; test x or y for anything else.';
+    }
+    return null;
+}
+/** Single columns a formula can read or change (the position is x and y). */
+const formulaColumns = (readings) => COLUMNS[readings].filter((c) => c !== 'position');
+const otherKind = (readings) => (readings === 'position' ? 'sensors' : 'position');
+
+/** The reading of `others` (in time order) nearest a moment, within a second, or null. */
+function nearest(others, t) {
+    let lo = 0;
+    let hi = others.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (others[mid].stamped_at.getTime() < t) lo = mid + 1; else hi = mid; }
+    let best = null;
+    for (const i of [lo - 1, lo]) {
+        const r = others[i];
+        if (!r) continue;
+        const d = Math.abs(r.stamped_at.getTime() - t);
+        if (d <= 1000 && (best === null || d < Math.abs(best.stamped_at.getTime() - t))) best = r;
+    }
+    return best;
+}
+
 /** The columns a mark_bad step clears: the ones it names, or the ones its rule looks at. */
 const markedColumns = (d) => [...new Set((d.mark?.length ? d.mark : d.when.map((c) => c.column)).flatMap((c) => (c === 'position' ? ['x', 'y'] : [c])))];
 
@@ -140,15 +175,8 @@ const KINDS = {
         problem: (d) => {
             if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
             if (!Array.isArray(d.when) || !d.when.length) return 'Give the rule: which column, and what makes a reading bad.';
-            for (const c of d.when) {
-                if (!COLUMNS[d.readings].includes(c?.column)) return `"${c?.column}" is not a ${d.readings} reading MARP keeps.`;
-                if (!OPS.includes(c.op)) return `"${c.op}" is not a test MARP knows.`;
-                if (c.op === 'outside' ? !(Array.isArray(c.value) && c.value.length === 2 && c.value.every(Number.isFinite) && c.value[0] < c.value[1]) : !Number.isFinite(c.value)) {
-                    return c.op === 'outside' ? 'Give the range as two numbers, low then high.' : `Give a number for "${conditionWords({ ...c, value: '…' })}".`;
-                }
-                if ((c.op === 'jump_over' || c.op === 'unchanged_for') && c.value <= 0) return 'The limit has to be more than 0.';
-                if (c.column === 'position' && !['jump_over', 'unchanged_for'].includes(c.op)) return 'The position can be tested for jumping or staying unchanged; test x or y for anything else.';
-            }
+            const bad = conditionsProblem(d.readings, d.when);
+            if (bad) return bad;
             for (const m of d.mark || []) if (!COLUMNS[d.readings].includes(m)) return `"${m}" is not a ${d.readings} reading MARP keeps.`;
             if (d.fill && !['interpolate', 'hold'].includes(d.fill)) return 'Fill by interpolation or by holding the last good value.';
             return null;
@@ -167,6 +195,44 @@ const KINDS = {
             return out;
         },
         columns: (d) => markedColumns(d),
+        readings: (d) => d.readings,
+    },
+    formula: {
+        words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'}: ${d.column} = ${d.formula}`
+            + (d.when?.length ? ` where ${d.when.map(conditionWords).join(' and ')}` : '')
+            + (d.column === 'heading' ? ' (wrapped to 0-360)' : ''),
+        problem: (d) => {
+            if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
+            if (!formulaColumns(d.readings).includes(d.column)) return `"${d.column}" is not a ${d.readings} reading a formula can change.`;
+            const bad = formula.formulaProblem(d.formula, formulaColumns(d.readings), formulaColumns(otherKind(d.readings)), otherKind(d.readings));
+            if (bad) return bad;
+            return d.when?.length ? conditionsProblem(d.readings, d.when) : null;
+        },
+        run: (rows, d, ctx) => {
+            const tree = formula.parse(d.formula);
+            const hits = (d.when || []).map((c) => catches(rows, c));
+            const others = ctx.others(otherKind(d.readings));
+            const prefix = otherKind(d.readings);
+            // Worked out from the readings as they were before this step, so one change cannot feed the next.
+            const values = rows.map((r, i) => {
+                if (!hits.every((h) => h[i])) return undefined;
+                const look = (name) => {
+                    const [a, b] = name.split('.');
+                    if (b === undefined) return r[a];
+                    if (a === 'prev') return rows[i - 1]?.[b] ?? null;
+                    if (a === 'next') return rows[i + 1]?.[b] ?? null;
+                    if (a === prefix) return nearest(others, r.stamped_at.getTime())?.[b] ?? null;
+                    return null;
+                };
+                let v = formula.evaluate(tree, look);
+                if (v !== null && d.column === 'heading') v = ((v % 360) + 360) % 360;
+                return v;
+            });
+            const out = [];
+            values.forEach((v, i) => { if (v !== undefined) { rows[i][d.column] = v; out.push(i); } });
+            return out;
+        },
+        columns: (d) => [d.column],
         readings: (d) => d.readings,
     },
 };
@@ -200,7 +266,11 @@ function applySteps(readings, steps, diveId, { through = null } = {}) {
             .filter((i) => (!kind || rows[i].reading_kind === kind) && inScope(step.scope, rows[i], diveId))
             .sort((a, b) => (rows[a].stamped_at - rows[b].stamped_at) || ((rows[a].line_number ?? 0) - (rows[b].line_number ?? 0)));
         const mine = idx.map((i) => ({ ...rows[i] }));
-        const caughtAt = k.run(mine, step.definition);
+        // The other kind of reading, in time order, as the steps before this one left it.
+        const snapshot = rows;
+        const others = (kindWanted) => snapshot.filter((r) => r.reading_kind === kindWanted)
+            .sort((a, b) => a.stamped_at - b.stamped_at);
+        const caughtAt = k.run(mine, step.definition, { others });
         rows = rows.slice();
         idx.forEach((i, n) => { rows[i] = mine[n]; });
         let from = null;
