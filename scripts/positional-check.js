@@ -20,6 +20,14 @@
  * 2. **The agreed fixes do no harm.** With the agreed outlier rule, the median of MARP's per-line
  *    median distances from the delivered positions is no worse than with 5.8's rule (within 1 cm),
  *    for each source. 5.8's rule in MARP stands in for 5.8 here because check 1 shows they agree.
+ *    Both rules use 5.8's timing (the fraction of a second cut off), as the delivered positions
+ *    did, so the check compares the rule and nothing else.
+ *
+ * Reported, not checked (decided 2026-12-22): MARP's own track -- the agreed rule with every reading
+ * interpolated to the exact second -- against the delivered positions, as it is and looked at each
+ * dive's typical fraction of a second later. The delivered positions were made by cutting the
+ * fraction off, so each delivered second shows where the ROV was that fraction later; the second
+ * figure shows how much of the difference is that lag.
  *
  * The survey data stays where it is: never copy it into the repository (R18).
  */
@@ -80,7 +88,7 @@ function main() {
 
     let compared = 0;
     let identical = 0;
-    const lineMedians = { sm: { '5.8': [], agreed: [] }, hypack: { '5.8': [], agreed: [] } };
+    const lineMedians = { sm: { '5.8': [], agreed: [], marp: [], lagged: [] }, hypack: { '5.8': [], agreed: [], marp: [], lagged: [] } };
     for (const d of csv(a.dives)) {
         const window = { start: Number(d.Bsec), end: Number(d.Esec) };
         const sm = smOf(d.Dive);
@@ -102,16 +110,30 @@ function main() {
         if (!fin) continue;
         for (const [source, positions] of [['sm', sm], ['hypack', hypack]]) {
             if (!positions.length) continue;
-            for (const rule of ['5.8', 'agreed']) {
-                // 5.8's rule with 5.8's timing; MARP's rule with MARP's (sub-second readings interpolated).
-                const track = processDive({ positions, sensors, window, settings: rule === '5.8' ? { outlierRule: '5.8', timing: '5.8' } : { outlierRule: rule } });
+            // Check 2: the two rules, both with 5.8's timing. Then MARP's own track, reported.
+            const fr = positions.map((r) => (r.stamped_at.getTime() % 1000) / 1000).sort((x, y) => x - y);
+            const lag = fr[Math.floor(fr.length / 2)];
+            const runs = [
+                ['5.8', { outlierRule: '5.8', timing: '5.8' }, 0],
+                ['agreed', { outlierRule: 'agreed', timing: '5.8' }, 0],
+                ['marp', {}, 0],
+                ['lagged', {}, lag],
+            ];
+            for (const [name, settings, later] of runs) {
+                const track = processDive({ positions, sensors, window, settings });
+                // A second's position looked at `later` of a second after it.
+                const at = (s) => {
+                    const p = track.get(s);
+                    const q = track.get(s + 1);
+                    return !p || !later || !q ? p : { x: p.x + (q.x - p.x) * later, y: p.y + (q.y - p.y) * later };
+                };
                 const per = new Map();
                 for (const [s, f] of fin) {
-                    const t = track.get(s);
+                    const t = at(s);
                     if (!per.has(f.line)) per.set(f.line, []);
                     per.get(f.line).push(t ? Math.hypot(t.x - f.x, t.y - f.y) : Infinity);
                 }
-                for (const ds of per.values()) lineMedians[source][rule].push(median(ds));
+                for (const ds of per.values()) lineMedians[source][name].push(median(ds));
             }
         }
     }
@@ -129,6 +151,14 @@ function main() {
         ok2 = ok2 && ok;
         console.log(`2. ${source}: median line distance ${mAg.toFixed(3)} m with the agreed rule, ${m58.toFixed(3)} m with 5.8's -- ${ok ? 'PASS' : 'FAIL'}`
             + ` (${lineMedians[source].agreed.length} lines; ${lineMedians[source].agreed.filter((x) => !Number.isFinite(x)).length} with no positions)`);
+    }
+    for (const source of ['sm', 'hypack']) {
+        const finite = (xs) => xs.filter(Number.isFinite);
+        const mm = median(finite(lineMedians[source].marp));
+        const ml = median(finite(lineMedians[source].lagged));
+        if (mm === null) continue;
+        console.log(`   ${source}, reported: MARP's track (every reading interpolated to the exact second) ${mm.toFixed(3)} m from the delivered`
+            + ` positions; ${ml.toFixed(3)} m looked at the delivered data's sub-second lag later`);
     }
     process.exitCode = ok1 && ok2 ? 0 : 1;
 }

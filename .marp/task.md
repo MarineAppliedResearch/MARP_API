@@ -150,7 +150,11 @@ second, usable area, subunits and site details) comes later and is not part of t
   check script that is checked in and reads the private data from paths it is given: (a) given
   5.8's original outlier rule, MARP's track matches 5.8's own output on the same raw files on at
   least 99.9% of seconds to the millimetre; (b) with the agreed rule, its per-line distance from
-  the delivered positions is no worse than 5.8's own, from the same source.
+  the delivered positions is no worse than 5.8's own, from the same source, both with 5.8's timing
+  (the fraction of a second cut off), as the delivered positions were made. MARP's own track, with
+  every reading interpolated to the exact second, is reported beside it, as it is and looked at the
+  delivered data's sub-second lag later; it is not held to (b), because the delivered positions
+  carry that lag (decided 2026-12-22).
 - **R18** — The survey data never reaches GitHub: no raw files, exports or cuts of them in a
   commit, fixture, release or issue. Tests use made-up data. Nothing reports to an outside
   server (5.8 posts the computer name, username and folder on every run).
@@ -270,6 +274,10 @@ second, usable area, subunits and site details) comes later and is not part of t
   and shown; MARP does not line the sources up.
 - **2026-12-22** — Sub-second times are interpolated to each exact second, not truncated or
   rounded (R10).
+- **2026-12-22** — On the test survey, interpolation moved MARP's SM track from 0.610 m to 0.736 m
+  (median of line medians) from the delivered positions; looked at each dive's typical fraction of
+  a second later, it is 0.586 m. The delivered positions carry the lag of the truncated fraction,
+  so R17(b) compares the outlier rules with 5.8's timing and reports MARP's interpolated track.
 
 ## Plan
 
