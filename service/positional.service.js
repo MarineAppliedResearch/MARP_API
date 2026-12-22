@@ -527,7 +527,9 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
         const report = {};
         const track = trackOf(g, g.removals, report);
         report.fixes = { applied: g.fixReport.map((f) => ({ stepId: f.stepId, caught: f.caught, name: nameOf(f.stepId) })), warnings };
-        Object.assign(report, await labelsAndDistance(did, track));
+        const more = await labelsAndDistance(did, track);
+        Object.assign(report, { labels: more.labels, distance: more.distance });
+        if (report.sensors) Object.assign(report.sensors, more.depth);
         // What each stage did is kept; it is judged when shown, so a changed limit needs no new run.
         await run('UPDATE positional_runs SET stages = :stages WHERE id = :id', { id: runRow.id, stages: JSON.stringify({ report, window: g.window }) }, t);
         await run('DELETE FROM position_samples WHERE dive_id = :did', { did }, t);
@@ -789,20 +791,27 @@ async function labelsAndDistance(did, track) {
         if (l.start < first) clipped.push({ line: l.label, which: 'start', at: first });
         if (l.end > last) clipped.push({ line: l.label, which: 'end', at: last });
     }
-    let prev = null; let fast = 0; let fastAt = null; let max = { m: 0, at: null }; let noLatLon = 0;
+    // Every second's move over 1 m is kept, so the manual's 2 m (or a cruise's own number) is counted when shown.
+    let prev = null; const steps = []; let max = { m: 0, at: null }; let noLatLon = 0; let deep = { m: null, at: null };
     for (const [sec, r] of track) {
         if (r.latitude === null || r.latitude === undefined) noLatLon += 1;
+        if (r.depth_m !== null && r.depth_m !== undefined && (deep.m === null || r.depth_m > deep.m)) deep = { m: r.depth_m, at: sec };
         if (prev && r.x !== null && prev.x !== null) {
             const m = Math.hypot(r.x - prev.x, r.y - prev.y);
-            if (m > stagesOf.LIMITS.fastMPerS) { fast += 1; if (fastAt === null) fastAt = sec; }
+            if (m > 1 && steps.length < 20000) steps.push([sec, Math.round(m * 100) / 100]);
             if (m > max.m) max = { m, at: sec };
         }
         prev = r;
     }
-    return { labels: { lines: lines.length, stops, empty, clipped }, distance: { fast, fastAt, maxStepM: Math.round(max.m * 100) / 100, maxAt: max.at, noLatLon } };
+    return { labels: { lines: lines.length, stops, empty, clipped }, distance: { steps, maxStepM: Math.round(max.m * 100) / 100, maxAt: max.at, noLatLon },
+        depth: { maxDepth: deep.m === null ? null : Math.round(deep.m * 10) / 10, maxDepthAt: deep.at } };
 }
 
-const SETTING_NAMES = { outlierLimitM: 'Largest move in a second (m)', smoothWindow: 'Smoothing window (seconds)' };
+const SETTING_NAMES = { outlierLimitM: 'Largest move in a second (m)', smoothWindow: 'Smoothing window (seconds)',
+    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)' };
+/** Settings that change the processing; the others only change what a check says. */
+const PROCESSING_KEYS = ['outlierLimitM', 'smoothWindow'];
+const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS };
 
 /** The processing settings changed on a cruise, in force or (with `all`) every one, for the record. */
 async function settingsOf(projectId, { all = false } = {}) {
@@ -818,17 +827,28 @@ async function settingsOf(projectId, { all = false } = {}) {
  * stretch becomes (second) => value; `overrides` is what the run records.
  */
 async function settingsFor(projectId, did) {
-    const rows = (await settingsOf(projectId)).filter((r) => !r.scope?.diveIds?.length || r.scope.diveIds.includes(did));
+    const rows = (await settingsOf(projectId)).filter((r) => PROCESSING_KEYS.includes(r.key) && (!r.scope?.diveIds?.length || r.scope.diveIds.includes(did)));
     const rank = (r) => (r.scope?.from || r.scope?.to ? 2 : r.scope?.diveIds?.length ? 1 : 0);
     // Only a run with changed settings records them, so older runs still compare as unchanged.
     const out = rows.length ? { overrides: rows.map((r) => ({ id: r.id, key: r.key, value: r.value, scope: r.scope })) } : {};
-    for (const key of Object.keys(SETTING_NAMES)) {
+    for (const key of PROCESSING_KEYS) {
         const mine = rows.filter((r) => r.key === key).sort((a, b) => (rank(a) - rank(b)) || (new Date(a.createdAt) - new Date(b.createdAt)));
         if (!mine.length) continue;
         const flat = mine.filter((r) => rank(r) < 2);
         const base = flat.length ? flat[flat.length - 1].value : DEFAULTS[key];
         const stretches = mine.filter((r) => rank(r) === 2).map((r) => ({ from: r.scope.from ? secondOf(new Date(r.scope.from)) : -Infinity, to: r.scope.to ? secondOf(new Date(r.scope.to)) : Infinity, value: r.value }));
         out[key] = stretches.length ? (sec) => { let v = base; for (const st of stretches) if (sec >= st.from && sec <= st.to) v = st.value; return v; } : base;
+    }
+    return out;
+}
+
+/** The check numbers one dive is judged by: the manual's, then the cruise's, then the dive's own. */
+function checkLimitsOf(settings, did) {
+    const out = {};
+    for (const key of Object.keys(stagesOf.CHECK_DEFAULTS)) {
+        const mine = settings.filter((r) => r.key === key && (!r.scope?.diveIds?.length || r.scope.diveIds.includes(did)))
+            .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
+        if (mine.length) out[key] = mine[mine.length - 1].value;
     }
     return out;
 }
@@ -840,6 +860,7 @@ async function addSetting(projectId, { key, value, scope = {}, reason }, userId)
     if (!Number.isFinite(v) || v <= 0) throw new StepError(`${SETTING_NAMES[key]} must be a number above 0.`);
     if (key === 'smoothWindow' && (!Number.isInteger(v) || v % 2 === 0)) throw new StepError('The smoothing window is an odd number of seconds, like 21.');
     if (!String(reason ?? '').trim()) throw new StepError('Say why, so it is kept with the setting.');
+    if (!PROCESSING_KEYS.includes(key) && (scope.from || scope.to)) throw new StepError('A check number is set for the cruise or a dive, not a stretch.');
     await checkScope(projectId, scope);
     const [row] = await q(`INSERT INTO positional_settings (project_id, scope, key, value, reason, created_by_user_id) VALUES (:projectId, :scope, :key, :v, :reason, :userId) RETURNING id`,
         { projectId, scope: JSON.stringify(scope), key, v, reason: String(reason).trim(), userId });
@@ -891,7 +912,7 @@ async function processView(projectId) {
         else if (run.status === 'failed') needs = 'last run failed';
         else if (JSON.stringify((run.fixes_applied || []).map((f) => f.stepId).sort((a, b) => a - b)) !== stepIds) needs = 'fixes changed';
         else {
-            const mine = settings.filter((x) => !x.scope?.diveIds?.length || x.scope.diveIds.includes(d.id)).map((x) => x.id).sort((a, b) => a - b);
+            const mine = settings.filter((x) => PROCESSING_KEYS.includes(x.key) && (!x.scope?.diveIds?.length || x.scope.diveIds.includes(d.id))).map((x) => x.id).sort((a, b) => a - b);
             const had = (run.settings?.overrides || []).map((x) => x.id).sort((a, b) => a - b);
             if (JSON.stringify(mine) !== JSON.stringify(had)) needs = 'settings changed';
             else if (lastRead && new Date(lastRead) > new Date(run.started_at)) needs = 'files read again';
@@ -904,10 +925,9 @@ async function processView(projectId) {
         }
         out.push({ id: d.id, dive: d.dive, imported: d.imported > 0, start: d.start, end: d.end, needs,
             run: run ? { id: run.id, status: run.status, error: run.error, source: run.source, at: run.finished_at || run.started_at } : null,
-            stages: run?.status === 'succeeded' && run.stages?.report ? stagesOf.judge(run.stages.report, run.stages.window) : {}, looked });
+            stages: run?.status === 'succeeded' && run.stages?.report ? stagesOf.judge(run.stages.report, run.stages.window, checkLimitsOf(settings, d.id)) : {}, looked });
     }
-    return { project: p, stages: stagesOf.STAGES, limits: stagesOf.LIMITS, defaults: { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow },
-        settingNames: SETTING_NAMES, settings, dives: out };
+    return { project: p, stages: stagesOf.STAGES, defaults: DEFAULT_OF, processingKeys: PROCESSING_KEYS, settingNames: SETTING_NAMES, settings, dives: out };
 }
 
 // ---------------------------------------------------------------------------------- cleaned marks
@@ -1022,7 +1042,9 @@ async function qa(did) {
     const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m }));
     const lines = (await q(`SELECT label, start_utc, end_utc FROM transects WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL ORDER BY start_utc`, { did }))
         .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc) }));
-    const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants });
+    // The same check numbers as the Process page: the manual's, or the cruise's or dive's own.
+    const [pd] = await q('SELECT project_id FROM dives WHERE id = :did', { did });
+    const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
     // Cleaning made before an earlier step changed needs another look (R12).
     const [now] = await q(`SELECT * FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
     if (now) {

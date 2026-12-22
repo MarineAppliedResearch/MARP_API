@@ -3,7 +3,7 @@
  * The Process page's stage checks (#405, 2026-12-22): each stage's report judged into a status, a
  * short value and short findings. Made-up reports; no database.
  */
-const { judge, STAGES, LIMITS } = require('../service/positional-stages');
+const { judge, STAGES, CHECK_DEFAULTS } = require('../service/positional-stages');
 
 const window = { start: 1000, end: 4599 };
 
@@ -21,31 +21,30 @@ describe('stage checks', () => {
         expect(hit.value).toBe('1,200 changed');
     });
 
-    test('a track starting more than a minute after the dive asks for a look, with where', () => {
-        const c = judge({ crop: { readings: 100, inside: 90, outside: 10, windowSeconds: 3600, firstReading: 1000 + LIMITS.lateStartS + 30, lastReading: 4599 } }, window).crop;
-        expect(c.status).toBe('look');
+    test('a late start is shown, not graded: no number for it in 5.8 or the manual', () => {
+        const c = judge({ crop: { readings: 100, inside: 90, outside: 10, windowSeconds: 3600, firstReading: 1090, lastReading: 4599 } }, window).crop;
+        expect(c.status).toBe('info');
         expect(c.value).toBe('1 h 0 m');
-        expect(c.findings[0]).toMatchObject({ status: 'look', text: 'Track starts 1 m 30 s late', at: 1090 });
+        expect(c.findings[0]).toMatchObject({ status: 'info', text: 'Track starts 1 m 30 s after the dive', at: 1090 });
     });
 
-    test('jumps: a long removed stretch asks for a look; a few short ones do not', () => {
-        const few = judge({ jumps: { removed: 4, removedPct: 0.1, stretches: 2, longest: { start: 1200, seconds: 3, n: 3 }, where: [] } }, window).jumps;
-        expect(few).toMatchObject({ status: 'ok', value: '4 removed' });
-        const long = judge({ jumps: { removed: 40, removedPct: 1, stretches: 1, longest: { start: 2000, seconds: LIMITS.jumpStretchS + 1, n: 40 }, where: [] } }, window).jumps;
-        expect(long.status).toBe('look');
+    test('jumps, fill and smoothing are figures, however large', () => {
+        const j = judge({ jumps: { removed: 400, removedPct: 30, stretches: 9, longest: { start: 2000, seconds: 300, n: 300 }, where: [] },
+            fill: { seconds: 3600, filled: 3000, filledPct: 83.3, longestGap: { start: 3000, seconds: 900, n: 900 } }, smooth: { maxShiftM: 400, at: 1500, over: 40 } }, window);
+        expect([j.jumps.status, j.fill.status, j.smooth.status]).toEqual(['info', 'info', 'info']);
+        expect(j.fill.value).toBe('83.3% filled');
     });
 
-    test('fill: a gap longer than two minutes is the value shown, so it is seen in the table', () => {
-        const f = judge({ fill: { seconds: 3600, filled: 400, filledPct: 11.1, longestGap: { start: 3000, seconds: 250, n: 250 } } }, window).fill;
-        expect(f).toMatchObject({ status: 'look', value: 'gap 4 m 10 s' });
-    });
-
-    test('smoothing, sensors and distance each judge their one number', () => {
-        const j = judge({ smooth: { maxShiftM: 26.2, at: 1500, over: 40 }, fill: { seconds: 3600 }, sensors: { missing: 10, longestGap: null },
-            distance: { fast: 0, fastAt: null, maxStepM: 1.4, maxAt: 1700, noLatLon: 0 } }, window);
-        expect(j.smooth.status).toBe('look');
-        expect(j.sensors).toMatchObject({ status: 'ok', value: '99.7%' });
-        expect(j.distance).toMatchObject({ status: 'ok', value: 'max 1.4 m/s' });
+    test('the manual\'s numbers grade: a second over 2 m, deeper than 700 m; a cruise can set its own', () => {
+        const report = { fill: { seconds: 3600 }, sensors: { missing: 0, longestGap: null, maxDepth: 720.4, maxDepthAt: 1800 },
+            distance: { steps: [[1200, 1.5], [1300, 2.4], [1400, 3.1]], maxStepM: 3.1, maxAt: 1400, noLatLon: 0 } };
+        expect(CHECK_DEFAULTS).toEqual({ maxDistanceM: 2, maxDepthM: 700 });
+        const manual = judge(report, window);
+        expect(manual.distance).toMatchObject({ status: 'look', value: '2 over 2 m' });
+        expect(manual.sensors.status).toBe('look');
+        const own = judge(report, window, { maxDistanceM: 3.5, maxDepthM: 800 });
+        expect(own.distance).toMatchObject({ status: 'ok', value: 'max 3.1 m' });
+        expect(own.sensors.status).toBe('ok');
     });
 
     test('labels: a line with no seconds, or ending past the track, asks for a look', () => {

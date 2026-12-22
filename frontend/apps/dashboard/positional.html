@@ -1133,7 +1133,9 @@
     labels: 'Each second labelled with its line, and any stop, pull or off.',
     distance: 'Distance moved each second, and latitude and longitude from the cruise\'s UTM zone.',
   };
-  const ICON = { ok: '<i class="bi bi-check-circle finding-ok"></i>', look: '<i class="bi bi-exclamation-triangle finding-warning"></i>', none: '<i class="bi bi-dash-circle finding-info"></i>' };
+  // ok: its check passed · look: its check failed · info: figures only, nothing graded · none: nothing to do.
+  const ICON = { ok: '<i class="bi bi-check-circle finding-ok"></i>', look: '<i class="bi bi-exclamation-triangle finding-warning"></i>',
+    info: '<i class="bi bi-circle finding-info" style="font-size:9px"></i>', none: '<i class="bi bi-dash-circle finding-info"></i>' };
   const hms = (sec) => (sec === null || sec === undefined ? '' : new Date((sec + 946684800) * 1000).toISOString().slice(11, 19));
 
   /** A stage still waiting for a look: its check asks, and nobody has looked since it last changed. */
@@ -1161,7 +1163,7 @@
       const c = stageCount(s.key);
       return `<a class="pstage${state.procPick?.stage === s.key ? ' on' : ''}" href="#" data-stage="${s.key}" title="${esc(STAGE_TIPS[s.key])}">
         <span class="pn">${i + 1}</span><b>${esc(s.name)}</b><span class="script">${esc(s.script)}</span>
-        <span class="st" data-state="${c.look ? 'issues' : c.ok ? 'done' : 'idle'}"><span class="dot"></span>${c.look ? `${c.look} to look at` : c.ok ? `${c.ok} ok` : '—'}</span></a>`;
+        <span class="st" data-state="${c.look ? 'issues' : !c.ok ? 'idle' : s.check ? 'done' : 'idle'}" title="${s.check ? 'Checked against the manual\'s numbers' : 'Figures to look at; not graded'}"><span class="dot"></span>${c.look ? `${c.look} to look at` : !c.ok ? '—' : s.check ? `${c.ok} ok` : `${c.ok} run`}</span></a>`;
     }).join('');
     const cell = (d, s) => {
       const x = d.stages[s.key];
@@ -1237,6 +1239,7 @@
         try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || 'sm_osd' } }); }
         catch (e) { $('runStatus').textContent = `Dive ${d?.dive}: ${e.message}`; }
       }
+      state.procSel = new Set();
       await refresh(); await go('process');
     });
     $('runNeeded').addEventListener('click', () => runDives(needing.map((d) => d.id)));
@@ -1262,10 +1265,12 @@
     const setting = s.setting ? (() => {
       const inForce = v.settings.filter((y) => y.key === s.setting && (!y.scope?.diveIds?.length || y.scope.diveIds.includes(d.id)));
       const current = inForce.length ? inForce[inForce.length - 1].value : v.defaults[s.setting];
+      const processing = v.processingKeys.includes(s.setting);
+      const reference = { outlierLimitM: '5.8', smoothWindow: '5.8', maxDistanceM: 'manual', maxDepthM: 'manual' }[s.setting];
       return `<div class="setting">
-        <label class="lab" title="${esc(v.settingNames[s.setting])}">${esc(v.settingNames[s.setting].replace(/ \((.*)\)/, ''))}</label>
-        <div class="d-flex gap-2 align-items-center"><input class="inp" id="setVal" type="number" step="any" value="${current}" style="width:80px"><span class="muted small">${s.setting === 'outlierLimitM' ? 'm' : 's'}</span>
-          <select class="sel" id="setScope" style="width:auto"><option value="cruise">cruise</option><option value="dive" selected>dive ${esc(d.dive)}</option><option value="stretch">a stretch</option></select></div>
+        <label class="lab" title="${esc(v.settingNames[s.setting])} · ${reference}: ${v.defaults[s.setting]}">${esc(v.settingNames[s.setting].replace(/ \((.*)\)/, ''))} <span class="muted">(${reference} ${v.defaults[s.setting]})</span></label>
+        <div class="d-flex gap-2 align-items-center"><input class="inp" id="setVal" type="number" step="any" value="${current}" style="width:80px"><span class="muted small">${s.setting === 'smoothWindow' ? 's' : 'm'}</span>
+          <select class="sel" id="setScope" style="width:auto"><option value="cruise">cruise</option><option value="dive" selected>dive ${esc(d.dive)}</option>${processing ? '<option value="stretch">a stretch</option>' : ''}</select></div>
         <div class="d-flex gap-2 mt-1" id="setStretch" hidden><input class="inp" id="setFrom" placeholder="from 16:10:00"><input class="inp" id="setTo" placeholder="to 16:20:00"></div>
         <div class="d-flex gap-2 mt-1"><input class="inp" id="setWhy" placeholder="Why"><button class="btn sm" id="setSave">Save</button></div>
         ${inForce.map((y) => `<div class="small mt-1" title="${esc(y.reason)} · ${esc(y.createdBy || '')}"><span class="tag">${y.value} · ${y.scope?.from ? 'stretch' : y.scope?.diveIds?.length ? 'this dive' : 'cruise'}</span> <button class="linkbtn danger" data-unset="${y.id}">withdraw</button></div>`).join('')}
@@ -1274,7 +1279,7 @@
     box.innerHTML = `
       <header class="panel-hd"><h2 title="${esc(STAGE_TIPS[s.key])}">Dive ${esc(d.dive)} · <span class="w">${esc(s.name)}</span></h2>
         <button class="linkbtn drawer-close" id="closePanel" title="Close"><i class="bi bi-x-lg"></i></button>
-        ${x ? `<span class="st" data-state="${x.status === 'look' ? (seen && !seen.changed.length ? 'done' : 'issues') : 'done'}"><span class="dot"></span>${x.status === 'look' ? (seen && !seen.changed.length ? 'looked at' : 'to look at') : x.status === 'none' ? 'nothing to do' : 'ok'}</span>` : ''}</header>
+        ${x ? `<span class="st" data-state="${x.status === 'look' ? (seen && !seen.changed.length ? 'done' : 'issues') : x.status === 'ok' ? 'done' : 'idle'}"><span class="dot"></span>${x.status === 'look' ? (seen && !seen.changed.length ? 'looked at' : 'to look at') : x.status === 'none' ? 'nothing to do' : x.status === 'info' ? 'figures' : 'ok'}</span>` : ''}</header>
       <div class="panel-bd stage-bd">
         ${!x ? `<span class="needs">${esc(d.needs || 'Not run')}</span>` : `
         <div class="bigval">${esc(x.value)}</div>
