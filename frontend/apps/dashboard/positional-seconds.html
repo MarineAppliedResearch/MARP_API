@@ -15,6 +15,13 @@
   <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
   <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
   <style>
+    /* screens.css lays out the ML dashboard's own top bar by position on a narrow screen and hides its
+       first tool (that page's "Project" label). This page's tools are its own: keep them all. */
+    @media (max-width: 759px) {
+      .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+    }
     body { margin: 0; }
     .shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
     .topbar h1 { font-size: 17px; }

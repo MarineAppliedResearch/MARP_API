@@ -12,6 +12,9 @@ import { test, expect } from '@playwright/test';
 import { walkthrough } from '../../tools/walkthrough/spec.mjs';
 import { scenarios } from './scenarios.mjs';
 
+// The positional walkthrough processes a real dive and plays its video: far past the config's four minutes.
+test.describe.configure({ timeout: 1_200_000 });
+
 walkthrough({
   test,
   expect,
