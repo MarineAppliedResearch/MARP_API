@@ -68,10 +68,30 @@
     .tabstrip .tag { margin-left: 4px; }
 
     /* ---- the steps, in the rail ------------------------------------------------------------- */
-    .rail-nav a { grid-template-columns: 22px 1fr; align-items: start; }
-    .rail-nav .num { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    /* Each step says what it is and where it stands (2026-12-22): its icon, its name, a short status.
+       The rail stays wide enough for that on a laptop screen rather than shrinking to bare icons. */
+    .rail-nav a { grid-template-columns: 24px 1fr; align-items: start; }
+    .rail-nav .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
                      font-size: 11px; border: 1px solid var(--hairline-2); color: var(--muted); margin-top: 1px; }
     .rail-nav a.done .num { border-color: color-mix(in srgb, var(--green-400) 60%, transparent); color: var(--green-400); }
+    .rail-nav a.attn .num { border-color: color-mix(in srgb, var(--amber-300) 60%, transparent); color: var(--amber-300); }
+    .rail-nav .num i { font-size: 11px; }
+    .rail-nav .hint.attn { color: var(--amber-300); }
+    @media (max-width: 1140px) and (min-width: 760px) {
+      .app { grid-template-columns: 196px minmax(0, 1fr); }
+      .rail-logo { padding: 18px 14px 14px; display: block; }
+      .rail-logo .wordmark { display: block; height: 26px; }
+      .rail-sec { display: block; }
+      .rail-nav { padding: 0 8px; }
+      .rail-nav a { grid-template-columns: 24px 1fr; justify-content: start; padding: 8px 9px; }
+      .rail-nav a span { display: initial; }
+      .rail-foot { display: block; padding: 14px 16px; }
+      .rail-foot .ver { display: block; }
+    }
+    a.cell { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--border-strong); }
+    a.cell:hover { color: var(--cyan-300); border-bottom-color: var(--cyan-300); }
+    .tbl tr:hover td { background: color-mix(in srgb, var(--cyan-300) 4%, transparent); }
+    .viewer td.f { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
     .rail-nav .hint { display: block; font-size: 11px; color: var(--faint); font-weight: 400; margin-top: 2px; line-height: 1.35; }
     .rail-nav a[aria-current="page"] .hint { color: var(--muted); }
     .topbar h1 { font-size: 17px; }
@@ -350,18 +370,42 @@
       case 'tables': return o.dives.some((d) => d.start) && o.lines.length > 0;
       case 'files': return o.files.length > 0;
       case 'mapping': return o.files.length > 0 && o.files.every((f) => f.readAt);
-      case 'fixes': return o.files.some((f) => f.readAt);
+      case 'fixes': return false;
       case 'process': return o.dives.length > 0 && o.dives.every((d) => d.lastRun?.status === 'succeeded');
+      case 'cleaning': return o.dives.some((d) => !d.importedSeconds) && o.dives.filter((d) => !d.importedSeconds).every((d) => d.cleaned && !d.cleaned.changed.length);
+      case 'qa': return state.qaCount === 0;
       default: return false;
+    }
+  }
+  /** A step's short status for the rail, and whether it needs attention. */
+  function stepStatus(key) {
+    const o = state.o; if (!o) return ['', false];
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    const procd = o.dives.filter((d) => !d.importedSeconds);
+    switch (key) {
+      case 'overview': return ['Where the cruise stands', false];
+      case 'tables': return [`${n(o.dives.length, 'dive')} · ${n(o.lines.length, 'line')} · ${n(o.stops.length, 'stop')}`, false];
+      case 'files': return [o.files.length ? n(o.files.length, 'raw file') : 'none yet', false];
+      case 'mapping': { const r = o.files.filter((f) => f.readAt).length; return [o.files.length ? `${r} of ${o.files.length} read` : 'nothing to read', r < o.files.length]; }
+      case 'fixes': { const k = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt).length; return [k ? `${k} in force` : 'none', false]; }
+      case 'process': { const k = procd.filter((d) => d.lastRun?.status === 'succeeded').length; const f = procd.filter((d) => d.lastRun?.status === 'failed').length;
+        return [`${k} of ${procd.length} dives${f ? ` · ${f} failed` : ''}`, f > 0]; }
+      case 'cleaning': { const k = o.dives.filter((d) => d.cleaned && !d.cleaned.changed.length).length; const a = o.dives.filter((d) => d.cleaned?.changed.length).length;
+        return [`${k} of ${procd.length} cleaned${a ? ` · ${a} look again` : ''}`, a > 0]; }
+      case 'qa': return [state.qaCount === undefined ? 'checks on every dive' : state.qaCount ? `${n(state.qaCount, 'thing')} to look at` : 'nothing to look at', state.qaCount > 0];
+      default: return ['', false];
     }
   }
   function renderSteps() {
     const has = !!state.projectId;
-    $('steps').innerHTML = STEPS.map(([key, title, icon], i) => `
-      <a href="#" class="${done(key) ? 'done' : ''}" data-step="${key}" ${state.step === key ? 'aria-current="page"' : ''} ${has ? '' : 'aria-disabled="true"'}>
-        <span class="num">${key === 'overview' ? `<i class="bi ${icon}"></i>` : done(key) ? '<i class="bi bi-check"></i>' : i}</span>
-        <span>${title}</span>
-      </a>`).join('');
+    $('steps').innerHTML = STEPS.map(([key, title, icon]) => {
+      const [sub, attn] = stepStatus(key);
+      const isDone = done(key);
+      return `<a href="#" class="${isDone ? 'done' : attn ? 'attn' : ''}" data-step="${key}" title="${esc(`${title}: ${sub}`)}" ${state.step === key ? 'aria-current="page"' : ''} ${has ? '' : 'aria-disabled="true"'}>
+        <span class="num"><i class="bi ${icon}"></i></span>
+        <span>${title}${sub ? `<span class="hint${attn ? ' attn' : ''}">${esc(sub)}</span>` : ''}</span>
+      </a>`;
+    }).join('');
     $('steps').querySelectorAll('[data-step]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); go(el.dataset.step); }));
     const o = state.o;
     const step = STEPS.find(([k]) => k === state.step);
@@ -417,7 +461,9 @@
       if (processed === 'failed') needs = run.error || 'Processing failed.';
       else if (processed === 'not yet') needs = d.start ? 'Process it.' : 'Give it start and end times in the dive table.';
       else if (flagged) needs = `${flagged} cleaning decision${flagged === 1 ? '' : 's'} to look at again`;
+      else if (d.cleaned?.changed.length) needs = `Marked cleaned, but ${d.cleaned.changed[0]} since`;
       else if (warns.length) needs = `${warns[0].scope ? `${warns[0].scope}: ` : ''}${warns[0].message}${warns.length > 1 ? ` (+${warns.length - 1} more)` : ''}`;
+      else if (run?.status === 'succeeded' && !d.cleaned) needs = 'Clean it, then mark it cleaned.';
       return { ...d, imported, processed, warns, flagged, needs, lines: linesBy.get(String(d.dive)) || 0 };
     });
     const processable = dives.filter((d) => !d.imported);
@@ -426,7 +472,10 @@
     const notYet = processable.filter((d) => d.processed === 'not yet');
     const warnTotal = dives.reduce((t, d) => t + d.warns.length, 0);
     const flaggedTotal = dives.reduce((t, d) => t + d.flagged, 0);
-    const cleanedN = dives.filter((d) => d.cleanings > 0).length;
+    const cleanedN = dives.filter((d) => d.cleaned && !d.cleaned.changed.length).length;
+    const staleN = dives.filter((d) => d.cleaned?.changed.length).length;
+    const uncleaned = dives.filter((d) => d.processed === 'done' && (!d.cleaned || d.cleaned.changed.length));
+    if (state.qaCount !== warnTotal) { state.qaCount = warnTotal; renderSteps(); }
     const unread = o.files.filter((f) => !f.readAt);
     const fixes = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt);
     const kinds = ['sm', 'osd', 'hypack'].map((k) => [k, o.files.filter((f) => f.kind === k).length]).filter(([, n]) => n);
@@ -442,7 +491,8 @@
     else if (notYet.length) next = { icon: 'bi-gear', title: `Process ${notYet.length} dive${notYet.length === 1 ? '' : 's'}`, text: `${processedN} of ${processable.length} are processed.`, go: 'process', label: 'Open Process' };
     else if (failed.length) next = { icon: 'bi-exclamation-triangle', title: `${failed.length} dive${failed.length === 1 ? '' : 's'} did not process`, text: `Dive ${esc(failed[0].dive)}: ${esc(failed[0].needs)}`, go: 'process', label: 'Open Process' };
     else if (worst) next = { stage: worst.flagged ? 'cleaning' : 'qa', icon: 'bi-cursor', title: `${warnTotal + flaggedTotal} thing${warnTotal + flaggedTotal === 1 ? '' : 's'} to look at`, text: `Start with dive ${esc(worst.dive)}: ${esc(worst.needs)}`, open: worst.id, label: `Open dive ${esc(worst.dive)} on the map`, also: 'qa' };
-    else if (processable.length) next = { icon: 'bi-check2-circle', title: 'Every dive is processed and checked', text: 'Clean any tracking errors left on the map, dive by dive.', open: firstOpen(dives)?.id, label: 'Open the first dive on the map' };
+    else if (uncleaned.length) next = { icon: 'bi-brush', title: `Clean ${uncleaned.length} dive${uncleaned.length === 1 ? '' : 's'}`, text: `${cleanedN} of ${processable.length} are marked cleaned. Next: dive ${esc(uncleaned[0].dive)}.`, open: uncleaned[0].id, label: `Open dive ${esc(uncleaned[0].dive)} on the map` };
+    else if (processable.length) next = { icon: 'bi-check2-circle', title: 'Every dive is processed, checked and cleaned', text: 'Nothing is waiting on this cruise.', open: firstOpen(dives)?.id, label: 'Open the first dive on the map' };
     else next = { icon: 'bi-info-circle', title: 'This cruise was imported', text: 'Its positions came from an import, so MARP does not process them.', go: 'qa', label: 'Open Check' };
 
     // ---- the stages
@@ -450,12 +500,13 @@
       <span class="stat-ico"><i class="bi ${icon}"></i></span><span class="stat-lab"><span class="stage-n">${n}</span>${esc(STEPS.find(([k]) => k === key)[1])}</span>
       <b class="stat-num">${num}</b><span class="stat-sub">${sub}</span></a>`;
     const stages = [
-      card('tables', 1, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines`),
+      card('tables', 1, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines · ${o.stops.length} stops`),
       card('files', 2, 'bi-upload', o.files.length ? 'done' : 'queued', o.files.length, kinds.length ? kinds.map(([k, n]) => `${n} ${k.toUpperCase()}`).join(' · ') : 'none yet'),
       card('mapping', 3, 'bi-columns-gap', !o.files.length ? 'queued' : unread.length ? 'running' : 'done', o.files.length - unread.length, unread.length ? `of ${o.files.length} · ${unread.length} to read` : 'all read'),
       card('fixes', 4, 'bi-wrench', 'idle', fixes.length, fixes.length ? 'in force' : 'none needed so far'),
       card('process', 5, 'bi-gear', failed.length ? 'failed' : !processable.length ? 'idle' : processedN === processable.length ? 'done' : processedN ? 'running' : 'queued', processedN, `of ${processable.length} dives${failed.length ? ` · ${failed.length} failed` : ''}`),
-      card('cleaning', 6, 'bi-brush', flaggedTotal ? 'issues' : 'idle', cleanedN, flaggedTotal ? `dives cleaned · ${flaggedTotal} to look at again` : 'dives with removals'),
+      card('cleaning', 6, 'bi-brush', flaggedTotal || staleN ? 'issues' : !processable.length ? 'idle' : cleanedN === processable.length ? 'done' : cleanedN ? 'running' : 'queued', cleanedN,
+        `of ${processable.length} cleaned${staleN ? ` · ${staleN} look again` : ''}${flaggedTotal ? ` · ${flaggedTotal} removal${flaggedTotal === 1 ? '' : 's'} to recheck` : ''}`),
       card('qa', 7, 'bi-check2-square', !processedN ? 'queued' : warnTotal ? 'issues' : 'done', warnTotal, warnTotal ? 'things to look at' : 'nothing to look at'),
     ].join('');
 
@@ -463,13 +514,26 @@
     const st = (state_, label) => `<span class="st" data-state="${state_}"><span class="dot"></span>${esc(label)}</span>`;
     const rows = dives.map((d) => {
       const proc = d.processed === 'done' ? st('done', 'done') : d.processed === 'failed' ? st('failed', 'failed') : d.processed === 'imported' ? st('idle', 'imported') : st('queued', 'not yet');
-      const clean = d.processed !== 'done' ? '<span class="needs">—</span>' : d.flagged ? st('issues', 'look again') : d.cleanings ? st('done', `${d.cleanings} removal${d.cleanings === 1 ? '' : 's'}`) : st('idle', 'none');
+      const removals = d.cleanings ? ` · ${d.cleanings} removal${d.cleanings === 1 ? '' : 's'}` : '';
+      const clean = d.processed !== 'done' ? '<span class="needs">—</span>' : d.flagged || d.cleaned?.changed.length ? st('issues', `look again${removals}`)
+        : d.cleaned ? st('done', `cleaned${removals}`) : st('queued', `not yet${removals}`);
       const check = d.processed !== 'done' && d.processed !== 'imported' ? '<span class="needs">—</span>' : d.warns.length ? st('issues', `${d.warns.length} to look at`) : st('done', 'ok');
       const action = d.processed === 'done' ? `<button class="btn sm" data-open="${d.id}"><i class="bi bi-map"></i> Map</button>`
         : d.processed === 'imported' ? '' : '<button class="btn sm" data-go="process">Process</button>';
+      // Every cell goes to where that thing is seen or fixed (2026-12-22).
+      const onMap = d.processed === 'done';
+      const link = (html, attrs, title) => `<a href="#" class="cell" ${attrs} title="${esc(title)}">${html}</a>`;
+      const toMap = `data-open="${d.id}"`;
+      const needsGo = d.processed === 'failed' || d.processed === 'not yet' ? (d.start ? `data-go="process" data-dive="${d.id}"` : 'data-go="tables" data-table-go="dives"')
+        : d.flagged || d.cleaned?.changed.length || !d.warns.length ? toMap : `data-go="qa" data-dive="${d.id}"`;
       return `<tr class="${d.processed === 'failed' || d.flagged ? 'attn' : ''}">
-        <td>${esc(d.dive)}</td><td class="text-nowrap">${d.start ? esc(isoText(d.start).slice(0, 10)) : '—'}</td><td class="num">${d.lines}</td>
-        <td>${proc}</td><td>${clean}</td><td>${check}</td><td class="needs">${esc(d.needs)}</td><td>${action}</td></tr>`;
+        <td>${onMap ? link(esc(d.dive), toMap, 'Open this dive on its map') : esc(d.dive)}</td>
+        <td class="text-nowrap">${link(d.start ? esc(isoText(d.start).slice(0, 10)) : '—', 'data-go="tables" data-table-go="dives"', 'The dive table: its start and end times')}</td>
+        <td class="num">${link(String(d.lines), 'data-go="tables" data-table-go="lines"', 'The line table')}</td>
+        <td>${d.processed === 'imported' ? proc : link(proc, `data-go="process" data-dive="${d.id}"`, 'This dive on the Process step')}</td>
+        <td>${onMap ? link(clean, toMap, 'Clean this dive on its map') : clean}</td>
+        <td>${d.processed === 'done' || d.processed === 'imported' ? link(check, `data-go="qa" data-dive="${d.id}"`, "Every check on this dive") : check}</td>
+        <td class="needs">${d.needs ? link(esc(d.needs), needsGo, 'Go to where this is fixed') : ''}</td><td>${action}</td></tr>`;
     }).join('');
 
     body.innerHTML = `
@@ -487,7 +551,12 @@
           <tbody>${rows || '<tr><td colspan="8" class="needs">No dives yet: add the dive table.</td></tr>'}</tbody></table>
         </div></div>
       </section>`;
-    body.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); go(el.dataset.go); }));
+    body.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (el.dataset.tableGo) state.table = el.dataset.tableGo;
+      if (el.dataset.dive) { if (el.dataset.go === 'qa') state.qaDive = Number(el.dataset.dive); else state.processDive = Number(el.dataset.dive); }
+      go(el.dataset.go);
+    }));
     body.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', (e) => {
       e.preventDefault(); window.open(`/apps/dashboard/positional-clean.html?dive=${el.dataset.open}`, 'marp-cleaning-map');
     }));
@@ -644,7 +713,8 @@
     body.innerHTML = `
       <p class="muted">SM (.out) and OSD (.txt) files; Hypack raw (.RAW) only for a dive missing them.</p>
       <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="linkbtn" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
-      <div id="filesGrid"></div>`;
+      <div id="filesGrid"></div>
+      <div id="fileView"></div>`;
     grid($('filesGrid'), [
       { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
       { title: 'Kind', field: 'kind', formatter: (c) => (c.getValue() === 'hypack' ? 'Hypack raw' : c.getValue().toUpperCase()), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw' } }, width: 120 },
@@ -652,7 +722,10 @@
       { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
       { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
       { title: 'Copy on this server', field: 'stored', formatter: (c) => (c.getValue() ? 'yes' : '<span class="warn-text">removed (older cruise): upload again to re-read</span>'), widthGrow: 1 },
+      { title: '', field: 'id', headerSort: false, width: 90, formatter: (c) => (c.getRow().getData().stored ? '<button class="btn sm"><i class="bi bi-eye"></i> Open</button>' : ''),
+        cellClick: (e, cell) => { if (cell.getRow().getData().stored) { state.viewFile = { id: cell.getValue(), from: 1 }; showFile(); } } },
     ], o.files, { placeholder: 'No files yet.' });
+    if (state.viewFile) showFile();
     const send = act(async (files) => {
       const list = [...files];
       for (let i = 0; i < list.length; i += 10) {
@@ -671,11 +744,42 @@
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files); });
   }
 
+  /** One raw file as it is, a page at a time: its fields numbered, and what MARP read from each line. */
+  async function showFile() {
+    const v = state.viewFile; const box = $('fileView'); if (!box || !v) return;
+    const PAGE = 200;
+    const r = await api(`files/${v.id}/lines?from=${v.from}&count=${PAGE}${v.find ? `&find=${encodeURIComponent(v.find)}` : ''}`);
+    v.from = r.from; v.find = null;
+    const width = Math.max(0, ...r.lines.map((l) => l.fields.length));
+    const read = (x) => (x ? [x.stamped_at ? isoText(x.stamped_at).slice(11) : null, x.x !== undefined ? `X ${x.x}` : null, x.y !== undefined ? `Y ${x.y}` : null,
+      x.depth_m !== undefined ? `depth ${x.depth_m}` : null, x.heading !== undefined ? `heading ${x.heading}` : null,
+      x.ship_x !== undefined ? `ship ${x.ship_x}, ${x.ship_y}` : null].filter(Boolean).join(' · ') : '');
+    box.innerHTML = `<section class="panel mt-3">
+      <header class="panel-hd"><h2>${esc(r.name)} <span class="count">lines ${r.from.toLocaleString()}–${(r.from + r.lines.length - 1).toLocaleString()} of ${r.total.toLocaleString()}</span></h2>
+        <div class="d-flex gap-2 align-items-center"><input id="fvFind" class="inp" style="width:180px" placeholder="Find text, e.g. 17:25:00">
+        <button class="btn sm" id="fvGo">Find</button><button class="btn sm" id="fvPrev" ${r.from <= 1 ? 'disabled' : ''}>Earlier</button>
+        <button class="btn sm" id="fvNext" ${r.from + r.lines.length > r.total ? 'disabled' : ''}>Later</button><button class="linkbtn" id="fvClose">Close</button></div></header>
+      <div class="panel-bd flush"><div class="tblwrap" style="max-height:60vh;overflow:auto">
+        ${r.find && !r.found ? `<p class="msg warn" style="margin:8px">"${esc(r.find)}" is not in the file after line ${r.from}.</p>` : ''}
+        <table class="tbl viewer"><thead><tr><th class="num">Line</th>${Array.from({ length: width }, (_, i) => `<th class="num">${i + 1}</th>`).join('')}<th>What MARP read</th></tr></thead>
+        <tbody>${r.lines.map((l) => `<tr><td class="num muted">${l.n}</td>${Array.from({ length: width }, (_, i) => `<td class="f">${esc(l.fields[i] ?? '')}</td>`).join('')}
+          <td class="needs">${l.reading ? esc(read(l.reading)) : l.fields.length ? '<span class="muted">not read</span>' : ''}</td></tr>`).join('')}</tbody></table>
+      </div></div></section>`;
+    $('fvClose').addEventListener('click', () => { state.viewFile = null; box.innerHTML = ''; });
+    $('fvPrev').addEventListener('click', act(async () => { v.from = Math.max(1, r.from - PAGE); await showFile(); }));
+    $('fvNext').addEventListener('click', act(async () => { v.from = r.from + PAGE; await showFile(); }));
+    const find = act(async () => { const t = $('fvFind').value.trim(); if (!t) return; v.find = t; v.from = r.found ? r.from + 1 : r.from; await showFile(); });
+    $('fvGo').addEventListener('click', find);
+    $('fvFind').addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   // ------------------------------------------------------------------ 4. column mapping
   const READING_NAMES = { date: 'Date', time: 'Time', dive: 'Dive', x: 'X (easting)', y: 'Y (northing)', depth_m: 'Depth', heading: 'Heading',
     pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', forward_range_m: 'Forward range', altitude_m: 'Down range (altitude)', temperature: 'Temperature',
     conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity', specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation' };
-  const FOR_KIND = { sm: ['date', 'time', 'dive', 'x', 'y'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
+  Object.assign(READING_NAMES, { ship_x: 'Ship X (easting)', ship_y: 'Ship Y (northing)', ship_heading: 'Ship heading', ship_satellites: 'Ship GPS satellites', ship_gps_mode: 'Ship GPS mode' });
+  const FOR_KIND = { sm: ['date', 'time', 'dive', 'x', 'y', 'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
   async function viewMapping(body) {
     const o = state.o; const kind = state.mapKind;
     const files = o.files.filter((f) => f.kind === kind);
@@ -984,6 +1088,10 @@
         cellClick: act(async (e, cell) => { if (!cell.getRow().getData().importedSeconds) { await runOne(cell.getRow()); await refresh(); } }) },
     ], o.dives.map((d) => ({ ...d, source: source.get(d.id), last: last(d), result: '' })));
     g.on('cellEdited', (cell) => source.set(cell.getRow().getData().id, cell.getValue()));
+    if (state.processDive) {
+      const want = state.processDive; state.processDive = null;
+      g.on('tableBuilt', () => { const row = g.getRows().find((r) => r.getData().id === want); if (row) { row.scrollTo(); row.select?.(); row.getElement().style.outline = '2px solid var(--blue-500)'; } });
+    }
     const runOne = async (row) => {
       const d = row.getData();
       row.update({ result: 'Processing…' });
@@ -1050,7 +1158,9 @@
       <div id="qaDiveDetail"></div>`;
     const showDive = (diveId) => {
       const d = all.find((x) => x.diveId === diveId); if (!d) return;
-      $('qaDiveDetail').innerHTML = `<h5 class="mt-3">Every check on dive ${esc(d.dive)}</h5><div id="qaDiveGrid"></div>`;
+      $('qaDiveDetail').innerHTML = `<div class="d-flex justify-content-between align-items-center mt-3"><h5 class="mb-0">Every check on dive ${esc(d.dive)}</h5>
+        <button class="btn sm" id="qaMap"><i class="bi bi-map"></i> Open dive ${esc(d.dive)} on the map</button></div><div id="qaDiveGrid" class="mt-2"></div>`;
+      $('qaMap').addEventListener('click', () => window.open(`/apps/dashboard/positional-clean.html?dive=${diveId}`, 'marp-cleaning-map'));
       const icon = { ok: '<i class="bi bi-check-circle finding-ok"></i>', warning: '<i class="bi bi-exclamation-triangle finding-warning"></i>', info: '<i class="bi bi-info-circle finding-info"></i>' };
       grid($('qaDiveGrid'), [
         { title: '', field: 'status', formatter: (c) => icon[c.getValue()], width: 40, hozAlign: 'center', headerSort: false },
@@ -1065,6 +1175,7 @@
       { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
     ], warnings, { placeholder: 'Nothing needs a look.', groupBy: 'dive', groupHeader: (v, count) => `Dive ${esc(v)} <span class="muted">(${count})</span>` })
       .on('rowClick', (e, row) => showDive(row.getData().diveId));
+    if (state.qaDive) { const want = state.qaDive; state.qaDive = null; setTimeout(() => showDive(want), 0); }
     grid($('qaLines'), [
       { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
       { title: 'Line', field: 'line', sorter: 'alphanum', width: 90 },

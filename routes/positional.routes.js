@@ -115,6 +115,10 @@ module.exports = function registerPositionalRoutes(app) {
             return out;
         })]);
 
+    route('get', 'projects:read', '/api/positional/files/:fileId/lines', 'Look through a raw file',
+        '`from` (first line, default 1), `count` (up to 1000, default 200) and `find` (jump to the first line from `from` containing this text). Each line as it is in the file, its fields numbered, and what MARP read from it if the file has been read.',
+        step((req) => service.fileLines(id(req.params.fileId, 'fileId'), { from: req.query.from, count: req.query.count, find: req.query.find })));
+
     route('get', 'projects:read', '/api/positional/files/:fileId/sample', "A file's first lines, fields numbered",
         'What the mapping screen shows: the first data lines and the first one split into numbered fields. For Hypack raw, its device list and a sample OSD sentence.',
         step((req) => service.sample(id(req.params.fileId, 'fileId'))));
@@ -185,6 +189,14 @@ module.exports = function registerPositionalRoutes(app) {
         'One row per second (time, position, heading, depth, how it was made, distance from the second before, line), with the lines, stops and pulls, and the cleaning decisions -- each saying whether an earlier step changed since it was made.',
         step((req) => service.cleaningView(id(req.params.diveId, 'diveId'))));
 
+    route('get', 'projects:read', '/api/positional/dives/:diveId/seconds/:second', 'Everything about one second of a dive',
+        "`second`: seconds since 2000-01-01 UTC. The processed row, its line and any stop, pull or off, any cleaning covering it, and the raw readings within two seconds of it that it was made from, each with its file and line number, as the fix steps left it, naming any column a fix changed.",
+        step((req) => service.secondDetail(id(req.params.diveId, 'diveId'), req.params.second)));
+
+    route('get', 'projects:read', '/api/positional/dives/:diveId/ship', "The ship's track during a dive",
+        "From the SM logs' ship GPS columns, where the column mapping names them, inside the dive's window and with the fix steps in force: each second's latitude, longitude, heading, satellites and GPS mode. Empty when the files were read without them.",
+        step((req) => service.shipTrack(id(req.params.diveId, 'diveId'))));
+
     route('get', 'projects:read', '/api/positional/projects/:projectId/cleaning', "A cruise's cleaning at a glance",
         'For each dive with cleaning in force, how many decisions need another look because an earlier step changed.',
         step((req) => service.cleaningOverview(id(req.params.projectId, 'projectId'))));
@@ -212,6 +224,14 @@ module.exports = function registerPositionalRoutes(app) {
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/:decisionId/check', 'Mark a cleaning decision still right',
         'After an earlier step changed, somebody looked again and it stands. Clears the flag until the next change.',
         step((req) => service.checkCleaning(id(req.params.diveId, 'diveId'), id(req.params.decisionId, 'decisionId'), userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/cleaned', 'Mark a dive cleaned',
+        'Somebody has been through the dive and says its cleaning is finished. An optional `note`. The mark is kept against the run on screen, so a later change to an earlier step shows it as needing another look. Marking again replaces the mark in force; the old one stays in the record.',
+        step((req) => service.markCleaned(id(req.params.diveId, 'diveId'), req.body?.note, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/cleaned/withdraw', 'Take back a dive\'s cleaned mark',
+        'An optional `reason`. The mark is kept, with who took it back and why.',
+        step((req) => service.unmarkCleaned(id(req.params.diveId, 'diveId'), req.body?.reason, userOf(req))));
 
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));

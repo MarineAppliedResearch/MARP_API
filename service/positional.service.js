@@ -85,6 +85,8 @@ async function overview(projectId) {
                 f.read_at AS "readAt", f.column_layout_id AS "layoutId", f.storage_key IS NOT NULL AS stored,
                 (SELECT COUNT(*)::int FROM raw_readings r WHERE r.raw_file_id = f.id) AS readings
            FROM raw_files f WHERE f.project_id = :projectId ORDER BY f.kind, f.file_name`, { projectId });
+    const marks = await cleanedMarks(dives.map((d) => d.id));
+    for (const d of dives) d.cleaned = marks.get(d.id) || null;
     const fixSteps = await stepsOf(projectId, { all: true });
     // The dashboard's Corrections step lists the clock shifts as it always has.
     const corrections = fixSteps.filter((f) => f.kind === 'time_offset' && !f.supersededAt).map((f) => ({
@@ -274,6 +276,40 @@ async function sample(fileId) {
     const separator = file.kind === 'osd' ? 'comma' : 'spaces';
     const data = file.kind === 'osd' ? lines.filter((l) => l.startsWith('$PDOEC')) : lines;
     return { kind: file.kind, separator, lines: data.slice(0, 5), fields: data[0] ? numberedFields(data[0], separator) : [] };
+}
+
+/**
+ * A stretch of a file as it is on disk, for looking through it: each line with its fields
+ * numbered, and what MARP read from it, if it has been read. `find` starts at the first line
+ * from `from` containing that text.
+ */
+async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
+    const { file, text } = await fileText(fileId);
+    const all = text.split(/\r?\n/);
+    if (all.length && all[all.length - 1] === '') all.pop();
+    let start = Math.max(1, Math.floor(Number(from) || 1));
+    const n = Math.min(1000, Math.max(1, Math.floor(Number(count) || 200)));
+    const needle = String(find || '').trim();
+    let found = null;
+    if (needle) {
+        const i = all.findIndex((l, k) => k + 1 >= start && l.includes(needle));
+        found = i >= 0 ? i + 1 : null;
+        if (found) start = found;
+    }
+    const slice = all.slice(start - 1, start - 1 + n);
+    const separator = file.kind === 'osd' ? 'comma' : file.kind === 'hypack' ? null : 'spaces';
+    const read = await q(`SELECT * FROM raw_readings WHERE raw_file_id = :fileId AND line_number BETWEEN :a AND :b ORDER BY line_number`,
+        { fileId, a: start, b: start + slice.length - 1 });
+    const byLine = new Map(read.map((r) => [r.line_number, r]));
+    const keep = (r) => (r ? Object.fromEntries(Object.entries(r).filter(([k, v]) => v !== null && !['raw_file_id', 'line_number'].includes(k))) : null);
+    return {
+        id: file.id, name: file.file_name, kind: file.kind, total: all.length, from: start, found, find: needle || null,
+        lines: slice.map((t, k) => {
+            const body = file.kind === 'hypack' ? t.replace(/^MSG \d+ \S+ /, '') : t;
+            const sep = file.kind === 'hypack' ? (/^\$/.test(body) ? 'comma' : 'spaces') : separator;
+            return { n: start + k, text: t, fields: t.trim() ? numberedFields(body, sep).map((f) => f.value) : [], reading: keep(byLine.get(start + k)) };
+        }),
+    };
 }
 
 /** The starting mapping for a kind of file: a header config file's, or 5.8's own. */
@@ -570,7 +606,7 @@ async function cleaningView(did) {
         prev = p;
         return { second, time: p.recorded_at, lat: p.lat, lon: p.lon, heading: p.heading, depth: p.depth, origin: p.origin, moved, line: lineOf(second, lines) };
     });
-    return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now) };
+    return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now), cleaned: (await cleanedMarks([did])).get(did) || null };
 }
 
 /** The raw tracking fixes inside the dive's window, as measured: before jumps are removed or anything is smoothed. */
@@ -583,6 +619,80 @@ async function rawFixes(did) {
         if (second < g.window.start || second > g.window.end || r.x === null || r.y === null) continue;
         const p = utmToLatLon(r.x, r.y, g.d.utmZone);
         if (p) out.push({ second, lat: p.lat, lon: p.lon });
+    }
+    return out.sort((a, b) => a.second - b.second);
+}
+
+// The readings behind a dive's current run, kept for a few dives so clicking along a track is quick.
+const gathered = new Map();
+async function gatheredFor(did, now) {
+    const key = `${did}:${now.id}`;
+    if (!gathered.has(key)) {
+        gathered.set(key, gather(did, now.source, { keepAll: true }).catch((e) => { gathered.delete(key); throw e; }));
+        while (gathered.size > 4) gathered.delete(gathered.keys().next().value);
+    }
+    return gathered.get(key);
+}
+
+const READING_COLUMNS = ['x', 'y', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature',
+    'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation',
+    'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'];
+
+/**
+ * Everything MARP holds for one second of a dive: the processed row, the line and any stop, pull or
+ * off it falls in, any cleaning covering it, and the raw readings either side that it was made
+ * from -- each with its file and line number, as the fix steps left it, and what a fix changed.
+ */
+async function secondDetail(did, second) {
+    const sec = Number(second);
+    if (!Number.isInteger(sec)) throw new StepError('Say which second: seconds since 2000-01-01 UTC.');
+    const now = await currentRun(did);
+    const at = momentOf(sec);
+    const [row] = await q(`SELECT * FROM position_samples WHERE dive_id = :did AND recorded_at = :at`, { did, at });
+    const lines = await linesOf(did);
+    const [segment] = await q(`SELECT g.type, g.start_utc AS start, g.end_utc AS "end", g.notes, x.label AS line
+                                 FROM transect_segments g JOIN transects x ON x.id = g.transect_id
+                                WHERE x.dive_id = :did AND g.start_utc <= :at AND COALESCE(g.end_utc, g.start_utc) >= :at LIMIT 1`, { did, at });
+    const [cleaning] = await q(`SELECT c.id, c.reason, c.created_at AS "createdAt", u.name AS "createdBy"
+                                  FROM cleaning_decisions c JOIN cleaning_stretches s ON s.decision_id = c.id LEFT JOIN users u ON u.user_id = c.created_by_user_id
+                                 WHERE c.dive_id = :did AND c.withdrawn_at IS NULL AND s.start_utc <= :at AND s.end_utc >= :at LIMIT 1`, { did, at });
+    const g = await gatheredFor(did, now);
+    const names = new Map((await q('SELECT id, file_name FROM raw_files WHERE project_id = :p', { p: g.d.projectId })).map((f) => [f.id, f.file_name]));
+    const stored = new Map((g.readings || []).map((r) => [`${r.raw_file_id}:${r.line_number}`, r]));
+    // The readings each side of the second: the ones its value was interpolated from.
+    const near = (list) => {
+        const t = at.getTime();
+        const sorted = list.filter((r) => Math.abs(r.stamped_at.getTime() - t) <= 2000).sort((a, b) => a.stamped_at - b.stamped_at);
+        return sorted.map((r) => {
+            const was = stored.get(`${r.raw_file_id}:${r.line_number}`);
+            const fixed = was ? [...READING_COLUMNS, 'stamped_at'].filter((c) => String(was[c]) !== String(r[c])) : [];
+            const values = Object.fromEntries(READING_COLUMNS.filter((c) => r[c] !== null && r[c] !== undefined).map((c) => [c, r[c]]));
+            return { file: names.get(r.raw_file_id) || `file ${r.raw_file_id}`, fileId: r.raw_file_id, line: r.line_number, kind: r.reading_kind,
+                time: r.stamped_at, offsetS: Math.round((r.stamped_at.getTime() - t)) / 1000, values, fixed };
+        });
+    };
+    return {
+        second: sec, time: at, runId: now.id, source: now.source,
+        processed: row ? Object.fromEntries(Object.entries(row).filter(([k, v]) => !['dive_id', 'import_id', 'source_id', 'run_id'].includes(k) && v !== null)) : null,
+        line: lineOf(sec, lines), segment: segment || null, cleaning: cleaning || null,
+        positions: near(g.positions), sensors: near(g.sensors),
+    };
+}
+
+/**
+ * The ship's track during a dive, from the SM logs' own GPS columns (R10a), with the fix steps in
+ * force (a clock shift moves the ship with the ROV). Empty when the files were read without them.
+ */
+async function shipTrack(did) {
+    const now = await currentRun(did);
+    const g = await gatheredFor(did, now);
+    const out = [];
+    for (const r of g.positions) {
+        const second = secondOf(r.stamped_at);
+        // A GPS without a fix writes zeros rather than nothing.
+        if (second < g.window.start || second > g.window.end || !r.ship_x || !r.ship_y) continue;
+        const p = utmToLatLon(r.ship_x, r.ship_y, g.d.utmZone);
+        if (p) out.push({ second, lat: p.lat, lon: p.lon, heading: r.ship_heading ?? null, satellites: r.ship_satellites ?? null, gpsMode: r.ship_gps_mode ?? null });
     }
     return out.sort((a, b) => a.second - b.second);
 }
@@ -656,6 +766,49 @@ async function withdrawCleaning(did, decisionId, reason, userId) {
     if (!row) throw new StepError('There is no such cleaning in force on this dive.', 404);
     const result = await processDive(did, { source: now.source, reason: `Cleaning: undid decision ${decisionId}` }, userId);
     return { withdrawn: decisionId, ...result };
+}
+
+// ---------------------------------------------------------------------------------- cleaned marks
+
+/**
+ * The cleaned marks in force on some dives, each with what changed since it was made: a mark made
+ * before an earlier step changed the dive needs another look, the same as a cleaning decision.
+ */
+async function cleanedMarks(diveIds) {
+    if (!diveIds.length) return new Map();
+    const marks = await q(`SELECT m.id, m.dive_id AS "diveId", m.note, m.marked_at AS "markedAt", u.name AS "markedBy", m.made_on_run_id AS "runId"
+                             FROM dive_cleaned_marks m LEFT JOIN users u ON u.user_id = m.marked_by_user_id
+                            WHERE m.dive_id IN (:diveIds) AND m.withdrawn_at IS NULL`, { diveIds });
+    if (!marks.length) return new Map();
+    const runIds = marks.map((m) => m.runId).filter(Boolean);
+    const then = runIds.length ? await q('SELECT * FROM positional_runs WHERE id IN (:runIds)', { runIds }) : [];
+    const latest = await q(`SELECT DISTINCT ON (dive_id) * FROM positional_runs WHERE dive_id IN (:ids) AND status = 'succeeded'
+                             ORDER BY dive_id, started_at DESC, id DESC`, { ids: marks.map((m) => m.diveId) });
+    return new Map(marks.map((m) => {
+        const now = latest.find((r) => r.dive_id === m.diveId) || null;
+        const was = then.find((r) => r.id === m.runId) || null;
+        return [m.diveId, { id: m.id, note: m.note, markedAt: m.markedAt, markedBy: m.markedBy, changed: was && now ? whatChanged(was, now) : [] }];
+    }));
+}
+
+/** "This dive is cleaned", against the run on screen. Marking again replaces the mark in force; the old one stays in the record. */
+async function markCleaned(did, note, userId) {
+    const now = await currentRun(did);
+    await sequelize.transaction(async (t) => {
+        await q(`UPDATE dive_cleaned_marks SET withdrawn_at = NOW(), withdrawn_by_user_id = :userId, withdrawn_reason = 'Marked cleaned again'
+                  WHERE dive_id = :did AND withdrawn_at IS NULL RETURNING id`, { did, userId }, t);
+        await q(`INSERT INTO dive_cleaned_marks (dive_id, made_on_run_id, note, marked_by_user_id) VALUES (:did, :runId, :note, :userId) RETURNING id`,
+            { did, runId: now.id, note: String(note ?? '').trim() || null, userId }, t);
+    });
+    return (await cleanedMarks([did])).get(did);
+}
+
+/** Take the mark back: it is kept, with who and why. */
+async function unmarkCleaned(did, reason, userId) {
+    const [row] = await q(`UPDATE dive_cleaned_marks SET withdrawn_at = NOW(), withdrawn_by_user_id = :userId, withdrawn_reason = :reason
+                            WHERE dive_id = :did AND withdrawn_at IS NULL RETURNING id`, { did, userId, reason: String(reason ?? '').trim() || 'Not cleaned after all' });
+    if (!row) throw new StepError('This dive is not marked cleaned.', 404);
+    return { unmarked: row.id };
 }
 
 /** How far back a recording may have started and still cover a second: longer than any one file. */
@@ -759,5 +912,5 @@ module.exports = {
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
-    cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning,
+    cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines,
 };

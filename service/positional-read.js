@@ -44,6 +44,12 @@ const READINGS = {
     specific_gravity: 'Specific gravity',
     dissolved_oxygen: 'Dissolved oxygen',
     o2_saturation: 'O2 saturation',
+    // The ship's GPS, which the SM logs carry beside the ROV's fix (R10a): kept, never processed.
+    ship_x: 'Ship X (easting)',
+    ship_y: 'Ship Y (northing)',
+    ship_heading: 'Ship heading',
+    ship_satellites: 'Ship GPS satellites',
+    ship_gps_mode: 'Ship GPS mode',
 };
 
 /** What each kind of line has to carry to be any use. */

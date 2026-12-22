@@ -16,6 +16,7 @@
   <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css"/>
   <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <script src="/apps/dashboard/depth-range.js"></script>
   <style>
     /* screens.css lays out the ML dashboard's own top bar by position on a narrow screen and hides its
        first tool (that page's "Project" label). This page's tools are its own: keep them all. */
@@ -70,6 +71,19 @@
     .leaflet-control-attribution a { color: var(--cyan-300); }
     .leaflet-tooltip { background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); font-size: 12px; }
     .leaflet-tooltip-top:before { border-top-color: var(--border-strong); }
+    /* The reading under the pointer: every value MARP holds for that second. */
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .kv dt { color: var(--muted); } .kv dd { margin: 0; color: var(--white); }
+    .raw { border-top: 1px solid var(--line); padding: 6px 0; font-size: 11.5px; }
+    .raw .src { color: var(--muted); }
+    .raw .fixed { color: var(--amber-300); }
+    .raw.hit { background: color-mix(in srgb, var(--cyan-300) 8%, transparent); }
+    .status-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .seg-label { background: var(--navy-900) !important; color: var(--white) !important; border: 1px solid var(--border-strong) !important; font-size: 11px !important; padding: 1px 5px !important; box-shadow: none !important; }
+    .seg-label:before { display: none; }
+    .depth-legend { background: var(--navy-900); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 6px 8px; color: var(--text); font-size: 11.5px; }
+    .depth-legend .bar { height: 9px; width: 170px; margin: 3px 0; }
+    .depth-legend .ends { display: flex; justify-content: space-between; }
     @media (max-width: 900px) { .work { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } .side { border-left: 0; border-top: 1px solid var(--hairline); } }
   </style>
 </head>
@@ -84,7 +98,7 @@
         </div>
         <button class="btn sm" type="button" id="openTable"><i class="bi bi-table"></i> Open the seconds table</button>
         <button class="btn sm" type="button" id="openVideo" title="The dive's video at the first selected second, or at the start of the dive"><i class="bi bi-play-circle"></i> Watch the video</button>
-        <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
+        <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-question-circle"></i> <span>Help</span></button>
         <a class="btn sm" id="backLink" href="/apps/dashboard/positional.html"><i class="bi bi-arrow-left"></i> Positional processing</a>
         <div class="account" data-account data-account-signed-out="show">
           <button class="account__button" type="button" data-account-button data-account-nobody="yes" aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
@@ -101,8 +115,10 @@
       <aside class="side">
         <div class="msg err" id="error" hidden></div>
         <div class="tut-guide" id="guide" hidden></div>
+        <div class="card" id="statusCard"></div>
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
-        <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
+        <div class="card" id="readingCard" hidden></div>
+        <div class="card"><h5>Removals on this dive</h5><div id="decisions"></div></div>
         <div class="card"><h5>Key</h5><div class="legend" id="legend"></div></div>
       </aside>
     </div>
@@ -141,6 +157,8 @@
     C.lines = LINE_TOKENS.map(token);
     C.between = token('--grey-400'); C.white = token('--white'); C.pick = token('--cyan-300');
     C.raw = token('--muted'); C.ground = token('--navy-1000'); C.focus = token('--cyan-400');
+    // The boat is not a line, a status or the selection: the family's light text grey, dashed.
+    C.boat = token('--text');
   }
 
   // ------------------------------------------------------------------ the map
@@ -178,7 +196,25 @@
   const previewLayer = L.featureGroup().addTo(map);
   const RAW_KEY = 'marp.cleaning.rawFixes';
   let rawWanted = true; try { rawWanted = localStorage.getItem(RAW_KEY) !== 'off'; } catch (e) { /* default on */ }
-  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Raw tracking fixes': rawLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
+  // Stops, pulls and offs, labelled; the ship; the ROV's depth along the track; where the video is.
+  const segLayer = L.featureGroup().addTo(map);
+  const shipLayer = L.featureGroup();
+  const depthLayer = L.featureGroup();
+  const videoLayer = L.featureGroup().addTo(map);
+  const SHIP_KEY = 'marp.cleaning.ship';
+  const DEPTH_KEY = 'marp.cleaning.depth';
+  const wanted = (key, dflt) => { try { const v = localStorage.getItem(key); return v === null ? dflt : v === 'on'; } catch (e) { return dflt; } };
+  const remember = (key, on) => { try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (e) { /* not kept */ } };
+  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Stops, pulls and offs': segLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
+    'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
+  map.on('overlayadd', (e) => {
+    if (e.layer === shipLayer) { remember(SHIP_KEY, true); loadShip(); }
+    if (e.layer === depthLayer) { remember(DEPTH_KEY, true); depthLegend.addTo(map); drawDepth(); restyle(state.bySecond.keys()); }
+  });
+  map.on('overlayremove', (e) => {
+    if (e.layer === shipLayer) remember(SHIP_KEY, false);
+    if (e.layer === depthLayer) { remember(DEPTH_KEY, false); depthLegend.remove(); restyle(state.bySecond.keys()); }
+  });
   map.on('overlayadd', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'on'); } catch (err) { /* */ } loadRaw(); } });
   map.on('overlayremove', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'off'); } catch (err) { /* */ } } });
 
@@ -192,7 +228,8 @@
   function styleFor(row) {
     const sel = state.selected.has(row.second);
     const seg = segmentAt(row.second);
-    const colour = row.line ? state.lineColour.get(row.line) : C.between;
+    const byDepth = map.hasLayer(depthLayer);
+    const colour = byDepth ? depthColour(row.depth) : row.line ? state.lineColour.get(row.line) : C.between;
     const off = seg && seg.type === 'off';
     const held = seg && (seg.type === 'stop' || seg.type === 'pull');
     // Selected: dark with the focus accent round it, which stands out on a pale map and a dark one.
@@ -203,7 +240,7 @@
       stroke: Boolean(held || row.origin === 'cleaned'),
       color: held ? C.ground : colour,
       weight: held ? 1.5 : 2,
-      fillColor: off ? C.between : colour,
+      fillColor: off && !byDepth ? C.between : colour,
       // Filled-in seconds are a little fainter; cleaned ones are outlines.
       fillOpacity: row.origin === 'cleaned' ? 0 : (row.origin === 'filled' ? 0.55 : 0.95),
       opacity: 1,
@@ -227,7 +264,8 @@
     const seg = segmentAt(row.second);
     const how = { measured: 'measured', filled: 'filled in', cleaned: 'cleaned (straight line)' }[row.origin] || row.origin;
     return `<b>${clock(row.second)} UTC</b>${row.line ? ` · line ${esc(row.line)}` : ' · between lines'}${seg ? ` · ${esc(seg.type)}` : ''}<br>`
-      + `${how}${row.heading !== null ? ` · heading ${Math.round(row.heading)}°` : ''}${row.depth !== null ? ` · ${row.depth.toFixed(1)} m deep` : ''}${row.moved !== null ? ` · moved ${row.moved} m` : ''}`;
+      + `${how}${row.heading !== null ? ` · heading ${Math.round(row.heading)}°` : ''}${row.depth !== null ? ` · ${row.depth.toFixed(1)} m deep` : ''}${row.moved !== null ? ` · moved ${row.moved} m` : ''}`
+      + '<br><span style="opacity:.7">Click for every reading</span>';
   }
 
   function restyle(seconds) {
@@ -329,9 +367,8 @@
   function renderSelection() {
     const card = $('selectionCard');
     if (!state.selected.size) {
-      card.innerHTML = `<h5>Nothing selected</h5><p class="muted">Select the seconds that are tracking errors: click a point, <kbd>Ctrl</kbd>-click to add more,
-        click the first and <kbd>Shift</kbd>-click the last for everything between, or drag a box (<i class="bi bi-bounding-box"></i>, or <kbd>Ctrl</kbd>-drag; <kbd>Ctrl</kbd> adds another box).
-        <kbd>Esc</kbd> clears the selection.</p>`;
+      card.innerHTML = `<p class="muted small" style="margin:0">Click a point to see its readings. To remove a tracking error, select it: drag a box, or click the first point and <kbd>Shift</kbd>-click the last.</p>`;
+      renderReading();
       return;
     }
     const p = state.preview;
@@ -352,6 +389,7 @@
         <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
     }
     card.innerHTML = body;
+    renderReading();
     if ($('clearSel')) $('clearSel').onclick = () => setSelection(new Set());
     if ($('confirm')) $('confirm').onclick = act(confirm);
     if ($('selVideo')) $('selVideo').onclick = () => openVideo(Math.min(...state.selected));
@@ -426,15 +464,19 @@
       ${arrow(C.ground, C.focus, 1.5)}<span>Selected</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
-      <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading.</span>`;
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.white}" stroke-width="8" stroke-opacity=".25"/><circle cx="4" cy="8" r="3" fill="${C.white}" stroke="${C.ground}" stroke-width="1.5"/></svg><span>Stop, pull or off transect (labelled)</span>
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="2" stroke-dasharray="2 3"/></svg><span>Boat (ship GPS)</span>
+      <svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${C.white}" stroke-width="2"/></svg><span>Where the video is now</span>
+      <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading. Turn on <b>ROV depth</b> in the layers to colour them by depth.</span>`;
   }
 
   // ------------------------------------------------------------------ tutorial
-  const tutorial = { on: localStorage.getItem('positionalTutorial') !== 'off' };
+  // Help only when asked for, as on the dashboard (2026-12-22).
+  const tutorial = { on: localStorage.getItem('positionalTutorial') === 'on' };
   function renderGuide() {
     const g = $('guide'); g.hidden = !tutorial.on;
     $('tutorialButton').setAttribute('aria-pressed', String(tutorial.on));
-    $('tutorialButton').querySelector('span').textContent = tutorial.on ? 'Hide help' : 'Show me how';
+    $('tutorialButton').querySelector('span').textContent = tutorial.on ? 'Hide help' : 'Help';
     if (!tutorial.on || !state.view) return;
     const step = !state.selected.size
       ? (tool === 'box'
@@ -442,8 +484,8 @@
         : 'Look along the track for points that jump away from where the ROV went. Click one to select it, or use <b>Select with a box</b> above to drag over a tangle. Turn <b>Raw tracking fixes</b> on in the layers button (top right of the map) to see what the tracking recorded.')
       : !state.preview
         ? 'Working out the straight line that would replace what you selected…'
-        : 'The dashed line is what the selection will become. If it follows where the ROV really went, give a reason if you like and press <b>Remove</b>. MARP processes the dive again straight away. You can undo it later in the list below.';
-    g.innerHTML = `<b>Cleaning a dive.</b> ${step}<div class="small muted mt-1">On two screens: press <b>Open the seconds table</b> and drag that window to the other screen. Selecting in either window selects in both. <b>Watch the video</b> opens the dive's video at the first selected second; it follows what you select, and <b>Show this moment on the map</b> there selects the second on screen.</div>`;
+        : 'The dashed line is what the selection will become. If it follows where the ROV really went, press <b>Remove</b>; it can be undone from the list below.';
+    g.innerHTML = `${step}<div class="small muted mt-1">Two screens: <b>Open the seconds table</b> and put it on the other one; selecting in either selects in both. <kbd>Ctrl</kbd>-click adds a point, <kbd>Ctrl</kbd>-drag adds a box, <kbd>Esc</kbd> clears. When the dive is done, press <b>Mark this dive cleaned</b>.</div>`;
   }
   $('tutorialButton').onclick = () => { tutorial.on = !tutorial.on; localStorage.setItem('positionalTutorial', tutorial.on ? 'on' : 'off'); renderGuide(); };
 
@@ -473,11 +515,179 @@
     if (m.type === 'select') setSelection(new Set(m.seconds.filter((s) => state.bySecond.has(s))), { tell: false });
     if (m.type === 'changed') load({ keepView: true }).catch(showError);
     if (m.type === 'hello') channel.postMessage({ type: 'select', diveId, seconds: [...state.selected], from: me });
+    if (m.type === 'playhead') showVideoAt(m.second);
     if (m.type === 'focus') {
       const row = state.bySecond.get(m.second);
       if (row && row.lat !== null) map.panTo([row.lat, row.lon]);
     }
   };
+
+  // ------------------------------------------------------------------ "this dive is cleaned"
+  function renderStatus() {
+    const c = state.view.cleaned;
+    const card = $('statusCard');
+    if (!c) {
+      card.innerHTML = `<div class="status-row"><span><span class="st" data-state="queued"><span class="dot"></span>Not marked cleaned</span></span>
+        <button class="btn sm primary" type="button" id="markClean"><i class="bi bi-check2-circle"></i> Mark this dive cleaned</button></div>`;
+    } else if (c.changed.length) {
+      card.innerHTML = `<div class="status-row"><span class="st" data-state="issues"><span class="dot"></span>Look again</span>
+        <button class="btn sm primary" type="button" id="markClean">Still cleaned</button></div>
+        <p class="small warn-text" style="margin:6px 0 0">Marked cleaned by ${esc(c.markedBy || 'someone')}, ${when(c.markedAt)}, but ${esc(c.changed.join(', and '))} since.</p>
+        <button class="linkbtn" type="button" id="unmarkClean">Take the mark back</button>`;
+    } else {
+      card.innerHTML = `<div class="status-row"><span class="st" data-state="done"><span class="dot"></span>Cleaned</span>
+        <button class="linkbtn" type="button" id="unmarkClean">Take the mark back</button></div>
+        <p class="small muted" style="margin:6px 0 0">By ${esc(c.markedBy || 'someone')}, ${when(c.markedAt)}${c.note ? ` · ${esc(c.note)}` : ''}</p>`;
+    }
+    if ($('markClean')) $('markClean').onclick = () => {
+      $('markClean').closest('.status-row').insertAdjacentHTML('afterend', `<div class="row-btns" id="markForm"><input class="inp" id="markNote" placeholder="Note (optional, kept with the mark)">
+        <button class="btn sm primary" type="button" id="markGo">Mark cleaned</button><button class="btn sm" type="button" id="markCancel">Cancel</button></div>`);
+      $('markClean').disabled = true; $('markNote').focus();
+      $('markCancel').onclick = renderStatus;
+      $('markGo').onclick = act(async () => {
+        state.view.cleaned = await api(`dives/${diveId}/cleaned`, { json: { note: $('markNote').value } });
+        channel.postMessage({ type: 'changed', diveId, from: me });
+        renderStatus();
+      });
+    };
+    if ($('unmarkClean')) $('unmarkClean').onclick = act(async () => {
+      const reason = prompt('Why is the mark taken back? It stays in the record.');
+      if (reason === null) return;
+      await api(`dives/${diveId}/cleaned/withdraw`, { json: { reason } });
+      state.view.cleaned = null; renderStatus();
+    });
+  }
+
+  // ------------------------------------------------------------------ every reading at one second
+  let readingAsk = 0;
+  async function showReading(second) {
+    const ask = ++readingAsk;
+    const card = $('readingCard');
+    card.hidden = false;
+    card.innerHTML = `<h5>${clock(second)} UTC</h5><p class="muted small">Fetching every reading…</p>`;
+    try {
+      const r = await api(`dives/${diveId}/seconds/${second}`);
+      if (ask !== readingAsk) return;
+      card.innerHTML = readingHtml(r);
+      $('closeReading').onclick = () => { card.hidden = true; state.readingSecond = null; };
+    } catch (e) { if (ask === readingAsk) card.innerHTML = `<h5>${clock(second)} UTC</h5><div class="msg warn">${esc(e.message)}</div>`; }
+  }
+  /** One selected second shows its readings; anything else closes them. */
+  function renderReading() {
+    const one = state.selected.size === 1 ? [...state.selected][0] : null;
+    if (one === null || state.readingSecond === one) return;
+    state.readingSecond = one;
+    showReading(one);
+  }
+  const NAMES = { easting: 'X (easting)', northing: 'Y (northing)', easting_raw: 'X before smoothing', northing_raw: 'Y before smoothing', latitude: 'Latitude', longitude: 'Longitude',
+    utm_zone: 'UTM zone', depth_m: 'Depth (m)', heading: 'Heading', pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', altitude_m: 'Down range (m)',
+    forward_range_m: 'Forward range (m)', temperature: 'Temperature', conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity',
+    specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation', suspect: 'Suspect', origin: 'How it was made',
+    x: 'X', y: 'Y', ship_x: 'Ship X', ship_y: 'Ship Y', ship_heading: 'Ship heading', ship_satellites: 'Ship satellites', ship_gps_mode: 'Ship GPS mode', stamped_at: 'time' };
+  const num = (v) => (typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toFixed(2) : String(Math.round(v * 10000) / 10000)) : String(v));
+  function readingHtml(r) {
+    const p = r.processed || {};
+    const how = { measured: 'measured (a reading within half a second)', filled: 'filled in between readings', cleaned: 'cleaned: a straight line' }[p.origin] || p.origin;
+    const rows = Object.entries(p).filter(([k]) => !['recorded_at', 'origin'].includes(k)).map(([k, v]) => `<dt>${esc(NAMES[k] || k)}</dt><dd>${esc(num(v))}</dd>`).join('');
+    const raw = (list, title) => (list.length ? `<h5 class="mt-2" style="margin-top:10px">${title}</h5>${list.map((x) => `<div class="raw${Math.abs(x.offsetS) < 0.5 ? ' hit' : ''}">
+        <div class="src">${esc(x.file)} · line ${x.line} · ${x.offsetS >= 0 ? '+' : ''}${x.offsetS.toFixed(3)} s</div>
+        <div>${Object.entries(x.values).map(([k, v]) => `${esc(NAMES[k] || k)} <b>${esc(num(v))}</b>`).join(' · ')}</div>
+        ${x.fixed.length ? `<div class="fixed"><i class="bi bi-wrench"></i> changed by a fix: ${x.fixed.map((k) => esc(NAMES[k] || k)).join(', ')}</div>` : ''}</div>`).join('')}` : '');
+    return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
+      <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
+        · ${esc(how || 'no position')}${r.cleaning ? ` · removed by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+      ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
+      ${raw(r.positions, 'Tracking fixes either side')}${raw(r.sensors, 'Sensor readings either side')}
+      ${!r.positions.length && !r.sensors.length ? '<p class="muted small">No raw readings within two seconds: this second was filled in.</p>' : ''}`;
+  }
+  const secondOfIso = (v) => Math.floor((new Date(v).getTime() - 946684800000) / 1000);
+
+  // ------------------------------------------------------------------ stops, pulls and offs on the map
+  function drawSegments() {
+    segLayer.clearLayers();
+    const NAME = { stop: 'Stop', pull: 'Pull', off: 'Off transect', sample: 'Sample', snag: 'Snag' };
+    for (const g of state.view.segments) {
+      const pts = state.view.track.filter((r) => r.second >= g.start && r.second <= g.end && r.lat !== null).map((r) => [r.lat, r.lon]);
+      if (!pts.length) continue;
+      const label = `${NAME[g.type] || g.type}${g.line ? ` · line ${esc(g.line)}` : ''} · ${clock(g.start)}–${clock(g.end)}`;
+      // A wide pale band under the arrows marks the stretch; the label sits at its start.
+      if (pts.length > 1) L.polyline(pts, { color: C.white, weight: 14, opacity: 0.18, interactive: false }).addTo(segLayer);
+      L.circleMarker(pts[0], { radius: 5, color: C.ground, weight: 2, fillColor: C.white, fillOpacity: 1 })
+        .bindTooltip(label, { permanent: true, direction: 'right', offset: [6, 0], className: 'seg-label' }).addTo(segLayer);
+    }
+    segLayer.bringToBack();
+  }
+
+  // ------------------------------------------------------------------ ROV depth, as on the Dive map
+  // Viridis, the Dive map's own ramp: shallow yellow, deep purple; the range is what is in view.
+  const VIRIDIS = ['#fde725', '#b5de2b', '#6ece58', '#35b779', '#1f9e89', '#26828e', '#31688e', '#3e4989', '#482878', '#440154'];
+  let depthRange = { min: 0, max: 100 };
+  const depthColour = (d) => (d === null || d === undefined ? C.between
+    : VIRIDIS[Math.max(0, Math.min(VIRIDIS.length - 1, Math.floor((d - depthRange.min) / ((depthRange.max - depthRange.min) || 1) * VIRIDIS.length)))]);
+  const depthLegend = L.control({ position: 'bottomleft' });
+  depthLegend.onAdd = () => { const d = L.DomUtil.create('div', 'depth-legend'); d.id = 'depthLegend'; return d; };
+  function drawDepth() {
+    const t = state.view.track.filter((r) => r.lat !== null);
+    const feature = { geometry: { coordinates: t.map((r) => [r.lon, r.lat]) }, properties: { depths: t.map((r) => r.depth) } };
+    const bounds = map.getBounds();
+    const r = depthRangeOf([feature], (lat, lon) => bounds.contains([lat, lon]));
+    if (r) depthRange = { min: r.min, max: r.max };
+    depthLayer.clearLayers();
+    // The line itself, in runs of one colour, under the arrows.
+    let run = []; let band = null;
+    const flush = () => { if (run.length > 1) L.polyline(run, { color: band, weight: 4, opacity: 0.9, interactive: false }).addTo(depthLayer); };
+    for (const p of t) { const c = depthColour(p.depth); run.push([p.lat, p.lon]); if (c !== band) { flush(); run = [[p.lat, p.lon]]; band = c; } }
+    flush();
+    depthLayer.bringToBack();
+    const el = $('depthLegend');
+    if (el) el.innerHTML = `<b>ROV depth</b> <span class="muted">${r && r.inView ? 'in view' : 'this dive'}</span><div class="bar" style="background:linear-gradient(90deg,${VIRIDIS.join(',')})"></div>`
+      + `<div class="ends"><span>${depthRange.min.toFixed(0)} m</span><span>${depthRange.max.toFixed(0)} m</span></div>`;
+  }
+  let depthTimer = null;
+  map.on('moveend', () => {
+    if (!map.hasLayer(depthLayer) || !state.view) return;
+    clearTimeout(depthTimer);
+    depthTimer = setTimeout(() => { const before = JSON.stringify(depthRange); drawDepth(); if (JSON.stringify(depthRange) !== before) restyle(state.bySecond.keys()); }, 150);
+  });
+
+  // ------------------------------------------------------------------ the boat
+  async function loadShip() {
+    if (state.shipLoaded || !map.hasLayer(shipLayer)) return;
+    state.shipLoaded = true;
+    try {
+      const pts = await api(`dives/${diveId}/ship`);
+      state.ship = new Map(pts.map((p) => [p.second, p]));
+      shipLayer.clearLayers();
+      if (!pts.length) { showError(new Error("No boat positions for this dive: the SM files were read without the ship's columns. Map them on the Read step (Ship X, Ship Y) and read the files again.")); return; }
+      L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.ground, weight: 5, opacity: 0.6, interactive: false }).addTo(shipLayer);
+      L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.boat, weight: 2, opacity: 0.95, dashArray: '2 4' })
+        .bindTooltip('Boat (ship GPS)', { sticky: true }).addTo(shipLayer);
+      shipLayer.bringToBack();
+    } catch (e) { state.shipLoaded = false; showError(e); }
+  }
+
+  // ------------------------------------------------------------------ where the video is, live
+  let videoMarker = null; let boatMarker = null;
+  function showVideoAt(second) {
+    const row = state.bySecond.get(second);
+    if (!row || row.lat === null) return;
+    if (!videoMarker) {
+      videoMarker = L.circleMarker([row.lat, row.lon], { radius: 9, color: C.ground, weight: 5, fill: false, interactive: false });
+      const ring = L.circleMarker([row.lat, row.lon], { radius: 9, color: C.white, weight: 2.5, fill: false, interactive: false });
+      videoMarker.ring = ring;
+      videoMarker.addTo(videoLayer); ring.addTo(videoLayer);
+      ring.bindTooltip('', { permanent: true, direction: 'top', offset: [0, -10], className: 'seg-label' });
+    }
+    videoMarker.setLatLng([row.lat, row.lon]); videoMarker.ring.setLatLng([row.lat, row.lon]);
+    videoMarker.ring.setTooltipContent(`<i class="bi bi-camera-video"></i> Video ${clock(second)}`);
+    const ship = state.ship?.get(second);
+    if (ship && map.hasLayer(shipLayer)) {
+      if (!boatMarker) boatMarker = L.circleMarker([ship.lat, ship.lon], { radius: 6, color: C.ground, weight: 2, fillColor: C.boat, fillOpacity: 1, interactive: false }).addTo(shipLayer);
+      boatMarker.setLatLng([ship.lat, ship.lon]);
+    }
+    // Keep it in view while the video plays.
+    if (map.hasLayer(videoLayer) && !map.getBounds().pad(-0.1).contains([row.lat, row.lon])) map.panTo([row.lat, row.lon], { animate: true });
+  }
 
   // ------------------------------------------------------------------ loading
   async function loadRaw() {
@@ -486,7 +696,12 @@
     try {
       const fixes = await api(`dives/${diveId}/raw-fixes`);
       rawLayer.clearLayers();
-      for (const f of fixes) L.circleMarker([f.lat, f.lon], { radius: 2.2, stroke: false, fillColor: C.raw, fillOpacity: 0.7, interactive: false }).addTo(rawLayer);
+      for (const f of fixes) {
+        L.circleMarker([f.lat, f.lon], { radius: 2.6, stroke: false, fillColor: C.raw, fillOpacity: 0.7 })
+          .bindTooltip(`Raw fix · ${clock(f.second)} UTC<br><span style="opacity:.7">Click for every reading</span>`, { direction: 'top' })
+          .on('click', (e) => { L.DomEvent.stopPropagation(e); state.readingSecond = f.second; showReading(f.second); })
+          .addTo(rawLayer);
+      }
       rawLayer.bringToBack();
     } catch (e) { state.rawLoaded = false; showError(e); }
   }
@@ -503,7 +718,9 @@
     $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${v.source === 'hypack' ? 'Hypack raw' : 'SM and OSD'}`
       + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
     $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
-    drawTrack(); renderDecisions(); renderLegend(); renderSelection();
+    drawTrack(); drawSegments(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
+    if (map.hasLayer(depthLayer)) drawDepth();
+    state.shipLoaded = false; if (map.hasLayer(shipLayer)) loadShip();
     if (!keepView) {
       const pts = v.track.filter((r) => r.lat !== null).map((r) => [r.lat, r.lon]);
       if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
@@ -517,6 +734,8 @@
   else {
     load().then(() => {
       if (rawWanted) { rawLayer.addTo(map); loadRaw(); }
+      if (wanted(SHIP_KEY, true)) shipLayer.addTo(map);
+      if (wanted(DEPTH_KEY, false)) depthLayer.addTo(map);
       channel.postMessage({ type: 'hello', diveId, from: me });
     }).catch(showError);
   }

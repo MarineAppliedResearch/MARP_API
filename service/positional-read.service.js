@@ -27,6 +27,7 @@ const COLUMNS = [
     ['camera_tilt', 'float8'], ['forward_range_m', 'float8'], ['altitude_m', 'float8'], ['temperature', 'float8'],
     ['conductivity', 'float8'], ['total_dissolved_solids', 'float8'], ['salinity', 'float8'], ['specific_gravity', 'float8'],
     ['dissolved_oxygen', 'float8'], ['o2_saturation', 'float8'],
+    ['ship_x', 'float8'], ['ship_y', 'float8'], ['ship_heading', 'float8'], ['ship_satellites', 'float8'], ['ship_gps_mode', 'float8'],
 ];
 
 /** Rows per insert: large enough to be quick, small enough to keep one statement modest. */

@@ -10597,6 +10597,26 @@
         }
       }
     },
+    "/v2/positional/files/{fileId}/lines": {
+      "get": {
+        "summary": "Look through a raw file",
+        "description": "`from` (first line, default 1), `count` (up to 1000, default 200) and `find` (jump to the first line from `from` containing this text). Each line as it is in the file, its fields numbered, and what MARP read from it if the file has been read. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Look through a raw file"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/positional/files/{fileId}/sample": {
       "get": {
         "summary": "A file's first lines, fields numbered",
@@ -10933,6 +10953,46 @@
         }
       }
     },
+    "/v2/positional/dives/{diveId}/seconds/{second}": {
+      "get": {
+        "summary": "Everything about one second of a dive",
+        "description": "`second`: seconds since 2000-01-01 UTC. The processed row, its line and any stop, pull or off, any cleaning covering it, and the raw readings within two seconds of it that it was made from, each with its file and line number, as the fix steps left it, naming any column a fix changed. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Everything about one second of a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/ship": {
+      "get": {
+        "summary": "The ship's track during a dive",
+        "description": "From the SM logs' ship GPS columns, where the column mapping names them, inside the dive's window and with the fix steps in force: each second's latitude, longitude, heading, satellites and GPS mode. Empty when the files were read without them. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "The ship's track during a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/positional/projects/{projectId}/cleaning": {
       "get": {
         "summary": "A cruise's cleaning at a glance",
@@ -11043,6 +11103,46 @@
         "responses": {
           "200": {
             "description": "Mark a cleaning decision still right"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaned": {
+      "post": {
+        "summary": "Mark a dive cleaned",
+        "description": "Somebody has been through the dive and says its cleaning is finished. An optional `note`. The mark is kept against the run on screen, so a later change to an earlier step shows it as needing another look. Marking again replaces the mark in force; the old one stays in the record. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Mark a dive cleaned"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaned/withdraw": {
+      "post": {
+        "summary": "Take back a dive's cleaned mark",
+        "description": "An optional `reason`. The mark is kept, with who took it back and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Take back a dive's cleaned mark"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
