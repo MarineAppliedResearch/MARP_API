@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mockup · Positional processing · Process</title>
+  <!-- A design mockup for #405 (usability review, 2026-12-22). Static: made-up numbers, no data.
+       Process as the stages of the 5.8 scripts, each with what it did and a check that can be reviewed. -->
+  <link rel="stylesheet" href="../../../frontend/shared/assets/css/tokens.css">
+  <link rel="stylesheet" href="../../../frontend/apps/ml-dashboard/screens.css">
+  <link rel="stylesheet" href="../../../frontend/shared/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <style>
+    .content { max-width: 1400px; }
+    .muted { color: var(--muted); } .small { font-size: 12px; }
+    /* The pipeline, left to right: one chip per stage, named after the script it replaces. */
+    .pipe { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; margin-bottom: 14px; }
+    .pipe .s { position: relative; padding: 8px 9px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--card-flat); font-size: 12px; }
+    .pipe .s b { display: block; color: var(--white); font-size: 12.5px; font-weight: 600; line-height: 1.25; }
+    .pipe .s .script { display: block; color: var(--faint); font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
+    .pipe .s .st { margin-top: 6px; font-size: 11px; }
+    .pipe .s.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .pipe .n { color: var(--faint); margin-right: 3px; }
+    /* Dives by stages: each cell is what that stage did to that dive, and whether its check passed. */
+    .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 14px; align-items: start; }
+    .matrix td, .matrix th { text-align: center; white-space: nowrap; }
+    .matrix td:first-child, .matrix th:first-child { text-align: left; }
+    .matrix td, .matrix th { padding-left: 5px; padding-right: 5px; }
+    .cell { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 6px; border-radius: 6px; cursor: pointer; font-size: 11.5px; }
+    .cell:hover { background: color-mix(in srgb, var(--cyan-300) 8%, transparent); }
+    .cell.picked { outline: 2px solid var(--blue-500); }
+    .cell small { color: var(--muted); font-size: 10.5px; }
+    .ok { color: var(--green-400); } .look { color: var(--amber-300); } .bad { color: var(--red-400); } .stale { color: var(--muted); }
+    /* The stage panel: what it did, its checks, its setting, and running it again. */
+    .side .panel-bd { display: grid; gap: 12px; }
+    .check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; font-size: 12.5px; }
+    .timeline { position: relative; height: 26px; border-radius: 5px; background: var(--sunk); border: 1px solid var(--hairline); overflow: hidden; }
+    .timeline span { position: absolute; top: 0; bottom: 0; background: var(--amber-300); opacity: .75; }
+    .timeline .line { background: color-mix(in srgb, var(--blue-500) 35%, transparent); opacity: 1; top: 18px; }
+    .ticks { display: flex; justify-content: space-between; color: var(--faint); font-size: 10.5px; margin-top: 2px; }
+    .setting { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; font-size: 12.5px; padding: 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); }
+    .setting .inp { width: 70px; }
+    .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+    .note { font-size: 11.5px; color: var(--faint); border-left: 2px solid var(--hairline-2); padding-left: 8px; }
+    .runbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><img class="wordmark" src="../../../frontend/shared/assets/images/marp-logo-compact.png" alt="MARP"></div>
+      <div class="rail-sec">Positional processing</div>
+      <nav class="rail-nav">
+        <a href="#"><i class="bi bi-grid"></i> Cruise overview</a>
+        <a href="#"><i class="bi bi-table"></i> Tables</a>
+        <a href="#"><i class="bi bi-upload"></i> Files</a>
+        <a href="#"><i class="bi bi-columns-gap"></i> Read</a>
+        <a href="#"><i class="bi bi-funnel"></i> Queries and fixes</a>
+        <a href="#" aria-current="page"><i class="bi bi-gear"></i> Process</a>
+        <a href="#"><i class="bi bi-brush"></i> Clean</a>
+        <a href="#"><i class="bi bi-check2-square"></i> Check</a>
+      </nav>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading"><h1>Process</h1><div class="sub">CAMPA 2025 · 40 dives</div></div>
+        <div class="tools"><button class="btn sm"><i class="bi bi-question-circle"></i> Help</button></div>
+      </header>
+      <main class="content">
+
+        <!-- What runs, in order. Click a stage to see it on every dive. -->
+        <nav class="pipe" aria-label="Stages">
+          <a class="s" href="#"><span class="n">1</span><b>Apply fixes</b><span class="script">your saved fixes</span><span class="st" data-state="done"><span class="dot"></span>40 ok</span></a>
+          <a class="s" href="#"><span class="n">2</span><b>Sort, drop repeats</b><span class="script">Sort_Input · Remove_Duplicates</span><span class="st" data-state="done"><span class="dot"></span>40 ok</span></a>
+          <a class="s" href="#"><span class="n">3</span><b>Crop to the dive</b><span class="script">Crop_Data</span><span class="st" data-state="done"><span class="dot"></span>40 ok</span></a>
+          <a class="s" href="#"><span class="n">4</span><b>Fill each second</b><span class="script">Interpolate</span><span class="st" data-state="issues"><span class="dot"></span>2 to look at</span></a>
+          <a class="s on" href="#"><span class="n">5</span><b>Remove jumps</b><span class="script">Remove_Outliers · 3 m</span><span class="st" data-state="issues"><span class="dot"></span>6 to look at</span></a>
+          <a class="s" href="#"><span class="n">6</span><b>Smooth X/Y</b><span class="script">XY_Smooth · 21 pts</span><span class="st" data-state="done"><span class="dot"></span>40 ok</span></a>
+          <a class="s" href="#"><span class="n">7</span><b>Label lines, stops</b><span class="script">Label_Line_Numbers · Label_Stop_Pulls</span><span class="st" data-state="issues"><span class="dot"></span>1 to look at</span></a>
+          <a class="s" href="#"><span class="n">8</span><b>Join sensors</b><span class="script">Merge_OSDHeading_toSM</span><span class="st" data-state="done"><span class="dot"></span>40 ok</span></a>
+          <a class="s" href="#"><span class="n">9</span><b>Distance, lat/long</b><span class="script">XY_Distance · AddLatLong</span><span class="st" data-state="done"><span class="dot"></span>40 ok</span></a>
+        </nav>
+
+        <div class="runbar">
+          <button class="btn primary sm"><i class="bi bi-play-fill"></i> Run the dives that need it (3)</button>
+          <button class="btn sm">Run selected dives from stage… <i class="bi bi-chevron-down"></i></button>
+          <span class="muted small">A dive needs running when a fix, a table, a setting or a file changed since its last run. Every run is recorded.</span>
+        </div>
+
+        <div class="grid2">
+          <!-- Every dive, every stage. A cell is the number that matters for that stage, coloured by its check. -->
+          <section class="panel">
+            <header class="panel-hd"><h2>Dives <span class="count">(40)</span></h2>
+              <div class="seg"><button class="on">All</button><button>To look at (8)</button><button>Not run (0)</button></div></header>
+            <div class="panel-bd flush"><div class="tblwrap" style="max-height:62vh;overflow:auto">
+              <table class="tbl matrix">
+                <thead><tr><th><input type="checkbox"></th><th>Dive</th><th>1 Fixes</th><th>2 Repeats</th><th>3 Crop</th><th>4 Fill</th><th>5 Jumps</th><th>6 Smooth</th><th>7 Labels</th><th>8 Sensors</th><th>9 Lat/long</th></tr></thead>
+                <tbody>
+                  <tr><td><input type="checkbox"></td><td>1</td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>17,000 shifted</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>4 dropped</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>5 h 10 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>61% filled</small></span></td><td><span class="cell look"><i class="bi bi-exclamation-triangle"></i><small>10 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 1.9 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>9 lines</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>100%</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                  <tr><td><input type="checkbox"></td><td>2</td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>15,000 shifted</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>0</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>4 h 2 m</small></span></td><td><span class="cell look"><i class="bi bi-exclamation-triangle"></i><small>gap 4 m 10 s</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>2 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 0.8 m</small></span></td><td><span class="cell look"><i class="bi bi-exclamation-triangle"></i><small>line ends 2 s early</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>100%</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                  <tr><td><input type="checkbox" checked></td><td>3</td><td><span class="cell stale"><i class="bi bi-dash-circle"></i><small>none</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>1 dropped</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>3 h 48 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>58% filled</small></span></td><td><span class="cell look picked"><i class="bi bi-exclamation-triangle"></i><small>112 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 2.4 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>4 lines</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>100%</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                  <tr><td><input type="checkbox"></td><td>4</td><td><span class="cell stale"><i class="bi bi-dash-circle"></i><small>none</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>0</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>3 h 55 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>60% filled</small></span></td><td><span class="cell look"><i class="bi bi-exclamation-triangle"></i><small>18 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 1.1 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>4 lines</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>100%</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                  <tr><td><input type="checkbox"></td><td>5</td><td><span class="cell stale"><i class="bi bi-dash-circle"></i><small>none</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>0</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>2 h 31 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>55% filled</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>0 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 0.6 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>1 line</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>100%</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                  <tr><td><input type="checkbox"></td><td>6</td><td colspan="9" class="small"><span class="st" data-state="queued"><span class="dot"></span>Needs running: the line table changed since its last run</span></td></tr>
+                  <tr><td><input type="checkbox"></td><td>7</td><td><span class="cell stale"><i class="bi bi-dash-circle"></i><small>none</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>0</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>4 h 20 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>59% filled</small></span></td><td><span class="cell look"><i class="bi bi-exclamation-triangle"></i><small>3 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 0.9 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>6 lines</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>100%</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                  <tr><td><input type="checkbox"></td><td>8</td><td><span class="cell stale"><i class="bi bi-dash-circle"></i><small>none</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>2 dropped</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>3 h 12 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>57% filled</small></span></td><td><span class="cell look"><i class="bi bi-exclamation-triangle"></i><small>49 removed</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>max 1.6 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i><small>5 lines</small></span></td><td><span class="cell bad"><i class="bi bi-x-circle"></i><small>OSD missing 22 m</small></span></td><td><span class="cell ok"><i class="bi bi-check-circle"></i></span></td></tr>
+                </tbody>
+              </table>
+            </div></div>
+          </section>
+
+          <!-- One stage on one dive: what it did, its checks, the setting it used, and doing it again. -->
+          <aside class="panel side">
+            <header class="panel-hd"><h2>Dive 3 · <span style="color:var(--white)">5 Remove jumps</span></h2><span class="st" data-state="issues"><span class="dot"></span>to look at</span></header>
+            <div class="panel-bd">
+              <div class="small">Removed <b style="color:var(--white)">112 seconds</b> in 9 stretches where the ROV moved more than <b style="color:var(--white)">3 m</b> in a second, or did not move at all. They are filled again in stage 6.</div>
+              <div>
+                <div class="small muted" style="margin-bottom:4px">Where, through the dive (amber: removed · blue: on a line)</div>
+                <div class="timeline">
+                  <span class="line" style="left:6%;width:18%"></span><span class="line" style="left:30%;width:20%"></span><span class="line" style="left:55%;width:17%"></span><span class="line" style="left:77%;width:19%"></span>
+                  <span style="left:12%;width:.6%"></span><span style="left:21%;width:.4%"></span><span style="left:38%;width:3.2%"></span><span style="left:44%;width:.5%"></span><span style="left:61%;width:.8%"></span><span style="left:88%;width:.4%"></span>
+                </div>
+                <div class="ticks"><span>15:10</span><span>16:00</span><span>17:00</span><span>18:00</span><span>18:58</span></div>
+              </div>
+              <div>
+                <div class="check"><i class="bi bi-check-circle ok"></i><span>Under 5% of the dive removed (0.8%).</span></div>
+                <div class="check"><i class="bi bi-exclamation-triangle look"></i><span>One stretch is 31 s long, on line 450 at 16:12. A long stretch is often a real move, not a tracking error. <a href="#">Open it on the map</a></span></div>
+                <div class="check"><i class="bi bi-check-circle ok"></i><span>No line lost its first or last second.</span></div>
+              </div>
+              <div class="setting">
+                <span>Largest move in one second</span><span><input class="inp" value="3"> m</span>
+                <span class="muted small">Cruise setting. Change it for</span>
+                <select class="sel"><option>the whole cruise</option><option>this dive</option><option>a stretch of this dive…</option></select>
+              </div>
+              <div class="acts">
+                <button class="btn primary sm"><i class="bi bi-check2"></i> Looked at: it is right</button>
+                <button class="btn sm"><i class="bi bi-arrow-repeat"></i> Run again from this stage</button>
+                <button class="btn sm"><i class="bi bi-map"></i> On the map</button>
+              </div>
+              <div class="note">Every stage's result is kept with the run, so "Looked at" is recorded against it. When anything before this stage changes, the dive needs running again and the stage asks to be looked at again.</div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
