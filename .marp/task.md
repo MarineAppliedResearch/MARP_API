@@ -188,11 +188,11 @@ second, usable area, subunits and site details) comes later and is not part of t
   measured from the last second kept, and dropped when it is more than 3 m per second elapsed
   since then (or did not move at all); a dive's first second is always kept.
 
-- [ ] **A14 · behavioural · blocking** — R8's seven kinds of fix and R8a's three kinds of saved
-  query are the proposed shape; 5.8's author has not yet confirmed them as the design.
-- [ ] **A15 · scientific or data-meaning · blocking** — R10's sub-second interpolation: does it
-  apply to the OSD readings as well as the position (heading interpolated across north)?
-  Proposed: yes, every reading.
+- [x] **A14 · behavioural · blocking** — answered 2026-12-22: R8's seven kinds of fix and R8a's
+  three kinds of saved query are the design.
+- [x] **A15 · scientific or data-meaning · blocking** — answered 2026-12-22: R10's sub-second
+  interpolation applies to every reading, the OSD readings as well as the position (heading
+  interpolated across north).
 - [ ] **A16 · database/schema · non-blocking** — a cruise with two ROVs (one 2009 cruise keeps
   separate DFG and MARE readings) does not fit one vehicle per project. Not needed for Beagle now.
 - [ ] **A17 · product/UI · non-blocking** — R15a's limits (how far a jump, how long a stuck
@@ -306,4 +306,4 @@ Written at G3.
 
 - **Gate:** design
 - **Notes:** back in design on 2026-12-22 for general fixing (R7, R8, R8a, R8b, R9b, R10
-  interpolation, R10a, R15a). A14 and A15 are open and blocking.
+  interpolation, R10a, R15a). A14 and A15 answered the same day; nothing blocking is open.
