@@ -181,6 +181,10 @@ second, usable area, subunits and site details) comes later and is not part of t
   is found by time -- a video whose recorded start plus its length in the video server covers
   the second. It opens in a third window beside the map and the seconds table, follows what is
   selected in either (it can be switched off), and can send the second on screen back to them.
+- **2026-12-21** — MARP holds the video server's password. Anyone MARP lets read observations
+  may watch the video, so nobody signs in to Jellyfin in a browser: the page asks MARP for a
+  session and MARP's proxy signs the requests with the login in `.env`. The real token never
+  reaches a browser. This reverses #181's "the reviewer signs in with their own account".
 
 ## Plan
 

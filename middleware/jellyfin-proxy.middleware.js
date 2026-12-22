@@ -8,12 +8,17 @@
  * unchanged. Range requests pass through as they are, so the player still fetches only the
  * seconds around where it is, never the file.
  *
- * **It is not a way round Jellyfin's own sign-in.** The reviewer signs in to Jellyfin with
- * their own account and that token travels in the request as it would to Jellyfin
- * directly; this adds no credential of MARP's. It is also not open to the world: a caller
- * needs a MARP session that may read observations, the same gate as the Mosaic itself.
- * MARP's session cookie is taken off every request before it leaves, because it belongs to
- * MARP and Jellyfin has no business seeing it.
+ * **MARP holds the video server's password, not the browser** (decided 2026-12-21, #405).
+ * Anybody MARP lets read observations may watch the video, so a page asks MARP for a
+ * session at {@link SESSION_PATH} and gets a stand-in token. Each request carrying the
+ * stand-in has it swapped here for the token MARP got by signing in with the
+ * `JELLYFIN_USERNAME`/`JELLYFIN_PASSWORD` in `.env` -- so the real token never reaches a
+ * browser, and losing MARP access loses the video too. A request carrying somebody's own
+ * Jellyfin token is passed on untouched.
+ *
+ * It is not open to the world: a caller needs a MARP session that may read observations,
+ * the same gate as the Mosaic itself. MARP's session cookie is taken off every request
+ * before it leaves, because it belongs to MARP and Jellyfin has no business seeing it.
  *
  * @fileoverview Session-gated pass-through proxy to the configured Jellyfin.
  * @author Isaac Travers
@@ -30,6 +35,15 @@ const usersRepository = require('../repository/v2_users.repository');
 
 /** Where the player is told Jellyfin is. */
 const PROXY_PATH = '/jellyfin';
+
+/** Where a page asks MARP for its video-server session. */
+const SESSION_PATH = '/jellyfin-session';
+
+/** What a browser holds instead of the real token; swapped for it on the way through. */
+const STAND_IN_TOKEN = 'marp-holds-the-token';
+
+/** The Jellyfin device MARP signs in as for browsers, so its own session list names them. */
+const BROWSER_IDENTITY = { key: 'browser-player', name: 'MARP browser player' };
 
 /** The permission the Mosaic itself is gated on. */
 const PERMISSION = 'observations:read';
@@ -56,13 +70,44 @@ async function requireReader(req, res, next) {
 }
 
 /**
+ * Put MARP's own token where the browser put the stand-in, in the headers and the query.
+ *
+ * @returns {boolean} Whether the request carried the stand-in.
+ */
+function swapStandIn(headers, target, token) {
+    let swapped = false;
+    for (const name of ['x-emby-token', 'x-mediabrowser-token']) {
+        if (headers[name] === STAND_IN_TOKEN) { headers[name] = token; swapped = true; }
+    }
+    const auth = headers.authorization;
+    if (typeof auth === 'string' && auth.includes(`Token="${STAND_IN_TOKEN}"`)) {
+        headers.authorization = auth.replace(`Token="${STAND_IN_TOKEN}"`, `Token="${token}"`);
+        swapped = true;
+    }
+    for (const name of ['api_key', 'ApiKey']) {
+        if (target.searchParams.get(name) === STAND_IN_TOKEN) { target.searchParams.set(name, token); swapped = true; }
+    }
+    return swapped;
+}
+
+/** The session a page adopts: MARP's address for Jellyfin, its user, and the stand-in. */
+async function sendSession(req, res) {
+    try {
+        const session = await jellyfinRepository._ensureAuthenticated(BROWSER_IDENTITY);
+        res.json({ serverUrl: PROXY_PATH, userId: session.userId, accessToken: STAND_IN_TOKEN });
+    } catch (error) {
+        res.status(error.status || 502).json({ error: `MARP could not sign in to the video server: ${error.message}` });
+    }
+}
+
+/**
  * Pass one request to Jellyfin and stream its answer back.
  *
  * @param {Object} req - Express request, mounted at {@link PROXY_PATH}.
  * @param {Object} res - Express response.
  * @returns {void}
  */
-function forward(req, res) {
+async function forward(req, res) {
     const base = (jellyfinRepository.baseUrl || '').replace(/\/+$/, '');
 
     if (!base) {
@@ -78,9 +123,25 @@ function forward(req, res) {
         delete headers[name];
     }
 
+    // Only a request with the stand-in needs MARP's sign-in; anyone's own token passes as is.
+    let session = null;
+    const carriesStandIn = JSON.stringify(headers).includes(STAND_IN_TOKEN) || target.search.includes(STAND_IN_TOKEN);
+    if (carriesStandIn) {
+        try {
+            session = await jellyfinRepository._ensureAuthenticated(BROWSER_IDENTITY);
+        } catch (error) {
+            res.status(502).json({ error: `MARP could not sign in to the video server: ${error.message}` });
+            return;
+        }
+        swapStandIn(headers, target, session.accessToken);
+    }
+
     const client = target.protocol === 'https:' ? https : http;
     const upstream = client.request(target, { method: req.method, headers }, (answer) => {
         const out = { ...answer.headers };
+
+        // Jellyfin forgot MARP's token: sign in afresh on the next request.
+        if (session && answer.statusCode === 401) session.accessToken = '';
 
         // A redirect to Jellyfin's own address is brought back under this one.
         if (typeof out.location === 'string' && out.location.startsWith(base)) {
@@ -112,7 +173,8 @@ function forward(req, res) {
  * @returns {void}
  */
 function mountJellyfinProxy(app) {
+    app.get(SESSION_PATH, requireReader, sendSession);
     app.use(PROXY_PATH, requireReader, forward);
 }
 
-module.exports = { mountJellyfinProxy, PROXY_PATH };
+module.exports = { mountJellyfinProxy, PROXY_PATH, SESSION_PATH, STAND_IN_TOKEN, swapStandIn };

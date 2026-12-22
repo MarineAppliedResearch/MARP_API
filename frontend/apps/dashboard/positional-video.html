@@ -32,9 +32,6 @@
     #player { position: absolute; inset: 0; }
     .status { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 520px; text-align: center; font-size: 13px; color: var(--text); background: var(--card-flat); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 10px 14px; }
     .status:empty { display: none; }
-    .signin { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); display: grid; gap: 8px; width: 300px; background: var(--card-flat); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 14px; font-size: 13px; }
-    .signin[hidden] { display: none; }
-    .signin input { width: 100%; box-sizing: border-box; }
     .err { color: var(--red-400); font-size: 12px; margin: 0; }
   </style>
 </head>
@@ -62,13 +59,6 @@
     <main class="stage">
       <div id="player"></div>
       <p class="status" id="status" role="status">Finding the video…</p>
-      <form class="signin" id="signIn" hidden>
-        <p style="margin:0">Sign in to the video server with your own Jellyfin account.</p>
-        <label>User <input name="username" autocomplete="username" required></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-        <button class="btn primary" type="submit">Sign in</button>
-        <p class="err" id="signInError" role="alert"></p>
-      </form>
     </main>
   </div>
 
@@ -128,7 +118,7 @@
   async function play(mine) {
     const blocker = playbackBlocker({ secureContext: window.isSecureContext, hasVideoDecoder: typeof window.VideoDecoder === 'function' });
     if (blocker) { status(blocker); return; }
-    if (!player.jellyfinClient.isAuthenticated()) { status(''); $('signIn').hidden = false; $('signIn').elements.username.focus(); return; }
+    if (!(await signedIn())) return;
     const { video } = shown;
     const moment = frameTime(video.momentS);
     if (player.currentItemId !== video.jellyfinItemId || !player.engine) {
@@ -146,18 +136,23 @@
     status('');
   }
 
-  $('signIn').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    $('signInError').textContent = '';
+  /* MARP holds the video server's password: the page adopts the session MARP hands it, once,
+     and nobody signs in to Jellyfin here. */
+  let session = null;
+  async function signedIn() {
+    if (session) return true;
+    status('Connecting to the video server…');
     try {
-      await player.jellyfinClient.login(shown.jellyfinServer, form.elements.username.value, form.elements.password.value);
-    } catch (error) { $('signInError').textContent = error.message; return; }
-    finally { form.elements.password.value = ''; }
-    form.hidden = true;
+      const r = await fetch('/jellyfin-session', { credentials: 'same-origin' });
+      const body = await r.json().catch(() => ({}));
+      if (r.status === 401) throw new Error('Sign in to MARP first (the button at the top right).');
+      if (!r.ok) throw new Error(body.error || `The server answered ${r.status}.`);
+      session = body;
+    } catch (error) { status(error.message); return false; }
+    player.jellyfinClient.useSession(session);
     if (typeof player.updateLoginStatus === 'function') player.updateLoginStatus();
-    await play(++ask);
-  });
+    return true;
+  }
 
   /** The second of the dive on screen, by the video's clock, or null. */
   function secondOnScreen() {
