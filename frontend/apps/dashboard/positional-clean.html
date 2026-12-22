@@ -116,8 +116,8 @@
         <div class="msg err" id="error" hidden></div>
         <div class="tut-guide" id="guide" hidden></div>
         <div class="card" id="statusCard"></div>
-        <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card" id="readingCard" hidden></div>
+        <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card"><h5>Removals on this dive</h5><div id="decisions"></div></div>
         <div class="card"><h5>Key</h5><div class="legend" id="legend"></div></div>
       </aside>
@@ -157,8 +157,8 @@
     C.lines = LINE_TOKENS.map(token);
     C.between = token('--grey-400'); C.white = token('--white'); C.pick = token('--cyan-300');
     C.raw = token('--muted'); C.ground = token('--navy-1000'); C.focus = token('--cyan-400');
-    // The boat is not a line, a status or the selection: the family's light text grey, dashed.
-    C.boat = token('--text');
+    // The boat is not a line, a status or the selection: a dark dashed line, readable on the pale base maps.
+    C.boat = token('--navy-800');
   }
 
   // ------------------------------------------------------------------ the map
@@ -465,7 +465,7 @@
       <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.white}" stroke-width="8" stroke-opacity=".25"/><circle cx="4" cy="8" r="3" fill="${C.white}" stroke="${C.ground}" stroke-width="1.5"/></svg><span>Stop, pull or off transect (labelled)</span>
-      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="2" stroke-dasharray="2 3"/></svg><span>Boat (ship GPS)</span>
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="1.5" stroke-dasharray="4 3"/></svg><span>Boat (ship GPS)</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${C.white}" stroke-width="2"/></svg><span>Where the video is now</span>
       <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading. Turn on <b>ROV depth</b> in the layers to colour them by depth.</span>`;
   }
@@ -659,8 +659,8 @@
       state.ship = new Map(pts.map((p) => [p.second, p]));
       shipLayer.clearLayers();
       if (!pts.length) { showError(new Error("No boat positions for this dive: the SM files were read without the ship's columns. Map them on the Read step (Ship X, Ship Y) and read the files again.")); return; }
-      L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.ground, weight: 5, opacity: 0.6, interactive: false }).addTo(shipLayer);
-      L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.boat, weight: 2, opacity: 0.95, dashArray: '2 4' })
+      // A thin dashed line: it sits close to the ROV's track and must not read as part of it.
+      L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.boat, weight: 1.5, opacity: 0.9, dashArray: '5 5' })
         .bindTooltip('Boat (ship GPS)', { sticky: true }).addTo(shipLayer);
       shipLayer.bringToBack();
     } catch (e) { state.shipLoaded = false; showError(e); }

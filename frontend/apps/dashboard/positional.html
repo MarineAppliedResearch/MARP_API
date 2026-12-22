@@ -761,9 +761,9 @@
         <button class="btn sm" id="fvNext" ${r.from + r.lines.length > r.total ? 'disabled' : ''}>Later</button><button class="linkbtn" id="fvClose">Close</button></div></header>
       <div class="panel-bd flush"><div class="tblwrap" style="max-height:60vh;overflow:auto">
         ${r.find && !r.found ? `<p class="msg warn" style="margin:8px">"${esc(r.find)}" is not in the file after line ${r.from}.</p>` : ''}
-        <table class="tbl viewer"><thead><tr><th class="num">Line</th>${Array.from({ length: width }, (_, i) => `<th class="num">${i + 1}</th>`).join('')}<th>What MARP read</th></tr></thead>
-        <tbody>${r.lines.map((l) => `<tr><td class="num muted">${l.n}</td>${Array.from({ length: width }, (_, i) => `<td class="f">${esc(l.fields[i] ?? '')}</td>`).join('')}
-          <td class="needs">${l.reading ? esc(read(l.reading)) : l.fields.length ? '<span class="muted">not read</span>' : ''}</td></tr>`).join('')}</tbody></table>
+        <table class="tbl viewer"><thead><tr><th class="num">Line</th><th>What MARP read</th>${Array.from({ length: width }, (_, i) => `<th class="num">${i + 1}</th>`).join('')}</tr></thead>
+        <tbody>${r.lines.map((l) => `<tr><td class="num muted">${l.n}</td><td class="needs text-nowrap">${l.reading ? esc(read(l.reading)) : l.fields.length ? '<span class="muted">not read</span>' : ''}</td>
+          ${Array.from({ length: width }, (_, i) => `<td class="f">${esc(l.fields[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>
       </div></div></section>`;
     $('fvClose').addEventListener('click', () => { state.viewFile = null; box.innerHTML = ''; });
     $('fvPrev').addEventListener('click', act(async () => { v.from = Math.max(1, r.from - PAGE); await showFile(); }));
@@ -1175,7 +1175,8 @@
       { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
     ], warnings, { placeholder: 'Nothing needs a look.', groupBy: 'dive', groupHeader: (v, count) => `Dive ${esc(v)} <span class="muted">(${count})</span>` })
       .on('rowClick', (e, row) => showDive(row.getData().diveId));
-    if (state.qaDive) { const want = state.qaDive; state.qaDive = null; setTimeout(() => showDive(want), 0); }
+    // Opened for one dive: its checks, scrolled to once the tables above have their height.
+    if (state.qaDive) { const want = state.qaDive; state.qaDive = null; setTimeout(() => showDive(want), 400); }
     grid($('qaLines'), [
       { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
       { title: 'Line', field: 'line', sorter: 'alphanum', width: 90 },
