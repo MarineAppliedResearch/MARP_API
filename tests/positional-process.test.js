@@ -9,7 +9,7 @@
 'use strict';
 
 const {
-    secondOf, momentOf, oneASecond, crop, fill, distances, dropOutliers, dropOutliers58, smooth, processDive, applyCleaning, withLatLon,
+    secondOf, momentOf, exactOf, atEachSecond, oneASecond, crop, fill, distances, dropOutliers, dropOutliers58, smooth, processDive, applyCleaning, withLatLon,
 } = require('../service/positional-process');
 
 const T0 = 813861300; // a whole second since 2000, made up
@@ -94,6 +94,40 @@ describe("5.8's smoothing, edges as designed", () => {
     });
 });
 
+describe('readings to each exact second (R10, decided 2026-12-22)', () => {
+    const r = (s, ms, f) => ({ stamped_at: at(s, ms), line_number: s, ...f });
+    test('a second between two readings takes the straight line between them, by their exact times', () => {
+        const { rows, measured } = atEachSecond([r(T0, 700, { x: 10 }), r(T0 + 1, 700, { x: 20 })], ['x']);
+        expect([...rows.keys()]).toEqual([T0 + 1]);
+        expect(rows.get(T0 + 1).x).toBeCloseTo(13, 9);
+        expect(measured.has(T0 + 1)).toBe(true);
+    });
+    test('the fraction is kept, not cut off: 5.8 would have given 10 here', () => {
+        const m = oneASecond([r(T0, 700, { x: 10 }), r(T0 + 1, 700, { x: 20 })]);
+        expect(m.get(T0 + 1).x).toBe(20);
+        expect(exactOf(at(T0, 746))).toBeCloseTo(T0 + 0.746, 9);
+    });
+    test('heading goes the short way round across north', () => {
+        const { rows } = atEachSecond([r(T0, 500, { heading: 358 }), r(T0 + 1, 500, { heading: 4 })], ['heading'], new Set(['heading']));
+        expect(rows.get(T0 + 1).heading).toBeCloseTo(1, 9);
+    });
+    test('a gap is interpolated whatever its length; only seconds within half a second of a reading are measured', () => {
+        const { rows, measured } = atEachSecond([r(T0, 200, { x: 0 }), r(T0 + 5, 200, { x: 50 })], ['x']);
+        expect([...rows.keys()]).toEqual([T0 + 1, T0 + 2, T0 + 3, T0 + 4, T0 + 5]);
+        expect(rows.get(T0 + 3).x).toBeCloseTo(28, 9);
+        expect([...measured]).toEqual([T0 + 5]);
+    });
+    test('a reading on the second is taken as it is; a field missing from a reading comes from the ones either side', () => {
+        const { rows } = atEachSecond([r(T0, 0, { x: 1, depth_m: 10 }), r(T0 + 1, 0, { x: 2, depth_m: null }), r(T0 + 2, 0, { x: 3, depth_m: 30 })], ['x', 'depth_m']);
+        expect(rows.get(T0 + 1).x).toBe(2);
+        expect(rows.get(T0 + 1).depth_m).toBeCloseTo(20, 9);
+    });
+    test('nothing is made up before the first reading or after the last', () => {
+        const { rows } = atEachSecond([r(T0, 300, { x: 1 }), r(T0 + 2, 300, { x: 3 })], ['x']);
+        expect([...rows.keys()]).toEqual([T0 + 1, T0 + 2]);
+    });
+});
+
 describe('a dive, start to finish', () => {
     // Fixes every 2 s along X at 0.5 m/s, the SM log repeating each one, a spike at +20 s.
     const positions = [];
@@ -103,11 +137,25 @@ describe('a dive, start to finish', () => {
     }
     const sensors = [];
     for (let s = 0; s <= 60; s++) if (s !== 30) sensors.push({ reading_kind: 'sensors', stamped_at: at(T0 + s), heading: 90, depth_m: 50 + s / 10, line_number: s + 1 });
-    const track = processDive({ positions, sensors, window: { start: T0, end: T0 + 60 } });
+    const track = processDive({ positions, sensors, window: { start: T0, end: T0 + 60 }, settings: { timing: '5.8' } });
+    const exact = processDive({ positions, sensors, window: { start: T0, end: T0 + 60 } });
 
     test('every second of the dive is there, with its readings joined by second', () => {
         expect(track.size).toBe(61);
         expect(track.get(T0 + 30).depth_m).toBeCloseTo(53, 9); // the missing OSD second, filled
+    });
+    test('interpolated (MARP, 2026-12-22): each second sits between the fixes either side of it, by their exact times', () => {
+        // The first fix is at +0.7 s, so nothing stands for second 0: no value is made up before it.
+        expect(exact.size).toBe(60);
+        expect([...exact.keys()][0]).toBe(T0 + 1);
+        // Fixes at +18.7 s (1009) and +21.7 s (1010); the repeat at +19.7 and the spike at +20.7 dropped.
+        expect(exact.get(T0 + 19).x_raw).toBeCloseTo(1009 + 0.3 / 3, 9);
+        expect(exact.get(T0 + 20).x_raw).toBeCloseTo(1009 + 1.3 / 3, 9);
+        expect(exact.get(T0 + 22).x_raw).toBeCloseTo(1010.3, 9); // between +21.7 (1010) and +22.7 (1011)
+        // Measured where a fresh fix lies within half a second: +18.7 for second 19, not second 20.
+        expect(exact.get(T0 + 19).origin).toBe('measured');
+        expect(exact.get(T0 + 20).origin).toBe('filled');
+        expect(exact.get(T0 + 30).depth_m).toBeCloseTo(53, 9); // OSD on whole seconds: unchanged
     });
     test('the repeated fixes and the spike are filled seconds; fresh fixes are measured', () => {
         expect(track.get(T0 + 2).origin).toBe('measured');

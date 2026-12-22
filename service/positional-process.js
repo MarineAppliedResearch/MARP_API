@@ -3,7 +3,7 @@
  *
  * PositionalProcessingScript 5.8's main run and its post-cleaning fill, as plain functions over
  * one dive's readings. Every step follows 5.8's code except three places its author decided were
- * not what he designed (spec, 2026-12-21):
+ * not what he designed (spec, 2026-12-21), and one decided later (2026-12-22):
  *
  * - **Heading across north.** 5.8 computes the unwrapped heading and then discards it, so a gap
  *   from 350 to 10 is filled the long way round, through 180. Here it is filled the short way.
@@ -12,12 +12,16 @@
  * - **The outlier step.** 5.8 measures each second from the one before it, so the good second
  *   after a spike is dropped too. Here each second is measured from the last second kept, and is
  *   dropped when it is further than the limit times the seconds elapsed since then.
+ * - **Sub-second times.** 5.8 cuts the fraction off a reading's time and keeps the first reading in
+ *   each second, so a reading at 16:47:14.746 stands for 16:47:14. Here every reading keeps its full
+ *   time, and each whole second's values are interpolated from the readings either side of that
+ *   exact second (`atEachSecond`). 5.8's way is kept as the `timing: '5.8'` setting, for the R17
+ *   comparison with 5.8 only.
  *
  * 5.8 processed one dive at a time in practice; run over a whole cruise its outlier step deletes by
  * index labels that repeat in every dive. Processing here is always one dive.
  *
- * Times are whole seconds since 2000-01-01 00:00:00 UTC, as 5.8's `Sec`; a reading stamped
- * 16:47:14.746 belongs to second ...:14, as `int()` made it.
+ * The track is one row per whole second since 2000-01-01 00:00:00 UTC, as 5.8's `Sec`.
  *
  * @fileoverview Positional processing steps.
  * @module service/positional-process
@@ -31,7 +35,7 @@ const { utmToLatLon } = require('../scripts/load-position-data');
 const EPOCH_2000_MS = Date.UTC(2000, 0, 1);
 
 /** 5.8's defaults (CONFIG.csv and PositionalProcessing2.py). */
-const DEFAULTS = { outlierLimitM: 3, smoothWindow: 21, outlierRule: 'agreed', reanchorCount: 5 };
+const DEFAULTS = { outlierLimitM: 3, smoothWindow: 21, outlierRule: 'agreed', reanchorCount: 5, timing: 'interpolate' };
 
 /** The OSD readings 5.8 fills; heading is filled across north. */
 const SENSOR_FIELDS = [
@@ -43,6 +47,68 @@ const SENSOR_FIELDS = [
 const secondOf = (date) => Math.floor((date.getTime() - EPOCH_2000_MS) / 1000);
 /** 5.8's Sec back to a moment. */
 const momentOf = (second) => new Date(EPOCH_2000_MS + second * 1000);
+/** A moment as seconds since 2000, fraction kept. */
+const exactOf = (date) => (date.getTime() - EPOCH_2000_MS) / 1000;
+
+/** Readings in time order, then line order; of readings stamped at the same moment, the first. */
+function inTimeOrder(readings) {
+    const sorted = [...readings].sort((a, b) => (a.stamped_at - b.stamped_at) || (a.line_number - b.line_number));
+    return sorted.filter((r, i) => i === 0 || r.stamped_at.getTime() !== sorted[i - 1].stamped_at.getTime());
+}
+
+/**
+ * Readings to their values at each whole second (R10, decided 2026-12-22): every field is
+ * interpolated in a straight line between the readings either side of that exact second, heading
+ * the short way round across north, whatever the gap -- as 5.8's fill does between seconds. A
+ * field missing from a reading is taken from the readings either side that have it.
+ *
+ * A second is `measured` when a reading lies within half a second of it; the others between two
+ * readings are filled by the interpolation. Nothing is invented before the first reading or after
+ * the last.
+ *
+ * @param {object[]} readings - Each with stamped_at (Date, to the millisecond) and line_number.
+ * @param {string[]} fields
+ * @param {Set<string>} [circular] - Fields in degrees.
+ * @returns {{rows: Map<number, object>, measured: Set<number>}}
+ */
+function atEachSecond(readings, fields, circular = new Set()) {
+    const rs = inTimeOrder(readings);
+    const rows = new Map();
+    const measured = new Set();
+    if (!rs.length) return { rows, measured };
+    // Milliseconds since 2000, whole numbers, so the arithmetic stays exact.
+    const t = rs.map((r) => r.stamped_at.getTime() - EPOCH_2000_MS);
+    const first = Math.ceil(t[0] / 1000);
+    const last = Math.floor(t[t.length - 1] / 1000);
+    for (let s = first; s <= last; s++) rows.set(s, {});
+    // Measured: a reading within half a second.
+    let k = 0;
+    for (let s = first; s <= last; s++) {
+        const ms = s * 1000;
+        while (k + 1 < t.length && t[k + 1] <= ms) k++;
+        if (Math.abs(t[k] - ms) <= 500 || (k + 1 < t.length && Math.abs(t[k + 1] - ms) <= 500)) measured.add(s);
+    }
+    for (const f of fields) {
+        const has = [];
+        for (let i = 0; i < rs.length; i++) if (rs[i][f] !== null && rs[i][f] !== undefined) has.push(i);
+        if (!has.length) continue;
+        let j = 0; // has[j] is the last reading at or before the second
+        for (let s = Math.max(first, Math.ceil(t[has[0]] / 1000)); s <= last && s * 1000 <= t[has[has.length - 1]]; s++) {
+            const ms = s * 1000;
+            while (j + 1 < has.length && t[has[j + 1]] <= ms) j++;
+            const a = has[j];
+            const va = rs[a][f];
+            if (t[a] === ms || j + 1 >= has.length) { rows.get(s)[f] = va; continue; }
+            const b = has[j + 1];
+            const w = (ms - t[a]) / (t[b] - t[a]);
+            const step = circular.has(f) ? headingStep(va, rs[b][f]) : rs[b][f] - va;
+            let x = va + step * w;
+            if (circular.has(f)) x = ((x % 360) + 360) % 360;
+            rows.get(s)[f] = x;
+        }
+    }
+    return { rows, measured };
+}
 
 /**
  * One reading per second: the first one stamped in it (earliest by time, then by line), as 5.8's
@@ -227,21 +293,17 @@ function smooth(values, window) {
  * @param {object[]} input.positions - Position readings, corrections already applied to stamped_at.
  * @param {object[]} input.sensors - Sensor readings, the same.
  * @param {{start: number, end: number}} input.window - The dive's first and last second (5.8's crop).
- * @param {object} [input.settings] - {outlierLimitM, smoothWindow, outlierRule, reanchorCount}; outlierRule '5.8' is
- *   for the R17 check only.
+ * @param {object} [input.settings] - {outlierLimitM, smoothWindow, outlierRule, reanchorCount, timing}; outlierRule '5.8'
+ *   and timing '5.8' are for the R17 check only.
  * @returns {Map<number, object>} By second: x/y (smoothed), x_raw/y_raw (filled, before smoothing),
  *   the OSD readings, and origin ('measured' or 'filled').
  */
 function processDive({ positions, sensors, window, settings = {} }) {
-    const { outlierLimitM, smoothWindow, outlierRule, reanchorCount } = { ...DEFAULTS, ...settings };
-
-    // OSD: one a second, cropped, filled -- heading across north, last second kept.
-    const osd = fill(crop(oneASecond(sensors), window.start, window.end), SENSOR_FIELDS, new Set(['heading'])).rows;
-
-    // SM: one a second, cropped, filled, outliers dropped, filled again, smoothed.
-    const first = fill(crop(oneASecond(positions), window.start, window.end), ['x', 'y']).rows;
-    const kept = outlierRule === '5.8' ? dropOutliers58(first, outlierLimitM) : dropOutliers(first, outlierLimitM, reanchorCount);
-    const { rows: track, filled } = fill(kept, ['x', 'y']);
+    const { outlierLimitM, smoothWindow, outlierRule, reanchorCount, timing } = { ...DEFAULTS, ...settings };
+    const parts = timing === '5.8'
+        ? perSecond58({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount })
+        : perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount });
+    const { osd, track, filled } = parts;
     const seconds = [...track.keys()];
     const xs = smooth(seconds.map((s) => track.get(s).x), smoothWindow);
     const ys = smooth(seconds.map((s) => track.get(s).y), smoothWindow);
@@ -255,6 +317,37 @@ function processDive({ positions, sensors, window, settings = {} }) {
         out.set(s, row);
     });
     return out;
+}
+
+/** 5.8's way to one row a second: the fraction cut off, the first reading in each second kept. */
+function perSecond58({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount }) {
+    // OSD: one a second, cropped, filled -- heading across north, last second kept.
+    const osd = fill(crop(oneASecond(sensors), window.start, window.end), SENSOR_FIELDS, new Set(['heading'])).rows;
+    // SM: one a second, cropped, filled, outliers dropped, filled again.
+    const first = fill(crop(oneASecond(positions), window.start, window.end), ['x', 'y']).rows;
+    const kept = outlierRule === '5.8' ? dropOutliers58(first, outlierLimitM) : dropOutliers(first, outlierLimitM, reanchorCount);
+    const { rows: track, filled } = fill(kept, ['x', 'y']);
+    return { osd, track, filled };
+}
+
+/**
+ * MARP's way (2026-12-22): the outlier step runs on the readings at their own times -- the SM log
+ * repeating its last fix and the jumps dropped, as before -- and the readings left are interpolated
+ * to each exact second. A reading up to a second outside the window still shapes the seconds at its
+ * edges.
+ */
+function perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule, reanchorCount }) {
+    const near = (rs) => rs.filter((r) => { const e = exactOf(r.stamped_at); return e >= window.start - 1 && e <= window.end + 1; });
+    const o = atEachSecond(near(sensors), SENSOR_FIELDS, new Set(['heading']));
+    const osd = fill(crop(o.rows, window.start, window.end), SENSOR_FIELDS, new Set(['heading'])).rows;
+
+    const byTime = new Map(inTimeOrder(near(positions)).filter((r) => r.x !== null && r.x !== undefined && r.y !== null && r.y !== undefined)
+        .map((r) => [exactOf(r.stamped_at), r]));
+    const kept = outlierRule === '5.8' ? dropOutliers58(byTime, outlierLimitM) : dropOutliers(byTime, outlierLimitM, reanchorCount);
+    const p = atEachSecond([...kept.values()], ['x', 'y']);
+    const { rows: track, filled } = fill(crop(p.rows, window.start, window.end), ['x', 'y']);
+    for (const s of track.keys()) if (!p.measured.has(s)) filled.add(s);
+    return { osd, track, filled };
 }
 
 /**
@@ -292,6 +385,6 @@ function withLatLon(track, utmZone) {
 }
 
 module.exports = {
-    DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
+    DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, exactOf, atEachSecond, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
     rollingMean, smooth, processDive, applyCleaning, withLatLon,
 };

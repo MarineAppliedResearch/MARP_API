@@ -88,7 +88,7 @@ function main() {
         // Check 1: same SM files, 5.8's rule, against 5.8's own output.
         const ref = path.join(a.reference, `Dive${d.Dive}.SM.csv`);
         if (sm.length && fs.existsSync(ref)) {
-            const track = processDive({ positions: sm, sensors: [], window, settings: { outlierRule: '5.8' } });
+            const track = processDive({ positions: sm, sensors: [], window, settings: { outlierRule: '5.8', timing: '5.8' } });
             for (const r of csv(ref)) {
                 const t = r.X_SMOOTH && track.get(Math.round(Number(r.Sec)));
                 if (!t) continue;
@@ -103,7 +103,8 @@ function main() {
         for (const [source, positions] of [['sm', sm], ['hypack', hypack]]) {
             if (!positions.length) continue;
             for (const rule of ['5.8', 'agreed']) {
-                const track = processDive({ positions, sensors, window, settings: { outlierRule: rule } });
+                // 5.8's rule with 5.8's timing; MARP's rule with MARP's (sub-second readings interpolated).
+                const track = processDive({ positions, sensors, window, settings: rule === '5.8' ? { outlierRule: '5.8', timing: '5.8' } : { outlierRule: rule } });
                 const per = new Map();
                 for (const [s, f] of fin) {
                     const t = track.get(s);
