@@ -46,13 +46,48 @@ second, usable area, subunits and site details) comes later and is not part of t
   The starting mapping is the cruise's 5.8 header config file (`OSD_HEADER_CONFIG.txt`,
   `SM_HEADER_CONFIG.txt`) when there is one, otherwise 5.8's own; the biologist changes it from there.
 - **R7** — Each dive's position and sensor readings come from SM and OSD. When either was not
-  recorded, they are rebuilt from the Hypack raw files (ROV fixes, `POS 1`, and the OSD
-  sentences, `MSG 2 $PDOEC`). The source used for each dive is recorded.
-- **R8** — Corrections to raw data (for example a dive's clock an hour off) are recorded
-  against a file or dive with who, when and why. The stored readings are never altered; the
-  correction is applied when processing runs.
+  recorded, or is broken, they are rebuilt from the Hypack raw files (ROV fixes, `POS 1`, and the
+  OSD sentences, `MSG 2 $PDOEC`). The source is chosen per dive, per stretch of a dive and per
+  file, and per reading as well as for the position (heading from the SM log's compass while
+  depth stays from OSD, for example); sources can be combined within one dive. Where the source
+  changes partway through a dive, any jump at the seam is left as it is and shown, and the
+  biologist decides (2026-12-22). The source used for every second is recorded.
+- **R8** — Fixing the data is general, not a list of named corrections (2026-12-22). Data
+  arrives broken in ways nobody can list in advance, and a biologist who cannot fix something
+  in MARP takes the data out, it never comes back, and the provenance is lost. So anything a
+  biologist would leave MARP to do, they can do inside MARP, recorded. Fixes are steps on a
+  dive, each with who, when and why, applied in order every time the dive is processed; the
+  stored readings are never altered. A fix works on any source (SM, OSD, Hypack raw, the
+  processed result) and any column, and is one of:
+  - **find rows** by a rule on any column, including comparisons with neighbouring readings
+    (moved more than N m in a second, unchanged for N seconds, outside a range);
+  - **change columns** with a formula that can use other columns, the readings either side, or
+    another source at the same second (a clock shift, heading + 30 wrapping at 360);
+  - **mark rows bad and fill** them by interpolation, holding the last good value, or smoothing;
+  - **choose the source** for a stretch (R7);
+  - **edit cells** by hand;
+  - **add or delete rows**, including cropping the start or end of a dive;
+  - **replace a stretch from a file**, so a stretch rebuilt outside MARP comes back as one step,
+    shown against what it replaces.
+  A fix that selects rows by a rule finds them again on every run; each run records what every
+  fix changed, and warns when a fix catches a different number of rows than the run before
+  (2026-12-22). Editing a fix keeps the old version; a run records the versions it used.
+  Today's clock correction (a file or dive's time offset) becomes one of these.
+- **R8a** — Saved queries for a project, built in a designer like Access's rather than typed
+  as SQL (2026-12-22). They are stored as definitions that MARP turns into SQL itself, limited
+  to the one project and to a fixed list of functions, so they are safe to run again on every
+  reprocess. Three kinds: look-up queries (tables, columns, conditions, sorting, totals per
+  line or dive, joins between the project's tables; they change nothing); fix queries (a
+  look-up plus one of R8's actions, saved as a step); and checks (a look-up with an
+  expectation, such as "no rows", run after every reprocess and reported with R15's).
+- **R8b** — A column mapping (R6) can be set for a single file as well as for a cruise, for a
+  file whose columns are out of place (a 2014 dive's SM had Y and heading swapped).
 - **R9** — The dive, line and stop/pull/off tables are MARP's own dives, transects and
   transect segments. Processing reads its crop windows and labels from them.
+- **R9b** — Every row of the dive, line and stop/pull/off tables can carry a reason, and every
+  edit to a row keeps who, when and why (2026-12-22). The old Line TCs tables hold many such
+  notes: an end time taken from the video, a logbook time judged a mis-writing, a line cut short
+  and why.
 - **R9a** — The dashboard takes a new cruise's dive, line and stop/pull/off tables both ways:
   pasted or uploaded as CSV (columns matched loosely, so the biologists' existing CSVs and exports
   of the old Line TCs tables go in as they are; times as date and time, or as 5.8's Sec), and
@@ -65,6 +100,16 @@ second, usable area, subunits and site details) comes later and is not part of t
   5.8's edge handling; lines and stops/pulls labelled; OSD readings joined by second; UTM
   converted to latitude/longitude in the cruise's zone. It does not reproduce 5.8's
   whole-cruise outlier defect (index labels repeat across dives).
+  **Changed 2026-12-22:** readings keep their full timestamp, and each second's value is
+  interpolated from the readings either side of that exact second, instead of 5.8's cutting the
+  fraction off and keeping the first reading in each second. 5.8's way stays available only for
+  R17's comparison with 5.8.
+  Off-transect periods, stops and pulls are processed the same way as the rest of the dive
+  (2026-12-22): older finished data sometimes has straight lines drawn through them, which was a
+  shortcut when processing by hand, not the method.
+- **R10a** — Where the SM log records the ship's position, heading, satellites and GPS mode, MARP
+  keeps them beside the ROV's (2026-12-22, when the ability is there). Every SM log from the
+  2008-2016 cruises carries them; the reader drops them today.
 - **R11** — Cleaning happens on its own dive map: the processed track as per-second points
   pointing in the ROV's heading, coloured by line, with stops, pulls and off-transect
   stretches shown, the raw tracking fixes as a layer that can be switched on, and the video
@@ -92,6 +137,13 @@ second, usable area, subunits and site details) comes later and is not part of t
   duplicate seconds; no duplicate positions; distance moved under about 2 m per second; no
   zero distance except at the start of a dive or line; bottom-screen width and area below
   mid-screen; depth under 700 m; forward range mostly 1-10 m; dates in range; line lengths.
+- **R15a** — Outliers are found automatically and shown to the processor, who corrects them
+  (2026-12-22): position jumps over a limit in one second, heading outside 0-360, heading
+  jumping or stuck for several seconds, long filled gaps. They are marked on the cleaning map and
+  in the seconds table and listed per line, so the processor goes to the worst lines first and
+  corrects them with cleaning (R11) or a fix (R8). Every past cruise compared has hundreds to
+  thousands of one-second position jumps over 10 m in its raw readings, concentrated on a few
+  noisy acoustic lines.
 - **R16** — The result is the dive's per-second positions in `position_samples`, which the
   dive map and observations already use, each row pointing at the run that produced it.
 - **R17** — Checked against PositionalProcessingScript 5.8 on the test survey (CAMPA 2025), by a
@@ -136,10 +188,21 @@ second, usable area, subunits and site details) comes later and is not part of t
   measured from the last second kept, and dropped when it is more than 3 m per second elapsed
   since then (or did not move at all); a dive's first second is always kept.
 
+- [ ] **A14 · behavioural · blocking** — R8's seven kinds of fix and R8a's three kinds of saved
+  query are the proposed shape; 5.8's author has not yet confirmed them as the design.
+- [ ] **A15 · scientific or data-meaning · blocking** — R10's sub-second interpolation: does it
+  apply to the OSD readings as well as the position (heading interpolated across north)?
+  Proposed: yes, every reading.
+- [ ] **A16 · database/schema · non-blocking** — a cruise with two ROVs (one 2009 cruise keeps
+  separate DFG and MARE readings) does not fit one vehicle per project. Not needed for Beagle now.
+- [ ] **A17 · product/UI · non-blocking** — R15a's limits (how far a jump, how long a stuck
+  heading). Proposed: R10's 3 m per second and 10 seconds to start, changeable per project.
+
 ## Decisions
 
 - **2026-12-21** — Beagle only now; inputs set up per vehicle so other ROVs can be added.
 - **2026-12-21** — Hypack raw is used only when SM or OSD is missing, not as a routine choice.
+  Widened 2026-12-22: also where SM or OSD is broken, per stretch, file or reading (R7).
 - **2026-12-21** — Every project uses the same basic steps.
 - **2026-12-21** — Gap filling fills whatever gap it is asked to, as 5.8 does.
 - **2026-12-21** — Widths, areas, backsides and distance moved are worked out on request.
@@ -185,6 +248,28 @@ second, usable area, subunits and site details) comes later and is not part of t
   may watch the video, so nobody signs in to Jellyfin in a browser: the page asks MARP for a
   session and MARP's proxy signs the requests with the login in `.env`. The real token never
   reaches a browser. This reverses #181's "the reviewer signs in with their own account".
+- **2026-12-22** — The fixes step was too narrow: one clock shift per file or dive, plus
+  cleaning. Biologists have fixed data in Access because it lets them change anything, and data
+  taken out of MARP does not come back. Fixing becomes general (R8, R8a).
+- **2026-12-22** — No list of fixes exists to build from. Of 64 past Access databases, 6 had
+  saved queries (18 in all, mostly unnamed summaries; two checks: duplicate positions and CTD
+  coverage per line) and none fixed positions.
+- **2026-12-22** — MARP's processing compared offline with 15 past MPA cruises (2009-2016),
+  raw tables against finished positions, on local copies of the Cloudfish completed projects.
+  Heading and depth match on every second for nearly every cruise; positions are typically
+  0-0.7 m from the finished track, 83-98% of seconds within 3 m; no change of smoothing window
+  or outlier rule closes the rest. The rest is hand work, and each kind became a requirement:
+  whole dives and stretches from another source (R7), heading from the other compass (R7),
+  swapped columns in one file (R8b), the start of a dive deleted (R8), noisy lines cleaned by
+  hand (R15a), straight lines through off-transect periods (R10), reasons on line times (R9b).
+  The raw tables in the old processing databases were almost never edited in place; the
+  changes happened between raw and finished, where nothing recorded them. Details are on #405.
+- **2026-12-22** — A fix that selects rows by a rule looks again on every run, and the run warns
+  when it catches a different number of rows than before.
+- **2026-12-22** — Where the source changes partway through a dive, a jump at the seam is left
+  and shown; MARP does not line the sources up.
+- **2026-12-22** — Sub-second times are interpolated to each exact second, not truncated or
+  rounded (R10).
 
 ## Plan
 
@@ -206,6 +291,9 @@ second, usable area, subunits and site details) comes later and is not part of t
 - A biologist takes a Beagle cruise from upload to checked positions on the dashboard without
   leaving MARP.
 - The test survey processed by MARP meets R17.
+- For past cruises with known hand rebuilds (a dive rebuilt from Hypack raw, heading taken from
+  the other compass, swapped columns, a trimmed dive start), a biologist can get from the raw
+  files to the finished data inside MARP using only R7 and R8, with every change recorded.
 - Changing a correction, a setting or a cleaning decision redoes the later steps, records the
   change, and moves that dive's observations.
 - No survey data is in the repository.
@@ -217,4 +305,5 @@ Written at G3.
 ## Status
 
 - **Gate:** design
-- **Notes:** research done with the scripts' designer; every blocking question answered.
+- **Notes:** back in design on 2026-12-22 for general fixing (R7, R8, R8a, R8b, R9b, R10
+  interpolation, R10a, R15a). A14 and A15 are open and blocking.
