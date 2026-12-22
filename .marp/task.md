@@ -274,6 +274,12 @@ second, usable area, subunits and site details) comes later and is not part of t
   and shown; MARP does not line the sources up.
 - **2026-12-22** — Sub-second times are interpolated to each exact second, not truncated or
   rounded (R10).
+- **2026-12-22** — Fix steps (R8), decided with 5.8's author: one ordered list per cruise, each
+  step saying what it applies to (the whole cruise, some dives, one file, later a time range). A
+  run records the version of every step it used, how many readings each caught and when; the full
+  before and after of a step is worked out again when somebody asks, which is exact because the
+  stored readings never change. The clock corrections already recorded become the first steps,
+  with their reasons, people and times; the corrections table is no longer read.
 - **2026-12-22** — On the test survey, interpolation moved MARP's SM track from 0.610 m to 0.736 m
   (median of line medians) from the delivered positions; looked at each dive's typical fraction of
   a second later, it is 0.586 m. The delivered positions carry the lag of the truncated fraction,

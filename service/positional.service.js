@@ -21,6 +21,7 @@ const { readFile } = require('./positional-read.service');
 const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
+const fixes = require('./positional-fixes');
 const { derive } = require('./positional-derived');
 const { checkDive } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
@@ -84,12 +85,14 @@ async function overview(projectId) {
                 f.read_at AS "readAt", f.column_layout_id AS "layoutId", f.storage_key IS NOT NULL AS stored,
                 (SELECT COUNT(*)::int FROM raw_readings r WHERE r.raw_file_id = f.id) AS readings
            FROM raw_files f WHERE f.project_id = :projectId ORDER BY f.kind, f.file_name`, { projectId });
-    const corrections = await q(
-        `SELECT c.id, c.kind, c.time_offset_seconds AS "timeOffsetSeconds", c.reason, c.raw_file_id AS "fileId", f.file_name AS "fileName",
-                c.dive_id AS "diveId", d.dive_number AS dive, c.created_at AS "createdAt", c.withdrawn_at AS "withdrawnAt", c.withdrawn_reason AS "withdrawnReason"
-           FROM corrections c LEFT JOIN raw_files f ON f.id = c.raw_file_id LEFT JOIN dives d ON d.id = c.dive_id
-          WHERE c.project_id = :projectId ORDER BY c.created_at`, { projectId });
-    return { project: p, setup: setup ?? null, imported: await hasImportedPositions(projectId, true), dives, lines, stops, files, corrections };
+    const fixSteps = await stepsOf(projectId, { all: true });
+    // The dashboard's Corrections step lists the clock shifts as it always has.
+    const corrections = fixSteps.filter((f) => f.kind === 'time_offset' && !f.supersededAt).map((f) => ({
+        id: f.id, kind: f.kind, timeOffsetSeconds: f.definition.seconds, reason: f.reason,
+        fileId: f.scope.fileId ?? null, fileName: f.scope.fileId ? files.find((x) => x.id === f.scope.fileId)?.name ?? null : null,
+        diveId: f.scope.diveIds?.[0] ?? null, dive: f.scope.diveIds?.length ? dives.find((x) => x.id === f.scope.diveIds[0])?.dive ?? null : null,
+        createdAt: f.createdAt, withdrawnAt: f.withdrawnAt, withdrawnReason: f.withdrawnReason }));
+    return { project: p, setup: setup ?? null, imported: await hasImportedPositions(projectId, true), dives, lines, stops, files, corrections, fixSteps };
 }
 
 // ---------------------------------------------------------------------------------- setup
@@ -304,34 +307,119 @@ async function readFiles(fileIds, layoutId) {
     return out;
 }
 
-// ---------------------------------------------------------------------------------- corrections
+// ---------------------------------------------------------------------------------- fix steps (R8)
 
-async function addCorrection(projectId, { fileId = null, diveId: did = null, timeOffsetSeconds, reason }, userId) {
+/**
+ * A cruise's fix steps, in order. In force only, unless `all`: then every version and withdrawn
+ * step too, for the record.
+ */
+async function stepsOf(projectId, { all = false } = {}) {
+    const rows = await q(`SELECT s.id, s.position, s.kind, s.scope, s.definition, s.reason, s.replaces_step_id AS "replacesStepId",
+                                 s.created_at AS "createdAt", cu.name AS "createdBy", s.superseded_at AS "supersededAt",
+                                 s.withdrawn_at AS "withdrawnAt", wu.name AS "withdrawnBy", s.withdrawn_reason AS "withdrawnReason"
+                            FROM positional_fix_steps s
+                            LEFT JOIN users cu ON cu.user_id = s.created_by_user_id LEFT JOIN users wu ON wu.user_id = s.withdrawn_by_user_id
+                           WHERE s.project_id = :projectId ${all ? '' : 'AND s.superseded_at IS NULL AND s.withdrawn_at IS NULL'}
+                           ORDER BY s.position, s.created_at, s.id`, { projectId });
+    const fileNames = new Map((await q('SELECT id, file_name FROM raw_files WHERE project_id = :projectId', { projectId })).map((f) => [f.id, f.file_name]));
+    const diveNames = new Map((await q('SELECT id, dive_number FROM dives WHERE project_id = :projectId', { projectId })).map((d) => [d.id, `dive ${d.dive_number}`]));
+    const names = { file: (id) => fileNames.get(id), dive: (id) => diveNames.get(id) };
+    return rows.map((r) => ({ ...r, words: `${fixes.KINDS[r.kind]?.words(r.definition) ?? r.kind}, ${fixes.scopeWords(r.scope, names)}` }));
+}
+
+/** A step's scope checked against the project: its dives and file must be the project's. */
+async function checkScope(projectId, scope) {
+    const out = {};
+    if (scope?.fileId) {
+        const [f] = await q('SELECT id FROM raw_files WHERE id = :id AND project_id = :projectId', { id: scope.fileId, projectId });
+        if (!f) throw new StepError('That file is not in this cruise.');
+        out.fileId = f.id;
+    } else if (Array.isArray(scope?.diveIds) && scope.diveIds.length) {
+        const found = await q('SELECT id FROM dives WHERE id IN (:ids) AND project_id = :projectId', { ids: scope.diveIds, projectId });
+        if (found.length !== new Set(scope.diveIds).size) throw new StepError('Some of those dives are not in this cruise.');
+        out.diveIds = [...new Set(scope.diveIds)].sort((a, b) => a - b);
+    }
+    return out;
+}
+
+/** Add a step at the end of the cruise's list. */
+async function addStep(projectId, { kind, scope = {}, definition = {}, reason }, userId) {
     await project(projectId);
-    if (!fileId && !did) throw new StepError('Say which file or dive the correction is for.');
-    if (!Number.isFinite(timeOffsetSeconds) || timeOffsetSeconds === 0) throw new StepError('Give the clock shift in seconds, for example -3600 for an hour behind.');
+    const bad = fixes.stepProblem(kind, definition);
+    if (bad) throw new StepError(bad);
     if (!String(reason ?? '').trim()) throw new StepError('Say why: the reason is part of the record.');
-    const [row] = await q(`INSERT INTO corrections (project_id, raw_file_id, dive_id, kind, time_offset_seconds, reason, created_by_user_id)
-                           VALUES (:projectId, :fileId, :did, 'time_offset', :timeOffsetSeconds, :reason, :userId) RETURNING id`,
-    { projectId, fileId, did, timeOffsetSeconds, reason: String(reason).trim(), userId });
+    const sc = await checkScope(projectId, scope);
+    const [{ next }] = await q('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM positional_fix_steps WHERE project_id = :projectId', { projectId });
+    const [row] = await q(`INSERT INTO positional_fix_steps (project_id, position, kind, scope, definition, reason, created_by_user_id)
+                           VALUES (:projectId, :next, :kind, :scope, :definition, :reason, :userId) RETURNING id`,
+    { projectId, next, kind, scope: JSON.stringify(sc), definition: JSON.stringify(definition), reason: String(reason).trim(), userId });
     return { id: row.id };
+}
+
+/** Edit a step: a new version in its place; the old one is kept, superseded. */
+async function editStep(projectId, stepId, { scope, definition, reason }, userId) {
+    const [old] = await q(`SELECT * FROM positional_fix_steps WHERE id = :stepId AND project_id = :projectId
+                            AND superseded_at IS NULL AND withdrawn_at IS NULL`, { stepId, projectId });
+    if (!old) throw new StepError('There is no such fix step in force.', 404);
+    const def = definition ?? old.definition;
+    const bad = fixes.stepProblem(old.kind, def);
+    if (bad) throw new StepError(bad);
+    if (!String(reason ?? '').trim()) throw new StepError('Say why it changed: the reason is part of the record.');
+    const sc = scope === undefined ? old.scope : await checkScope(projectId, scope);
+    return sequelize.transaction(async (t) => {
+        await run('UPDATE positional_fix_steps SET superseded_at = NOW() WHERE id = :stepId', { stepId }, t);
+        const [row] = await q(`INSERT INTO positional_fix_steps (project_id, position, kind, scope, definition, reason, replaces_step_id, created_by_user_id)
+                               VALUES (:projectId, :position, :kind, :scope, :definition, :reason, :stepId, :userId) RETURNING id`,
+        { projectId, position: old.position, kind: old.kind, scope: JSON.stringify(sc), definition: JSON.stringify(def), reason: String(reason).trim(), stepId, userId }, t);
+        return { id: row.id, replaces: stepId };
+    });
+}
+
+/** Withdraw a step; it stays in the record. */
+async function withdrawStep(projectId, stepId, reason, userId) {
+    if (!String(reason ?? '').trim()) throw new StepError('Say why the step is withdrawn.');
+    const [row] = await q(`UPDATE positional_fix_steps SET withdrawn_at = NOW(), withdrawn_by_user_id = :userId, withdrawn_reason = :reason
+                            WHERE id = :stepId AND project_id = :projectId AND withdrawn_at IS NULL AND superseded_at IS NULL RETURNING id`,
+    { stepId, projectId, userId, reason: String(reason).trim() });
+    if (!row) throw new StepError('There is no such fix step in force.', 404);
+    return { withdrawn: stepId };
+}
+
+/** A clock shift for a file or a dive, as the Corrections step records it: a time_offset fix step. */
+async function addCorrection(projectId, { fileId = null, diveId: did = null, timeOffsetSeconds, reason }, userId) {
+    if (!fileId && !did) throw new StepError('Say which file or dive the correction is for.');
+    return addStep(projectId, { kind: 'time_offset', scope: fileId ? { fileId } : { diveIds: [did] }, definition: { seconds: timeOffsetSeconds }, reason }, userId);
 }
 
 async function withdrawCorrection(projectId, id, reason, userId) {
     if (!String(reason ?? '').trim()) throw new StepError('Say why the correction is withdrawn.');
-    const [row] = await q(`UPDATE corrections SET withdrawn_at = NOW(), withdrawn_by_user_id = :userId, withdrawn_reason = :reason
-                            WHERE id = :id AND project_id = :projectId AND withdrawn_at IS NULL RETURNING id`, { id, projectId, userId, reason: String(reason).trim() });
-    if (!row) throw new StepError('There is no such correction in force.', 404);
-    return { withdrawn: id };
+    return withdrawStep(projectId, id, reason, userId);
+}
+
+/**
+ * What one step changes on a dive, worked out again from the stored readings and the steps in
+ * force (decided 2026-12-22: recomputed when asked, not stored).
+ */
+async function stepChanges(did, stepId, { limit = 500 } = {}) {
+    const g = await gather(did, (await lastSource(did)) ?? 'sm_osd', { keepAll: true });
+    if (!g.steps.some((s) => s.id === stepId)) throw new StepError('That fix step is not in force on this dive\'s cruise.', 404);
+    const all = fixes.changesOf(g.readings, g.steps, did, stepId);
+    return { stepId, total: all.length, shown: Math.min(all.length, limit), changes: all.slice(0, limit) };
+}
+
+/** The source of the dive's latest successful run, if any. */
+async function lastSource(did) {
+    const [r] = await q(`SELECT source FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
+    return r?.source ?? null;
 }
 
 // ---------------------------------------------------------------------------------- processing
 
 /**
- * Everything processing a dive needs: the dive, its ROV version, the corrections in force, its
- * readings near its window with each file's clock correction applied, and its cleaning.
+ * Everything processing a dive needs: the dive, its ROV version, the fix steps in force, its
+ * readings near its window with those steps applied, and its cleaning.
  */
-async function gather(did, source = 'sm_osd') {
+async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     const [d] = await q(`SELECT d.id, d.project_id AS "projectId", d.dive_number AS dive, d.start_utc AS start, d.end_utc AS "end",
                                 s.vehicle_id AS "vehicleId", s.utm_zone AS "utmZone"
                            FROM dives d LEFT JOIN positional_setups s ON s.project_id = d.project_id WHERE d.id = :did`, { did });
@@ -344,17 +432,16 @@ async function gather(did, source = 'sm_osd') {
     const [version] = await q(`SELECT id, width_midscreen, width_bottomscreen FROM vehicle_versions
                                 WHERE vehicle_id = :v AND (effective_from IS NULL OR effective_from <= :day)
                                 ORDER BY effective_from DESC NULLS LAST LIMIT 1`, { v: d.vehicleId, day: d.start });
-    const corrections = await q(`SELECT id, raw_file_id, dive_id, time_offset_seconds FROM corrections
-                                  WHERE project_id = :p AND withdrawn_at IS NULL AND kind = 'time_offset'`, { p: d.projectId });
-    const shiftFor = (fileId) => corrections.filter((c) => c.raw_file_id === fileId || c.dive_id === did).reduce((t, c) => t + c.time_offset_seconds, 0);
-
-    // Readings near the window, with each file's correction applied; processing crops exactly.
-    const margin = Math.max(3600, ...corrections.map((c) => Math.abs(c.time_offset_seconds))) * 1000;
-    const readings = await q(
+    const steps = await stepsOf(d.projectId);
+    // Readings near the window, wide enough for any clock shift in force; processing crops exactly.
+    const shifts = steps.filter((st) => st.kind === 'time_offset').map((st) => Math.abs(st.definition.seconds));
+    const margin = Math.max(3600, shifts.reduce((a, b) => a + b, 0)) * 1000;
+    const stored = await q(
         `SELECT r.*, f.kind AS file_kind FROM raw_readings r JOIN raw_files f ON f.id = r.raw_file_id
           WHERE f.project_id = :p AND r.stamped_at BETWEEN :from AND :to`,
         { p: d.projectId, from: new Date(d.start.getTime() - margin), to: new Date(d.end.getTime() + margin) });
-    const shifted = readings.map((r) => ({ ...r, stamped_at: new Date(r.stamped_at.getTime() + shiftFor(r.raw_file_id) * 1000) }));
+    // The fix steps in force, in order, on copies of the stored readings (R8).
+    const { readings: shifted, report: fixReport } = fixes.applySteps(stored, steps, did);
     const positionKinds = source === 'hypack' ? ['hypack'] : ['sm'];
     const sensorKinds = source === 'hypack' ? ['hypack', 'osd'] : ['osd'];
     const positions = shifted.filter((r) => r.reading_kind === 'position' && positionKinds.includes(r.file_kind));
@@ -365,8 +452,7 @@ async function gather(did, source = 'sm_osd') {
                                WHERE c.dive_id = :did AND c.withdrawn_at IS NULL`, { did });
     const settings = { ...DEFAULTS, utmZone: d.utmZone };
     const window = { start: secondOf(d.start), end: secondOf(d.end) };
-    const usedCorrections = corrections.filter((c) => c.dive_id === did || positions.concat(sensors).some((r) => r.raw_file_id === c.raw_file_id)).map((c) => c.id);
-    return { d, source, version, positions, sensors, settings, window, usedCorrections,
+    return { d, source, version, positions, sensors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
         cleaningIds: [...new Set(cleaning.map((c) => c.id))],
         removals: cleaning.map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })) };
 }
@@ -379,7 +465,7 @@ function trackOf(g, removals) {
 }
 
 /**
- * Process one dive: its readings, with the corrections in force, through 5.8's steps; its cleaning
+ * Process one dive: its readings, with the fix steps in force, through 5.8's steps; its cleaning
  * decisions applied; latitude and longitude added. The dive's positions are replaced by the result
  * and the run is recorded with everything it used.
  *
@@ -390,10 +476,15 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
     const g = await gather(did, source);
     const { d } = g;
     return sequelize.transaction(async (t) => {
-        const [runRow] = await q(`INSERT INTO positional_runs (dive_id, source, vehicle_version_id, settings, code_version, corrections_applied, cleaning_applied, reason, started_by_user_id)
-                                  VALUES (:did, :source, :version, :settings, :code, :corr, :clean, :reason, :userId) RETURNING id`,
+        // A fix step catching a different number of readings than last time is said (R8).
+        const [prev] = await q(`SELECT fixes_applied FROM positional_runs WHERE dive_id = :did AND status = 'succeeded'
+                                 ORDER BY started_at DESC, id DESC LIMIT 1`, { did }, t);
+        const nameOf = (id) => { const st = g.steps.find((x) => x.id === id); return st ? `Fix step ${st.position} (${st.words})` : `Fix step ${id}`; };
+        const warnings = fixes.countWarnings(g.fixReport, prev?.fixes_applied, nameOf);
+        const [runRow] = await q(`INSERT INTO positional_runs (dive_id, source, vehicle_version_id, settings, code_version, corrections_applied, fixes_applied, cleaning_applied, reason, started_by_user_id)
+                                  VALUES (:did, :source, :version, :settings, :code, '[]', :fixes, :clean, :reason, :userId) RETURNING id`,
         { did, source, version: g.version?.id ?? null, settings: JSON.stringify(g.settings), code: CODE_VERSION,
-            corr: JSON.stringify(g.usedCorrections), clean: JSON.stringify(g.cleaningIds), reason, userId }, t);
+            fixes: JSON.stringify(g.fixReport), clean: JSON.stringify(g.cleaningIds), reason, userId }, t);
         const track = trackOf(g, g.removals);
         await run('DELETE FROM position_samples WHERE dive_id = :did', { did }, t);
         const cols = [['dive_id', 'int'], ['recorded_at', 'timestamptz'], ['latitude', 'float8'], ['longitude', 'float8'], ['utm_zone', 'int2'],
@@ -411,7 +502,7 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
             { bind: cols.map(([c]) => part.map((r) => r[c] ?? null)), transaction: t });
         }
         await run(`UPDATE positional_runs SET status = 'succeeded', finished_at = NOW() WHERE id = :id`, { id: runRow.id }, t);
-        return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length };
+        return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length, warnings };
     });
 }
 
@@ -666,6 +757,6 @@ async function qaProject(projectId) {
 module.exports = {
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
-    saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, processDive, qa,
+    saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning,
 };

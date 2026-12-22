@@ -306,6 +306,8 @@ const SUBSYSTEMS = {
             'positional-read-store',
             // #405: one dive's processing -- 5.8's steps, and the three its author decided to fix.
             'positional-process',
+            // #405: fix steps -- a cruise's recorded fixes, applied in order on every run (R8).
+            'positional-fixes',
             // #405: distance moved, screen widths and areas, backsides -- worked out on request.
             'positional-derived',
             // #405: the manual's QA/QC checklist, run on a processed dive.

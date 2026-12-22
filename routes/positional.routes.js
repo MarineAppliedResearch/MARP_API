@@ -135,7 +135,7 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.readFiles((req.body?.fileIds ?? []).map((v) => id(v, 'fileId')), id(req.body?.layoutId, 'layoutId'))));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/corrections', 'Record a correction',
-        'A clock shift for a file or a dive (fileId or diveId, timeOffsetSeconds) with the reason. The readings stay as recorded; processing applies it.',
+        'A clock shift for a file or a dive (fileId or diveId, timeOffsetSeconds) with the reason, recorded as a time_offset fix step. The readings stay as recorded; processing applies it.',
         step((req) => service.addCorrection(id(req.params.projectId, 'projectId'), {
             fileId: req.body?.fileId ? Number(req.body.fileId) : null, diveId: req.body?.diveId ? Number(req.body.diveId) : null,
             timeOffsetSeconds: Number(req.body?.timeOffsetSeconds), reason: req.body?.reason,
@@ -145,8 +145,33 @@ module.exports = function registerPositionalRoutes(app) {
         'It stops applying from the next run; the record of it stays, with who withdrew it and why.',
         step((req) => service.withdrawCorrection(id(req.params.projectId, 'projectId'), id(req.params.correctionId, 'correctionId'), req.body?.reason, userOf(req))));
 
+    // ---- fix steps (R8)
+    route('get', 'projects:read', '/api/positional/projects/:projectId/fix-steps', "A cruise's fix steps",
+        'In order. `all=true` adds every earlier version and withdrawn step, for the record.',
+        step((req) => service.stepsOf(id(req.params.projectId, 'projectId'), { all: req.query.all === 'true' })));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/fix-steps', 'Add a fix step',
+        'At the end of the cruise\'s list: `kind` (time_offset), `scope` ({} the whole cruise, {diveIds}, or {fileId}), `definition` (time_offset: {seconds}) and `reason`.',
+        step((req) => service.addStep(id(req.params.projectId, 'projectId'), {
+            kind: req.body?.kind, scope: req.body?.scope ?? {}, definition: req.body?.definition ?? {}, reason: req.body?.reason,
+        }, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/fix-steps/:stepId/edit', 'Edit a fix step',
+        'A new version takes its place, with the `reason` for the change; the old version is kept. Give `scope` and/or `definition`.',
+        step((req) => service.editStep(id(req.params.projectId, 'projectId'), id(req.params.stepId, 'stepId'), {
+            scope: req.body?.scope, definition: req.body?.definition, reason: req.body?.reason,
+        }, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/fix-steps/:stepId/withdraw', 'Withdraw a fix step',
+        'It stops applying from the next run; the record of it stays, with who withdrew it and why.',
+        step((req) => service.withdrawStep(id(req.params.projectId, 'projectId'), id(req.params.stepId, 'stepId'), req.body?.reason, userOf(req))));
+
+    route('get', 'projects:read', '/api/positional/dives/:diveId/fix-steps/:stepId/changes', 'What a fix step changes on a dive',
+        'Worked out again from the stored readings and the steps in force: each reading the step changed, the column, and the value before and after. Up to `limit` (500) are listed; `total` counts them all.',
+        step((req) => service.stepChanges(id(req.params.diveId, 'diveId'), id(req.params.stepId, 'stepId'), { limit: Math.min(5000, Number(req.query.limit) || 500) })));
+
     route('post', 'projects:write', '/api/positional/dives/:diveId/process', 'Process a dive',
-        "Runs 5.8's steps on the dive's readings with the corrections and cleaning in force, replaces its positions, and records the run. `source` is sm_osd (default) or hypack. A dive with imported positions is refused.",
+        "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd (default) or hypack. A dive with imported positions is refused.",
         step((req) => service.processDive(id(req.params.diveId, 'diveId'), { source: req.body?.source || 'sm_osd', reason: req.body?.reason || null }, userOf(req))));
 
     route('get', 'projects:read', '/api/positional/dives/:diveId/qa', "A dive's QA/QC findings",

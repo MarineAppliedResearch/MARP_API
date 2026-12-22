@@ -65,11 +65,16 @@ describe('a decision needs another look when an earlier step changed', () => {
         expect(whatChanged(run, run)).toEqual([]);
         expect(whatChanged(run, { ...run, id: 9, corrections_applied: [2, 1] })).toEqual([]);
     });
+    test('fix steps are compared by version: the same steps in another order are no change, an edit is', () => {
+        const a = { ...run, corrections_applied: [], fixes_applied: [{ stepId: 4, caught: 10 }, { stepId: 5, caught: 3 }] };
+        expect(whatChanged(a, { ...a, id: 9, fixes_applied: [{ stepId: 5, caught: 3 }, { stepId: 4, caught: 11 }] })).toEqual([]);
+        expect(whatChanged(a, { ...a, id: 9, fixes_applied: [{ stepId: 4, caught: 10 }, { stepId: 6, caught: 3 }] })).toEqual(['the fix steps changed']);
+    });
     test('each change is said in words', () => {
         const now = { id: 9, source: 'hypack', corrections_applied: [1], settings: { outlierLimitM: 4 }, vehicle_version_id: 3, code_version: '5.1.0' };
         expect(whatChanged(run, now)).toEqual([
             'the positions now come from Hypack raw, not SM and OSD',
-            'the clock corrections changed',
+            'the fix steps changed',
             'the processing settings changed',
             "the ROV's version changed",
             "MARP's processing was updated (5.0.0 to 5.1.0)",

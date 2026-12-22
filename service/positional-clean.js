@@ -106,7 +106,10 @@ function whatChanged(then, now) {
     const SOURCE = { sm_osd: 'SM and OSD', hypack: 'Hypack raw' };
     const out = [];
     if (then.source !== now.source) out.push(`the positions now come from ${SOURCE[now.source]}, not ${SOURCE[then.source]}`);
-    if (ids(then.corrections_applied) !== ids(now.corrections_applied)) out.push('the clock corrections changed');
+    // Fix steps by version: an edited, added or withdrawn step is a change (R8). Runs from before fix
+    // steps carry only their corrections.
+    const steps = (run) => (run.fixes_applied?.length || !run.corrections_applied?.length ? (run.fixes_applied || []).map((f) => f.stepId) : run.corrections_applied);
+    if (ids(steps(then)) !== ids(steps(now))) out.push('the fix steps changed');
     if (JSON.stringify(then.settings) !== JSON.stringify(now.settings)) out.push('the processing settings changed');
     if (then.vehicle_version_id !== now.vehicle_version_id) out.push("the ROV's version changed");
     if (then.code_version !== now.code_version) out.push(`MARP's processing was updated (${then.code_version} to ${now.code_version})`);
