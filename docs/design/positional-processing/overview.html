@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mockup · Positional processing · cruise overview</title>
+  <!-- A design mockup for #405 (usability rethink, 2026-12-22). Static: made-up numbers, no data. -->
+  <link rel="stylesheet" href="../../../frontend/shared/assets/css/tokens.css">
+  <link rel="stylesheet" href="../../../frontend/apps/ml-dashboard/screens.css">
+  <link rel="stylesheet" href="../../../frontend/shared/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <style>
+    .content { max-width: 1240px; }
+    /* The cruise, in one line under the title. */
+    .facts { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+    .facts b { color: var(--white); font-weight: 600; }
+    /* The one thing to do now. */
+    .next { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; padding: 18px 20px; margin-bottom: 18px;
+            border: 1px solid var(--hairline-2); border-left: 3px solid var(--blue-500); border-radius: var(--r); background: var(--card-flat); }
+    .next .big { font-size: 30px; color: var(--blue-400); }
+    .next h2 { margin: 0; font-size: 17px; color: var(--white); }
+    .next p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+    /* The stages, left to right, as the family's stat cards. */
+    .stages { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .stages .stat { min-height: 112px; }
+    .stages .stat.now { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .stage-n { font-size: 11px; color: var(--faint); }
+    /* Per-dive progress: one dot per stage. */
+    .stagedots { display: inline-flex; gap: 5px; }
+    .stagedots .dot { display: inline-block; width: 9px; height: 9px; flex: none; }
+    .legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><img class="wordmark" src="../../../frontend/shared/assets/images/marp-logo-compact.png" alt="MARP"></div>
+      <div class="rail-sec">Positional processing</div>
+      <nav class="rail-nav">
+        <a href="#" aria-current="page"><i class="bi bi-grid"></i> Cruise overview</a>
+        <a href="#"><i class="bi bi-map"></i> Dive map</a>
+      </nav>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading">
+          <h1>CAMPA 2025 <span class="muted" style="font-weight:400">· positional processing</span></h1>
+          <div class="facts"><span>ROV <b>Beagle</b></span><span>UTM zone <b>10</b></span><span><b>40</b> dives</span><span><b>112</b> raw files</span></div>
+        </div>
+        <div class="tools">
+          <button class="btn sm"><i class="bi bi-arrow-left-right"></i> Change cruise</button>
+          <button class="btn sm"><i class="bi bi-question-circle"></i> Help</button>
+        </div>
+      </header>
+      <main class="content">
+
+        <!-- 1. What to do now: one sentence, one button. -->
+        <section class="next">
+          <i class="bi bi-cursor big"></i>
+          <div>
+            <h2>Clean 31 dives on the map</h2>
+            <p>40 dives are processed. 9 are cleaned and checked.</p>
+          </div>
+          <button class="btn primary">Open dive 12 on the map</button>
+        </section>
+
+        <!-- 2. Where the cruise is, stage by stage. Each card opens its stage. -->
+        <nav class="stages" aria-label="Stages">
+          <a class="stat stat-link" data-state="done" href="#"><span class="stat-ico"><i class="bi bi-table"></i></span>
+            <span class="stat-lab"><span class="stage-n">1</span> Tables</span><b class="stat-num">40</b><span class="stat-sub">dives · 360 lines</span></a>
+          <a class="stat stat-link" data-state="done" href="#"><span class="stat-ico"><i class="bi bi-upload"></i></span>
+            <span class="stat-lab"><span class="stage-n">2</span> Files</span><b class="stat-num">112</b><span class="stat-sub">all uploaded</span></a>
+          <a class="stat stat-link" data-state="done" href="#"><span class="stat-ico"><i class="bi bi-columns-gap"></i></span>
+            <span class="stat-lab"><span class="stage-n">3</span> Read</span><b class="stat-num">112</b><span class="stat-sub">all read</span></a>
+          <a class="stat stat-link" data-state="idle" href="#"><span class="stat-ico"><i class="bi bi-wrench"></i></span>
+            <span class="stat-lab"><span class="stage-n">4</span> Fixes</span><b class="stat-num">2</b><span class="stat-sub">clock shifts</span></a>
+          <a class="stat stat-link" data-state="done" href="#"><span class="stat-ico"><i class="bi bi-gear"></i></span>
+            <span class="stat-lab"><span class="stage-n">5</span> Process</span><b class="stat-num">40</b><span class="stat-sub">of 40 dives</span></a>
+          <a class="stat stat-link now" data-state="running" href="#"><span class="stat-ico"><i class="bi bi-brush"></i></span>
+            <span class="stat-lab"><span class="stage-n">6</span> Clean</span><b class="stat-num">9</b><span class="stat-sub">of 40 dives</span></a>
+          <a class="stat stat-link" data-state="issues" href="#"><span class="stat-ico"><i class="bi bi-check2-square"></i></span>
+            <span class="stat-lab"><span class="stage-n">7</span> Check</span><b class="stat-num">6</b><span class="stat-sub">things to look at</span></a>
+        </nav>
+
+        <!-- 3. The dives: where each one is. A row opens that dive. -->
+        <section class="panel">
+          <header class="panel-hd">
+            <h2>Dives <span class="count">(40)</span></h2>
+            <div class="panel-tools legend">
+              <span class="st" data-state="done"><span class="dot"></span>done</span>
+              <span class="st" data-state="issues"><span class="dot"></span>needs a look</span>
+              <span class="st" data-state="queued"><span class="dot"></span>not yet</span>
+            </div>
+          </header>
+          <div class="panel-bd flush">
+            <div class="tblwrap">
+              <table class="tbl rowlink">
+                <thead><tr><th>Dive</th><th>Date</th><th class="num">Lines</th><th>Read · Process · Clean · Check</th><th>Needs</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td>9</td><td>2025-10-14</td><td class="num">9</td>
+                    <td><span class="stagedots" data-state="done"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></td>
+                    <td class="muted">—</td><td><button class="btn sm">Map</button></td></tr>
+                  <tr><td>10</td><td>2025-10-14</td><td class="num">9</td>
+                    <td><span class="stagedots"><span class="dot" data-state="done"></span><span class="dot" data-state="done"></span><span class="dot" data-state="done"></span><span class="dot" data-state="issues"></span></span></td>
+                    <td><span class="st" data-state="issues"><span class="dot"></span>line 520 is 40% short</span></td><td><button class="btn sm">Map</button></td></tr>
+                  <tr class="attn"><td>11</td><td>2025-10-15</td><td class="num">9</td>
+                    <td><span class="stagedots"><span class="dot" data-state="done"></span><span class="dot" data-state="done"></span><span class="dot" data-state="issues"></span><span class="dot" data-state="queued"></span></span></td>
+                    <td><span class="st" data-state="issues"><span class="dot"></span>14 jumps on line 220</span></td><td><button class="btn sm">Map</button></td></tr>
+                  <tr><td>12</td><td>2025-10-15</td><td class="num">9</td>
+                    <td><span class="stagedots"><span class="dot" data-state="done"></span><span class="dot" data-state="done"></span><span class="dot" data-state="queued"></span><span class="dot" data-state="queued"></span></span></td>
+                    <td class="muted">clean it</td><td><button class="btn sm">Map</button></td></tr>
+                  <tr><td>13</td><td>2025-10-16</td><td class="num">8</td>
+                    <td><span class="stagedots"><span class="dot" data-state="done"></span><span class="dot" data-state="done"></span><span class="dot" data-state="queued"></span><span class="dot" data-state="queued"></span></span></td>
+                    <td class="muted">clean it</td><td><button class="btn sm">Map</button></td></tr>
+                  <tr><td>14</td><td>2025-10-16</td><td class="num">9</td>
+                    <td><span class="stagedots"><span class="dot" data-state="done"></span><span class="dot" data-state="failed"></span><span class="dot" data-state="queued"></span><span class="dot" data-state="queued"></span></span></td>
+                    <td><span class="st" data-state="failed"><span class="dot"></span>no SM positions in its times</span></td><td><button class="btn sm">Fix</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+</body>
+</html>

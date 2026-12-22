@@ -77,7 +77,7 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
             add(scope, 'line times', 'ok', `All ${expected} seconds from the line table's start to its end have a position.`, { ...about, data: { seconds: expected } });
         } else {
             const parts = [];
-            if (first === null) parts.push('no processed seconds at all');
+            if (first === null) parts.push('has no processed seconds at all');
             else {
                 if (first !== line.start) parts.push(`starts ${first - line.start} s after the line table's start`);
                 if (last !== line.end) parts.push(`ends ${line.end - last} s before the line table's end`);

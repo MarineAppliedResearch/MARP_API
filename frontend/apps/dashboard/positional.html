@@ -99,6 +99,38 @@
     .tut-note::before { content: ''; position: absolute; top: -6px; left: 16px; width: 10px; height: 10px; background: var(--navy-800);
                         border-left: 1px solid var(--border-strong); border-top: 1px solid var(--border-strong); transform: rotate(45deg); }
     .tut-help { color: var(--cyan-300); font-size: 12px; margin-top: 2px; }
+    /* ---- the cruise overview (usability rethink, 2026-12-22): what to do now, the stages, the dives */
+    .facts { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
+    .facts b { color: var(--white); font-weight: 600; }
+    .next { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; padding: 16px 20px; margin-bottom: 16px;
+            border: 1px solid var(--hairline-2); border-left: 3px solid var(--blue-500); border-radius: var(--r); background: var(--card-flat); }
+    .next .big { font-size: 28px; color: var(--blue-400); }
+    .next h2 { margin: 0; font-size: 17px; color: var(--white); }
+    .next p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+    .next .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    @media (max-width: 760px) { .next { grid-template-columns: 1fr; } .next .big { display: none; } .next .acts { justify-content: flex-start; } }
+    /* Compact stage cards (Isaac, 2026-12-22): seven in a row on a normal screen, wrapping when narrow. */
+    .stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; margin-bottom: 16px; }
+    .stages .stat { cursor: pointer; min-width: 0; padding: 9px 11px; column-gap: 9px; }
+    .stages .stat-ico { width: 30px; height: 30px; align-self: start; margin-top: 2px; }
+    .stages .stat-ico i { font-size: 14px; }
+    .stages .stat-num { font-size: 21px; margin: 0; }
+    .stages .stat-lab { font-size: 11.5px; }
+    .stages .stat-sub { font-size: 10.5px; line-height: 1.3; }
+    .stages .stat.now { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .stage-n { color: var(--faint); margin-right: 4px; }
+    /* A form is as wide as its fields need, not as wide as the screen. */
+    .narrow { max-width: 760px; }
+    .stages .stat-sub { overflow-wrap: anywhere; }
+    .next > div { min-width: 0; }
+    .next p { overflow-wrap: anywhere; }
+    /* The step's body never grows past the content column: a wide table scrolls in its own panel. */
+    #stepBody { min-width: 0; max-width: 100%; }
+    .dives-wrap { max-height: 56vh; overflow: auto; }
+    .tbl td .st { white-space: nowrap; }
+    .needs { color: var(--muted); font-size: 12.5px; }
+    details.more { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+    details.more summary { cursor: pointer; color: var(--cyan-300); }
 
   </style>
 </head>
@@ -114,7 +146,8 @@
       <header class="topbar">
         <div class="heading"><h1 id="pageTitle">Positional processing</h1><div class="sub" id="pageSub"></div></div>
         <div class="tools">
-          <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-mortarboard"></i> <span>Show me how</span></button>
+          <button class="btn sm" type="button" id="changeCruise"><i class="bi bi-arrow-left-right"></i> Change cruise</button>
+          <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-question-circle"></i> <span>Help</span></button>
           <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
           <div class="account" data-account data-account-signed-out="show">
             <button class="account__button" type="button" data-account-button data-account-nobody="yes"
@@ -188,6 +221,10 @@
 
   /** Each step: what it is for, and the next thing to do on it (a CSS selector and a note). */
   const GUIDE = {
+    overview: {
+      about: 'Where this cruise stands. The box at the top is the one thing to do next. The cards are the stages, in order: click one to open it. The table shows where each dive is; click a dive to open it on its map.',
+      next: () => ['#nextGo', 'Start here: this is the next thing to do on this cruise.'],
+    },
     cruise: {
       about: 'Each cruise is a project. Choose the cruise you are processing, or start a new one. Then say which ROV recorded it and which UTM zone its positions are in.',
       next: (o) => (!state.projectId ? ['#projectPick', 'Choose the cruise here, or type a new cruise name below and press Start.']
@@ -240,13 +277,14 @@
   };
 
   const tutorial = {
-    on: localStorage.getItem('positionalTutorial') !== 'off',
+    // Help is shown only when somebody asks for it (2026-12-22): the page itself carries no help text.
+    on: localStorage.getItem('positionalTutorial') === 'on',
     note: null,
     toggle() { this.on = !this.on; localStorage.setItem('positionalTutorial', this.on ? 'on' : 'off'); this.button(); go(state.step); },
     button() {
       const b = $('tutorialButton'); if (!b) return;
       b.setAttribute('aria-pressed', String(this.on));
-      b.querySelector('span').textContent = this.on ? 'Hide help' : 'Show me how';
+      b.querySelector('span').textContent = this.on ? 'Hide help' : 'Help';
     },
     clear() {
       document.querySelectorAll('.tut-target').forEach((el) => el.classList.remove('tut-target'));
@@ -293,15 +331,17 @@
 
   // ------------------------------------------------------------------ the steps
   const STEPS = [
-    ['cruise', 'Cruise and ROV', 'Choose or start a cruise; say which ROV and UTM zone.'],
-    ['tables', 'Dives, lines and stops', 'Paste, upload or type the dive, line and stop tables.'],
-    ['files', 'Raw files', 'Upload the OSD, SM and Hypack raw files.'],
-    ['mapping', 'Column mapping', 'Say which field is which, then read the files.'],
-    ['fixes', 'Fixes', 'Fix anything recorded wrong: a clock, a stuck compass, jumps.'],
-    ['process', 'Process', "Run the positional processing on each dive."],
-    ['cleaning', 'Cleaning', 'Remove tracking errors on the map.'],
-    ['qa', 'QA/QC checks', "The manual's checks on each dive."],
+    ['overview', 'Cruise overview', 'bi-grid'],
+    ['tables', 'Tables', 'bi-table'],
+    ['files', 'Files', 'bi-upload'],
+    ['mapping', 'Read', 'bi-columns-gap'],
+    ['fixes', 'Fixes', 'bi-wrench'],
+    ['process', 'Process', 'bi-gear'],
+    ['cleaning', 'Clean', 'bi-brush'],
+    ['qa', 'Check', 'bi-check2-square'],
   ];
+  // The cruise's setup (ROV, UTM zone) and choosing a cruise: reached from the top bar.
+  const TITLES = { cruise: 'Choose or set up a cruise' };
   function done(step) {
     const o = state.o;
     if (!o) return false;
@@ -316,17 +356,30 @@
     }
   }
   function renderSteps() {
-    $('steps').innerHTML = STEPS.map(([key, title, hint], i) => `
-      <a href="#" class="${done(key) ? 'done' : ''}" data-step="${key}" ${state.step === key ? 'aria-current="page"' : ''}>
-        <span class="num">${done(key) ? '<i class="bi bi-check"></i>' : i + 1}</span>
-        <span>${title}<span class="hint">${hint}</span></span>
+    const has = !!state.projectId;
+    $('steps').innerHTML = STEPS.map(([key, title, icon], i) => `
+      <a href="#" class="${done(key) ? 'done' : ''}" data-step="${key}" ${state.step === key ? 'aria-current="page"' : ''} ${has ? '' : 'aria-disabled="true"'}>
+        <span class="num">${key === 'overview' ? `<i class="bi ${icon}"></i>` : done(key) ? '<i class="bi bi-check"></i>' : i}</span>
+        <span>${title}</span>
       </a>`).join('');
     $('steps').querySelectorAll('[data-step]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); go(el.dataset.step); }));
+    const o = state.o;
     const step = STEPS.find(([k]) => k === state.step);
-    $('pageTitle').textContent = step ? step[1] : 'Positional processing';
-    $('pageSub').textContent = state.o ? state.o.project.name : 'Positional processing';
+    if (state.step === 'overview' && o) {
+      $('pageTitle').textContent = o.project.name;
+      $('pageSub').innerHTML = `<span class="facts"><span>ROV <b>${esc(o.setup?.vehicle ?? 'not set')}</b></span>`
+        + `<span>UTM zone <b>${esc(o.setup?.utmZone ?? '—')}</b></span><span><b>${o.dives.length}</b> dives</span><span><b>${o.files.length}</b> raw files</span></span>`;
+    } else {
+      $('pageTitle').textContent = step ? step[1] : TITLES[state.step] || 'Positional processing';
+      $('pageSub').textContent = o ? o.project.name : 'Positional processing';
+    }
   }
-  async function refresh() { if (state.projectId) state.o = await api(`projects/${state.projectId}`); renderSteps(); }
+  async function refresh() {
+    if (state.projectId) {
+      state.o = await api(`projects/${state.projectId}`);
+    }
+    renderSteps();
+  }
   async function go(step) {
     if (step !== 'cruise' && !state.projectId) { showError(new Error('Choose a cruise first.')); step = 'cruise'; }
     else showError(null);
@@ -340,45 +393,149 @@
     tutorial.apply(body);
   }
 
+  // ------------------------------------------------------------------ the cruise overview
+  // What to do now, where each stage stands, and where each dive stands (usability rethink, 2026-12-22).
+  async function viewOverview(body) {
+    const o = state.o;
+    const [qa, cleaning] = await Promise.all([
+      api(`projects/${state.projectId}/qa`).catch(() => []),
+      api(`projects/${state.projectId}/cleaning`).catch(() => []),
+    ]);
+    const qaBy = new Map(qa.map((d) => [d.diveId, d]));
+    const flaggedBy = new Map(cleaning.map((c) => [c.diveId, c.flagged || 0]));
+    const linesBy = new Map();
+    for (const l of o.lines) linesBy.set(String(l.dive), (linesBy.get(String(l.dive)) || 0) + 1);
+
+    // ---- each dive
+    const dives = o.dives.map((d) => {
+      const warns = (qaBy.get(d.id)?.findings || []).filter((f) => f.status === 'warning');
+      const flagged = flaggedBy.get(d.id) || 0;
+      const imported = d.importedSeconds > 0;
+      const run = d.lastRun;
+      const processed = imported ? 'imported' : run?.status === 'succeeded' ? 'done' : run?.status === 'failed' ? 'failed' : 'not yet';
+      let needs = '';
+      if (processed === 'failed') needs = run.error || 'Processing failed.';
+      else if (processed === 'not yet') needs = d.start ? 'Process it.' : 'Give it start and end times in the dive table.';
+      else if (flagged) needs = `${flagged} cleaning decision${flagged === 1 ? '' : 's'} to look at again`;
+      else if (warns.length) needs = `${warns[0].scope ? `${warns[0].scope}: ` : ''}${warns[0].message}${warns.length > 1 ? ` (+${warns.length - 1} more)` : ''}`;
+      return { ...d, imported, processed, warns, flagged, needs, lines: linesBy.get(String(d.dive)) || 0 };
+    });
+    const processable = dives.filter((d) => !d.imported);
+    const processedN = processable.filter((d) => d.processed === 'done').length;
+    const failed = processable.filter((d) => d.processed === 'failed');
+    const notYet = processable.filter((d) => d.processed === 'not yet');
+    const warnTotal = dives.reduce((t, d) => t + d.warns.length, 0);
+    const flaggedTotal = dives.reduce((t, d) => t + d.flagged, 0);
+    const cleanedN = dives.filter((d) => d.cleanings > 0).length;
+    const unread = o.files.filter((f) => !f.readAt);
+    const fixes = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt);
+    const kinds = ['sm', 'osd', 'hypack'].map((k) => [k, o.files.filter((f) => f.kind === k).length]).filter(([, n]) => n);
+
+    // ---- the one thing to do now
+    const firstOpen = (list) => list.find((d) => d.processed === 'done');
+    const worst = [...dives].filter((d) => d.processed === 'done' && (d.flagged || d.warns.length)).sort((a, b) => (b.flagged - a.flagged) || (b.warns.length - a.warns.length))[0];
+    let next;
+    if (!o.setup) next = { icon: 'bi-gear-wide', title: 'Set the cruise up', text: 'Say which ROV recorded it and its UTM zone.', go: 'cruise', label: 'Set it up' };
+    else if (!o.dives.length || !o.lines.length) next = { icon: 'bi-table', title: 'Add the dive and line tables', text: 'Paste them, upload a CSV, or type them.', go: 'tables', label: 'Open Tables' };
+    else if (!o.files.length) next = { icon: 'bi-upload', title: 'Upload the raw files', text: 'The SM and OSD files, and Hypack raw for any dive missing them.', go: 'files', label: 'Open Files' };
+    else if (unread.length) next = { icon: 'bi-columns-gap', title: `Read ${unread.length} file${unread.length === 1 ? '' : 's'}`, text: 'Check which field is which, then read them.', go: 'mapping', label: 'Open Read' };
+    else if (notYet.length) next = { icon: 'bi-gear', title: `Process ${notYet.length} dive${notYet.length === 1 ? '' : 's'}`, text: `${processedN} of ${processable.length} are processed.`, go: 'process', label: 'Open Process' };
+    else if (failed.length) next = { icon: 'bi-exclamation-triangle', title: `${failed.length} dive${failed.length === 1 ? '' : 's'} did not process`, text: `Dive ${esc(failed[0].dive)}: ${esc(failed[0].needs)}`, go: 'process', label: 'Open Process' };
+    else if (worst) next = { stage: worst.flagged ? 'cleaning' : 'qa', icon: 'bi-cursor', title: `${warnTotal + flaggedTotal} thing${warnTotal + flaggedTotal === 1 ? '' : 's'} to look at`, text: `Start with dive ${esc(worst.dive)}: ${esc(worst.needs)}`, open: worst.id, label: `Open dive ${esc(worst.dive)} on the map`, also: 'qa' };
+    else if (processable.length) next = { icon: 'bi-check2-circle', title: 'Every dive is processed and checked', text: 'Clean any tracking errors left on the map, dive by dive.', open: firstOpen(dives)?.id, label: 'Open the first dive on the map' };
+    else next = { icon: 'bi-info-circle', title: 'This cruise was imported', text: 'Its positions came from an import, so MARP does not process them.', go: 'qa', label: 'Open Check' };
+
+    // ---- the stages
+    const card = (key, n, icon, state_, num, sub) => `<a class="stat stat-link${(next.stage || next.go || (next.open ? 'cleaning' : '')) === key ? ' now' : ''}" data-state="${state_}" data-go="${key}" href="#">
+      <span class="stat-ico"><i class="bi ${icon}"></i></span><span class="stat-lab"><span class="stage-n">${n}</span>${esc(STEPS.find(([k]) => k === key)[1])}</span>
+      <b class="stat-num">${num}</b><span class="stat-sub">${sub}</span></a>`;
+    const stages = [
+      card('tables', 1, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines`),
+      card('files', 2, 'bi-upload', o.files.length ? 'done' : 'queued', o.files.length, kinds.length ? kinds.map(([k, n]) => `${n} ${k.toUpperCase()}`).join(' · ') : 'none yet'),
+      card('mapping', 3, 'bi-columns-gap', !o.files.length ? 'queued' : unread.length ? 'running' : 'done', o.files.length - unread.length, unread.length ? `of ${o.files.length} · ${unread.length} to read` : 'all read'),
+      card('fixes', 4, 'bi-wrench', 'idle', fixes.length, fixes.length ? 'in force' : 'none needed so far'),
+      card('process', 5, 'bi-gear', failed.length ? 'failed' : !processable.length ? 'idle' : processedN === processable.length ? 'done' : processedN ? 'running' : 'queued', processedN, `of ${processable.length} dives${failed.length ? ` · ${failed.length} failed` : ''}`),
+      card('cleaning', 6, 'bi-brush', flaggedTotal ? 'issues' : 'idle', cleanedN, flaggedTotal ? `dives cleaned · ${flaggedTotal} to look at again` : 'dives with removals'),
+      card('qa', 7, 'bi-check2-square', !processedN ? 'queued' : warnTotal ? 'issues' : 'done', warnTotal, warnTotal ? 'things to look at' : 'nothing to look at'),
+    ].join('');
+
+    // ---- the dives
+    const st = (state_, label) => `<span class="st" data-state="${state_}"><span class="dot"></span>${esc(label)}</span>`;
+    const rows = dives.map((d) => {
+      const proc = d.processed === 'done' ? st('done', 'done') : d.processed === 'failed' ? st('failed', 'failed') : d.processed === 'imported' ? st('idle', 'imported') : st('queued', 'not yet');
+      const clean = d.processed !== 'done' ? '<span class="needs">—</span>' : d.flagged ? st('issues', 'look again') : d.cleanings ? st('done', `${d.cleanings} removal${d.cleanings === 1 ? '' : 's'}`) : st('idle', 'none');
+      const check = d.processed !== 'done' && d.processed !== 'imported' ? '<span class="needs">—</span>' : d.warns.length ? st('issues', `${d.warns.length} to look at`) : st('done', 'ok');
+      const action = d.processed === 'done' ? `<button class="btn sm" data-open="${d.id}"><i class="bi bi-map"></i> Map</button>`
+        : d.processed === 'imported' ? '' : '<button class="btn sm" data-go="process">Process</button>';
+      return `<tr class="${d.processed === 'failed' || d.flagged ? 'attn' : ''}">
+        <td>${esc(d.dive)}</td><td class="text-nowrap">${d.start ? esc(isoText(d.start).slice(0, 10)) : '—'}</td><td class="num">${d.lines}</td>
+        <td>${proc}</td><td>${clean}</td><td>${check}</td><td class="needs">${esc(d.needs)}</td><td>${action}</td></tr>`;
+    }).join('');
+
+    body.innerHTML = `
+      <section class="next">
+        <i class="bi ${next.icon} big"></i>
+        <div><h2>${esc(next.title)}</h2><p>${next.text}</p></div>
+        <div class="acts">${next.also ? `<button class="btn" data-go="${next.also}">See every check</button>` : ''}
+          <button class="btn primary" id="nextGo" ${next.open ? `data-open="${next.open}"` : `data-go="${next.go}"`}>${next.label}</button></div>
+      </section>
+      <nav class="stages" aria-label="Stages">${stages}</nav>
+      <section class="panel">
+        <header class="panel-hd"><h2>Dives <span class="count">(${dives.length})</span></h2></header>
+        <div class="panel-bd flush"><div class="tblwrap dives-wrap">
+          <table class="tbl"><thead><tr><th>Dive</th><th>Date</th><th class="num">Lines</th><th>Processed</th><th>Cleaning</th><th>Checks</th><th>Needs</th><th></th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="8" class="needs">No dives yet: add the dive table.</td></tr>'}</tbody></table>
+        </div></div>
+      </section>`;
+    body.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); go(el.dataset.go); }));
+    body.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', (e) => {
+      e.preventDefault(); window.open(`/apps/dashboard/positional-clean.html?dive=${el.dataset.open}`, 'marp-cleaning-map');
+    }));
+  }
+
   // ------------------------------------------------------------------ 1. cruise and ROV
   async function viewCruise(body) {
     state.projects = await api('projects');
     state.vehicles = await api('vehicles');
     const o = state.o;
     body.innerHTML = `
-      <div class="panel pad mb-3">
-        <label class="lab" for="projectPick">Cruise (project)</label>
+      <div class="panel pad mb-3 narrow">
+        <label class="lab" for="projectPick">Cruise</label>
         <div class="d-flex gap-2">
           <select id="projectPick" class="sel"><option value="">Choose a cruise…</option>
-            ${state.projects.map((p) => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)}${p.imported ? ' (already processed: positions imported)' : ''}</option>`).join('')}
+            ${state.projects.map((p) => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)}${p.imported ? ' (positions imported)' : ''}</option>`).join('')}
           </select>
         </div>
-        <div class="d-flex gap-2 mt-2"><input id="newName" class="inp" placeholder="Or start a new cruise: its name"><button class="btn" id="newBtn">Start</button></div>
+        <div class="d-flex gap-2 mt-2"><input id="newName" class="inp" placeholder="Or a new cruise: its name"><button class="btn" id="newBtn">Start</button></div>
       </div>
       ${state.projectId ? `
-      <div class="panel pad">
+      <div class="panel pad narrow">
         ${o.imported ? '<div class="msg warn">This cruise already has positions from an import. MARP will not process those dives again.</div>' : ''}
         <div class="row g-2">
           <div class="col-md-5"><label class="lab" for="vehiclePick">ROV</label>
             <select id="vehiclePick" class="sel">${state.vehicles.map((v) => `<option value="${v.id}" ${o.setup?.vehicleId === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
           <div class="col-md-3"><label class="lab" for="utmZone">UTM zone</label>
             <input id="utmZone" type="number" min="1" max="60" class="inp" value="${o.setup?.utmZone ?? 10}">
-            <div class="muted">Northern California is 10, southern 11. The Hypack header's PRO line says which.</div></div>
-          <div class="col-md-4 d-flex align-items-end"><button class="btn primary w-100" id="saveSetup">Save</button></div>
+            <div class="muted small">10 north, 11 south</div></div>
+          <div class="col-md-4 d-flex align-items-end"><button class="btn primary" id="saveSetup" style="margin-bottom:22px">Save</button></div>
         </div>
-        <div class="muted mt-3" id="versions"></div>
+        <details class="more"><summary>Screen widths</summary><div id="versions" class="mt-1"></div></details>
       </div>` : ''}`;
-    $('projectPick').addEventListener('change', act(async (e) => { state.projectId = Number(e.target.value) || null; state.o = null; await refresh(); await go('cruise'); }));
+    $('projectPick').addEventListener('change', act(async (e) => {
+      state.projectId = Number(e.target.value) || null; state.o = null; await refresh();
+      history.replaceState(null, '', state.projectId ? `?project=${state.projectId}` : location.pathname);
+      await go(state.projectId && state.o?.setup ? 'overview' : 'cruise');
+    }));
     $('newBtn').addEventListener('click', act(async () => { const r = await api('projects', { json: { name: $('newName').value } }); state.projectId = r.id; await refresh(); await go('cruise'); }));
     if (state.projectId) {
       const showVersions = () => {
         const v = state.vehicles.find((x) => x.id === Number($('vehiclePick').value));
         $('versions').innerHTML = v ? (v.versions.length
-          ? `Screen widths for ${esc(v.name)} (forward range times these numbers): ${v.versions.map((x, i) => `${x.from ? `from ${esc(x.from)}` : v.versions[i + 1] ? `before ${esc(v.versions[i + 1].from)}` : 'always'}, mid-screen ${x.mid} and bottom ${x.bottom} (${esc(x.name)})`).join('; ')}. Each dive uses the numbers for its date.`
+          ? `Forward range times: ${v.versions.map((x, i) => `${x.from ? `from ${esc(x.from)}` : v.versions[i + 1] ? `before ${esc(v.versions[i + 1].from)}` : 'always'}, mid-screen ${x.mid}, bottom ${x.bottom}`).join('; ')}. Each dive uses the numbers for its date.`
           : `No screen widths are recorded for ${esc(v.name)} yet; ask the MARP administrator to add them.`) : '';
       };
       $('vehiclePick').addEventListener('change', showVersions); showVersions();
-      $('saveSetup').addEventListener('click', act(async () => { state.o = await api(`projects/${state.projectId}/setup`, { method: 'PUT', json: { vehicleId: Number($('vehiclePick').value), utmZone: Number($('utmZone').value) } }); renderSteps(); await go('tables'); }));
+      $('saveSetup').addEventListener('click', act(async () => { state.o = await api(`projects/${state.projectId}/setup`, { method: 'PUT', json: { vehicleId: Number($('vehiclePick').value), utmZone: Number($('utmZone').value) } }); await refresh(); await go('overview'); }));
     }
   }
 
@@ -392,7 +549,7 @@
   async function viewTables(body) {
     const o = state.o; const t = TABLES[state.table]; const rows = o[state.table];
     body.innerHTML = `
-      <p class="muted">Times are UTC. Paste rows copied from a spreadsheet, upload a CSV, or type rows one at a time. Click a cell in the table to change it. A pasted or uploaded row that matches one already here updates it.</p>
+      <p class="muted">Times are UTC. Click a cell to change it.</p>
       <div class="tabstrip" role="tablist">${Object.entries(TABLES).map(([k, v]) => `<button type="button" role="tab" class="${k === state.table ? 'on' : ''}" data-table="${k}">${v.title} <span class="tag">${o[k].length}</span></button>`).join('')}</div>
       <div class="row g-3">
         <div class="col-12"><div class="panel pad">
@@ -485,7 +642,7 @@
   async function viewFiles(body) {
     const o = state.o;
     body.innerHTML = `
-      <p class="muted">OSD files (one a day, .txt), SM files (one a dive, .out) and, only for dives where SM or OSD was not recorded, the Hypack raw files (.RAW). MARP keeps a copy of every file.</p>
+      <p class="muted">SM (.out) and OSD (.txt) files; Hypack raw (.RAW) only for a dive missing them.</p>
       <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="linkbtn" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
       <div id="filesGrid"></div>`;
     grid($('filesGrid'), [
@@ -659,7 +816,7 @@
     const shiftHours = state.fixKind === 'time_offset' && Number.isFinite(def.seconds) && def.seconds % 3600 === 0;
     const inForce = o.fixSteps.filter((f) => !f.supersededAt && !f.withdrawnAt);
     body.innerHTML = `
-      <p class="muted">A fix corrects what was recorded wrong. It never changes the files or the readings: it is a step applied every time the dives are processed, in the order below, and it keeps who made it and why.</p>
+      <p class="muted">Applied every time the dives are processed, in this order. The files never change.</p>
       <div class="panel pad mb-3" id="fxForm">
         <div class="d-flex justify-content-between align-items-center mb-2">
           <div class="fw-semibold">${editing ? `Edit fix ${inForce.findIndex((f) => f.id === editing.id) + 1}` : 'Add a fix'}</div>
@@ -692,7 +849,7 @@
         </div>
         <div id="fxRules">${ruleRows(def.readings, def.when)}</div>
         <button class="linkbtn mb-2" id="fxAddRule">+ Another condition (every condition must hold)</button>
-        <div class="small muted mb-2">The values tested are the ones cleared. A jump is measured from the last good reading, so the reading back on track after a spike is kept; a change that lasts is not a jump. "Unchanged" keeps the first reading of a run.</div>`}
+        `}
         <div class="row g-2">
           <div class="col-md-9"><label class="lab">${editing ? 'Why it changed' : 'Why'}</label><input id="fxReason" class="inp" placeholder="${state.fixKind === 'time_offset' ? 'e.g. SM clock an hour ahead of the OSD on 7 Oct' : 'e.g. compass stuck on dive 11 after the snag'}"></div>
           <div class="col-md-3" style="align-self:end"><button class="btn primary w-100" id="fxSave">${editing ? 'Save as a new version' : 'Record the fix'}</button></div>
@@ -809,7 +966,7 @@
   async function viewProcess(body) {
     const o = state.o;
     body.innerHTML = `
-      <p class="muted">Turns each dive's raw readings into a clean track, one position per second. Processing a dive again replaces its track; every run is recorded.</p>
+      <p class="muted">One position a second for each dive. Every run is recorded.</p>
       <div class="mb-2"><button class="btn primary sm" id="all">Process every dive not yet processed</button> <span class="muted" id="allStatus"></span></div>
       <div id="processGrid"></div>`;
     const source = new Map(o.dives.map((d) => [d.id, d.lastRun?.source || 'sm_osd']));
@@ -855,8 +1012,7 @@
   async function viewCleaning(body) {
     const flags = await api(`projects/${state.projectId}/cleaning`);
     const byDive = new Map(flags.map((f) => [f.diveId, f]));
-    body.innerHTML = `<p class="muted">Each dive opens on its own cleaning map, in a new window. Select the points that are tracking errors, check the straight line that will replace them, and confirm.
-      On two screens, press <b>Open the seconds table</b> on the map and put that window on the other screen: selecting in either selects in both.</p><div id="cleanGrid"></div>`;
+    body.innerHTML = `<p class="muted">Each dive opens on its own map, in a new window.</p><div id="cleanGrid"></div>`;
     const open = (id) => window.open(`/apps/dashboard/positional-clean.html?dive=${id}`, 'marp-cleaning-map');
     grid($('cleanGrid'), [
       { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 80 },
@@ -889,7 +1045,7 @@
       <h5 class="mt-3">Needs a look</h5>
       <div id="qaWarnings"></div>
       <h5 class="mt-3">Lines at a glance</h5>
-      <p class="muted">Line length and forward range depend on the cruise, so they are shown for you to judge. Click a line to see every check on its dive.</p>
+      <p class="muted">Click a line to see every check on its dive.</p>
       <div id="qaLines"></div>
       <div id="qaDiveDetail"></div>`;
     const showDive = (diveId) => {
@@ -921,14 +1077,15 @@
       .on('rowClick', (e, row) => showDive(row.getData().diveId));
   }
 
-  const VIEWS = { cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, fixes: viewFixes, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
+  const VIEWS = { overview: viewOverview, cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, fixes: viewFixes, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
   $('tutorialButton').addEventListener('click', () => tutorial.toggle());
+  $('changeCruise').addEventListener('click', () => go('cruise'));
   tutorial.button();
   const fromUrl = Number(new URLSearchParams(location.search).get('project'));
   if (fromUrl) state.projectId = fromUrl;
   // ?step= lets the cleaning map send a person back to the step they came from.
   const stepFromUrl = ({ corrections: 'fixes' })[new URLSearchParams(location.search).get('step')] || new URLSearchParams(location.search).get('step');
-  (async () => { try { await refresh(); } catch (e) { showError(e); } await go(fromUrl && VIEWS[stepFromUrl] ? stepFromUrl : 'cruise'); })();
+  (async () => { try { await refresh(); } catch (e) { showError(e); } await go(!fromUrl || !state.o ? 'cruise' : VIEWS[stepFromUrl] ? stepFromUrl : state.o.setup ? 'overview' : 'cruise'); })();
   </script>
 </body>
 </html>
