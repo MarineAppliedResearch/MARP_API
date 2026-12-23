@@ -667,10 +667,14 @@
     card.hidden = false;
     card.innerHTML = `<h5>${clock(second)} UTC</h5><p class="muted small">Fetching every reading…</p>`;
     try {
+      // The boat at this second, for the tether, whether or not its layer is showing.
+      if (!state.shipPts) state.shipPts = await api(`dives/${diveId}/ship`).catch(() => []);
+      if (!state.ship) state.ship = new Map(state.shipPts.map((p) => [p.second, p]));
       const r = await api(`dives/${diveId}/seconds/${second}`);
       if (ask !== readingAsk) return;
       card.innerHTML = readingHtml(r);
-      $('closeReading').onclick = () => { card.hidden = true; state.readingSecond = null; };
+      pinned = state.ship.get(second) || null; pairWith(null);
+      $('closeReading').onclick = () => { card.hidden = true; state.readingSecond = null; pinned = null; pairWith(null); };
     } catch (e) { if (ask === readingAsk) card.innerHTML = `<h5>${clock(second)} UTC</h5><div class="msg warn">${esc(e.message)}</div>`; }
   }
   /** One selected second shows its readings; anything else closes them. */
