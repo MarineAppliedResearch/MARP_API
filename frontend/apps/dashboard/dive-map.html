@@ -555,8 +555,11 @@
         range.habitat = o;
         return range.bindPopup((l) => {
           const all = habitatsAt(l.getPopup().getLatLng() || l.getCenter(), o);
-          return (all.length > 1 ? `<div class="muted small mb-1">${all.length} habitat ranges here</div>` : '')
-            + all.map(habitatHtml).join('<hr style="margin:8px 0;opacity:.3">');
+          if (all.length === 1) return habitatHtml(o);
+          // Several: a list that scrolls inside the popup, at most about half the map high.
+          return `<div class="muted small mb-1">${all.length} habitat ranges here · scroll for more</div>`
+            + `<div style="max-height:${Math.max(220, Math.round(map.getSize().y * 0.5))}px;overflow-y:auto;padding-right:6px">`
+            + all.map(habitatHtml).join('<hr style="margin:8px 0;opacity:.3">') + '</div>';
         }).addTo(layer);
       }
       return drawSpot(o, layer);
