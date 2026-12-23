@@ -127,7 +127,7 @@
         <div class="card" id="readingCard" hidden></div>
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
-        <div class="card"><h5>Key</h5><div class="legend" id="legend"></div></div>
+        <details class="card" id="keyCard"><summary style="cursor:pointer"><h5 style="display:inline">Key</h5></summary><div class="legend" id="legend" style="margin-top:8px"></div></details>
       </aside>
     </div>
   </div>
@@ -220,6 +220,9 @@
   const DEPTH_KEY = 'marp.cleaning.depth';
   const wanted = (key, dflt) => { try { const v = localStorage.getItem(key); return v === null ? dflt : v === 'on'; } catch (e) { return dflt; } };
   const remember = (key, on) => { try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (e) { /* not kept */ } };
+  // The key starts closed, and stays as it was last left.
+  try { $('keyCard').open = localStorage.getItem('marp.cleaning.key') === 'on'; } catch (e) { /* closed */ }
+  $('keyCard').addEventListener('toggle', () => remember('marp.cleaning.key', $('keyCard').open));
   L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'Between lines': betweenLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
     'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
   map.on('overlayadd', (e) => {
