@@ -233,8 +233,8 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.previewCleaning(id(req.params.diveId, 'diveId'), req.body?.seconds, req.body?.bends)));
 
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning', 'Clean seconds: remove them, or set the compass to the track',
-        "`seconds`, an optional `reason`, and `kind`: `remove` (default; the seconds are removed as tracking errors and redrawn as a straight line) or `compass_to_track` (their heading becomes the direction the track is moving). Records one decision covering every stretch, then processes the dive again with it.",
-        step((req) => service.addCleaning(id(req.params.diveId, 'diveId'), { seconds: req.body?.seconds, reason: req.body?.reason, kind: req.body?.kind, bends: req.body?.bends }, userOf(req))));
+        "`seconds`, an optional `reason`, and `kind`: `remove` (default; the seconds are removed as tracking errors and redrawn as a straight line) `compass_to_track` (their heading becomes the direction the track is moving), or `move_point` (one second, put at `to`: `{lat, lon}`). Records one decision covering every stretch, then processes the dive again with it.",
+        step((req) => service.addCleaning(id(req.params.diveId, 'diveId'), { seconds: req.body?.seconds, reason: req.body?.reason, kind: req.body?.kind, bends: req.body?.bends, to: req.body?.to }, userOf(req))));
 
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/:decisionId/withdraw', 'Undo a cleaning decision',
         'The decision is kept, with who undid it and why, and the dive is processed again without it.',

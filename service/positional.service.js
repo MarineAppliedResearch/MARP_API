@@ -20,7 +20,7 @@ const storage = require('./positional-storage.service');
 const { readFile, readLog } = require('./positional-read.service');
 const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf, powerRecords } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
-const { processDive: runDive, applyCleaning, compassToTrack, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
+const { processDive: runDive, applyCleaning, compassToTrack, movePoints, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
 const { FUNCTIONS: FORMULA_FUNCTIONS } = require('./positional-formula');
 const stagesOf = require('./positional-stages');
@@ -661,8 +661,9 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     const settings = { ...DEFAULTS, utmZone: d.utmZone, ...(await settingsFor(d.projectId, did)) };
     return { d, source, version, positions, sensors, powers, errors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
         cleaningIds: [...new Set(cleaning.map((c) => c.id))],
-        removals: cleaning.filter((c) => c.kind !== 'compass_to_track').map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc), via: c.via || null })),
-        compass: cleaning.filter((c) => c.kind === 'compass_to_track').map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })) };
+        removals: cleaning.filter((c) => c.kind === 'remove').map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc), via: c.via || null })),
+        compass: cleaning.filter((c) => c.kind === 'compass_to_track').map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })),
+        moves: cleaning.filter((c) => c.kind === 'move_point').map((c) => ({ second: secondOf(c.start_utc), to: c.via?.[0] || null })) };
 }
 
 /**
@@ -682,6 +683,8 @@ function sensorsFor(source, readings) {
 /** The dive's track from what `gather` found, with the given seconds removed and refilled. */
 function trackOf(g, removals, report = null, compass = g.compass || []) {
     let track = runDive({ positions: g.positions, sensors: g.sensors, window: g.window, settings: g.settings, report });
+    // Moved points first, so a removal beside one is redrawn to meet it.
+    if (g.moves?.length) track = movePoints(track, g.moves);
     if (removals.length) track = applyCleaning(track, removals);
     // After the removals, so the direction is the cleaned track's.
     if (compass.length) track = compassToTrack(track, compass);
@@ -1004,14 +1007,19 @@ function withBends(stretches, bends, zone) {
 }
 
 /** Remove the seconds: record the decision and process the dive again with it. */
-async function addCleaning(did, { seconds, reason = null, kind = 'remove', bends = null }, userId) {
+async function addCleaning(did, { seconds, reason = null, kind = 'remove', bends = null, to = null }, userId) {
     const now = await currentRun(did);
-    if (!['remove', 'compass_to_track'].includes(kind)) throw new StepError(`Unknown cleaning: ${kind}.`);
+    if (!['remove', 'compass_to_track', 'move_point'].includes(kind)) throw new StepError(`Unknown cleaning: ${kind}.`);
     const compass = kind === 'compass_to_track';
-    // Only a removal keeps lines' ends: setting the compass moves nothing.
-    const { stretches, protected: kept } = compass
-        ? { stretches: stretchesOf((Array.isArray(seconds) ? seconds : []).map(Number).filter(Number.isInteger)), protected: [] }
-        : await pick(did, seconds).then(async (p) => ({ ...p, stretches: withBends(p.stretches, bends, (await diveZone(did))) }));
+    const picked = (Array.isArray(seconds) ? seconds : []).map(Number).filter(Number.isInteger);
+    if (kind === 'move_point' && (picked.length !== 1 || !Number.isFinite(Number(to?.lat)) || !Number.isFinite(Number(to?.lon)))) {
+        throw new StepError('Move one point: select it, drag its handle, then move it.');
+    }
+    // Only a removal keeps lines' ends: setting the compass or moving a point takes none away.
+    const { stretches, protected: kept } = kind === 'move_point'
+        ? { stretches: [{ start: picked[0], end: picked[0], via: [latLonToUtm(Number(to.lat), Number(to.lon), await diveZone(did))] }], protected: [] }
+        : compass ? { stretches: stretchesOf(picked), protected: [] }
+            : await pick(did, seconds).then(async (p) => ({ ...p, stretches: withBends(p.stretches, bends, (await diveZone(did))) }));
     if (!stretches.length) throw new StepError('Select the seconds first.');
     const decisionId = await sequelize.transaction(async (t) => {
         const [row] = await q(`INSERT INTO cleaning_decisions (dive_id, kind, reason, created_by_user_id, made_on_run_id)
@@ -1024,7 +1032,7 @@ async function addCleaning(did, { seconds, reason = null, kind = 'remove', bends
         return row.id;
     });
     try {
-        const what = compass ? 'compass set to track on' : 'removed';
+        const what = kind === 'move_point' ? 'moved a point in' : compass ? 'compass set to track on' : 'removed';
         const result = await processDive(did, { source: now.source, reason: `Cleaning: ${what} ${stretches.length} stretch${stretches.length === 1 ? '' : 'es'} (decision ${decisionId})` }, userId);
         // The person approved the preview, which used today's corrections and settings -- exactly what
         // this run used. So that run, not the one on screen before, is what later changes are measured from.

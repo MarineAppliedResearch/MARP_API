@@ -31,3 +31,13 @@ test('a bent stretch inside an earlier straight removal joins that removal\'s fi
     expect(out.get(3).x).toBeCloseTo(0, 5);
     expect(out.get(7).x).toBeCloseTo(0, 5);
 });
+
+test('a moved point goes where it was dragged, and a removal beside it is redrawn to meet it', () => {
+    const { movePoints } = require('../service/positional-process');
+    const moved = movePoints(track(), [{ second: 0, to: { x: 6, y: 0 } }]);
+    expect(moved.get(0)).toMatchObject({ x: 6, y: 0, origin: 'cleaned' });
+    expect(track().get(0).x).toBe(0); // the input is not changed
+    // Seconds 1-3 removed: the fill runs from the moved point to second 4.
+    const out = applyCleaning(moved, [{ start: 1, end: 3 }]);
+    expect(out.get(2).x).toBeCloseTo(3, 5);
+});

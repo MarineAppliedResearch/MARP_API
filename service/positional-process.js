@@ -524,6 +524,23 @@ function compassToTrack(track, stretches, { windowS = 10, minMoveM = 0.5 } = {})
     return out;
 }
 
+/**
+ * Points moved by hand on the map: each named second is put where it was dragged ({x, y}, UTM).
+ * Applied before removals, so a line redrawn beside a moved point joins it.
+ *
+ * @param {Map<number, object>} track
+ * @param {{second: number, to: {x: number, y: number}}[]} moves
+ * @returns {Map<number, object>} A new track.
+ */
+function movePoints(track, moves) {
+    const out = new Map(track);
+    for (const m of moves) {
+        const r = out.get(m.second);
+        if (r && m.to && Number.isFinite(m.to.x) && Number.isFinite(m.to.y)) out.set(m.second, { ...r, x: m.to.x, y: m.to.y, origin: 'cleaned' });
+    }
+    return out;
+}
+
 /** Latitude and longitude for each second of a track, from its smoothed UTM position. */
 function withLatLon(track, utmZone) {
     for (const r of track.values()) {
@@ -536,5 +553,5 @@ function withLatLon(track, utmZone) {
 
 module.exports = {
     DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, exactOf, atEachSecond, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
-    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, alongCurve, compassToTrack, withLatLon,
+    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, alongCurve, compassToTrack, movePoints, withLatLon,
 };

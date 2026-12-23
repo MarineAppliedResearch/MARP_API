@@ -98,7 +98,7 @@
     .topstatus .status-row { display: flex; align-items: center; gap: 8px; margin: 0; }
     .topstatus p { margin: 0 !important; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .topstatus .row-btns { margin-top: 0; flex-wrap: nowrap; }
-    .topstatus #markNote { width: 200px; }
+    .topstatus #markNote, .topstatus #unmarkWhy { width: 220px; }
   </style>
 </head>
 <body>
@@ -306,6 +306,8 @@
       fillColor: held ? (seg.type === 'stop' ? C.stop : C.pull) : off && !byDepth ? C.between : colour,
       fillOpacity: row.origin === 'cleaned' ? 0 : filled ? 0.45 : 0.95,
       opacity: 1,
+      // A second the altimeter lost the bottom: a grey ring of its own, not a dot beside the track.
+      ...(state.lostBottom?.has(row.second) && !held ? { stroke: true, color: C.between, weight: 2 } : {}),
     };
   }
 
@@ -354,7 +356,7 @@
     const changed = new Set([...state.selected, ...next].filter((s) => state.selected.has(s) !== next.has(s)));
     state.selected = next;
     // Bends belong to the stretches of one selection.
-    if (changed.size) state.bends = new Map();
+    if (changed.size) { state.bends = new Map(); state.moveTo = null; }
     restyle(changed);
     if (tell) channel.postMessage({ type: 'select', diveId, seconds: [...next], from: me });
     schedulePreview();
@@ -418,9 +420,15 @@
 
   // ------------------------------------------------------------------ preview and confirm
   let previewTimer = null; let previewAsk = 0;
+  /** The one selected second, when it is a line's first or last point: the one that can be dragged. */
+  function endPointPicked() {
+    const s = state.selected.size === 1 ? [...state.selected][0] : null;
+    return s !== null && state.lineEnds?.has(s) ? s : null;
+  }
   function schedulePreview() {
     clearTimeout(previewTimer); previewLayer.clearLayers(); state.preview = null; renderSelection();
-    if (!state.selected.size) return;
+    // A line end is never removed, so there is no line to preview: it is moved instead.
+    if (!state.selected.size || endPointPicked() !== null) return;
     previewTimer = setTimeout(preview, 250);
   }
   const bendsJson = () => Object.fromEntries([...(state.bends || new Map())].filter(([, v]) => v.length));
@@ -505,8 +513,46 @@
       }
     });
   }
+  // The handle a line end is dragged by.
+  const moveLayer = L.featureGroup().addTo(map);
+  function renderMove(card, s) {
+    const row = state.bySecond.get(s);
+    const onLine = state.view.track.filter((r) => r.line === row.line && r.lat !== null);
+    const which = onLine[0]?.second === s ? 'first' : 'last';
+    const at = state.moveTo || { lat: row.lat, lon: row.lon };
+    const moved = state.moveTo ? metres({ lat: row.lat, lon: row.lon }, state.moveTo) : 0;
+    card.innerHTML = `<h5>Line ${esc(row.line)}'s ${which} point · ${clock(s)} UTC</h5>
+      <p class="small muted" style="margin:0 0 8px">A line's first and last points are never removed. <i class="bi bi-arrows-move"></i> Drag the white handle to where it should be.</p>
+      ${state.moveTo ? `<p class="small" style="margin:0 0 8px">Moves it ${moved.toFixed(1)} m.</p>` : ''}
+      <label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: tracking jumped at the start of the line">
+      <div class="row-btns"><button class="btn primary" type="button" id="moveBtn" ${state.moveTo ? '' : 'disabled'}><i class="bi bi-check2"></i> Move this point here</button>
+        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
+    moveLayer.clearLayers();
+    L.marker([at.lat, at.lon], { draggable: true, zIndexOffset: 1000, icon: L.divIcon({ className: '', html: '<div class="bend-handle"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
+      .bindTooltip('Drag to where this point should be', { direction: 'top', offset: [0, -8] })
+      .on('drag', (e) => { const ll = e.target.getLatLng(); state.moveTo = { lat: ll.lat, lon: ll.lng }; dragLine.setLatLngs([[row.lat, row.lon], ll]); })
+      .on('dragend', () => renderSelection())
+      .on('click', (e) => L.DomEvent.stopPropagation(e))
+      .addTo(moveLayer);
+    const dragLine = L.polyline(state.moveTo ? [[row.lat, row.lon], [at.lat, at.lon]] : [], { color: C.pick, weight: 2, dashArray: '4 4', interactive: false }).addTo(moveLayer);
+    $('clearSel').onclick = () => setSelection(new Set());
+    $('moveBtn').onclick = act(async () => {
+      $('moveBtn').disabled = true; $('moveBtn').textContent = 'Moving and processing again…';
+      try { await api(`dives/${diveId}/cleaning`, { json: { seconds: [s], reason: $('reason').value, kind: 'move_point', to: state.moveTo } }); }
+      finally { if ($('moveBtn')) $('moveBtn').disabled = false; }
+      state.selected = new Set(); state.moveTo = null; moveLayer.clearLayers();
+      channel.postMessage({ type: 'changed', diveId, from: me });
+      channel.postMessage({ type: 'select', diveId, seconds: [], from: me });
+      await load({ keepView: true });
+    });
+    renderReading();
+  }
+
   function renderSelection() {
     const card = $('selectionCard');
+    const endPoint = endPointPicked();
+    if (endPoint !== null) { renderMove(card, endPoint); return; }
+    moveLayer.clearLayers();
     if (!state.selected.size) {
       card.innerHTML = `<p class="muted small" style="margin:0">Click a point to see its readings. To remove a tracking error, select it: drag a box, or click the first point and <kbd>Shift</kbd>-click the last.</p>`;
       renderReading();
@@ -580,7 +626,7 @@
     const ds = state.view.decisions;
     const active = ds.filter((d) => !d.withdrawnAt); const undone = ds.filter((d) => d.withdrawnAt);
     const one = (d) => `<div class="decision${d.withdrawnAt ? ' undone' : ''}" data-id="${d.id}">
-        <div>${d.kind === 'compass_to_track' ? '<i class="bi bi-compass"></i> Compass set to track · ' : '<i class="bi bi-eraser"></i> Removed · '}<b>${d.seconds} second${d.seconds === 1 ? '' : 's'}</b> in ${d.stretches.length} stretch${d.stretches.length === 1 ? '' : 'es'}${d.lines.length ? ` · line${d.lines.length === 1 ? '' : 's'} ${d.lines.map(esc).join(', ')}` : ''}</div>
+        <div>${d.kind === 'move_point' ? '<i class="bi bi-arrows-move"></i> Moved a point · ' : d.kind === 'compass_to_track' ? '<i class="bi bi-compass"></i> Compass set to track · ' : '<i class="bi bi-eraser"></i> Removed · '}<b>${d.seconds} second${d.seconds === 1 ? '' : 's'}</b> in ${d.stretches.length} stretch${d.stretches.length === 1 ? '' : 'es'}${d.lines.length ? ` · line${d.lines.length === 1 ? '' : 's'} ${d.lines.map(esc).join(', ')}` : ''}</div>
         <div class="who">${esc(d.createdBy || 'unknown')} · ${when(d.createdAt)}${d.reason ? ` · ${esc(d.reason)}` : ''}</div>
         ${d.withdrawnAt ? `<div class="who">Undone by ${esc(d.withdrawnBy || 'unknown')} · ${when(d.withdrawnAt)}${d.withdrawnReason && d.withdrawnReason !== 'Undone' ? ` · ${esc(d.withdrawnReason)}` : ''}</div>` : ''}
         ${d.changed.length ? `<div class="warn-text mt-1"><i class="bi bi-exclamation-triangle"></i> Needs another look: ${esc(d.changed.join(', and '))} after this was made.</div>` : ''}
@@ -636,6 +682,7 @@
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.white}" stroke-width="8" stroke-opacity=".25"/><circle cx="4" cy="8" r="3" fill="${C.white}" stroke="${C.ground}" stroke-width="1.5"/></svg><span>Stop, pull or off transect (labelled)</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="${C.place}" stroke-width="2.5"/></svg><span>A place to look</span>
+      ${arrow(C.lines[0], C.between, 2)}<span>Altimeter lost the bottom</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="1.5" stroke-dasharray="4 3"/></svg><span>Boat (ship GPS)</span>
       ${arrow(C.boat, C.ground, 1)}<span>Boat heading (every 30 s)</span>
       <svg width="16" height="16"><rect x="2" y="3" width="12" height="10" fill="#ef4444" fill-opacity=".15" stroke="#ef4444" stroke-width="1.5"/></svg><span>MPA zone (SMR red, SMCA amber, SMP violet)</span>
@@ -710,7 +757,7 @@
     for (const p of all) {
       const pts = state.view.track.filter((r) => r.second >= p.start && r.second <= p.end && r.lat !== null).map((r) => [r.lat, r.lon]);
       if (!pts.length) continue;
-      if (p.kind === 'bottom') { L.circleMarker(pts[0], { radius: 4, color: C.ground, weight: 1.5, fillColor: C.raw, fillOpacity: 1 }).bindTooltip(`${p.from} · altimeter lost the bottom`).addTo(placesLayer); continue; }
+      if (p.kind === 'bottom') continue; // ringed on the track itself
       const tip = `${p.from}–${p.to} · ${p.words} · ${p.seconds} s`;
       L.polyline(pts.length > 1 ? pts : [pts[0], pts[0]], { color: C.place, weight: 16, opacity: 0.35, lineCap: 'round' })
         .bindTooltip(tip, { sticky: true }).on('click', () => goPlace(look.indexOf(p))).addTo(placesLayer);
@@ -729,7 +776,7 @@
     card.innerHTML = `<div class="status-row"><h5 style="margin:0" title="Where the compass, the altimeter or the video disagree with the track. Worked out on every processing; nothing changes the data.">Places to look <span class="muted">(${look.length})</span></h5>
         <span><button class="btn sm" id="plPrev" title="Previous" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-left"></i></button> <button class="btn sm" id="plNext" title="Next" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-right"></i></button></span></div>
       <div style="max-height:220px;overflow:auto;margin-top:6px">${look.map((p, i) => `<div class="place${i === placeAt ? ' on' : ''}" data-place="${i}" title="${esc(PLACE_TIPS[p.words] || '')}"><span>${p.from} ${p.line ? `· line ${esc(p.line)}` : ''}</span><span class="muted">${p.seconds} s</span><span class="muted">${esc(p.words)}</span></div>`).join('')}</div>
-      ${bottom ? `<p class="small muted" style="margin:6px 0 0" title="${esc(PLACE_TIPS['altimeter lost the bottom'])}">Altimeter lost the bottom ${bottom} time${bottom === 1 ? '' : 's'} (grey dots)</p>` : ''}
+      ${bottom ? `<p class="small muted" style="margin:6px 0 0" title="${esc(PLACE_TIPS['altimeter lost the bottom'])}">Altimeter lost the bottom ${bottom} time${bottom === 1 ? '' : 's'} (grey rings on the track)</p>` : ''}
       ${vWords ? `<p class="small muted" style="margin:6px 0 0"><i class="bi bi-camera-video"></i> ${esc(vWords)}</p>` : ''}`;
     card.querySelectorAll('[data-place]').forEach((el) => { el.onclick = () => goPlace(Number(el.dataset.place)); });
     if ($('plPrev')) $('plPrev').onclick = () => goPlace(placeAt <= 0 ? look.length - 1 : placeAt - 1);
@@ -757,10 +804,10 @@
       card.innerHTML = `<div class="status-row"><span class="st" data-state="issues"><span class="dot"></span>Look again</span>
         <button class="btn sm primary" type="button" id="markClean">Still cleaned</button></div>
         <p class="small warn-text" style="margin:6px 0 0">Marked cleaned by ${esc(c.markedBy || 'someone')}, ${when(c.markedAt)}, but ${esc(c.changed.join(', and '))} since.</p>
-        <button class="linkbtn" type="button" id="unmarkClean">Take the mark back</button>`;
+        <button class="btn sm" type="button" id="unmarkClean" title="The mark is kept in the record, with who took it back and why"><i class="bi bi-arrow-counterclockwise"></i> Mark not cleaned</button>`;
     } else {
       card.innerHTML = `<div class="status-row"><span class="st" data-state="done"><span class="dot"></span>Cleaned</span>
-        <button class="linkbtn" type="button" id="unmarkClean">Take the mark back</button></div>
+        <button class="btn sm" type="button" id="unmarkClean" title="The mark is kept in the record, with who took it back and why"><i class="bi bi-arrow-counterclockwise"></i> Mark not cleaned</button></div>
         <p class="small muted" style="margin:6px 0 0">By ${esc(c.markedBy || 'someone')}, ${when(c.markedAt)}${c.note ? ` · ${esc(c.note)}` : ''}</p>`;
     }
     if ($('markClean')) $('markClean').onclick = () => {
@@ -774,12 +821,17 @@
         renderStatus();
       });
     };
-    if ($('unmarkClean')) $('unmarkClean').onclick = act(async () => {
-      const reason = prompt('Why is the mark taken back? It stays in the record.');
-      if (reason === null) return;
-      await api(`dives/${diveId}/cleaned/withdraw`, { json: { reason } });
-      state.view.cleaned = null; renderStatus();
-    });
+    // Taking the mark back, when the dive turns out not to be clean: asked why, in the bar.
+    if ($('unmarkClean')) $('unmarkClean').onclick = () => {
+      $('unmarkClean').insertAdjacentHTML('afterend', `<div class="row-btns" id="unmarkForm"><input class="inp" id="unmarkWhy" placeholder="Why it is not cleaned (kept with the record)">
+        <button class="btn sm primary" type="button" id="unmarkGo">Mark not cleaned</button><button class="btn sm" type="button" id="unmarkCancel">Cancel</button></div>`);
+      $('unmarkClean').disabled = true; $('unmarkWhy').focus();
+      $('unmarkCancel').onclick = renderStatus;
+      $('unmarkGo').onclick = act(async () => {
+        await api(`dives/${diveId}/cleaned/withdraw`, { json: { reason: $('unmarkWhy').value } });
+        state.view.cleaned = null; channel.postMessage({ type: 'changed', diveId, from: me }); renderStatus();
+      });
+    };
   }
 
   // ------------------------------------------------------------------ every reading at one second
@@ -833,7 +885,7 @@
         ${x.fixed.length ? `<div class="fixed"><i class="bi bi-wrench"></i> changed by a fix: ${x.fixed.map((k) => esc(NAMES[k] || k)).join(', ')}</div>` : ''}</div>`).join('')}` : '');
     return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
       <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
-        · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+        · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'move_point' ? 'moved' : r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
       ${r.segment?.notes ? `<p class="small" style="margin:0 0 4px"><i class="bi bi-sticky"></i> <b>${esc(({ stop: 'Stop', pull: 'Pull', off: 'Off transect', sample: 'Sample', snag: 'Snag' })[r.segment.type] || r.segment.type)} note:</b> ${esc(r.segment.notes)}</p>` : ''}
       ${r.lineNote ? `<p class="small" style="margin:0 0 4px"><i class="bi bi-sticky"></i> <b>Line ${esc(r.line)} note:</b> ${esc(r.lineNote)}</p>` : ''}
       ${speedAt(state.bySecond, r.second) !== null ? `<p class="small" style="margin:0 0 4px" title="From two seconds before to two after"><i class="bi bi-speedometer2"></i> ROV ${speedText(speedAt(state.bySecond, r.second))}${speedAt(state.ship, r.second) !== null ? ` · boat ${speedText(speedAt(state.ship, r.second))}` : ''}</p>` : ''}
@@ -1032,6 +1084,8 @@
     state.view = v;
     state.bySecond = new Map(v.track.map((r) => [r.second, r]));
     state.lineColour = new Map(v.lines.map((l, i) => [l.label, C.lines[i % C.lines.length]]));
+    // The seconds the altimeter lost the bottom, ringed grey on the track.
+    state.lostBottom = new Set((v.places?.list || []).filter((p) => p.kind === 'bottom').flatMap((p) => Array.from({ length: p.end - p.start + 1 }, (_, k) => p.start + k)));
     // Each line's first and last second with a position: ringed in red on the map.
     state.lineEnds = new Set();
     for (const l of v.lines) {
