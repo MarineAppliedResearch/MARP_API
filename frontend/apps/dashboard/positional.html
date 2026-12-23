@@ -267,6 +267,14 @@
     .vidline .bar { width: 100%; min-width: 80px; }
     .vidline.total { grid-template-columns: 74px auto 1fr auto; }
     #vidLines { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+    /* ---- the dive's recordings, found on the video server by name: the list, line cover, and adding by hand */
+    .recs { display: grid; gap: 3px; max-height: 200px; overflow: auto; font-size: 12px; }
+    .rec { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center; }
+    .rec .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); }
+    .rec .muted { white-space: nowrap; }
+    .rec .inp { width: 150px; font-size: 11.5px; padding: 2px 6px; }
+    .cover { display: flex; flex-wrap: wrap; gap: 4px; }
+    .cover .tag.none { color: var(--amber-300); border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); }
     details.more { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
     details.more summary { cursor: pointer; color: var(--cyan-300); }
 
@@ -1534,6 +1542,62 @@
       await api(`projects/${state.projectId}/video`, { json: { lines: [{ diveId: d.diveId, label: b.dataset.readLine }], again: true } }); await refreshVideo();
     })));
   }
+  // ---- the dive's recordings: found on the video server by file name, or added by hand (2026-12-23)
+  const CLOCK_WORD = { 'file-name': 'name', entered: 'typed', synced: 'synced' };
+  const CLOCK_TIP = { 'file-name': 'from its file name', entered: 'typed in', synced: 'read off the picture' };
+  /** A UTC moment as the person types it: 2025-10-13 23:25:19. */
+  const utcText = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 19) : '');
+  const lengthText = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
+  /** The Video box's recordings, line cover and by-hand search, for the open dive. */
+  function wireRecordings(d) {
+    const draw = (r) => {
+      if (!$('recList') || state.procPick?.dive !== d.id) return;
+      $('recCover').innerHTML = r.lines.map((l) => {
+        const pct = Math.round(l.covered * 100);
+        return `<span class="tag ${pct ? '' : 'none'}" title="Line ${esc(l.label)}: ${pct}% under a forward recording on the video server">${pct ? '' : '<i class="bi bi-camera-video-off"></i> '}${esc(l.label)} · ${pct}%</span>`;
+      }).join('');
+      $('recList').innerHTML = r.recordings.length ? r.recordings.map((x) => `<div class="rec" title="${esc(x.name)} · clock ${esc(CLOCK_TIP[x.clockFrom] || x.clockFrom || '')}${x.setBy ? ` · ${esc(x.setBy)}` : ''}${x.setAt ? ` · ${when(x.setAt).slice(0, 16)}` : ''}${x.inServer ? '' : ' · not found on the video server'}">
+          <i class="bi bi-${x.inServer ? (x.forward ? 'camera-video' : 'camera') : 'exclamation-triangle warn-text'}"></i><span class="nm">${esc(x.name)}</span>
+          <span class="muted">${utcText(x.start).slice(11)}</span><span class="muted">${lengthText(x.lengthS)}</span><span class="tag">${esc(CLOCK_WORD[x.clockFrom] || x.clockFrom || '')}</span></div>`).join('')
+        : '<span class="needs">None</span>';
+    };
+    const load = async () => { const r = await api(`dives/${d.id}/recordings`); (state.recs ||= {})[d.id] = r; draw(r); };
+    if (state.recs?.[d.id]) draw(state.recs[d.id]);
+    load().catch((e) => { if ($('recList')) $('recList').innerHTML = `<span class="warn-text" title="${esc(e.message)}"><i class="bi bi-exclamation-triangle"></i></span>`; });
+    $('findRecs').addEventListener('click', act(async () => {
+      $('findRecs').disabled = true;
+      try {
+        const r = await api(`dives/${d.id}/recordings/find`, { json: {} });
+        $('runStatus').textContent = `Dive ${d.dive}: ${r.found} found, ${r.added.length} added${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}${r.failed.length ? `, ${r.failed.length} not added` : ''}`;
+        await load(); await refreshVideo();
+      } finally { if ($('findRecs')) $('findRecs').disabled = false; }
+    }));
+    $('addRecOpen').addEventListener('click', () => { $('recAdd').hidden = !$('recAdd').hidden; if (!$('recAdd').hidden) $('recQ').focus(); });
+    const search = act(async () => {
+      const found = await api(`recordings/search?q=${encodeURIComponent($('recQ').value.trim())}`);
+      $('recFound').innerHTML = found.length ? found.map((x, i) => {
+        // The clock MARP has, else the one the name gives; changing it sends a typed start.
+        const shown = utcText(x.start || x.suggestedStart);
+        return `<div class="rec" title="${esc(x.name)}${x.recording ? '' : ' · not named as a camera recording: check the start'}${x.clockFrom ? ` · clock ${esc(CLOCK_TIP[x.clockFrom] || x.clockFrom)}` : ''}">
+          <i class="bi bi-${x.recording ? 'camera-video' : 'scissors'}"></i><span class="nm">${esc(x.name)}</span><span class="muted">${lengthText(x.lengthS)}</span>
+          <input class="inp" data-rec-start="${i}" value="${esc(shown)}" data-shown="${esc(shown)}" placeholder="start, UTC" title="When it started, UTC: 2025-10-13 23:25:19">
+          <button class="btn sm" data-rec-add="${i}" title="Add to dive ${esc(d.dive)}"><i class="bi bi-plus-lg"></i></button></div>`;
+      }).join('') : '<span class="needs">None</span>';
+      $('recFound').querySelectorAll('[data-rec-add]').forEach((b) => b.addEventListener('click', act(async () => {
+        const x = found[Number(b.dataset.recAdd)]; const inp = $('recFound').querySelector(`[data-rec-start="${b.dataset.recAdd}"]`);
+        const typed = inp.value.trim();
+        const body = { videoSource: x.name };
+        // Only a changed start is sent: unchanged, the server keeps MARP's clock or uses the name's.
+        if (typed && typed !== inp.dataset.shown) body.start = typed;
+        const r = await api(`dives/${d.id}/recordings`, { json: body });
+        $('runStatus').textContent = r.kept ? `${r.added}: clock kept` : `${r.added} added${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}`;
+        await load(); await refreshVideo(); await search();
+      })));
+    });
+    $('recSearch').addEventListener('click', search);
+    $('recQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+  }
+
   async function refreshVideo() {
     state.vid = await api(`projects/${state.projectId}/video`).catch(() => state.vid);
     drawVideoBars();
@@ -1598,7 +1662,14 @@
         ${timeline}
         ${s.key === 'marks' ? `<div class="vidlines"><div class="d-flex justify-content-between align-items-center"><span class="small" title="The forward camera, read line by line; its places appear as each line is done"><i class="bi bi-camera-video"></i> Video</span>
           <button class="btn sm" id="readDive" title="Read every line of this dive that has not been read"><i class="bi bi-play"></i> Read this dive</button></div>
-          <div id="vidLines"></div></div>` : ''}
+          <div id="vidLines"></div>
+          <div class="d-flex justify-content-between align-items-center"><span class="small" title="Recordings MARP has a clock for inside this dive. Found on the video server by file name, on every processing, with the clock the name gives"><i class="bi bi-film"></i> Recordings</span>
+            <span class="d-flex gap-2"><button class="btn sm" id="findRecs" title="Search the video server for this dive's recordings and add the missing ones, with the clock in their names. Lines they cover are read again"><i class="bi bi-search"></i> Find on the video server</button>
+            <button class="btn sm icon" id="addRecOpen" title="Add a recording by hand"><i class="bi bi-plus-lg"></i></button></span></div>
+          <div id="recCover" class="cover"></div>
+          <div id="recList" class="recs"></div>
+          <div id="recAdd" hidden><div class="d-flex gap-2"><input class="inp" id="recQ" placeholder="File name" title="At least three letters of the file name"><button class="btn sm" id="recSearch"><i class="bi bi-search"></i></button></div>
+            <div id="recFound" class="recs mt-1"></div></div></div>` : ''}
         <div>${(x.findings || []).map((f) => `<div class="check">${ICON[f.status] || ''}<span>${esc(f.text)}${f.at ? ` <a href="${mapAt(f.at)}" target="marp-cleaning-map" title="Open the map at ${hms(f.at)}"><i class="bi bi-geo-alt"></i></a>` : ''}</span></div>`).join('')}</div>
         ${setting}
 
@@ -1612,6 +1683,7 @@
     $('closePanel')?.addEventListener('click', () => box.classList.remove('open'));
     $('readDive')?.addEventListener('click', act(async () => { await api(`projects/${state.projectId}/video`, { json: { diveIds: [d.id] } }); await refreshVideo(); }));
     drawVideoBars();
+    if ($('recList')) wireRecordings(d);
     $('looked')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/stages/${s.key}/review`, { json: {} }); await go('process'); }));
     $('runOne')?.addEventListener('click', act(async () => {
       $('runOne').disabled = true; $('runOne').textContent = 'Running…';

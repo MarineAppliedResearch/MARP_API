@@ -10697,6 +10697,46 @@
         }
       }
     },
+    "/v2/positional/projects/{projectId}/shapes": {
+      "get": {
+        "summary": "A cruise's files grouped by the shape of their lines",
+        "description": "One group per kind of file and number of fields on its lines, each read with its own mapping: its files, how many are read, and the mappings they were read with. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's files grouped by the shape of their lines"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/files/preview": {
+      "post": {
+        "summary": "Read files with a mapping, storing nothing",
+        "description": "`fileIds`, `kind` (sm or osd) and `fields` (`{fieldCount, fields: {reading: field number}}`). Figures for each reading, the problems each kind of line has, whether time goes forward, and the first lines as MARP would read them. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read files with a mapping, storing nothing"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/positional/files/read": {
       "post": {
         "summary": "Read files with a column mapping",
@@ -11349,6 +11389,26 @@
         }
       }
     },
+    "/v2/positional/projects/{projectId}/queries/formula-check": {
+      "post": {
+        "summary": "Check a formula as it is typed",
+        "description": "`table` (position or sensors), `column` and `formula`. What saving it would say is wrong, as `problem`, or null. Nothing is run or stored. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Check a formula as it is typed"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/positional/projects/{projectId}/fix-steps/{stepId}/move": {
       "post": {
         "summary": "Move a fix step earlier or later",
@@ -11397,6 +11457,84 @@
         "responses": {
           "200": {
             "description": "Read the video for lines, dives or the whole cruise"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/recordings": {
+      "get": {
+        "summary": "A dive's recordings",
+        "description": "Every recording MARP has a clock for inside the dive: its name, start, where the clock came from and who set it, and whether the video server has it. Each survey line with the share of it (0-1) a forward recording covers. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A dive's recordings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a recording to a dive by hand",
+        "description": "`videoSource`: the file name, as the search gave it. `start` (UTC): when it started, for a name with no time, or to correct a clock; without it, the name's time is used and a clock MARP already has is kept. Refused when the start puts it outside the dive. Lines it covers are queued to be read again. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Add a recording to a dive by hand"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/recordings/find": {
+      "post": {
+        "summary": "Find a dive's recordings on the video server",
+        "description": "Searches the video server by the day in recordings' names. Each camera recording (`YYYYMMDD_HHMMSS_Camera.ext`) the dive falls in, and MARP has no clock for, is added with its name's clock, set by you; lines an added forward recording covers are queued to be read again. Processing a dive does the same. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Find a dive's recordings on the video server"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/recordings/search": {
+      "get": {
+        "summary": "Search the video server for a recording",
+        "description": "`q`: at least three letters of the file name. Each match with its length, the start its name suggests, and the clock MARP has for it, if any. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Search the video server for a recording"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
