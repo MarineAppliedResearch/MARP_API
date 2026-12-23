@@ -383,7 +383,10 @@
     function drawDepthLine(feature, group, weight, onClick) {
       const c = feature.geometry.coordinates;
       const depths = feature.properties.depths;
-      let run = [[c[0][1], c[0][0]]];
+      // The open dive's line leaves out what is hidden: stops, pulls and offs, or between lines.
+      const times = feature === activeDiveTrack ? feature.properties.times : null;
+      const hidden = (i) => times && hiddenAt(times[i]);
+      let run = hidden(0) ? [] : [[c[0][1], c[0][0]]];
       let band = bandOf(depths[0]);
       const flush = () => {
         if (run.length < 2) return;
@@ -391,12 +394,37 @@
           .on('click', (e) => onClick(e)).addTo(group);
       };
       for (let i = 1; i < c.length; i++) {
+        if (hidden(i)) { flush(); run = []; continue; }
         const b = bandOf(depths[i]);
         run.push([c[i][1], c[i][0]]);
         if (b !== band) { flush(); run = [[c[i][1], c[i][0]]]; band = b; }
       }
       flush();
     }
+    // Like the cleaning map: stops, pulls and offs, and what is between lines, can be hidden on the
+    // open dive. Each is a layer that draws nothing itself; turning it off hides those moments.
+    const segLayer = L.featureGroup();
+    const betweenLayer = L.featureGroup();
+    let activeSegments = [];
+    const remembered = (key) => { try { return localStorage.getItem(key) !== 'off'; } catch (e) { return true; } };
+    if (remembered('marp.diveMap.segments')) segLayer.addTo(map);
+    if (remembered('marp.diveMap.between')) betweenLayer.addTo(map);
+    function hiddenAt(t) {
+      if (!activeDiveId) return false;
+      const ms = new Date(t).getTime();
+      if (!map.hasLayer(segLayer) && activeSegments.some((g) => ms >= new Date(g.startUtc).getTime() && ms <= new Date(g.endUtc).getTime())) return true;
+      if (!map.hasLayer(betweenLayer) && ![...activeTransects.values()].some((f) => ms >= new Date(f.properties.startUtc).getTime() && ms <= new Date(f.properties.endUtc).getTime())) return true;
+      return false;
+    }
+    function redrawHidden() {
+      for (const x of depthLines) if (x.feature === activeDiveTrack) { x.layer.clearLayers(); drawDepthLine(x.feature, x.layer, x.weight, x.onClick); }
+      renderObservations(true);
+    }
+    map.on('overlayadd overlayremove', (e) => {
+      if (e.layer !== segLayer && e.layer !== betweenLayer) return;
+      try { localStorage.setItem(e.layer === segLayer ? 'marp.diveMap.segments' : 'marp.diveMap.between', e.type === 'overlayadd' ? 'on' : 'off'); } catch (err) { /* not kept */ }
+      redrawHidden();
+    });
 
     const depthLegend = L.control({ position: 'bottomleft' });
     depthLegend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.id = 'depthLegend'; return d; };
@@ -519,7 +547,7 @@
     const obsMarkers = new Map();   // observation id -> its layer, while drawn
     function renderObservations(force = false) {
       const hint = document.getElementById('obsHint');
-      const placed = diveObservations.filter((o) => o.lat !== null);
+      const placed = diveObservations.filter((o) => o.lat !== null && !hiddenAt(o.observedUtc));
       const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
       if (!want) {
         obsLayer.clearLayers(); obsDrawn = false;
@@ -649,7 +677,8 @@
       BASEMAPS,
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
         'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Sites': siteLayer,
-        'Observations (zoom in)': obsLayer, 'Query matches': hitLayer },
+        'Observations (zoom in)': obsLayer, 'Query matches': hitLayer,
+        'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer },
       // Folded into a button on a phone, where the open list would cover most of the map.
       { collapsed: phone.matches }).addTo(map);
     L.control.scale({ imperial: false }).addTo(map);
@@ -1241,6 +1270,7 @@
         getJson(`/api/v2/position/dives/${diveId}/observations`).catch(() => []),
       ]);
       diveObservations = observations;
+      activeSegments = fc.segments || [];
       obsDrawn = false;
       closeOpen();
       setSheetSummary(`Dive ${d.diveNumber} · ${d.projectName}`);
