@@ -336,6 +336,32 @@ function zoneFromHypackHeader(text) {
     return { zone, south: falseN === 10000000, centralMeridian: cm };
 }
 
+/**
+ * Which kind of raw file this is, from what is in it rather than its name (2026-12-23), so a whole
+ * folder can be dropped in and anything else left out. The page uses the same rules (KIND_RULES)
+ * on the first part of each file before uploading it.
+ *
+ * - Hypack raw: its header starts `FTP`, with `VER`, `DEV` or `POS` records.
+ * - OSD: lines starting `$PDOEC,`.
+ * - SM: lines starting with a date (M/D/YYYY or YYYY/M/D), then a time and many fields, space-separated.
+ * - An empty `.out` file is an SM file with nothing in it; any other empty file is nothing.
+ *
+ * @param {string} name - The file name.
+ * @param {string} head - The start of the file (a few tens of kilobytes is plenty).
+ * @returns {'sm'|'osd'|'hypack'|null} null for a file that is none of them.
+ */
+function kindOf(name, head) {
+    const text = String(head ?? '');
+    if (/^FTP\s/.test(text) && /^(VER|DEV|POS|INF)\s/m.test(text)) return 'hypack';
+    if (/^\$PDOEC,/m.test(text)) return 'osd';
+    const lines = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 20);
+    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && l.trim().split(/\s+/).length >= 8);
+    if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
+    if (!lines.length && /\.out$/i.test(String(name ?? ''))) return 'sm';
+    return null;
+}
+
 module.exports = {
+    kindOf,
     zoneFromHypackHeader,
     READINGS, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };

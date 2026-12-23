@@ -102,7 +102,7 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.deleteRow(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), id(req.params.rowId, 'rowId'))));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/files', 'Upload raw files',
-        'Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from its name unless `kind` says otherwise.',
+        'Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`).',
         [(req, res, next) => upload(req, res, (error) => {
             if (!error) return next();
             const message = error.code === 'LIMIT_FILE_SIZE' ? 'A file is larger than 500 MB.' : `The upload failed: ${error.message}`;
@@ -110,7 +110,10 @@ module.exports = function registerPositionalRoutes(app) {
         }), step(async (req) => {
             const projectId = id(req.params.projectId, 'projectId');
             const out = [];
-            for (const f of req.files ?? []) out.push({ name: f.originalname, ...(await service.addFile(projectId, { name: f.originalname, buffer: f.buffer, kind: req.body?.kind || null }, userOf(req))) });
+            for (const f of req.files ?? []) {
+                try { out.push({ name: f.originalname, ...(await service.addFile(projectId, { name: f.originalname, buffer: f.buffer, kind: req.body?.kind || null }, userOf(req))) }); }
+                catch (error) { if (!(error instanceof service.StepError)) throw error; out.push({ name: f.originalname, skipped: true, message: error.message }); }
+            }
             if (!out.length) throw new service.StepError('Choose at least one file.');
             return out;
         })]);

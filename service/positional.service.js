@@ -18,7 +18,7 @@
 const db = require('../model');
 const storage = require('./positional-storage.service');
 const { readFile } = require('./positional-read.service');
-const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader } = require('./positional-read');
+const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
@@ -247,17 +247,12 @@ async function deleteRow(projectId, kind, id) {
 // ---------------------------------------------------------------------------------- files
 
 /** What a file name says it is: SM is .out, Hypack raw .RAW, OSD a .txt. */
-function guessKind(name) {
-    if (/\.out$/i.test(name)) return 'sm';
-    if (/\.raw$/i.test(name)) return 'hypack';
-    return 'osd';
-}
-
 async function addFile(projectId, { name, buffer, kind }, userId) {
     await project(projectId);
     const sha256 = require('crypto').createHash('sha256').update(buffer).digest('hex');
-    const k = kind || guessKind(name);
-    if (!['osd', 'sm', 'hypack'].includes(k)) throw new StepError('A file is OSD, SM or Hypack raw.');
+    // What is in the file says what it is; anything that is none of the three is left out, by name.
+    const k = kind || kindOf(name, buffer.subarray(0, 65536).toString('latin1'));
+    if (!['osd', 'sm', 'hypack'].includes(k)) throw new StepError(`${name} is not an SM, OSD or Hypack raw file, so it was left out.`);
     const [dupe] = await q('SELECT id, file_name FROM raw_files WHERE project_id = :projectId AND sha256 = :sha256', { projectId, sha256 });
     if (dupe) return { id: dupe.id, duplicate: true, message: `${name} is the same file as ${dupe.file_name}, already uploaded.` };
     const [row] = await q(`INSERT INTO raw_files (project_id, kind, file_name, sha256, size_bytes, uploaded_by_user_id)
@@ -1983,7 +1978,7 @@ async function qaProject(projectId) {
 
 module.exports = {
     qaProject,
-    StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
+    StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
     queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints, fixesChanged,

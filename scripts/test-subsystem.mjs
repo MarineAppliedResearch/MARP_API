@@ -334,6 +334,8 @@ const SUBSYSTEMS = {
             'positional-utm-zone',
             // #405: a fix for some dives only makes those dives need a run.
             'positional-needs-a-run',
+            // #405: raw files recognised by what is in them; anything else left out.
+            'positional-file-kinds',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

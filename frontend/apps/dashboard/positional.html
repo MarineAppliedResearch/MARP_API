@@ -902,8 +902,9 @@
   async function viewFiles(body) {
     const o = state.o;
     body.innerHTML = `
-      <p class="muted">SM (.out) and OSD (.txt) files; Hypack raw (.RAW) only for a dive missing them.</p>
-      <div class="drop mb-3" id="drop"><i class="bi bi-cloud-upload fs-3"></i><div>Drop files here, or <label class="linkbtn" style="cursor:pointer">choose them<input type="file" id="pick" multiple hidden></label></div><div class="muted" id="uploadStatus"></div></div>
+      <div class="drop mb-3" id="drop" title="SM, OSD and Hypack raw files are recognised by what is in them, in any folder; anything else is left out"><i class="bi bi-cloud-upload fs-3"></i>
+        <div>Drop files or folders here, or choose <label class="linkbtn" style="cursor:pointer">files<input type="file" id="pick" multiple hidden></label> · <label class="linkbtn" style="cursor:pointer">a folder<input type="file" id="pickFolder" webkitdirectory multiple hidden></label></div>
+        <div class="small" id="uploadStatus">${state.uploadReport || ''}</div></div>
       <div id="filesGrid"></div>
       <div id="fileView"></div>`;
     grid($('filesGrid'), [
@@ -917,22 +918,63 @@
         cellClick: (e, cell) => { if (cell.getRow().getData().stored) { state.viewFile = { id: cell.getValue(), from: 1 }; showFile(); } } },
     ], o.files, { placeholder: 'No files yet.' });
     if (state.viewFile) showFile();
+    // Files and folders alike (2026-12-23): every file is looked at before it is sent, and only SM,
+    // OSD and Hypack raw files go; the rest are named as left out. The server checks again.
     const send = act(async (files) => {
-      const list = [...files];
-      for (let i = 0; i < list.length; i += 10) {
-        $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, list.length)} of ${list.length}…`;
-        const form = new FormData(); list.slice(i, i + 10).forEach((f) => form.append('files', f));
-        const r = await api(`projects/${state.projectId}/files`, { method: 'POST', body: form });
-        const notes = r.filter((x) => x.duplicate || x.backupProblem).map((x) => x.message || `${x.name}: ${x.backupProblem}`);
-        if (notes.length) $('uploadStatus').innerHTML = [...new Set(notes)].map(esc).join('<br>');
+      const raw = []; const left = [];
+      for (const [i, file] of files.entries()) {
+        if (i % 20 === 0) $('uploadStatus').textContent = `Looking at ${i + 1} of ${files.length}…`;
+        (rawKind(file.name, await file.slice(0, 65536).text()) ? raw : left).push(file);
       }
+      const got = { sm: 0, osd: 0, hypack: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; let backup = null;
+      for (let i = 0; i < raw.length; i += 10) {
+        $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, raw.length)} of ${raw.length}…`;
+        const form = new FormData(); raw.slice(i, i + 10).forEach((x) => form.append('files', x));
+        for (const x of await api(`projects/${state.projectId}/files`, { method: 'POST', body: form })) {
+          if (x.skipped) skipped.push(x.name); else if (x.duplicate) already.push(x.name); else if (x.kind) got[x.kind] += 1;
+          if (x.backupProblem) backup = x.backupProblem;
+        }
+      }
+      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
+      state.uploadReport = [
+        `<span class="finding-ok"><i class="bi bi-check-circle"></i> ${added ? `Added ${added}` : 'Nothing new added'}</span>`,
+        already.length ? `<span class="muted" title="${esc(already.join('\n'))}">${already.length} already here</span>` : '',
+        skipped.length ? `<span class="warn-text" title="${esc(skipped.join('\n'))}">${skipped.length} left out: not SM, OSD or Hypack</span>` : '',
+        backup ? `<span class="warn-text" title="${esc(backup)}"><i class="bi bi-exclamation-triangle"></i> not backed up</span>` : '',
+      ].filter(Boolean).join(' · ');
       await refresh(); await go('files');
     });
-    $('pick').addEventListener('change', (e) => send(e.target.files));
+    /** Every file in a dropped folder, and in the folders inside it. */
+    const filesIn = (entry) => new Promise((resolve) => {
+      if (entry.isFile) { entry.file((x) => resolve([x]), () => resolve([])); return; }
+      const reader = entry.createReader(); const all = [];
+      const more = () => reader.readEntries(async (batch) => {
+        if (!batch.length) { resolve((await Promise.all(all.map(filesIn))).flat()); return; }
+        all.push(...batch); more();
+      }, () => resolve([]));
+      more();
+    });
+    $('pick').addEventListener('change', (e) => send([...e.target.files]));
+    $('pickFolder').addEventListener('change', (e) => send([...e.target.files]));
     const drop = $('drop');
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files); });
+    drop.addEventListener('drop', act(async (e) => {
+      e.preventDefault(); drop.classList.remove('over');
+      const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+      send(entries.length ? (await Promise.all(entries.map(filesIn))).flat() : [...e.dataTransfer.files]);
+    }));
+  }
+
+  /** Which kind of raw file this is, from its first part: the same rules as kindOf in service/positional-read.js. */
+  function rawKind(name, head) {
+    if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
+    if (/^\$PDOEC,/m.test(head)) return 'osd';
+    const lines = head.split(/\r?\n/).filter((l) => l.trim()).slice(0, 20);
+    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && l.trim().split(/\s+/).length >= 8);
+    if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
+    if (!lines.length && /\.out$/i.test(name)) return 'sm';
+    return null;
   }
 
   /** One raw file as it is, a page at a time: its fields numbered, and what MARP read from each line. */
