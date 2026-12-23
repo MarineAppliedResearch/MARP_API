@@ -136,6 +136,6 @@ describe('marking readings bad by a rule, and filling them (R8)', () => {
         expect(stepProblem('mark_bad', { readings: 'osd', when: [] })).toMatch(/which readings/);
         expect(stepProblem('mark_bad', { readings: 'sensors', when: [{ column: 'colour', op: '>', value: 1 }] })).toMatch(/not a sensors reading/);
         expect(stepProblem('mark_bad', { readings: 'sensors', when: [{ column: 'heading', op: 'outside', value: [360, 0] }] })).toMatch(/low then high/);
-        expect(stepProblem('mark_bad', { readings: 'position', when: [{ column: 'position', op: '>', value: 3 }] })).toMatch(/jumping or staying unchanged/);
+        expect(stepProblem('mark_bad', { readings: 'position', when: [{ column: 'position', op: '>', value: 3 }] })).toMatch(/jumping, changing or staying unchanged/);
     });
 });

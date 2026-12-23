@@ -188,6 +188,41 @@
     .ticks { display: flex; justify-content: space-between; color: var(--faint); font-size: 10.5px; margin-top: 2px; }
     .setting { padding: 9px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); }
     .w { color: var(--white); }
+    /* ---- Queries and fixes (R8a, 2026-12-22): the list, and a designer like Access's. */
+    .qlayout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 12px; align-items: start; }
+    @media (max-width: 1000px) { .qlayout { grid-template-columns: 1fr; } }
+    .qlist h3 { margin: 12px 0 5px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+    .qlist h3:first-child { margin-top: 0; }
+    .qitem { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 8px; border-radius: var(--r-sm); color: var(--text); text-decoration: none; font-size: 12.5px; }
+    .qitem:hover { background: color-mix(in srgb, var(--cyan-300) 6%, transparent); text-decoration: none; }
+    .qitem.on { background: linear-gradient(90deg, rgba(20,126,232,.28), rgba(20,126,232,.04)); outline: 1px solid rgba(45,156,255,.32); }
+    .qitem.old { opacity: .5; }
+    .qitem .qlab { color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qitem .qsub { grid-column: 1; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qitem .qmove { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 2px; align-items: center; }
+    .qstep { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+    .qstep .stepn { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--hairline-2); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+    .qstep h4 { margin: 2px 0 8px; }
+    .qname { font-weight: 600; max-width: 360px; }
+    .qstep .sel.w-auto { width: auto; max-width: 260px; }
+    .qbe-wrap { overflow-x: auto; }
+    .qbe { border-collapse: collapse; font-size: 12px; }
+    .qbe th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 8px; width: 80px; background: var(--sunk); border: 1px solid var(--hairline); white-space: nowrap; }
+    .qbe td { padding: 3px 5px; border: 1px solid var(--hairline); min-width: 150px; }
+    .qbe td .sel, .qbe td .inp { width: 100%; font-size: 12px; padding: 3px 6px; }
+    .qbe td.add { min-width: 34px; text-align: center; vertical-align: middle; }
+    .qacts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+    .qact { text-align: left; padding: 8px 10px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--card-flat); color: var(--white); font: inherit; font-size: 12.5px; cursor: pointer; }
+    .qact.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .qact:disabled { opacity: .35; cursor: default; }
+    .qdetail { padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); font-size: 12.5px; }
+    .qdetail .sel { width: auto; }
+    .qstrips { display: grid; gap: 4px; margin-top: 8px; }
+    .qstrip-row { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; }
+    .qstrip-row .timeline { display: block; }
+    .qfoot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+    .qfoot .inp { flex: 1; min-width: 220px; }
+    .ms-auto { margin-left: auto; }
     details.more { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
     details.more summary { cursor: pointer; color: var(--cyan-300); }
 
@@ -314,9 +349,8 @@
       },
     },
     fixes: {
-      about: 'Only needed when something was recorded wrong: an SM clock an hour off, a compass stuck or jumping, tracking fixes that jump or sit still although the ROV was moving. A fix never changes the files or the readings; it is a step applied every time the dives are processed, in the order of this list, and it keeps who made it and why. Editing a fix keeps the old version; withdrawing it keeps it in the record.',
-      next: () => (state.fixesNote ? ['#fxProcess', 'The fix is recorded. It takes effect when the dives are processed again: press this, or go to Process.']
-        : ['#fxKind', 'If nothing was recorded wrong, skip this and go on to Process. Otherwise choose the kind of fix here, say what it applies to, and say why.']),
+      about: 'Queries look through the readings, the processed seconds, the lines and the stops, as Access queries do. Choose the table in Look in, the fields and criteria in the grid, then what to do: just look, expect no rows (a check on every dive), or fix the rows. A fix never changes the files; it runs every time a dive is processed, in the order of the list, and keeps who made it and why.',
+      next: () => ['#qRun', 'Fill in the grid, then press this to see the rows before saving anything.'],
     },
     process: {
       about: 'This turns each dive\'s raw readings into a clean track: one position per second, with gaps filled in, jumps removed and the track smoothed, the same way the positional processing scripts did. Processing a dive again replaces its track, and MARP keeps a record of every run.',
@@ -394,7 +428,7 @@
     ['tables', 'Tables', 'bi-table'],
     ['files', 'Files', 'bi-upload'],
     ['mapping', 'Read', 'bi-columns-gap'],
-    ['fixes', 'Fixes', 'bi-wrench'],
+    ['fixes', 'Queries', 'bi-funnel'],
     ['process', 'Process', 'bi-gear'],
     ['cleaning', 'Clean', 'bi-brush'],
     ['qa', 'Check', 'bi-check2-square'],
@@ -426,7 +460,7 @@
       case 'tables': return [`${n(o.dives.length, 'dive')} · ${n(o.lines.length, 'line')} · ${n(o.stops.length, 'stop')}`, false];
       case 'files': return [o.files.length ? n(o.files.length, 'raw file') : 'none yet', false];
       case 'mapping': { const r = o.files.filter((f) => f.readAt).length; return [o.files.length ? `${r} of ${o.files.length} read` : 'nothing to read', r < o.files.length]; }
-      case 'fixes': { const k = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt).length; return [k ? `${k} in force` : 'none', false]; }
+      case 'fixes': { const k = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt).length; return [k ? `${k} fix${k === 1 ? '' : 'es'} in force` : 'no fixes', false]; }
       case 'process': { const k = procd.filter((d) => d.lastRun?.status === 'succeeded').length; const f = procd.filter((d) => d.lastRun?.status === 'failed').length;
         return [`${k} of ${procd.length} dives${f ? ` · ${f} failed` : ''}`, f > 0]; }
       case 'cleaning': { const k = o.dives.filter((d) => d.cleaned && !d.cleaned.changed.length).length; const a = o.dives.filter((d) => d.cleaned?.changed.length).length;
@@ -542,7 +576,7 @@
       card('tables', 1, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines · ${o.stops.length} stops`),
       card('files', 2, 'bi-upload', o.files.length ? 'done' : 'queued', o.files.length, kinds.length ? kinds.map(([k, n]) => `${n} ${k.toUpperCase()}`).join(' · ') : 'none yet'),
       card('mapping', 3, 'bi-columns-gap', !o.files.length ? 'queued' : unread.length ? 'running' : 'done', o.files.length - unread.length, unread.length ? `of ${o.files.length} · ${unread.length} to read` : 'all read'),
-      card('fixes', 4, 'bi-wrench', 'idle', fixes.length, fixes.length ? 'in force' : 'none needed so far'),
+      card('fixes', 4, 'bi-funnel', 'idle', fixes.length, fixes.length ? `fix${fixes.length === 1 ? '' : 'es'} in force` : 'no fixes'),
       card('process', 5, 'bi-gear', failed.length ? 'failed' : !processable.length ? 'idle' : processedN === processable.length ? 'done' : processedN ? 'running' : 'queued', processedN, `of ${processable.length} dives${failed.length ? ` · ${failed.length} failed` : ''}`),
       card('cleaning', 6, 'bi-brush', flaggedTotal || staleN ? 'issues' : !processable.length ? 'idle' : cleanedN === processable.length ? 'done' : cleanedN ? 'running' : 'queued', cleanedN,
         `of ${processable.length} cleaned${staleN ? ` · ${staleN} look again` : ''}${flaggedTotal ? ` · ${flaggedTotal} removal${flaggedTotal === 1 ? '' : 's'} to recheck` : ''}`),
@@ -902,221 +936,255 @@
     if (!o.setup) showError(new Error('Set the cruise up first (step 1): the mapping belongs to its ROV.'));
   }
 
-  // ------------------------------------------------------------------ 5. fixes (R8)
-  // Readings a rule can look at, in the words the page uses.
-  const FIX_COLUMNS = {
-    position: [['position', 'Position (the fix: X and Y together)'], ['x', 'X (easting)'], ['y', 'Y (northing)'], ['depth_m', 'Depth'], ['heading', 'Heading']],
-    sensors: [['heading', 'Heading'], ['depth_m', 'Depth'], ['pitch', 'Pitch'], ['roll', 'Roll'], ['camera_tilt', 'Camera tilt'], ['forward_range_m', 'Forward range'],
-      ['altitude_m', 'Down range (altitude)'], ['temperature', 'Temperature'], ['conductivity', 'Conductivity'], ['total_dissolved_solids', 'TDS'], ['salinity', 'Salinity'],
-      ['specific_gravity', 'Specific gravity'], ['dissolved_oxygen', 'Dissolved oxygen'], ['o2_saturation', 'O2 saturation']],
-  };
-  const FIX_TESTS = [['>', 'is over'], ['>=', 'is at least'], ['<', 'is under'], ['<=', 'is at most'], ['=', 'equals'], ['!=', 'is not'],
-    ['outside', 'is outside'], ['jump_over', 'jumps more than, per second'], ['unchanged_for', 'stays unchanged for, seconds']];
-  const POSITION_TESTS = ['jump_over', 'unchanged_for'];
-  const opts = (pairs, chosen) => pairs.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(chosen) ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  // ------------------------------------------------------------------ 5. queries and fixes (R8, R8a)
+  // A designer like Access's: look in a table, a grid of fields with Show, Sort, Total and criteria,
+  // then what to do with the rows. A look-up changes nothing, a check expects no rows, a fix is
+  // applied on every processing. Explanations are hover pop-ups, never paragraphs.
+  const ACTIONS = [
+    ['lookup', 'bi-search', 'Just look', 'A look-up: changes nothing'],
+    ['check', 'bi-check2-square', 'Expect no rows', 'A check: any row it finds is shown on the Check page, for every dive'],
+    ['mark_bad', 'bi-eraser', 'Mark bad and fill', 'The values become missing; processing fills them by interpolation, or they hold the last good value'],
+    ['formula', 'bi-calculator', 'Set a column', 'A column set to a formula, e.g. heading + 30 (wrapped at 360), or prev.heading'],
+    ['time_offset', 'bi-clock-history', 'Shift the time', 'Every reading in "Look in" moved by some seconds: a clock that was off'],
+    ['delete', 'bi-scissors', 'Delete rows', 'The rows are taken out; processing fills over them'],
+  ];
+  const FIX_KINDS = ['mark_bad', 'formula', 'time_offset', 'delete'];
+  const CRITERIA_TIP = 'As in Access: > 5 · <= 2 · = 940 · <> 0 · between 1 and 10 · not between 0 and 360 · is null · is not null. Comparing with the rows either side: unchanged for 10 · jumps over 3 · changes by more than 30. Every criteria in a row must hold; an "or" row is another way to match.';
+  const condText = (c) => ({ '>': `> ${c.value}`, '>=': `>= ${c.value}`, '<': `< ${c.value}`, '<=': `<= ${c.value}`, '=': `= ${c.value}`, '!=': `<> ${c.value}`,
+    outside: `not between ${c.value?.[0]} and ${c.value?.[1]}`, between: `between ${c.value?.[0]} and ${c.value?.[1]}`, is_null: 'is null', not_null: 'is not null',
+    jump_over: `jumps over ${c.value}`, unchanged_for: `unchanged for ${c.value}`, changes_by: `changes by more than ${c.value}` }[c.op] || '');
 
-  /** The form's rule rows, from the conditions given (or one empty one). */
-  function ruleRows(readings, when) {
-    const rows = (when?.length ? when : [{ column: readings === 'position' ? 'position' : 'heading', op: readings === 'position' ? 'jump_over' : 'outside', value: readings === 'position' ? 10 : [0, 360] }]);
-    return rows.map((c, i) => {
-      const tests = c.column === 'position' ? FIX_TESTS.filter(([v]) => POSITION_TESTS.includes(v)) : FIX_TESTS;
-      const lo = Array.isArray(c.value) ? c.value[0] : c.value;
-      const hi = Array.isArray(c.value) ? c.value[1] : '';
-      return `<div class="row g-2 mb-1 align-items-end" data-rule="${i}">
-        <div class="col-md-4">${i === 0 ? '<label class="lab">Reading</label>' : '<label class="lab">and</label>'}<select class="sel" data-col>${opts(FIX_COLUMNS[readings], c.column)}</select></div>
-        <div class="col-md-4">${i === 0 ? '<label class="lab">Bad when it</label>' : '<label class="lab">&nbsp;</label>'}<select class="sel" data-op>${opts(tests, c.op)}</select></div>
-        <div class="col-md-3 d-flex gap-2">
-          <div class="w-100">${i === 0 ? '<label class="lab">Value</label>' : '<label class="lab">&nbsp;</label>'}<input class="inp" type="number" step="any" data-v1 value="${esc(lo ?? '')}" placeholder="${c.op === 'outside' ? 'low' : ''}"></div>
-          ${c.op === 'outside' ? `<div class="w-100"><label class="lab">&nbsp;</label><input class="inp" type="number" step="any" data-v2 value="${esc(hi ?? '')}" placeholder="high"></div>` : ''}
-        </div>
-        <div class="col-md-1">${i > 0 ? '<button class="linkbtn danger" data-drop>Remove</button>' : ''}</div>
-      </div>`;
-    }).join('');
-  }
-
-  /** What the form says, as a step: {kind, scope, definition, reason}. */
-  function readFixForm() {
-    const kind = state.fixKind;
-    const target = $('fxTarget').value;
-    const scope = {};
-    if (target.startsWith('dive:')) scope.diveIds = [Number(target.slice(5))];
-    else if (target.startsWith('file:')) scope.fileId = Number(target.slice(5));
-    for (const [k, id] of [['from', 'fxFrom'], ['to', 'fxTo']]) {
-      const text = $(id).value.trim();
-      if (!text) continue;
-      const t = Date.parse(`${text.replace(' ', 'T')}${/Z$|[+-]\d\d:?\d\d$/.test(text) ? '' : 'Z'}`);
-      if (Number.isNaN(t)) throw new Error(`"${text}" is not a time. Write it as 2025-10-07 16:47:15 (UTC).`);
-      scope[k] = new Date(t).toISOString();
+  /** A blank design, or one opened from a saved fix or query. */
+  function designFrom(item, type) {
+    if (!item) return { ref: null, kind: 'lookup', name: '', scope: {}, query: { table: 'sensors', basis: 'fixed', fields: [{ column: 'heading', show: true, criteria: '' }, { column: 'depth_m', show: true }] }, action: { fill: 'interpolate' } };
+    const d = item.definition || {};
+    let query = d.query || (type === 'query' ? { table: d.table, basis: d.basis, fields: d.fields } : null);
+    if (!query) {
+      // A fix from before the designer: its conditions back into the grid.
+      const groups = Array.isArray(d.whenAny) ? d.whenAny : d.when?.length ? [d.when] : [];
+      const cols = [...new Set(groups.flat().map((c) => c.column))];
+      query = { table: d.readings === 'position' ? 'position' : 'sensors', basis: 'fixed',
+        fields: cols.map((col) => ({ column: col, show: true, criteria: condText(groups[0]?.find((c) => c.column === col) || {}), or: groups.slice(1).map((g) => condText(g.find((c) => c.column === col) || {})) })) };
+      if (item.kind === 'time_offset') query = { table: 'position', basis: 'fixed', fields: [] };
     }
-    let definition;
-    if (kind === 'time_offset') {
-      definition = { seconds: Number($('fxShift').value) * Number($('fxUnit').value) };
-    } else {
-      const when = [...document.querySelectorAll('[data-rule]')].map((row) => {
-        const op = row.querySelector('[data-op]').value;
-        const v1 = Number(row.querySelector('[data-v1]').value);
-        const v2 = row.querySelector('[data-v2]') ? Number(row.querySelector('[data-v2]').value) : null;
-        return { column: row.querySelector('[data-col]').value, op, value: op === 'outside' ? [v1, v2] : v1 };
-      });
-      definition = { readings: $('fxReadings').value, when, fill: $('fxFill').value };
-    }
-    return { kind, scope, definition, reason: $('fxReason').value };
+    query = { ...query, fields: (query.fields || []).map((f) => ({ ...f, or: [...(f.or || [])] })) };
+    const action = { fill: d.fill || 'interpolate', mark: d.mark || [], column: d.column, formula: d.formula, seconds: d.seconds };
+    return { ref: { type, id: item.id }, kind: item.kind, name: item.name || (item.words || '').split(',')[0], scope: item.scope || {}, query, action, item };
   }
 
   async function viewFixes(body) {
-    const o = state.o;
-    const editing = state.fixEditing ? o.fixSteps.find((f) => f.id === state.fixEditing) : null;
-    state.fixKind = editing ? editing.kind : (state.fixKind || 'time_offset');
-    const def = editing ? editing.definition : (state.fixKind === 'mark_bad' ? { readings: state.fixReadings || 'sensors', when: null, fill: 'interpolate' } : { seconds: '' });
-    const sc = editing ? editing.scope : {};
-    const target = sc.fileId ? `file:${sc.fileId}` : sc.diveIds?.length ? `dive:${sc.diveIds[0]}` : '';
-    const shiftHours = state.fixKind === 'time_offset' && Number.isFinite(def.seconds) && def.seconds % 3600 === 0;
-    const inForce = o.fixSteps.filter((f) => !f.supersededAt && !f.withdrawnAt);
+    const v = await api(`projects/${state.projectId}/queries`);
+    state.qv = v;
+    if (!state.qd) state.qd = designFrom(null);
+    const inForce = v.fixes.filter((f) => !f.supersededAt && !f.withdrawnAt);
+    const current = v.queries.filter((x) => !x.supersededAt && !x.withdrawnAt);
+    const rec = state.qRecord;
+    const ref = state.qd.ref;
+    const item = (it, type, label, sub, extra = '') => `<a href="#" class="qitem${ref && ref.type === type && ref.id === it.id ? ' on' : ''}${it.withdrawnAt || it.supersededAt ? ' old' : ''}" data-open="${type}:${it.id}"
+        title="${esc(`${it.words || it.name}${it.reason ? ` · why: ${it.reason}` : ''} · ${it.createdBy || ''} ${when(it.createdAt).slice(0, 16)}${it.withdrawnAt ? ` · withdrawn: ${it.withdrawnReason || ''}` : it.supersededAt ? ' · an earlier version' : ''}`)}">
+        <span class="qlab">${label}</span><span class="qsub">${esc(sub)}</span>${extra}</a>`;
+    const fixList = (rec ? v.fixes : inForce).map((f) => {
+      const n = inForce.findIndex((x) => x.id === f.id) + 1;
+      const moves = n ? `<span class="qmove"><button class="linkbtn" data-move="${f.id}:up" title="Run earlier" ${n === 1 ? 'disabled' : ''}><i class="bi bi-arrow-up"></i></button><button class="linkbtn" data-move="${f.id}:down" title="Run later" ${n === inForce.length ? 'disabled' : ''}><i class="bi bi-arrow-down"></i></button></span>` : '';
+      return item(f, 'fix', `${n ? `${n} · ` : ''}${esc(f.name || f.words.split(',')[0])}`, f.words.slice(0, 80), moves);
+    }).join('') || '<span class="needs">none</span>';
+    const qList = (kind) => (rec ? v.queries : current).filter((x) => x.kind === kind).map((x) => item(x, 'query', esc(x.name), v.tables[x.definition.table]?.name || '')).join('') || '<span class="needs">none</span>';
     body.innerHTML = `
-      <p class="muted">Applied every time the dives are processed, in this order. The files never change.</p>
-      <div class="panel pad mb-3" id="fxForm">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <div class="fw-semibold">${editing ? `Edit fix ${inForce.findIndex((f) => f.id === editing.id) + 1}` : 'Add a fix'}</div>
-          ${editing ? '<button class="linkbtn" id="fxCancel">Cancel the edit</button>' : ''}
-        </div>
-        <div class="seg mb-3" id="fxKind" role="group" aria-label="Kind of fix">
-          <button type="button" data-kind="time_offset" class="${state.fixKind === 'time_offset' ? 'on' : ''}" ${editing ? 'disabled' : ''}>Shift a clock</button>
-          <button type="button" data-kind="mark_bad" class="${state.fixKind === 'mark_bad' ? 'on' : ''}" ${editing ? 'disabled' : ''}>Mark readings bad and fill them</button>
-        </div>
-        <div class="row g-2 mb-2">
-          <div class="col-md-4"><label class="lab">Applies to</label><select id="fxTarget" class="sel">
-            <option value="">The whole cruise</option>
-            <optgroup label="One dive">${o.dives.map((d) => `<option value="dive:${d.id}" ${target === `dive:${d.id}` ? 'selected' : ''}>Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
-            <optgroup label="One file">${o.files.map((f) => `<option value="file:${f.id}" ${target === `file:${f.id}` ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</optgroup></select></div>
-          <div class="col-md-4"><label class="lab">From (UTC, optional)</label><input id="fxFrom" class="inp" placeholder="2025-10-07 16:47:15" value="${esc(sc.from ? isoText(sc.from) : '')}"></div>
-          <div class="col-md-4"><label class="lab">To (UTC, optional)</label><input id="fxTo" class="inp" placeholder="2025-10-07 17:02:00" value="${esc(sc.to ? isoText(sc.to) : '')}"></div>
-        </div>
-        ${state.fixKind === 'time_offset' ? `
-        <div class="row g-2 mb-2">
-          <div class="col-md-3"><label class="lab">Shift the clock by</label><input id="fxShift" class="inp" type="number" step="any" placeholder="-1"
-            value="${esc(def.seconds === '' ? '' : shiftHours ? def.seconds / 3600 : def.seconds)}"></div>
-          <div class="col-md-3"><label class="lab">&nbsp;</label><select id="fxUnit" class="sel">${opts([[3600, 'hours'], [1, 'seconds']], shiftHours || def.seconds === '' ? 3600 : 1)}</select></div>
-          <div class="col-md-6 small muted" style="align-self:end">A negative shift moves the readings earlier: -1 hour for a clock an hour ahead.</div>
-        </div>` : `
-        <div class="row g-2 mb-2">
-          <div class="col-md-4"><label class="lab">Which readings</label><select id="fxReadings" class="sel" ${editing ? 'disabled' : ''}>
-            ${opts([['sensors', 'Sensors (OSD): heading, depth…'], ['position', 'Tracking fixes (SM or Hypack)']], def.readings)}</select></div>
-          <div class="col-md-4"><label class="lab">Fill the bad values with</label><select id="fxFill" class="sel">
-            ${opts([['interpolate', 'a straight line between good readings'], ['hold', 'the last good value']], def.fill || 'interpolate')}</select></div>
-        </div>
-        <div id="fxRules">${ruleRows(def.readings, def.when)}</div>
-        <button class="linkbtn mb-2" id="fxAddRule">+ Another condition (every condition must hold)</button>
-        `}
-        <div class="row g-2">
-          <div class="col-md-9"><label class="lab">${editing ? 'Why it changed' : 'Why'}</label><input id="fxReason" class="inp" placeholder="${state.fixKind === 'time_offset' ? 'e.g. SM clock an hour ahead of the OSD on 7 Oct' : 'e.g. compass stuck on dive 11 after the snag'}"></div>
-          <div class="col-md-3" style="align-self:end"><button class="btn primary w-100" id="fxSave">${editing ? 'Save as a new version' : 'Record the fix'}</button></div>
-        </div>
-      </div>
-      ${state.fixesNote ? `<div class="msg mb-3 d-flex justify-content-between align-items-center"><span>${esc(state.fixesNote)}</span>
-        <button class="btn sm" id="fxProcess">Go to Process</button></div>` : ''}
-      <div class="d-flex justify-content-between align-items-center mb-2">
-        <h5 class="mb-0">The fixes, in the order they are applied (${inForce.length} in force)</h5>
-        <label class="small"><input type="checkbox" id="fxRecord" ${state.fixRecord ? 'checked' : ''}> Show the record: earlier versions and withdrawn fixes</label>
-      </div>
-      <div id="fxGrid"></div>
-      <div id="fxChanges"></div>`;
-
-    // Numbered by their order among the fixes in force; earlier versions and withdrawn ones have none.
-    const order = new Map(inForce.map((f, i) => [f.id, i + 1]));
-    const rows = (state.fixRecord ? o.fixSteps : inForce).map((f) => ({
-      ...f,
-      n: order.get(f.id) ?? '',
-      status: f.withdrawnAt ? 'withdrawn' : f.supersededAt ? 'earlier version' : 'in force',
-      why: `${esc(f.reason)}${f.withdrawnAt ? `<br><span class="muted">Withdrawn by ${esc(f.withdrawnBy || 'someone')}: ${esc(f.withdrawnReason)}</span>` : ''}`,
-      by: `${esc(f.createdBy || '')}<br><span class="muted">${when(f.createdAt)}</span>`,
+      <div class="qlayout">
+        <section class="panel"><div class="panel-bd qlist">
+          <div class="d-flex justify-content-between align-items-center"><h3>Fixes · in order</h3><button class="btn sm primary" id="qNew" title="A new query"><i class="bi bi-plus-lg"></i> New</button></div>
+          ${fixList}
+          <h3>Look-ups</h3>${qList('lookup')}
+          <h3>Checks</h3>${qList('check')}
+          <label class="small muted mt-2 d-flex gap-2 align-items-center" title="Earlier versions and withdrawn ones, faded"><input type="checkbox" id="qRecord" ${rec ? 'checked' : ''}> Show the record</label>
+        </div></section>
+        <section class="panel" id="designer"></section>
+      </div>`;
+    body.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (e) => {
+      if (e.target.closest('[data-move]')) return;
+      e.preventDefault();
+      const [type, id] = a.dataset.open.split(':');
+      const it = (type === 'fix' ? v.fixes : v.queries).find((x) => x.id === Number(id));
+      state.qd = designFrom(it, type); state.qResult = null; go('fixes');
     }));
-    grid($('fxGrid'), [
-      { title: '#', field: 'n', width: 50, hozAlign: 'right' },
-      { title: 'What it does', field: 'words', widthGrow: 3, formatter: 'textarea', cssClass: 'wrap' },
-      { title: 'Why', field: 'why', formatter: 'html', widthGrow: 2, cssClass: 'wrap' },
-      { title: 'By', field: 'by', formatter: 'html', width: 160, cssClass: 'wrap' },
-      ...(state.fixRecord ? [{ title: 'Status', field: 'status', width: 120 }] : []),
-      { title: '', field: 'id', headerSort: false, width: 150, cssClass: 'wrap', formatter: (c) => {
-        const f = c.getRow().getData();
-        if (f.withdrawnAt || f.supersededAt) return '<button class="linkbtn" data-act="changes">What it changed</button>';
-        return '<button class="linkbtn" data-act="changes">What it changes</button><br><button class="linkbtn" data-act="edit">Edit</button> · <button class="linkbtn danger" data-act="withdraw">Withdraw</button>';
-      }, cellClick: act(async (e, cell) => {
-        const f = cell.getRow().getData();
-        const a = e.target.closest('[data-act]')?.dataset.act;
-        if (a === 'edit') { state.fixEditing = f.id; state.fixesNote = null; await go('fixes'); $('fxForm').scrollIntoView({ behavior: 'smooth' }); }
-        else if (a === 'withdraw') {
-          const reason = prompt(`Why is fix ${f.n} withdrawn? It stays in the record.`); if (!reason) return;
-          await api(`projects/${state.projectId}/fix-steps/${f.id}/withdraw`, { json: { reason } });
-          state.fixesNote = `Fix ${f.n} is withdrawn. The dives it applied to keep it until they are processed again.`;
-          await refresh(); await go('fixes');
-        } else if (a === 'changes') showChanges(f);
-      }) },
-    ], rows, { placeholder: 'No fixes: nothing was recorded wrong, or nothing has been fixed yet.',
-      rowFormatter: (row) => { const d = row.getData(); if (d.withdrawnAt || d.supersededAt) row.getElement().style.opacity = 0.55; } });
+    body.querySelectorAll('[data-move]').forEach((b) => b.addEventListener('click', act(async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const [id, direction] = b.dataset.move.split(':');
+      await api(`projects/${state.projectId}/fix-steps/${id}/move`, { json: { direction } }); await refresh(); await go('fixes');
+    })));
+    $('qNew').addEventListener('click', () => { state.qd = designFrom(null); state.qResult = null; go('fixes'); });
+    $('qRecord').addEventListener('change', (e) => { state.qRecord = e.target.checked; go('fixes'); });
+    designer();
+  }
 
-    // ---- the form
-    document.querySelectorAll('#fxKind [data-kind]').forEach((b) => b.addEventListener('click', () => { state.fixKind = b.dataset.kind; go('fixes'); }));
-    if ($('fxCancel')) $('fxCancel').addEventListener('click', () => { state.fixEditing = null; go('fixes'); });
-    if ($('fxProcess')) $('fxProcess').addEventListener('click', () => { state.fixesNote = null; go('process'); });
-    $('fxRecord').addEventListener('change', (e) => { state.fixRecord = e.target.checked; go('fixes'); });
-    if (state.fixKind === 'mark_bad') {
-      const redraw = (when) => { $('fxRules').innerHTML = ruleRows($('fxReadings').value, when); wireRules(); };
-      const current = () => readFixForm().definition.when;
-      function wireRules() {
-        document.querySelectorAll('[data-rule] [data-col], [data-rule] [data-op]').forEach((el) => el.addEventListener('change', () => {
-          const w = current();
-          // The position can only jump or stay still; other tests need a single reading.
-          w.forEach((c) => { if (c.column === 'position' && !POSITION_TESTS.includes(c.op)) c.op = 'jump_over'; if (c.op === 'outside' && !Array.isArray(c.value)) c.value = [c.value, '']; });
-          redraw(w);
-        }));
-        document.querySelectorAll('[data-rule] [data-drop]').forEach((b) => b.addEventListener('click', () => {
-          const w = current(); w.splice(Number(b.closest('[data-rule]').dataset.rule), 1); redraw(w);
-        }));
+  /** The designer, drawn from state.qd. */
+  function designer() {
+    const v = state.qv; const D = state.qd; const o = state.o;
+    const box = $('designer');
+    const t = v.tables[D.query.table];
+    const isFix = FIX_KINDS.includes(D.kind);
+    const old = D.item && (D.item.withdrawnAt || D.item.supersededAt);
+    const sc = D.scope || {};
+    const target = sc.fileId ? `file:${sc.fileId}` : sc.diveIds?.length ? `dive:${sc.diveIds[0]}` : '';
+    const fieldOpts = (sel) => t.fields.map(([k, n]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const F = D.query.fields;
+    const orRows = Math.max(0, ...F.map((f) => (f.or || []).length));
+    const cell = (i, html) => `<td data-f="${i}">${html}</td>`;
+    const grid = `<table class="qbe">
+      <tr><th title="A column of the table">Field</th>${F.map((f, i) => cell(i, `<div class="d-flex gap-2"><select class="sel" data-k="column">${fieldOpts(f.column)}</select><button class="linkbtn danger" data-drop="${i}" title="Remove this field"><i class="bi bi-x"></i></button></div>`)).join('')}<td class="add" rowspan="${6 + orRows}"><button class="linkbtn" id="qAddField" title="Another field"><i class="bi bi-plus-lg"></i></button></td></tr>
+      <tr><th title="Shown in the answer">Show</th>${F.map((f, i) => cell(i, `<input type="checkbox" data-k="show" ${f.show !== false ? 'checked' : ''}>`)).join('')}</tr>
+      <tr><th title="Sort the answer by this field">Sort</th>${F.map((f, i) => cell(i, `<select class="sel" data-k="sort"><option value=""></option><option value="asc" ${f.sort === 'asc' ? 'selected' : ''}>first to last</option><option value="desc" ${f.sort === 'desc' ? 'selected' : ''}>last to first</option></select>`)).join('')}</tr>
+      <tr><th title="Group by, or a total per group: one row per group, as an Access totals query">Total</th>${F.map((f, i) => cell(i, `<select class="sel" data-k="total"><option value=""></option>${v.totals.map((x) => `<option value="${x}" ${f.total === x ? 'selected' : ''}>${v.totalWords[x]}</option>`).join('')}</select>`)).join('')}</tr>
+      <tr><th title="${esc(CRITERIA_TIP)}">Criteria <i class="bi bi-info-circle"></i></th>${F.map((f, i) => cell(i, `<input class="inp" data-k="criteria" value="${esc(f.criteria || '')}" title="${esc(CRITERIA_TIP)}">`)).join('')}</tr>
+      ${Array.from({ length: orRows }, (_, r) => `<tr><th title="Another way to match">or</th>${F.map((f, i) => cell(i, `<input class="inp" data-k="or" data-or="${r}" value="${esc(f.or?.[r] || '')}">`)).join('')}</tr>`).join('')}
+      <tr><th></th><td colspan="${F.length || 1}"><button class="linkbtn" id="qAddOr" title="Another row of criteria: a row matches when any row's criteria all hold">+ or</button></td></tr>
+    </table>`;
+    const a = D.action || {};
+    const readingCols = t.fields.filter(([k]) => !['time', 'dive', 'line', 'file', 'position', 'origin', 'moved'].includes(k));
+    const detail = D.kind === 'mark_bad' ? `<span>Mark</span><select class="sel" id="aMark"><option value="">the fields with criteria</option>${readingCols.map(([k, n]) => `<option value="${k}" ${a.mark?.[0] === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span>bad, then</span><select class="sel" id="aFill"><option value="interpolate" ${a.fill !== 'hold' ? 'selected' : ''}>fill by interpolation</option><option value="hold" ${a.fill === 'hold' ? 'selected' : ''}>hold the last good value</option></select>`
+      : D.kind === 'formula' ? `<span>Set</span><select class="sel" id="aColumn">${readingCols.map(([k, n]) => `<option value="${k}" ${a.column === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span>to</span><input class="inp" id="aFormula" value="${esc(a.formula || '')}" placeholder="heading + 30" style="width:220px" title="Columns by name; prev.heading and next.heading for the rows either side; ${D.query.table === 'sensors' ? 'position' : 'sensors'}.heading for the other reading at that second. abs, round, floor, ceil, min, max, sqrt, wrap360, if">`
+        : D.kind === 'time_offset' ? `<span>Move by</span><input class="inp" id="aSeconds" type="number" step="any" value="${esc(a.seconds ?? '')}" placeholder="-3600" style="width:110px"><span class="muted">seconds</span>`
+          : '';
+    const R = state.qResult;
+    const fixable = (k) => !D.ref || (D.ref.type === 'fix' ? k === D.kind : !FIX_KINDS.includes(k));
+    box.innerHTML = `
+      <header class="panel-hd"><div class="d-flex gap-2 align-items-center w-100">
+        <input class="inp qname" id="qName" value="${esc(D.name)}" placeholder="Name" title="The query's name">
+        ${D.ref ? `<span class="tag" title="${esc(D.item?.words || '')}">${D.ref.type === 'fix' ? 'fix' : D.kind}${old ? ' · not in force' : ''}</span>` : '<span class="tag">new</span>'}</div></header>
+      <div class="qstep"><span class="stepn">1</span><div><h4>Look in</h4><div class="d-flex gap-2 align-items-center flex-wrap">
+        <select class="sel w-auto" id="qTable">${Object.entries(v.tables).filter(([k]) => D.kind !== 'time_offset' || ['position', 'sensors'].includes(k)).map(([k, x]) => `<option value="${k}" ${k === D.query.table ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+        <select class="sel w-auto" id="qTarget"><option value="">the whole cruise</option>
+          <optgroup label="One dive">${o.dives.map((d) => `<option value="dive:${d.id}" ${target === `dive:${d.id}` ? 'selected' : ''}>Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
+          ${t.readings ? `<optgroup label="One file">${o.files.filter((f) => (D.query.table === 'sensors' ? f.kind === 'osd' : f.kind !== 'osd')).map((f) => `<option value="file:${f.id}" ${target === `file:${f.id}` ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</optgroup>` : ''}</select>
+        <input class="inp" id="qFrom" style="width:150px" placeholder="from hh:mm:ss" title="UTC. hh:mm:ss on the dive's day, or 2025-10-07 16:47:15" value="${esc(sc.from ? isoText(sc.from) : '')}">
+        <input class="inp" id="qTo" style="width:150px" placeholder="to hh:mm:ss" title="UTC" value="${esc(sc.to ? isoText(sc.to) : '')}">
+        ${t.readings ? `<select class="sel w-auto" id="qBasis" title="As the saved fixes leave them (what processing sees), or as stored in the files"><option value="fixed" ${D.query.basis !== 'stored' ? 'selected' : ''}>after fixes</option><option value="stored" ${D.query.basis === 'stored' ? 'selected' : ''}>as stored</option></select>` : ''}
+      </div></div></div>
+      ${D.kind === 'time_offset' ? '' : `<div class="qstep"><span class="stepn">2</span><div><h4>Which rows</h4><div class="qbe-wrap">${grid}</div></div></div>`}
+      <div class="qstep"><span class="stepn">3</span><div><h4>Then</h4>
+        <div class="qacts">${ACTIONS.map(([k, icon, label, tip]) => `<button type="button" class="qact${D.kind === k ? ' on' : ''}" data-kind="${k}" title="${esc(tip)}" ${fixable(k) ? '' : 'disabled'}><i class="bi ${icon}"></i> ${label}</button>`).join('')}</div>
+        ${detail ? `<div class="qdetail d-flex gap-2 align-items-center flex-wrap mt-2">${detail}</div>` : ''}
+      </div></div>
+      <div class="qstep"><span class="stepn">4</span><div>
+        <div class="d-flex gap-2 align-items-center flex-wrap"><button class="btn sm" id="qRun"><i class="bi bi-play"></i> ${isFix ? 'Preview' : 'Run'}</button>
+          <span class="small" id="qSummary" title="Caught: as processing counts it, with the hour either side of each dive. Inside: the ones that change the track.">${R ? esc(R.summary) : ''}</span></div>
+        <div id="qStrip"></div><div id="qGrid" class="mt-2"></div>
+      </div></div>
+      <footer class="qfoot">
+        <input class="inp" id="qWhy" placeholder="Why${D.ref ? ' it changed' : ''}" title="Kept with this version">
+        <button class="btn primary sm" id="qSave" ${old ? 'disabled' : ''}><i class="bi bi-save"></i> ${D.ref ? 'Save as a new version' : isFix ? 'Save as a fix' : 'Save'}</button>
+        ${D.ref && !old ? '<button class="btn sm" id="qWithdraw" title="Kept in the record"><i class="bi bi-archive"></i> Withdraw</button>' : ''}
+        <span class="muted small ms-auto" title="Runs inside this cruise only, from the fixed list of fields and tests. The files never change; a fix is applied again every time the dive is processed, and each run records what it changed."><i class="bi bi-shield-check"></i> this cruise only</span>
+      </footer>`;
+    if (R) drawResult(R);
+
+    // ---- reading the designer back into state
+    const sync = () => {
+      D.name = $('qName').value;
+      if ($('qTable')) D.query.table = $('qTable').value;
+      if ($('qBasis')) D.query.basis = $('qBasis').value;
+      const tg = $('qTarget').value;
+      D.scope = tg.startsWith('dive:') ? { diveIds: [Number(tg.slice(5))] } : tg.startsWith('file:') ? { fileId: Number(tg.slice(5)) } : {};
+      for (const [k, id] of [['from', 'qFrom'], ['to', 'qTo']]) {
+        const txt = $(id).value.trim(); if (!txt) continue;
+        let full = txt;
+        if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) {
+          const d = o.dives.find((x) => x.id === D.scope.diveIds?.[0]);
+          if (!d?.start) throw new Error('Give the date too (2025-10-07 16:47:15), or choose one dive.');
+          full = `${new Date(d.start).toISOString().slice(0, 10)} ${txt}`;
+        }
+        const ms = Date.parse(`${full.replace(' ', 'T')}${/Z$/.test(full) ? '' : 'Z'}`);
+        if (Number.isNaN(ms)) throw new Error(`"${txt}" is not a time (hh:mm:ss, UTC).`);
+        D.scope[k] = new Date(ms).toISOString();
       }
-      wireRules();
-      $('fxReadings').addEventListener('change', () => { state.fixReadings = $('fxReadings').value; redraw(null); });
-      $('fxAddRule').addEventListener('click', () => { const w = current(); w.push({ column: FIX_COLUMNS[$('fxReadings').value][0][0], op: '>', value: '' }); redraw(w); });
-    }
-    $('fxSave').addEventListener('click', act(async () => {
-      const f = readFixForm();
-      if (editing) {
-        await api(`projects/${state.projectId}/fix-steps/${editing.id}/edit`, { json: { scope: f.scope, definition: f.definition, reason: f.reason } });
-        state.fixesNote = `Fix ${inForce.findIndex((x) => x.id === editing.id) + 1} is saved as a new version; the old one stays in the record. Process the dives again for it to take effect.`;
-        state.fixEditing = null;
-      } else {
-        await api(`projects/${state.projectId}/fix-steps`, { json: f });
-        state.fixesNote = 'The fix is recorded. Process the dives it applies to again for it to take effect.';
-      }
-      await refresh(); await go('fixes');
+      box.querySelectorAll('[data-f]').forEach((td) => {
+        const f = D.query.fields[Number(td.dataset.f)]; if (!f) return;
+        td.querySelectorAll('[data-k]').forEach((el) => {
+          const k = el.dataset.k;
+          if (k === 'show') f.show = el.checked;
+          else if (k === 'or') { f.or = f.or || []; f.or[Number(el.dataset.or)] = el.value; }
+          else f[k] = el.value || (k === 'criteria' ? '' : null);
+        });
+      });
+      if ($('aMark')) D.action.mark = $('aMark').value ? [$('aMark').value] : [];
+      if ($('aFill')) D.action.fill = $('aFill').value;
+      if ($('aColumn')) D.action.column = $('aColumn').value;
+      if ($('aFormula')) D.action.formula = $('aFormula').value;
+      if ($('aSeconds')) D.action.seconds = Number($('aSeconds').value);
+    };
+    const redraw = act(async () => { sync(); state.qResult = null; designer(); });
+    $('qTable').addEventListener('change', act(async () => {
+      sync();
+      const fields = v.tables[D.query.table].fields.map(([k]) => k);
+      D.query.fields = D.query.fields.filter((f) => fields.includes(f.column));
+      if (!D.query.fields.length) D.query.fields = [{ column: fields.find((k) => !['time', 'dive', 'file'].includes(k)) || fields[0], show: true }];
+      state.qResult = null; designer();
+    }));
+    box.querySelectorAll('[data-k="column"]').forEach((el) => el.addEventListener('change', redraw));
+    box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', act(async () => { sync(); D.query.fields.splice(Number(b.dataset.drop), 1); designer(); })));
+    $('qAddField')?.addEventListener('click', act(async () => { sync(); D.query.fields.push({ column: t.fields.find(([k]) => !D.query.fields.some((f) => f.column === k))?.[0] || t.fields[0][0], show: true }); designer(); }));
+    $('qAddOr')?.addEventListener('click', act(async () => { sync(); D.query.fields.forEach((f) => { f.or = [...(f.or || []), '']; }); designer(); }));
+    box.querySelectorAll('.qact').forEach((b) => b.addEventListener('click', act(async () => {
+      sync(); D.kind = b.dataset.kind;
+      if (D.kind === 'time_offset' && !['position', 'sensors'].includes(D.query.table)) D.query.table = 'position';
+      state.qResult = null; designer();
+    })));
+    $('qTarget').addEventListener('change', redraw);
+    $('qRun').addEventListener('click', act(async () => {
+      sync();
+      $('qSummary').textContent = 'Working…';
+      const n = (x) => Number(x || 0).toLocaleString('en-US');
+      try {
+        if (FIX_KINDS.includes(D.kind)) {
+          const r = await api(`projects/${state.projectId}/queries/preview`, { json: { kind: D.kind, scope: D.scope, query: D.query, action: D.action, stepId: D.ref?.type === 'fix' ? D.ref.id : null } });
+          state.qResult = { fix: true, ...r, summary: `${n(r.caught)} row${r.caught === 1 ? '' : 's'} caught · ${n(r.inside)} inside the dive${r.where.length > 1 ? 's' : ''}${r.where.length > 1 ? ` · ${r.where.length} dives` : ''}` };
+        } else {
+          const r = await api(`projects/${state.projectId}/queries/run`, { json: { scope: D.scope, query: D.query } });
+          state.qResult = { ...r, summary: `${n(r.total)} row${r.total === 1 ? '' : 's'}${r.total > r.rows.length ? ` (first ${n(r.rows.length)} shown)` : ''}${r.where.length > 1 ? ` · ${r.where.length} dives` : ''}${D.kind === 'check' ? (r.total ? ' · the check would flag these' : ' · the check passes') : ''}` };
+        }
+      } catch (e) { $('qSummary').textContent = ''; throw e; }
+      $('qSummary').textContent = state.qResult.summary;
+      drawResult(state.qResult);
+    }));
+    $('qSave').addEventListener('click', act(async () => {
+      sync();
+      const r = await api(`projects/${state.projectId}/queries`, { json: { kind: D.kind, name: D.name, scope: D.scope, query: D.query, action: D.action, reason: $('qWhy').value, replaces: D.ref ? { type: D.ref.type, id: D.ref.id } : null } });
+      await refresh();
+      const v2 = await api(`projects/${state.projectId}/queries`);
+      const type = FIX_KINDS.includes(D.kind) ? 'fix' : 'query';
+      state.qd = designFrom((type === 'fix' ? v2.fixes : v2.queries).find((x) => x.id === r.id), type);
+      await go('fixes');
+    }));
+    $('qWithdraw')?.addEventListener('click', act(async () => {
+      const reason = prompt('Why is it withdrawn? It stays in the record.'); if (!reason) return;
+      if (D.ref.type === 'fix') await api(`projects/${state.projectId}/fix-steps/${D.ref.id}/withdraw`, { json: { reason } });
+      else await api(`projects/${state.projectId}/queries/${D.ref.id}/withdraw`, { json: { reason } });
+      state.qd = designFrom(null); state.qResult = null; await refresh(); await go('fixes');
     }));
   }
 
-  /** What one fix changes on a dive, worked out again by MARP when asked. */
-  function showChanges(f) {
-    const o = state.o;
-    const dives = f.scope.diveIds?.length ? o.dives.filter((d) => f.scope.diveIds.includes(d.id)) : o.dives.filter((d) => d.lastRun?.status === 'succeeded');
-    const box = $('fxChanges');
-    box.innerHTML = `<div class="panel pad mt-3">
-      <div class="d-flex justify-content-between align-items-center mb-2"><div class="fw-semibold">What fix ${f.n || '(not in force)'} changes</div><button class="linkbtn" id="chClose">Close</button></div>
-      <div class="small muted mb-2">${esc(f.words)}. Worked out again from the stored readings each time you ask, so it is always what the fix does now.</div>
-      <div class="d-flex gap-2 align-items-end mb-2"><div style="width:220px"><label class="lab">On dive</label><select id="chDive" class="sel">
-        ${dives.map((d) => `<option value="${d.id}">Dive ${esc(d.dive)}</option>`).join('')}</select></div>
-        <button class="btn sm" id="chShow">Show</button></div>
-      <div id="chSummary" class="small mb-2"></div><div id="chGrid"></div></div>`;
-    $('chClose').addEventListener('click', () => { box.innerHTML = ''; });
-    const names = new Map(o.files.map((x) => [x.id, x.name]));
-    const fmt = (v) => (v === null || v === undefined ? '— (cleared)' : /^\d{4}-\d\d-\d\dT/.test(String(v)) ? isoText(v) : String(v));
-    $('chShow').addEventListener('click', act(async () => {
-      if (!$('chDive').value) throw new Error('No dive to show: process a dive first.');
-      const r = await api(`dives/${$('chDive').value}/fix-steps/${f.id}/changes?limit=1000`);
-      $('chSummary').textContent = r.total ? `${r.total} value${r.total === 1 ? '' : 's'} changed${r.total > r.shown ? `; the first ${r.shown} are listed` : ''}.` : 'Nothing on this dive: the fix catches no readings here.';
-      grid($('chGrid'), [
-        { title: 'File', field: 'file', width: 170 }, { title: 'Line', field: 'line', width: 80, hozAlign: 'right' },
-        { title: 'Reading', field: 'column', width: 130 }, { title: 'Before', field: 'b' }, { title: 'After', field: 'a' },
-      ], r.changes.map((c) => ({ file: names.get(c.fileId) || `file ${c.fileId}`, line: c.line, column: c.column === 'stamped_at' ? 'time' : c.column, b: fmt(c.before), a: fmt(c.after) })),
-      { maxHeight: '40vh', placeholder: 'Nothing changed.' });
-    }));
-    box.scrollIntoView({ behavior: 'smooth' });
+  /** The answer: a strip per dive of where the rows fall, and the rows. */
+  function drawResult(R) {
+    const strips = (R.where || []).slice(0, 6).map((w) => {
+      const d = state.o.dives.find((x) => String(x.dive) === String(w.dive));
+      if (!d?.start || !d?.end) return '';
+      const a = Math.floor(new Date(d.start).getTime() / 1000); const b = Math.floor(new Date(d.end).getTime() / 1000);
+      const pct = (s) => Math.max(0, Math.min(100, ((s - a) / (b - a || 1)) * 100));
+      return `<div class="qstrip-row" title="Dive ${esc(w.dive)}: ${w.rows} rows"><span class="muted small">Dive ${esc(w.dive)}</span>
+        <a class="timeline" href="/apps/dashboard/positional-clean.html?dive=${d.id}&second=${(w.stretches[0]?.[0] ?? 0) - 946684800}" target="marp-cleaning-map" title="Open dive ${esc(w.dive)} on the map at the first one">${w.stretches.map(([x, y]) => `<span style="left:${pct(x)}%;width:${Math.max(0.3, pct(y + 1) - pct(x))}%"></span>`).join('')}</a></div>`;
+    }).join('');
+    $('qStrip').innerHTML = strips ? `<div class="qstrips">${strips}</div>` : '';
+    while (grids.length) { try { grids.pop().destroy(); } catch { /* gone */ } }
+    const el = $('qGrid'); if (!el) return;
+    if (R.fix) {
+      grid(el, [{ title: 'Dive', field: 'dive', width: 70 }, { title: 'File', field: 'file', width: 150 }, { title: 'File line', field: 'line_number', width: 90, hozAlign: 'right' }, { title: 'Time', field: 'time', width: 170 },
+        { title: 'Column', field: 'column', width: 130 }, { title: 'Before', field: 'before' }, { title: 'After', field: 'after', formatter: (c) => (c.getValue() === null || c.getValue() === undefined ? '<span class="warn-text">filled</span>' : esc(c.getValue())) }],
+      R.changes, { maxHeight: '42vh', placeholder: 'Nothing would change.' });
+    } else {
+      grid(el, R.columns.map((c) => ({ title: c.name, field: c.key, headerTooltip: c.name })), R.rows, { maxHeight: '42vh', placeholder: 'No rows.', layout: 'fitDataStretch' });
+    }
   }
 
   // ------------------------------------------------------------------ 6. process, as stages (2026-12-22)

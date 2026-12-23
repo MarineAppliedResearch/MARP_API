@@ -11251,6 +11251,124 @@
         }
       }
     },
+    "/v2/positional/projects/{projectId}/queries": {
+      "get": {
+        "summary": "A cruise's saved queries",
+        "description": "The tables a query can look in and their fields, the fix steps in order (every version), and the saved look-ups and checks (every version). Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's saved queries"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Save a query or a fix",
+        "description": "`kind` lookup or check (a saved query), or a fix kind (a fix step at the end of the list); `name`, `scope`, `query`, `action`, `reason`. `replaces` ({type: 'query'|'fix', id}) saves a new version; the old one stays in the record. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Save a query or a fix"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/run": {
+      "post": {
+        "summary": "Run a query",
+        "description": "`scope` ({} the cruise, {diveIds}, {fileId}, optionally from/to) and `query` ({table, basis: fixed|stored, fields: [{column, show, sort, total, criteria, or}]}). Criteria as in Access: > 5, between 1 and 10, is null, plus unchanged for 10, jumps over 3, changes by more than 30. Changes nothing. Returns the columns, rows (up to 2000), how many in all, and where in each dive they fall. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Run a query"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/preview": {
+      "post": {
+        "summary": "What a fix would change",
+        "description": "`kind` (time_offset, mark_bad, formula, delete), `scope`, `query`, `action` ({seconds} | {fill, mark} | {column, formula}) and optionally `stepId` when editing. Nothing is stored. Each changed value, before and after, as the fixes before it leave the readings. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "What a fix would change"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/{queryId}/withdraw": {
+      "post": {
+        "summary": "Withdraw a saved look-up or check",
+        "description": "A `reason`. It is kept, with who withdrew it and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdraw a saved look-up or check"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/fix-steps/{stepId}/move": {
+      "post": {
+        "summary": "Move a fix step earlier or later",
+        "description": "`direction`: up (earlier) or down (later). Fixes run in this order on every processing. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Move a fix step earlier or later"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/admin/positional-storage": {
       "get": {
         "summary": "Rotating storage for raw positional files",

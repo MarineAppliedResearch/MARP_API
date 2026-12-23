@@ -54,11 +54,13 @@ const same = (column, a, b) => (column === 'position' ? a[0] === b[0] && a[1] ==
 
 /** Columns a reading kind carries that a rule may name. */
 const COLUMNS = {
-    position: ['position', 'x', 'y', 'depth_m', 'heading'],
+    position: ['position', 'x', 'y', 'depth_m', 'heading', 'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'],
     sensors: ['depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature',
         'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'],
 };
-const OPS = ['>', '>=', '<', '<=', '=', '!=', 'outside', 'jump_over', 'unchanged_for'];
+const OPS = ['>', '>=', '<', '<=', '=', '!=', 'outside', 'between', 'is_null', 'not_null', 'jump_over', 'unchanged_for', 'changes_by'];
+/** Tests that compare a reading with the ones either side, so need the readings in time order. */
+const NEIGHBOUR_OPS = ['jump_over', 'unchanged_for', 'changes_by'];
 /** Readings in a row that agree with each other restart a `jump_over` rule, as the outlier step does. */
 const REANCHOR = 5;
 
@@ -72,7 +74,10 @@ const REANCHOR = 5;
  *   each other are let off when they lead smoothly back within the limit, or once REANCHOR of
  *   them in a row agree, which starts the rule again from them;
  * - `unchanged_for` n: it repeats the reading before it, in a run lasting n seconds or more; the
- *   first reading of the run is not caught.
+ *   first reading of the run is not caught;
+ * - `changes_by` v: it differs from the reading just before it by more than v (heading the short way);
+ * - `between` [low, high] and `outside` [low, high]; `is_null` and `not_null` (no value / a value).
+ * Text columns (a line, a dive) compare as text for = and !=.
  */
 function catches(rows, { column, op, value }) {
     const hit = new Array(rows.length).fill(false);
@@ -103,12 +108,18 @@ function catches(rows, { column, op, value }) {
             close(i - 1);
             start = i;
         }
+    } else if (op === 'changes_by') {
+        for (let i = 1; i < rows.length; i++) if (v[i] !== null && v[i - 1] !== null && apart(column, v[i - 1], v[i]) > value) hit[i] = true;
     } else {
         for (let i = 0; i < rows.length; i++) {
             const x = v[i];
+            if (op === 'is_null') { hit[i] = x === null; continue; }
+            if (op === 'not_null') { hit[i] = x !== null; continue; }
             if (x === null || column === 'position') continue;
-            hit[i] = op === '>' ? x > value : op === '>=' ? x >= value : op === '<' ? x < value : op === '<=' ? x <= value
-                : op === '=' ? x === value : op === '!=' ? x !== value : op === 'outside' ? x < value[0] || x > value[1] : false;
+            const text = typeof x === 'string' || typeof value === 'string';
+            hit[i] = op === '=' ? (text ? String(x) === String(value) : x === value) : op === '!=' ? (text ? String(x) !== String(value) : x !== value)
+                : op === '>' ? x > value : op === '>=' ? x >= value : op === '<' ? x < value : op === '<=' ? x <= value
+                    : op === 'outside' ? x < value[0] || x > value[1] : op === 'between' ? x >= value[0] && x <= value[1] : false;
         }
     }
     return hit;
@@ -118,23 +129,54 @@ const OP_WORDS = { '>': 'over', '>=': 'at least', '<': 'under', '<=': 'at most',
 const conditionWords = ({ column, op, value }) => {
     const c = column.replace(/_m$/, '').replace(/_/g, ' ');
     if (op === 'outside') return `${c} outside ${value[0]} to ${value[1]}`;
+    if (op === 'between') return `${c} between ${value[0]} and ${value[1]}`;
+    if (op === 'is_null') return `${c} empty`;
+    if (op === 'not_null') return `${c} not empty`;
+    if (op === 'changes_by') return `${c} changing by more than ${value}`;
     if (op === 'jump_over') return `${c} jumping more than ${value}${column === 'position' ? ' m' : ''} a second`;
     if (op === 'unchanged_for') return `${c} unchanged for ${value} s or more`;
     return `${c} ${OP_WORDS[op]} ${value}`;
 };
-/** What is wrong with a list of conditions, or null. */
-function conditionsProblem(readings, when) {
+/**
+ * What is wrong with a list of conditions, or null. `columns` defaults to the kind's readings;
+ * the query designer passes its own table's fields.
+ */
+function conditionsProblem(readings, when, columns = COLUMNS[readings]) {
     for (const c of when) {
-        if (!COLUMNS[readings].includes(c?.column)) return `"${c?.column}" is not a ${readings} reading MARP keeps.`;
+        if (!columns.includes(c?.column)) return `"${c?.column}" is not a ${readings} reading MARP keeps.`;
         if (!OPS.includes(c.op)) return `"${c.op}" is not a test MARP knows.`;
-        if (c.op === 'outside' ? !(Array.isArray(c.value) && c.value.length === 2 && c.value.every(Number.isFinite) && c.value[0] < c.value[1]) : !Number.isFinite(c.value)) {
-            return c.op === 'outside' ? 'Give the range as two numbers, low then high.' : `Give a number for "${conditionWords({ ...c, value: '…' })}".`;
+        const range = c.op === 'outside' || c.op === 'between';
+        const valueless = c.op === 'is_null' || c.op === 'not_null';
+        const textOk = (c.op === '=' || c.op === '!=') && typeof c.value === 'string' && c.value !== '';
+        if (!valueless && (range ? !(Array.isArray(c.value) && c.value.length === 2 && c.value.every(Number.isFinite) && c.value[0] < c.value[1]) : !(Number.isFinite(c.value) || textOk))) {
+            return range ? 'Give the range as two numbers, low then high.' : `Give a number for "${conditionWords({ ...c, value: '…' })}".`;
         }
-        if ((c.op === 'jump_over' || c.op === 'unchanged_for') && c.value <= 0) return 'The limit has to be more than 0.';
-        if (c.column === 'position' && !['jump_over', 'unchanged_for'].includes(c.op)) return 'The position can be tested for jumping or staying unchanged; test x or y for anything else.';
+        if (NEIGHBOUR_OPS.includes(c.op) && c.value <= 0) return 'The limit has to be more than 0.';
+        if (c.column === 'position' && !NEIGHBOUR_OPS.includes(c.op)) return 'The position can be tested for jumping, changing or staying unchanged; test x or y for anything else.';
     }
     return null;
 }
+
+/**
+ * A step's conditions as groups: every condition in a group must hold, and a reading is caught
+ * when any group holds -- the criteria row and the "or" rows of a query, as Access reads them.
+ * A step from before groups has one, `when`.
+ */
+const groupsOf = (d) => (Array.isArray(d?.whenAny) ? d.whenAny.filter((g) => Array.isArray(g) && g.length) : d?.when?.length ? [d.when] : []);
+function groupsProblem(readings, d, { required = true } = {}) {
+    const groups = groupsOf(d);
+    if (required && !groups.length) return 'Give the rule: which column, and what makes a reading bad.';
+    for (const g of groups) { const bad = conditionsProblem(readings, g); if (bad) return bad; }
+    return null;
+}
+/** Which readings (in time order) the step's groups catch; with no groups, every one. */
+function caughtBy(rows, d) {
+    const groups = groupsOf(d);
+    if (!groups.length) return rows.map(() => true);
+    const results = groups.map((g) => g.map((c) => catches(rows, c)));
+    return rows.map((_, i) => results.some((g) => g.every((h) => h[i])));
+}
+const groupWords = (d) => groupsOf(d).map((g) => g.map(conditionWords).join(' and ')).join(', or ');
 /** Single columns a formula can read or change (the position is x and y). */
 const formulaColumns = (readings) => COLUMNS[readings].filter((c) => c !== 'position');
 const otherKind = (readings) => (readings === 'position' ? 'sensors' : 'position');
@@ -155,7 +197,7 @@ function nearest(others, t) {
 }
 
 /** The columns a mark_bad step clears: the ones it names, or the ones its rule looks at. */
-const markedColumns = (d) => [...new Set((d.mark?.length ? d.mark : d.when.map((c) => c.column)).flatMap((c) => (c === 'position' ? ['x', 'y'] : [c])))];
+const markedColumns = (d) => [...new Set((d.mark?.length ? d.mark : groupsOf(d).flat().map((c) => c.column)).flatMap((c) => (c === 'position' ? ['x', 'y'] : [c])))];
 
 /**
  * The kinds of step. Each checks its definition, and `run` changes copies of the readings in scope,
@@ -170,20 +212,18 @@ const KINDS = {
         readings: () => null,
     },
     mark_bad: {
-        words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'} where ${d.when.map(conditionWords).join(' and ')}: `
+        words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'} where ${groupWords(d)}: `
             + `${markedColumns(d).join(', ')} marked bad and ${d.fill === 'hold' ? 'held at the last good value' : 'filled by interpolation'}`,
         problem: (d) => {
             if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
-            if (!Array.isArray(d.when) || !d.when.length) return 'Give the rule: which column, and what makes a reading bad.';
-            const bad = conditionsProblem(d.readings, d.when);
+            const bad = groupsProblem(d.readings, d);
             if (bad) return bad;
             for (const m of d.mark || []) if (!COLUMNS[d.readings].includes(m)) return `"${m}" is not a ${d.readings} reading MARP keeps.`;
             if (d.fill && !['interpolate', 'hold'].includes(d.fill)) return 'Fill by interpolation or by holding the last good value.';
             return null;
         },
         run: (rows, d) => {
-            const hits = d.when.map((c) => catches(rows, c));
-            const caught = rows.map((_, i) => hits.every((h) => h[i]));
+            const caught = caughtBy(rows, d);
             const cols = markedColumns(d);
             const lastGood = {};
             const out = [];
@@ -199,23 +239,23 @@ const KINDS = {
     },
     formula: {
         words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'}: ${d.column} = ${d.formula}`
-            + (d.when?.length ? ` where ${d.when.map(conditionWords).join(' and ')}` : '')
+            + (groupsOf(d).length ? ` where ${groupWords(d)}` : '')
             + (d.column === 'heading' ? ' (wrapped to 0-360)' : ''),
         problem: (d) => {
             if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
             if (!formulaColumns(d.readings).includes(d.column)) return `"${d.column}" is not a ${d.readings} reading a formula can change.`;
             const bad = formula.formulaProblem(d.formula, formulaColumns(d.readings), formulaColumns(otherKind(d.readings)), otherKind(d.readings));
             if (bad) return bad;
-            return d.when?.length ? conditionsProblem(d.readings, d.when) : null;
+            return groupsProblem(d.readings, d, { required: false });
         },
         run: (rows, d, ctx) => {
             const tree = formula.parse(d.formula);
-            const hits = (d.when || []).map((c) => catches(rows, c));
+            const caught = caughtBy(rows, d);
             const others = ctx.others(otherKind(d.readings));
             const prefix = otherKind(d.readings);
             // Worked out from the readings as they were before this step, so one change cannot feed the next.
             const values = rows.map((r, i) => {
-                if (!hits.every((h) => h[i])) return undefined;
+                if (!caught[i]) return undefined;
                 const look = (name) => {
                     const [a, b] = name.split('.');
                     if (b === undefined) return r[a];
@@ -233,6 +273,23 @@ const KINDS = {
             return out;
         },
         columns: (d) => [d.column],
+        readings: (d) => d.readings,
+    },
+    // Rows taken out altogether: the start or end of a dive cropped, or readings nobody should use.
+    // Processing then fills over them as over any missing reading.
+    delete: {
+        words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'} deleted${groupsOf(d).length ? ` where ${groupWords(d)}` : ''}`,
+        problem: (d) => {
+            if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
+            return groupsProblem(d.readings, d, { required: false });
+        },
+        run: (rows, d) => {
+            const caught = caughtBy(rows, d);
+            const out = [];
+            rows.forEach((r, i) => { if (caught[i]) { r._gone = true; out.push(i); } });
+            return out;
+        },
+        columns: () => ['(row)'],
         readings: (d) => d.readings,
     },
 };
@@ -281,6 +338,7 @@ function applySteps(readings, steps, diveId, { through = null } = {}) {
             if (to === null || t > to) to = t;
         }
         report.push({ stepId: step.id, kind: step.kind, caught: caughtAt.length, from: from === null ? null : new Date(from).toISOString(), to: to === null ? null : new Date(to).toISOString() });
+        if (step.kind === 'delete') rows = rows.filter((r) => !r._gone);
         if (through !== null && step.id === through) break;
     }
     return { readings: rows, report };
@@ -316,6 +374,11 @@ function changesOf(readings, steps, diveId, stepId) {
     const before = applySteps(readings, steps.slice(0, i), diveId).readings;
     const after = applySteps(before, [steps[i]], diveId).readings;
     const out = [];
+    if (steps[i].kind === 'delete') {
+        const kept = new Set(after.map((r) => `${r.raw_file_id}:${r.line_number}`));
+        for (const r of before) if (!kept.has(`${r.raw_file_id}:${r.line_number}`)) out.push({ fileId: r.raw_file_id ?? null, line: r.line_number ?? null, kind: r.reading_kind ?? null, column: '(row)', before: 'kept', after: 'deleted' });
+        return out;
+    }
     for (let k = 0; k < before.length; k++) {
         for (const col of KINDS[steps[i].kind].columns(steps[i].definition)) {
             const a = before[k][col];
@@ -327,4 +390,4 @@ function changesOf(readings, steps, diveId, stepId) {
     return out;
 }
 
-module.exports = { KINDS, scopeWords, inScope, catches, stepProblem, applySteps, countWarnings, changesOf };
+module.exports = { KINDS, COLUMNS, OPS, NEIGHBOUR_OPS, scopeWords, inScope, catches, caughtBy, groupsOf, conditionsProblem, conditionWords, stepProblem, applySteps, countWarnings, changesOf };

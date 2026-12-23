@@ -253,6 +253,30 @@ module.exports = function registerPositionalRoutes(app) {
         'An optional `reason`. The setting is kept, with who withdrew it and why.',
         step((req) => service.withdrawSetting(id(req.params.projectId, 'projectId'), id(req.params.settingId, 'settingId'), req.body?.reason, userOf(req))));
 
+    route('get', 'projects:read', '/api/positional/projects/:projectId/queries', "A cruise's saved queries",
+        'The tables a query can look in and their fields, the fix steps in order (every version), and the saved look-ups and checks (every version).',
+        step((req) => service.queriesView(id(req.params.projectId, 'projectId'))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/queries/run', 'Run a query',
+        "`scope` ({} the cruise, {diveIds}, {fileId}, optionally from/to) and `query` ({table, basis: fixed|stored, fields: [{column, show, sort, total, criteria, or}]}). Criteria as in Access: > 5, between 1 and 10, is null, plus unchanged for 10, jumps over 3, changes by more than 30. Changes nothing. Returns the columns, rows (up to 2000), how many in all, and where in each dive they fall.",
+        step((req) => service.runQuery(id(req.params.projectId, 'projectId'), req.body || {})));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/queries/preview', 'What a fix would change',
+        '`kind` (time_offset, mark_bad, formula, delete), `scope`, `query`, `action` ({seconds} | {fill, mark} | {column, formula}) and optionally `stepId` when editing. Nothing is stored. Each changed value, before and after, as the fixes before it leave the readings.',
+        step((req) => service.previewFix(id(req.params.projectId, 'projectId'), req.body || {})));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/queries', 'Save a query or a fix',
+        "`kind` lookup or check (a saved query), or a fix kind (a fix step at the end of the list); `name`, `scope`, `query`, `action`, `reason`. `replaces` ({type: 'query'|'fix', id}) saves a new version; the old one stays in the record.",
+        step((req) => service.saveDesign(id(req.params.projectId, 'projectId'), req.body || {}, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/queries/:queryId/withdraw', 'Withdraw a saved look-up or check',
+        'A `reason`. It is kept, with who withdrew it and why.',
+        step((req) => service.withdrawQuery(id(req.params.projectId, 'projectId'), id(req.params.queryId, 'queryId'), req.body?.reason, userOf(req))));
+
+    route('post', 'projects:write', '/api/positional/projects/:projectId/fix-steps/:stepId/move', 'Move a fix step earlier or later',
+        '`direction`: up (earlier) or down (later). Fixes run in this order on every processing.',
+        step((req) => service.moveStep(id(req.params.projectId, 'projectId'), id(req.params.stepId, 'stepId'), req.body?.direction)));
+
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
 
