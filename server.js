@@ -99,6 +99,12 @@ console.log(builds.started
     ? 'Dataset builds started.'
     : `Dataset builds are not running: ${builds.reason}`);
 
+// Reading dive video (#405, R19): the lines that were waiting or being read when MARP last
+// stopped are picked up again, so a restart costs at most the one line that was being read.
+require('./service/positional.service').resumeVideoReads()
+    .then((n) => { if (n) console.log(`Video reading resumed: ${n} line(s) waiting.`); })
+    .catch((error) => console.error(`Resuming video reading failed: ${error && error.message}`));
+
 // Models whose weights say what they are and whose rows do not yet: read and recorded
 // here, so no machine needs a step after an upgrade (#321). In the background, because
 // it reads files and the API should be serving meanwhile.

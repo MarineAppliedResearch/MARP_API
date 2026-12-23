@@ -1327,8 +1327,9 @@ async function videoAt(did, second) {
  * reading changes, so lines are read again on their dive's next processing.
  */
 const VIDEO_READ = { fps: 10, camera: /fwd/i, size: { maxWidth: 640, maxHeight: 360, maxStreamingBitrate: 1_500_000 }, identity: { name: 'MARP positional video' }, version: 'video-motion 3' };
-let videoQueue = Promise.resolve();
-let staleCleared = false;
+// The queue is the table itself: a line waiting to be read is a 'queued' row, so a restart loses
+// nothing but the line being read, which starts again (resumeVideoReads).
+let pumping = false;
 
 /** The dive's forward-camera recordings overlapping a stretch, with the part of each to read. */
 async function recordingsOf(from, to) {
@@ -1434,13 +1435,38 @@ async function readLine(readId) {
  * already read are read again; without it they are skipped. Off in tests and when
  * POSITIONAL_VIDEO_READ is "off". Returns how many were queued.
  */
+const videoReadingOn = () => !process.env.JEST_WORKER_ID && process.env.POSITIONAL_VIDEO_READ !== 'off';
+
+/** Read the waiting lines, oldest first, one at a time, until none is left. */
+async function pumpVideoReads() {
+    if (pumping || !videoReadingOn()) return;
+    pumping = true;
+    try {
+        for (;;) {
+            const [next] = await q(`SELECT id FROM positional_video_reads WHERE status = 'queued' AND line_label IS NOT NULL ORDER BY id LIMIT 1`);
+            if (!next) break;
+            await readLine(next.id);
+        }
+    } finally { pumping = false; }
+}
+
+/**
+ * When MARP starts: a line that was being read when it stopped goes back in the queue (it starts
+ * again from its beginning), and every line that was waiting is still waiting. Then they are read.
+ * Returns how many lines are waiting.
+ */
+async function resumeVideoReads() {
+    if (!videoReadingOn()) return 0;
+    await q(`UPDATE positional_video_reads SET status = 'queued', started_at = NULL, progress = '{}' WHERE status = 'reading' AND line_label IS NOT NULL RETURNING id`);
+    // Readings from before they went line by line have no line to resume: they are kept as they were.
+    await q(`UPDATE positional_video_reads SET status = 'failed', error = 'Read before line-by-line reading', finished_at = NOW() WHERE status IN ('queued', 'reading') AND line_label IS NULL RETURNING id`);
+    const [{ n }] = await q(`SELECT COUNT(*)::int AS n FROM positional_video_reads WHERE status = 'queued'`);
+    pumpVideoReads().catch(() => {});
+    return n;
+}
+
 async function queueLines(lines, { again = false } = {}) {
-    if (process.env.JEST_WORKER_ID || process.env.POSITIONAL_VIDEO_READ === 'off') return 0;
-    if (!staleCleared) {
-        staleCleared = true;
-        // Readings cut short when MARP stopped: failed, so they are read again.
-        await q(`UPDATE positional_video_reads SET status = 'failed', error = 'MARP stopped while reading', finished_at = NOW() WHERE status IN ('queued', 'reading') RETURNING id`);
-    }
+    if (!videoReadingOn()) return 0;
     let n = 0;
     for (const { diveId: did, label } of lines) {
         const [l] = await q(`SELECT start_utc, end_utc FROM transects WHERE dive_id = :did AND label = :label AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL`, { did, label });
@@ -1448,11 +1474,11 @@ async function queueLines(lines, { again = false } = {}) {
         const [last] = await q(`SELECT id, status, code_version FROM positional_video_reads WHERE dive_id = :did AND line_label = :label ORDER BY id DESC LIMIT 1`, { did, label });
         if (last && ['queued', 'reading'].includes(last.status)) continue;
         if (!again && last && last.code_version === VIDEO_READ.version && ['done', 'none'].includes(last.status)) continue;
-        const [row] = await q(`INSERT INTO positional_video_reads (dive_id, line_label, from_utc, to_utc, status, code_version) VALUES (:did, :label, :a, :b, 'queued', :v) RETURNING id`,
+        await q(`INSERT INTO positional_video_reads (dive_id, line_label, from_utc, to_utc, status, code_version) VALUES (:did, :label, :a, :b, 'queued', :v) RETURNING id`,
             { did, label, a: l.start_utc, b: l.end_utc, v: VIDEO_READ.version });
-        videoQueue = videoQueue.then(() => readLine(row.id)).catch(() => {});
         n += 1;
     }
+    pumpVideoReads().catch(() => {});
     return n;
 }
 
@@ -1589,5 +1615,5 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads,
 };
