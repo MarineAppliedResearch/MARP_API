@@ -18,7 +18,7 @@
 const db = require('../model');
 const storage = require('./positional-storage.service');
 const { readFile } = require('./positional-read.service');
-const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems } = require('./positional-read');
+const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
@@ -356,6 +356,32 @@ async function readFiles(fileIds, layoutId) {
         }
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------------- the UTM zone the files state
+
+// A file never changes once uploaded, so what its header says is worked out once per server.
+const zoneCache = new Map();
+
+/**
+ * The UTM zone the cruise's own files state: each Hypack raw file's header names its projection.
+ * The setup step shows it beside the cruise's zone, and says so when they differ.
+ */
+async function zoneHints(projectId) {
+    await project(projectId);
+    const files = await q("SELECT id, file_name AS name FROM raw_files WHERE project_id = :projectId AND kind = 'hypack' AND storage_key IS NOT NULL ORDER BY file_name", { projectId });
+    const out = [];
+    for (const f of files) {
+        if (!zoneCache.has(f.id)) {
+            let hint = null;
+            try { hint = zoneFromHypackHeader((await fileText(f.id)).text); } catch (error) { if (!(error instanceof StepError)) throw error; }
+            zoneCache.set(f.id, hint);
+        }
+        const hint = zoneCache.get(f.id);
+        if (hint) out.push({ file: f.name, ...hint });
+    }
+    const zones = [...new Set(out.map((h) => h.zone))];
+    return { files: out, zone: zones.length === 1 ? zones[0] : null, zones };
 }
 
 // ---------------------------------------------------------------------------------- the Read step: shapes and a dry run
@@ -1942,6 +1968,6 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints,
     findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare,
 };

@@ -330,6 +330,8 @@ const SUBSYSTEMS = {
             'positional-formula',
             // #405: which sensor readings a dive is processed with -- Hypack fills days with no OSD file.
             'positional-sensor-sources',
+            // #405: the UTM zone a cruise's Hypack files state.
+            'positional-utm-zone',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

@@ -134,6 +134,10 @@ module.exports = function registerPositionalRoutes(app) {
         'vehicleId, kind, name and fields. A mapping that cannot be used is not saved; `problems` says why.',
         step((req) => service.saveLayout({ vehicleId: Number(req.body?.vehicleId), kind: req.body?.kind, name: String(req.body?.name ?? 'Mapping'), fields: req.body?.fields }, userOf(req))));
 
+    route('get', 'projects:read', '/api/positional/projects/:projectId/zone-hints', 'The UTM zone the cruise\'s files state',
+        "What each Hypack raw file's header says the projection is: its UTM zone and hemisphere. `zone` is set when they all agree.",
+        step((req) => service.zoneHints(id(req.params.projectId, 'projectId'))));
+
     route('get', 'projects:read', '/api/positional/projects/:projectId/shapes', "A cruise's files grouped by the shape of their lines",
         'One group per kind of file and number of fields on its lines, each read with its own mapping: its files, how many are read, and the mappings they were read with.',
         step((req) => service.shapesOf(id(req.params.projectId, 'projectId'))));

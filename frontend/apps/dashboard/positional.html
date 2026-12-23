@@ -11,6 +11,8 @@
        which the ML dashboard's screens.css defines for the whole family. Nothing here restates a
        colour: every one is a token. -->
   <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
   <link rel="stylesheet" href="/assets/css/account-menu.css">
   <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
   <script src="/assets/js/account-menu.js" defer></script>
@@ -135,6 +137,9 @@
     .inp.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
     .ranges td, .ranges th { padding: 4px 10px; font-size: 12.5px; } .ranges .num { text-align: right; white-space: nowrap; }
     .ranges .inp.num { width: 96px; text-align: right; font-variant-numeric: tabular-nums; padding: 3px 6px; }
+    .zonemap { height: 300px; margin-top: 10px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); }
+    .zonemap .leaflet-tooltip { font-size: 12px; }
+    .zonelabel { color: var(--white); font: 700 12px/16px var(--body-font, sans-serif); text-align: center; text-shadow: 0 0 3px #000, 0 0 6px #000; }
     .problems { margin: 6px 0 0; padding-left: 18px; }
     .problems li { color: var(--amber-300); }
     .drop { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 24px; text-align: center; background: var(--sunk); }
@@ -707,11 +712,13 @@
         <div class="row g-2">
           <div class="col-md-5"><label class="lab" for="vehiclePick">ROV</label>
             <select id="vehiclePick" class="sel">${state.vehicles.map((v) => `<option value="${v.id}" ${o.setup?.vehicleId === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
-          <div class="col-md-3"><label class="lab" for="utmZone">UTM zone</label>
-            <input id="utmZone" type="number" min="1" max="60" class="inp" value="${o.setup?.utmZone ?? 10}">
-            <div class="muted small">10 north, 11 south</div></div>
+          <div class="col-md-3"><label class="lab" for="utmZone" title="${esc(UTM_TIP)}">UTM zone <i class="bi bi-info-circle"></i></label>
+            <div class="d-flex gap-2"><input id="utmZone" type="number" min="1" max="60" class="inp" value="${o.setup?.utmZone ?? 10}">
+              <button type="button" class="btn sm" id="zoneMapBtn" title="Pick the zone on a map"><i class="bi bi-globe-americas"></i></button></div>
+            <div class="small" id="zoneHint"></div></div>
           <div class="col-md-4 d-flex align-items-end"><button class="btn primary" id="saveSetup" style="margin-bottom:22px">Save</button></div>
         </div>
+        <div id="zoneMap" class="zonemap" hidden></div>
         <details class="more"><summary>Screen widths</summary><div id="versions" class="mt-1"></div></details>
       </div>` : ''}`;
     $('projectPick').addEventListener('change', act(async (e) => {
@@ -729,7 +736,53 @@
       };
       $('vehiclePick').addEventListener('change', showVersions); showVersions();
       $('saveSetup').addEventListener('click', act(async () => { state.o = await api(`projects/${state.projectId}/setup`, { method: 'PUT', json: { vehicleId: Number($('vehiclePick').value), utmZone: Number($('utmZone').value) } }); await refresh(); await go('overview'); }));
+      zonePicker();
     }
+  }
+
+  // The UTM zone (2026-12-23): what it is in a hover, the zones on a map to click, and what the
+  // cruise's own Hypack files say it is.
+  const UTM_TIP = 'UTM splits the world into 60 bands, each 6° of longitude wide, numbered east from 180° W. '
+    + 'Inside a band, positions are metres east and north. California is zone 10 west of 120° W, and zone 11 east of it.';
+  const zoneSpan = (z) => [-180 + (z - 1) * 6, -174 + (z - 1) * 6];
+  function zonePicker() {
+    const input = $('zoneMapBtn') && $('utmZone'); if (!input) return;
+    let map = null; const bands = new Map(); const labels = [];
+    const current = () => Number(input.value);
+    const restyle = () => bands.forEach((r, z) => r.setStyle({ fillOpacity: z === current() ? 0.35 : 0.03, weight: z === current() ? 2.5 : 0.6, color: z === current() ? '#ffd166' : '#2ad6dc', fillColor: z === current() ? '#ffd166' : '#2ad6dc' }));
+    let hints = null;
+    const hint = () => {
+      if (!hints?.files.length) { $('zoneHint').innerHTML = ''; return; }
+      const names = hints.files.map((h) => `${h.file}: zone ${h.zone}${h.south ? ' south' : ''}`).join('\n');
+      $('zoneHint').innerHTML = hints.zone === null
+        ? `<span class="warn-text" title="${esc(names)}"><i class="bi bi-exclamation-triangle"></i> Hypack files disagree: ${hints.zones.join(', ')}</span>`
+        : hints.zone === current()
+          ? `<span class="finding-ok" title="${esc(names)}"><i class="bi bi-check-circle"></i> Hypack: zone ${hints.zone}</span>`
+          : `<span class="warn-text" title="${esc(names)}"><i class="bi bi-exclamation-triangle"></i> Hypack says ${hints.zone}</span> <button type="button" class="linkbtn" id="useZone">use ${hints.zone}</button>`;
+      $('useZone')?.addEventListener('click', () => { input.value = hints.zone; restyle(); hint(); });
+    };
+    api(`projects/${state.projectId}/zone-hints`).then((h) => { hints = h; hint(); }).catch(() => {});
+    input.addEventListener('input', () => { restyle(); hint(); });
+    $('zoneMapBtn').addEventListener('click', () => {
+      const box = $('zoneMap'); box.hidden = !box.hidden;
+      if (box.hidden || map) { map?.invalidateSize(); return; }
+      map = L.map(box, { worldCopyJump: false, minZoom: 2 });
+      L.tileLayer('/api/v2/position/tiles/ocean/{z}/{x}/{y}', { maxNativeZoom: 13, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' }).addTo(map);
+      for (let z = 1; z <= 60; z++) {
+        const [w, e] = zoneSpan(z);
+        const r = L.rectangle([[-80, w], [84, e]], { color: '#2ad6dc', weight: 0.6, fillColor: '#2ad6dc', fillOpacity: 0.03 })
+          .bindTooltip(`Zone ${z} · ${Math.abs(w)}°${w < 0 ? 'W' : 'E'} to ${Math.abs(e)}°${e <= 0 ? 'W' : 'E'}`, { sticky: true })
+          .on('click', () => { input.value = z; restyle(); hint(); })
+          .addTo(map);
+        bands.set(z, r);
+        // Each band's number, kept level with the middle of the view as the map moves.
+        labels.push(L.marker([36, (w + e) / 2], { interactive: false, icon: L.divIcon({ className: 'zonelabel', html: String(z), iconSize: [28, 16] }) }).addTo(map));
+      }
+      const [w, e] = zoneSpan(current() || 10);
+      map.on('move', () => { const lat = map.getCenter().lat; labels.forEach((m) => m.setLatLng([lat, m.getLatLng().lng])); });
+      map.setView([36, (w + e) / 2], 4);
+      restyle();
+    });
   }
 
   // ------------------------------------------------------------------ 2. dives, lines and stops

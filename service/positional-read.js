@@ -315,5 +315,27 @@ function layoutFromHeaderConfig(text, fileKind) {
     return { layout, notes };
 }
 
+/**
+ * The UTM zone a Hypack raw file's own header states, or null when it states none (#405, 2026-12-23).
+ *
+ * Hypack writes its project's map projection near the top of every raw file: `PRO TME <central
+ * meridian> <scale> <lat of origin> ... <false easting> <false northing>`. A transverse Mercator
+ * with UTM's scale (0.9996) and false easting (500 000 m) is a UTM zone: the zone whose central
+ * meridian it is. A false northing of 10 000 000 m is the southern hemisphere.
+ *
+ * @param {string} text - The file, or at least its first lines.
+ * @returns {{zone: number, south: boolean, centralMeridian: number}|null}
+ */
+function zoneFromHypackHeader(text) {
+    const m = /^PRO\s+TME\s+(\S+)\s+(\S+)\s+\S+\s+\S+\s+\S+\s+(\S+)\s+(\S+)/m.exec(String(text ?? '').slice(0, 20000));
+    if (!m) return null;
+    const [cm, scale, falseE, falseN] = m.slice(1).map(Number);
+    if (![cm, scale, falseE, falseN].every(Number.isFinite) || Math.abs(scale - 0.9996) > 1e-6 || falseE !== 500000) return null;
+    const zone = (cm + 183) / 6;
+    if (!Number.isInteger(zone) || zone < 1 || zone > 60) return null;
+    return { zone, south: falseN === 10000000, centralMeridian: cm };
+}
+
 module.exports = {
+    zoneFromHypackHeader,
     READINGS, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };
