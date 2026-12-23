@@ -22,6 +22,7 @@ const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutPro
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
+const { FUNCTIONS: FORMULA_FUNCTIONS } = require('./positional-formula');
 const stagesOf = require('./positional-stages');
 const queries = require('./positional-queries');
 const marksLib = require('./positional-marks');
@@ -1117,6 +1118,13 @@ async function previewFix(projectId, { kind, scope = {}, query = {}, action = {}
         words: fixes.KINDS[kind].words(definition) };
 }
 
+/** A formula as typed, checked as saving it would: the sentence saying what is wrong, or null. */
+function formulaCheck({ table, column, formula: text } = {}) {
+    const t = queries.TABLES[table];
+    if (!t?.readings) return { problem: 'A formula changes readings: look in the tracking fixes or the sensor readings.' };
+    return { problem: fixes.stepProblem('formula', { readings: t.readings, column, formula: String(text ?? ''), whenAny: [] }) };
+}
+
 /** The cruise's saved look-ups and checks: in force, or every version and withdrawn one. */
 async function queriesOf(projectId, { all = false } = {}) {
     return q(`SELECT s.id, s.kind, s.name, s.scope, s.definition, s.reason, s.replaces_query_id AS "replacesQueryId", s.created_at AS "createdAt",
@@ -1128,7 +1136,8 @@ async function queriesOf(projectId, { all = false } = {}) {
 /** Everything the Queries page starts from: the tables, the fixes in order, the look-ups and checks. */
 async function queriesView(projectId) {
     await project(projectId);
-    return { tables: queries.TABLES, totals: queries.TOTALS, totalWords: queries.TOTAL_WORDS, fixes: await stepsOf(projectId, { all: true }), queries: await queriesOf(projectId, { all: true }) };
+    return { tables: queries.TABLES, totals: queries.TOTALS, totalWords: queries.TOTAL_WORDS,
+        formula: { functions: Object.keys(FORMULA_FUNCTIONS), columns: { position: fixes.COLUMNS.position.filter((c) => c !== 'position'), sensors: fixes.COLUMNS.sensors } }, fixes: await stepsOf(projectId, { all: true }), queries: await queriesOf(projectId, { all: true }) };
 }
 
 /**
@@ -1722,5 +1731,5 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck,
 };

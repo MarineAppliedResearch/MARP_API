@@ -240,7 +240,7 @@ const KINDS = {
     formula: {
         words: (d) => `${d.readings === 'position' ? 'tracking fixes' : 'sensor readings'}: ${d.column} = ${d.formula}`
             + (groupsOf(d).length ? ` where ${groupWords(d)}` : '')
-            + (d.column === 'heading' ? ' (wrapped to 0-360)' : ''),
+            + (d.column === 'heading' && !/wrap360/.test(d.formula) ? ' (wrapped to 0-360)' : ''),
         problem: (d) => {
             if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
             if (!formulaColumns(d.readings).includes(d.column)) return `"${d.column}" is not a ${d.readings} reading a formula can change.`;

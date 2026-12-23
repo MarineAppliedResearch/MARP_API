@@ -126,6 +126,13 @@
     .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; margin: 0; }
     .kv dt { color: var(--muted); font-weight: 400; } .kv dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
     .figs { font-size: 12px; } .figs .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .fhelp { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; width: 100%; margin-top: 4px; }
+    .fchip { font: 11.5px ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 2px 7px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--sunk); color: var(--text); cursor: pointer; }
+    .fchip:hover { border-color: var(--cyan-400); color: var(--white); }
+    .fchip.fn { color: var(--cyan-300); }
+    .fchip-ops { color: var(--faint); font-size: 12px; padding: 0 4px; cursor: help; }
+    .fsep { width: 1px; height: 16px; background: var(--hairline-2); margin: 0 4px; }
+    .inp.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
     .problems { margin: 6px 0 0; padding-left: 18px; }
     .problems li { color: var(--amber-300); }
     .drop { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 24px; text-align: center; background: var(--sunk); }
@@ -1136,6 +1143,31 @@
     designer();
   }
 
+  // "Set a column": the formula box, checked as it is typed, and the names and functions it may use
+  // as buttons that write them in. What each means is a hover pop-up.
+  const FN_TIPS = { abs: 'abs(x): x without its sign', round: 'round(x) or round(x, places)', floor: 'floor(x): rounded down', ceil: 'ceil(x): rounded up',
+    min: 'min(a, b, ...): the smallest', max: 'max(a, b, ...): the largest', sqrt: 'sqrt(x): square root', wrap360: 'wrap360(x): into 0-360, as a heading',
+    if: 'if(test, then, otherwise): e.g. if(temperature < -100, prev.temperature, temperature)' };
+  function formulaDetail(D, v, readingCols) {
+    const a = D.action || {};
+    const mine = v.tables[D.query.table]?.readings || 'sensors';
+    const other = mine === 'sensors' ? 'position' : 'sensors';
+    const pre = [ '', 'prev', 'next', other ].includes(state.fPrefix) ? state.fPrefix : '';
+    const cols = (pre === other ? v.formula.columns[other] : v.formula.columns[mine]) || [];
+    const otherName = other === 'position' ? 'the tracking fix' : 'the sensor reading';
+    return `<span>Set</span><select class="sel" id="aColumn">${readingCols.map(([k, n]) => `<option value="${k}" ${a.column === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span>to</span><input class="inp mono" id="aFormula" value="${esc(a.formula || '')}" placeholder="heading + 30" style="flex:1 1 280px;min-width:220px" autocomplete="off" spellcheck="false">
+        <span class="small" id="fCheck"></span>
+        <div class="fhelp"><select class="sel mini" id="fPrefix" title="Which reading a name below is taken from">
+            <option value="" ${pre === '' ? 'selected' : ''}>this reading</option><option value="prev" ${pre === 'prev' ? 'selected' : ''}>the one before</option>
+            <option value="next" ${pre === 'next' ? 'selected' : ''}>the one after</option><option value="${other}" ${pre === other ? 'selected' : ''}>${otherName} then</option></select>
+          ${cols.map((c) => { const name = `${pre ? `${pre}.` : ''}${c}`; return `<button type="button" class="fchip" data-ins="${name}" title="${esc(READING_NAMES[c] || c)}${pre === 'prev' ? ', the reading before' : pre === 'next' ? ', the reading after' : pre ? `, ${otherName} nearest in time` : ''}">${esc(name)}</button>`; }).join('')}
+          <span class="fsep"></span>
+          ${v.formula.functions.map((fn) => `<button type="button" class="fchip fn" data-fn="${fn}" title="${esc(FN_TIPS[fn] || fn)}">${fn}</button>`).join('')}
+          <span class="fchip-ops" title="+ - * / % (remainder) · < <= > >= == != give 1 or 0 · && || · ( )">+ − × ÷ &lt; &gt;</span>
+        </div>`;
+  }
+
   /** The designer, drawn from state.qd. */
   function designer() {
     const v = state.qv; const D = state.qd; const o = state.o;
@@ -1162,8 +1194,7 @@
     const readingCols = t.fields.filter(([k]) => !['time', 'dive', 'line', 'file', 'position', 'origin', 'moved'].includes(k));
     const detail = D.kind === 'mark_bad' ? `<span>Mark</span><select class="sel" id="aMark"><option value="">the fields with criteria</option>${readingCols.map(([k, n]) => `<option value="${k}" ${a.mark?.[0] === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <span>bad, then</span><select class="sel" id="aFill"><option value="interpolate" ${a.fill !== 'hold' ? 'selected' : ''}>fill by interpolation</option><option value="hold" ${a.fill === 'hold' ? 'selected' : ''}>hold the last good value</option></select>`
-      : D.kind === 'formula' ? `<span>Set</span><select class="sel" id="aColumn">${readingCols.map(([k, n]) => `<option value="${k}" ${a.column === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-        <span>to</span><input class="inp" id="aFormula" value="${esc(a.formula || '')}" placeholder="heading + 30" style="width:220px" title="Columns by name; prev.heading and next.heading for the rows either side; ${D.query.table === 'sensors' ? 'position' : 'sensors'}.heading for the other reading at that second. abs, round, floor, ceil, min, max, sqrt, wrap360, if">`
+      : D.kind === 'formula' ? formulaDetail(D, v, readingCols)
         : D.kind === 'time_offset' ? `<span>Move by</span><input class="inp" id="aSeconds" type="number" step="any" value="${esc(a.seconds ?? '')}" placeholder="-3600" style="width:110px"><span class="muted">seconds</span>`
           : '';
     const R = state.qResult;
@@ -1251,6 +1282,35 @@
       state.qResult = null; designer();
     })));
     $('qTarget').addEventListener('change', redraw);
+    if ($('aFormula')) {
+      // Checked as typed, the newest answer winning; saving checks it again.
+      let asked = 0; let timer = null;
+      const checkF = () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const mine = ++asked; const text = $('aFormula').value;
+          if (!text.trim()) { $('fCheck').innerHTML = ''; return; }
+          const r = await api(`projects/${state.projectId}/queries/formula-check`, { json: { table: D.query.table, column: $('aColumn').value, formula: text } }).catch((e) => ({ problem: e.message }));
+          if (mine !== asked) return;
+          $('fCheck').innerHTML = r.problem ? `<span class="warn-text"><i class="bi bi-exclamation-triangle"></i> ${esc(r.problem)}</span>` : '<span class="finding-ok" title="MARP can work this out for every reading it catches"><i class="bi bi-check-circle"></i></span>';
+        }, 250);
+      };
+      const insert = (text, back = 0) => {
+        const el = $('aFormula'); const a0 = el.selectionStart ?? el.value.length; const b0 = el.selectionEnd ?? a0;
+        el.value = el.value.slice(0, a0) + text + el.value.slice(b0);
+        const at = a0 + text.length - back; el.focus(); el.setSelectionRange(at, at); checkF();
+      };
+      $('aFormula').addEventListener('input', checkF);
+      $('aColumn').addEventListener('change', checkF);
+      box.querySelectorAll('[data-ins]').forEach((b) => b.addEventListener('click', () => insert(b.dataset.ins)));
+      box.querySelectorAll('[data-fn]').forEach((b) => b.addEventListener('click', () => insert(`${b.dataset.fn}()`, 1)));
+      $('fPrefix').addEventListener('change', act(async (e) => {
+        // Redrawn with the other names; the cursor stays where it was in the formula.
+        const at = $('aFormula').selectionStart; sync(); state.fPrefix = e.target.value; designer();
+        const el = $('aFormula'); if (el) { el.focus(); el.setSelectionRange(at, at); }
+      }));
+      checkF();
+    }
     $('qRun').addEventListener('click', act(async () => {
       sync();
       $('qSummary').textContent = 'Working…';

@@ -281,6 +281,10 @@ module.exports = function registerPositionalRoutes(app) {
         'A `reason`. It is kept, with who withdrew it and why.',
         step((req) => service.withdrawQuery(id(req.params.projectId, 'projectId'), id(req.params.queryId, 'queryId'), req.body?.reason, userOf(req))));
 
+    route('post', 'projects:read', '/api/positional/projects/:projectId/queries/formula-check', 'Check a formula as it is typed',
+        '`table` (position or sensors), `column` and `formula`. What saving it would say is wrong, as `problem`, or null. Nothing is run or stored.',
+        step((req) => service.formulaCheck(req.body || {})));
+
     route('post', 'projects:write', '/api/positional/projects/:projectId/fix-steps/:stepId/move', 'Move a fix step earlier or later',
         '`direction`: up (earlier) or down (later). Fixes run in this order on every processing.',
         step((req) => service.moveStep(id(req.params.projectId, 'projectId'), id(req.params.stepId, 'stepId'), req.body?.direction)));
