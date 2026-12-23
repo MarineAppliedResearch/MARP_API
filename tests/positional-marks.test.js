@@ -70,7 +70,8 @@ describe('the altimeter losing the bottom', () => {
 describe('the video against the track', () => {
     const good = { points: 300, fitPx: 0.4 };
     test('agreeing video adds nothing; a track swinging away from where the video went is marked', () => {
-        const rows = dive(1200, (i) => (i >= 600 && i < 640 ? { dir: 90 } : {}));
+        // The track swings back the way it came (150°) while the video sees straight ahead: 7.7 m apart over 10 s.
+        const rows = dive(1200, (i) => (i >= 600 && i < 640 ? { dir: 150 } : {}));
         // The video sees the ROV going straight ahead at 0.4 m/s the whole time (fwd/h at 1 m altitude).
         const video = new Map(rows.map((r) => [r.second, { yaw: 0, fwd: 0.4, side: 0, ...good }]));
         const m = marksOf({ rows, lines: line, video });

@@ -165,10 +165,11 @@ second, usable area, subunits and site details) comes later and is not part of t
     60° off the compass, or the track slower than 0.15 m/s, for 10 s or more, outside stops,
     pulls and offs. Scored against CAMPA 2025's hand cleaning: it catches most of the large
     cleaned stretches, with some flags on stretches nobody cleaned;
-  - **video motion**, on demand ("read the video" for a dive or a cruise): where the video and
-    the track disagree by more than 4 m over 10 s, on textured bottom. A second opinion: it
-    roughly halved the false flags among large moving errors and is no help on bare sand or off
-    the bottom;
+  - **video motion**, read automatically line by line (a line, a dive or the cruise can also be
+    read on request): where the video and the track disagree by more than 6 m over 10 s, for 5 s.
+    On one whole dive that gave a few marks, all on stretches the biologists cleaned, one of them
+    missed by the track rule; 4 m gave many marks on stretches nobody cleaned. Tuned on one
+    dive: to be checked on another;
   - **lost bottom**: the altimeter reading 0 is shown as information, not as a place to clean;
     it did not predict cleaning (no better than chance on either dive).
   Shown as a layer and a list on the cleaning map, counted on the Process page and the Check

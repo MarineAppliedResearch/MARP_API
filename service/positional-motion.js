@@ -61,7 +61,9 @@ const median = (a) => { if (!a.length) return null; const s = [...a].sort((p, q)
  * @param {Float32Array|number[]} p1 - The same points in the second frame.
  * @param {number} fps - Frames per second of the pair (their spacing).
  * @returns {{n, yaw, fwd, side, down, fitPx}|{n}} yaw in °/s; fwd, side, down in heights per second;
- *   fitPx the median leftover motion of a point, in pixels per frame. Just `n` when too few points.
+ *   fitPx the median leftover motion of a point, in pixels per 1/25 s -- not per frame, so the limit
+ *   the study set at 25 frames a second (0.8 px) means the same at any reading rate (MARP reads at
+ *   10, where a frame's leftover is 2.5 times larger). Just `n` when too few points.
  */
 function fitPair(p0, p1, fps, cam = CAMERA) {
     const th = (cam.tiltDeg * Math.PI) / 180; const s = Math.sin(th); const c = Math.cos(th);
@@ -102,7 +104,7 @@ function fitPair(p0, p1, fps, cam = CAMERA) {
         w = r2.map((r) => { const uu = r / (4.685 * scale); return uu < 1 ? (1 - uu * uu) ** 2 : 0; });
     }
     const [wx, wy, wz, tx, ty, tz] = p; // eslint-disable-line no-unused-vars
-    return { n, yaw: ((wy * c + wz * s) * 180) / Math.PI, fwd: -ty * s + tz * c, side: tx, down: ty * c + tz * s, fitPx: (median(r2) * f) / fps };
+    return { n, yaw: ((wy * c + wz * s) * 180) / Math.PI, fwd: -ty * s + tz * c, side: tx, down: ty * c + tz * s, fitPx: (median(r2) * f) / 25 };
 }
 
 /**

@@ -12,7 +12,7 @@
  *   with a 5-minute local reference, which follows each line's own crab and the camera's offset.
  *   It caught most of the large cleaned stretches on the dives scored.
  * - video: where the video's motion (forward and sideways speed, scaled by the altimeter, turned
- *   by the compass) and the track disagree by more than 4 m over 10 s, for 5 s or more, on
+ *   by the compass) and the track disagree by more than 6 m over 10 s, for 5 s or more, on
  *   seconds where the video can be trusted (on the bottom, enough points, a good fit).
  * - bottom: the altimeter reading 0, which means the ROV lost the bottom. Shown for information:
  *   it did not predict cleaning.
@@ -31,7 +31,8 @@ const MARK_LIMITS = {
     referenceS: 301,       // the local reference: a centred median over this many seconds
     trackMinS: 10,         // a track mark lasts at least this long
     mergeGapS: 3,          // runs this close together are one mark
-    videoMismatchM: 4,     // video and track further apart than this over the window
+    videoMismatchM: 6,     // video and track further apart than this over the window. 4 m (the study's
+                           // clips) gave many false marks over a whole dive; 6 m gave a few, all cleaned
     videoMinS: 5,          // a video mark lasts at least this long
     videoMaxAltM: 2,       // the video is trusted for motion only this close to the bottom...
     videoMaxFitPx: 0.8,    // ...with a fit this good...
