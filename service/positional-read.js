@@ -413,6 +413,7 @@ function readErrorText(text, name) {
 }
 
 module.exports = {
+    powerRecords,
     readPowerText,
     readErrorText,
     kindOf,

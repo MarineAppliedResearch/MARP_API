@@ -18,7 +18,7 @@
 const db = require('../model');
 const storage = require('./positional-storage.service');
 const { readFile, readLog } = require('./positional-read.service');
-const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf } = require('./positional-read');
+const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf, powerRecords } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, compassToTrack, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
@@ -297,7 +297,8 @@ async function sample(fileId) {
  */
 async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
     const { file, text } = await fileText(fileId);
-    const all = text.split(/\r?\n/);
+    // A power log has no line breaks: its records are its lines, numbered as its readings are.
+    const all = file.kind === 'power' ? powerRecords(text).map((m) => m[0].trim()) : text.split(/\r\n|\r|\n/);
     if (all.length && all[all.length - 1] === '') all.pop();
     let start = Math.max(1, Math.floor(Number(from) || 1));
     const n = Math.min(1000, Math.max(1, Math.floor(Number(count) || 200)));
@@ -319,7 +320,10 @@ async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
         lines: slice.map((t, k) => {
             const body = file.kind === 'hypack' ? t.replace(/^MSG \d+ \S+ /, '') : t;
             const sep = file.kind === 'hypack' ? (/^\$/.test(body) ? 'comma' : 'spaces') : separator;
-            return { n: start + k, text: t, fields: t.trim() ? numberedFields(body, sep).map((f) => f.value) : [], reading: keep(byLine.get(start + k)) };
+            const fields = file.kind === 'power' ? t.split(/\s*:\s(?=\s*-?\d)|\s+(?=\d{1,2}:)/).map((x) => x.trim())
+                : file.kind === 'errors' ? (/^(\S+)\s+(.*)$/.exec(t.trim()) || [null, t.trim()]).slice(1).filter((x) => x !== undefined)
+                    : t.trim() ? numberedFields(body, sep).map((fv) => fv.value) : [];
+            return { n: start + k, text: t, fields, reading: keep(byLine.get(start + k)) };
         }),
     };
 }

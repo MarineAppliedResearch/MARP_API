@@ -1005,7 +1005,8 @@
     const PAGE = 200;
     const r = await api(`files/${v.id}/lines?from=${v.from}&count=${PAGE}${v.find ? `&find=${encodeURIComponent(v.find)}` : ''}`);
     v.from = r.from; v.find = null;
-    const width = Math.max(0, ...r.lines.map((l) => l.fields.length));
+    // Capped, so a file with no line breaks cannot ask for a table a mile wide.
+    const width = Math.min(80, Math.max(0, ...r.lines.map((l) => l.fields.length)));
     const read = (x) => (x ? [x.stamped_at ? isoText(x.stamped_at).slice(11) : null, x.x !== undefined ? `X ${x.x}` : null, x.y !== undefined ? `Y ${x.y}` : null,
       x.depth_m !== undefined ? `depth ${x.depth_m}` : null, x.heading !== undefined ? `heading ${x.heading}` : null,
       x.ship_x !== undefined ? `ship ${x.ship_x}, ${x.ship_y}` : null].filter(Boolean).join(' · ') : '');
