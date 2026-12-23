@@ -31,7 +31,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { FFMPEG_PATH } = require('../config/thumbnails');
 const { derive } = require('./positional-derived');
-const { checkDive } = require('./positional-qa');
+const { checkDive, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
 const { utmToLatLon } = require('../scripts/load-position-data');
 const jellyfinRepository = require('../repository/jellyfin.repository');
@@ -1226,10 +1226,13 @@ async function labelsAndDistance(did, track) {
 }
 
 const SETTING_NAMES = { outlierLimitM: 'Largest move in a second (m)', smoothWindow: 'Smoothing window (seconds)',
-    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)' };
+    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)',
+    ...Object.fromEntries(Object.keys(RANGE_DEFAULTS).map((k) => [k, `${RANGE_NAMES[k.replace(/M(in|ax)$/, '')]}: ${k.endsWith('Min') ? 'lowest' : 'highest'}`])) };
+/** Settings whose number may be 0 or below: the ends of a sensor's range. */
+const RANGE_KEYS = Object.keys(RANGE_DEFAULTS);
 /** Settings that change the processing; the others only change what a check says. */
 const PROCESSING_KEYS = ['outlierLimitM', 'smoothWindow'];
-const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS };
+const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS, ...RANGE_DEFAULTS };
 
 /** The processing settings changed on a cruise, in force or (with `all`) every one, for the record. */
 async function settingsOf(projectId, { all = false } = {}) {
@@ -1263,7 +1266,7 @@ async function settingsFor(projectId, did) {
 /** The check numbers one dive is judged by: the manual's, then the cruise's, then the dive's own. */
 function checkLimitsOf(settings, did) {
     const out = {};
-    for (const key of Object.keys(stagesOf.CHECK_DEFAULTS)) {
+    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...RANGE_KEYS]) {
         const mine = settings.filter((r) => r.key === key && (!r.scope?.diveIds?.length || r.scope.diveIds.includes(did)))
             .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
         if (mine.length) out[key] = mine[mine.length - 1].value;
@@ -1275,7 +1278,8 @@ function checkLimitsOf(settings, did) {
 async function addSetting(projectId, { key, value, scope = {}, reason }, userId) {
     if (!SETTING_NAMES[key]) throw new StepError('That is not a setting MARP has.');
     const v = Number(value);
-    if (!Number.isFinite(v) || v <= 0) throw new StepError(`${SETTING_NAMES[key]} must be a number above 0.`);
+    if (!Number.isFinite(v)) throw new StepError(`${SETTING_NAMES[key]} must be a number.`);
+    if (v <= 0 && !RANGE_KEYS.includes(key)) throw new StepError(`${SETTING_NAMES[key]} must be a number above 0.`);
     if (key === 'smoothWindow' && (!Number.isInteger(v) || v % 2 === 0)) throw new StepError('The smoothing window is an odd number of seconds, like 21.');
     if (!String(reason ?? '').trim()) throw new StepError('Say why, so it is kept with the setting.');
     if (!PROCESSING_KEYS.includes(key) && (scope.from || scope.to)) throw new StepError('A check number is set for the cruise or a dive, not a stretch.');
@@ -1676,13 +1680,15 @@ async function checkCleaning(did, decisionId, userId) {
 async function qa(did) {
     const [d] = await q(`SELECT d.id, d.start_utc AS start, s.vehicle_id AS "vehicleId" FROM dives d LEFT JOIN positional_setups s ON s.project_id = d.project_id WHERE d.id = :did`, { did });
     if (!d) throw new StepError('There is no such dive.', 404);
-    const samples = await q(`SELECT recorded_at, easting AS x, northing AS y, depth_m, forward_range_m FROM position_samples WHERE dive_id = :did ORDER BY recorded_at`, { did });
+    const sensors = Object.keys(SENSOR_RANGES);
+    const samples = await q(`SELECT recorded_at, easting AS x, northing AS y, depth_m, forward_range_m, ${sensors.join(', ')} FROM position_samples WHERE dive_id = :did ORDER BY recorded_at`, { did });
     if (!samples.length) return { findings: [], message: 'This dive has no positions yet.' };
     const [version] = d.vehicleId ? await q(`SELECT width_midscreen, width_bottomscreen FROM vehicle_versions WHERE vehicle_id = :v AND (effective_from IS NULL OR effective_from <= :day)
                                               ORDER BY effective_from DESC NULLS LAST LIMIT 1`, { v: d.vehicleId, day: d.start || samples[0].recorded_at }) : [];
     if (!version) throw new StepError('The project has no ROV with screen-width constants for this dive\'s date. Set the project up first.');
     const constants = version;
-    const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m }));
+    const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m,
+        ...Object.fromEntries(sensors.map((c) => [c, s[c]])) }));
     const lines = (await q(`SELECT label, start_utc, end_utc FROM transects WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL ORDER BY start_utc`, { did }))
         .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc) }));
     // The same check numbers as the Process page: the manual's, or the cruise's or dive's own.

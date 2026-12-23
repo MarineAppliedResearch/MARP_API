@@ -67,3 +67,33 @@ describe('what each check catches', () => {
         expect(find(f, 'dive', 'screen widths').status).toBe('warning');
     });
 });
+
+describe("each sensor inside its range (2026-12-23: MARP's starting ranges, changed per cruise or dive)", () => {
+    const at = (s) => new Date((s + 946684800) * 1000).toISOString().slice(11, 19);
+    const withSensors = (values) => dive((rows) => rows.forEach((r, i) => { Object.assign(r, { temperature: 11, conductivity: 42000 }, values(i)); }));
+    const run = (d, settings) => checkDive({ rows: d.rows, derived: d.derived, lines: [], version: BEAGLE_2024, settings });
+
+    test('readings inside every range pass; a sensor with no readings is not judged', () => {
+        const f = run(withSensors(() => ({})));
+        expect(find(f, 'dive', 'temperature range')).toMatchObject({ status: 'ok', message: 'Every temperature reading is within 1 to 30.' });
+        expect(find(f, 'dive', 'salinity range')).toBeUndefined();
+    });
+
+    test("a sensor's error value is flagged, with how many seconds and the first", () => {
+        const f = run(withSensors((i) => (i === 7 || i === 8 ? { temperature: -127 } : {})));
+        expect(find(f, 'dive', 'temperature range')).toMatchObject({ status: 'warning', data: { outside: 2, of: 20 },
+            message: `2 seconds with temperature outside 1 to 30 (first at ${at(7)} UTC: -127).` });
+        expect(find(f, 'dive', 'conductivity range').status).toBe('ok');
+    });
+
+    test('a sensor that reads one value all dive is said as that', () => {
+        const f = run(withSensors(() => ({ temperature: 0 })));
+        expect(find(f, 'dive', 'temperature range')).toMatchObject({ status: 'warning', message: 'Every temperature reading on this dive is 0.' });
+    });
+
+    test("a range changed for the cruise or the dive is the one judged, and its low end may be below 0", () => {
+        const d = withSensors((i) => (i === 3 ? { temperature: -1.5 } : {}));
+        expect(find(run(d), 'dive', 'temperature range').status).toBe('warning');
+        expect(find(run(d, { temperatureMin: -2 }), 'dive', 'temperature range')).toMatchObject({ status: 'ok', message: 'Every temperature reading is within -2 to 30.' });
+    });
+});

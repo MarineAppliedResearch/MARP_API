@@ -133,6 +133,8 @@
     .fchip-ops { color: var(--faint); font-size: 12px; padding: 0 4px; cursor: help; }
     .fsep { width: 1px; height: 16px; background: var(--hairline-2); margin: 0 4px; }
     .inp.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+    .ranges td, .ranges th { padding: 4px 10px; font-size: 12.5px; } .ranges .num { text-align: right; white-space: nowrap; }
+    .ranges .inp.num { width: 96px; text-align: right; font-variant-numeric: tabular-nums; padding: 3px 6px; }
     .problems { margin: 6px 0 0; padding-left: 18px; }
     .problems li { color: var(--amber-300); }
     .drop { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 24px; text-align: center; background: var(--sunk); }
@@ -1657,6 +1659,53 @@
         cellClick: (e, cell) => { const d = cell.getRow().getData(); if (!d.importedSeconds && d.lastRun?.status === 'succeeded') open(d.id); } },
     ], state.o.dives.map((d) => ({ ...d, flagged: byDive.get(d.id)?.flagged || 0 })), { placeholder: 'No dives yet.' });
   }
+  /**
+   * Each sensor's range, low and high, as the Check page judges it: MARP's starting range, or the
+   * cruise's or a dive's own. Changing one keeps who and why; the checks above follow at once.
+   */
+  async function drawRanges() {
+    const box = $('qaRanges'); if (!box) return;
+    const v = await api(`projects/${state.projectId}/process`);
+    const sensors = Object.keys(v.defaults).filter((k) => k.endsWith('Min')).map((k) => k.slice(0, -3));
+    const dives = state.o.dives;
+    const scopeDive = state.rangeDive || '';
+    const inForce = (key, did) => {
+      const mine = v.settings.filter((x) => x.key === key && (!x.scope?.diveIds?.length || (did && x.scope.diveIds.includes(did))))
+        .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
+      return mine.length ? mine[mine.length - 1] : null;
+    };
+    const did = scopeDive ? Number(scopeDive) : null;
+    const cellOf = (key) => { const x = inForce(key, did); return { value: x ? x.value : v.defaults[key], from: x ? (x.scope?.diveIds?.length ? 'dive' : 'cruise') : 'default', row: x }; };
+    const label = (c) => v.settingNames[`${c}Min`].replace(/: lowest$/, '');
+    const others = v.settings.filter((x) => /M(in|ax)$/.test(x.key) && sensors.includes(x.key.replace(/M(in|ax)$/, '')));
+    box.innerHTML = `<header class="panel-hd"><h2 title="A sensor reading outside its range is flagged on its dive. MARP's starting ranges catch error values such as -127; change them for the cruise or a dive.">Ranges</h2>
+        <select class="sel mini" id="rgScope" style="width:auto" title="Show and change the ranges for">
+          <option value="">the cruise</option>${dives.map((d) => `<option value="${d.id}" ${String(d.id) === scopeDive ? 'selected' : ''}>dive ${esc(d.dive)}</option>`).join('')}</select></header>
+      <div class="panel-bd flush"><table class="tbl ranges"><thead><tr><th>Reading</th><th class="num">Lowest</th><th class="num">Highest</th><th></th></tr></thead><tbody>
+        ${sensors.map((c) => { const lo = cellOf(`${c}Min`); const hi = cellOf(`${c}Max`);
+          const tag = (x) => (x.from === 'default' ? '' : `<span class="tag" title="${esc(x.row.reason)} · ${esc(x.row.createdBy || '')}">${x.from}</span>`);
+          return `<tr><td>${esc(label(c))}</td>
+            <td class="num"><input class="inp num" type="number" step="any" data-rg="${c}Min" value="${lo.value}" data-was="${lo.value}"> ${tag(lo)}</td>
+            <td class="num"><input class="inp num" type="number" step="any" data-rg="${c}Max" value="${hi.value}" data-was="${hi.value}"> ${tag(hi)}</td>
+            <td class="muted small" title="MARP's starting range">${v.defaults[`${c}Min`]} to ${v.defaults[`${c}Max`]}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <footer class="qfoot"><input class="inp" id="rgWhy" placeholder="Why" title="Kept with the change"><button class="btn primary sm" id="rgSave" disabled><i class="bi bi-save"></i> Save</button>
+        ${others.length ? `<span class="small muted ms-auto">${others.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key])} ${x.value} · ${x.scope?.diveIds?.length ? `dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : 'cruise'}
+          <button class="linkbtn danger" data-unset="${x.id}" title="Withdraw: kept in the record"><i class="bi bi-x"></i></button></span>`).join(' ')}</span>` : ''}</footer>`;
+    const changed = () => [...box.querySelectorAll('[data-rg]')].filter((el) => el.value !== '' && Number(el.value) !== Number(el.dataset.was));
+    box.querySelectorAll('[data-rg]').forEach((el) => el.addEventListener('input', () => { $('rgSave').disabled = !changed().length; }));
+    $('rgScope').addEventListener('change', act(async (e) => { state.rangeDive = e.target.value; await drawRanges(); }));
+    $('rgSave').addEventListener('click', act(async () => {
+      const scope = did ? { diveIds: [did] } : {};
+      for (const el of changed()) await api(`projects/${state.projectId}/settings`, { json: { key: el.dataset.rg, value: Number(el.value), scope, reason: $('rgWhy').value } });
+      await go('qa');
+    }));
+    box.querySelectorAll('[data-unset]').forEach((b) => b.addEventListener('click', act(async () => {
+      const reason = prompt('Why is it withdrawn? It stays in the record.'); if (!reason) return;
+      await api(`projects/${state.projectId}/settings/${b.dataset.unset}/withdraw`, { json: { reason } }); await go('qa');
+    })));
+  }
+
   async function viewQa(body) {
     body.innerHTML = '<p class="muted">Checking every dive…</p>';
     const all = await api(`projects/${state.projectId}/qa`);
@@ -1674,6 +1723,7 @@
     const checked = all.length - missing.length;
     body.innerHTML = `
       <p>${checked} of ${all.length} dives checked. <b>${warnings.length ? `${warnings.length} things need a look` : 'Nothing needs a look'}</b>${missing.length ? `; ${missing.length} dive${missing.length === 1 ? ' has' : 's have'} no positions yet (${missing.map((d) => esc(d.dive)).join(', ')})` : ''}.</p>
+      <section class="panel mt-3" id="qaRanges"></section>
       <h5 class="mt-3">Needs a look</h5>
       <div id="qaWarnings"></div>
       <h5 class="mt-3">Lines at a glance</h5>
@@ -1699,6 +1749,7 @@
       { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
     ], warnings, { placeholder: 'Nothing needs a look.', groupBy: 'dive', groupHeader: (v, count) => `Dive ${esc(v)} <span class="muted">(${count})</span>` })
       .on('rowClick', (e, row) => showDive(row.getData().diveId));
+    drawRanges();
     // Opened for one dive: its checks, scrolled to once the tables above have their height.
     if (state.qaDive) { const want = state.qaDive; state.qaDive = null; setTimeout(() => showDive(want), 400); }
     grid($('qaLines'), [

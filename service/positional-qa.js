@@ -20,6 +20,28 @@
 /** The manual's numbers. */
 const QA_DEFAULTS = { maxDistanceM: 2, maxDepthM: 700, forwardRangeMinM: 1, forwardRangeMaxM: 10 };
 
+/**
+ * Starting ranges for the sensor readings, in the units the OSD files carry (2026-12-23). The
+ * manual gives none -- "all values will depend on the project" -- so these are MARP's own, chosen
+ * wide enough to pass any ordinary reading and narrow enough to catch a sensor's error values: a
+ * -127 or 85 temperature, a 0 from a sensor not yet reporting, a reading ten times too large.
+ * Each end is a setting, changed for a cruise or a dive (`temperatureMin`, `temperatureMax`).
+ */
+const SENSOR_RANGES = {
+    temperature: [1, 30],
+    conductivity: [1000, 70000],
+    total_dissolved_solids: [1000, 50000],
+    salinity: [1, 40],
+    specific_gravity: [1.001, 1.05],
+    dissolved_oxygen: [0.01, 20],
+    o2_saturation: [0.01, 200],
+};
+/** Each range as two settings, with its default. */
+const RANGE_DEFAULTS = Object.fromEntries(Object.entries(SENSOR_RANGES).flatMap(([c, [lo, hi]]) => [[`${c}Min`, lo], [`${c}Max`, hi]]));
+const RANGE_NAMES = { temperature: 'Temperature', conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity',
+    specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation' };
+const clock = (second) => new Date((second + 946684800) * 1000).toISOString().slice(11, 19);
+
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
@@ -34,7 +56,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  *   `line` names the line a finding is about; `data` carries its figures for a summary table.
  */
 function checkDive({ rows, derived, lines, version, settings = {} }) {
-    const s = { ...QA_DEFAULTS, ...settings };
+    const s = { ...QA_DEFAULTS, ...RANGE_DEFAULTS, ...settings };
     const out = [];
     const add = (scope, check, status, message, extra = {}) => out.push({ scope, check, status, message, ...extra });
     const at = new Map(rows.map((r, i) => [r.second, i]));
@@ -49,6 +71,22 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
     add('dive', 'depth', deep.length ? 'warning' : 'ok', deep.length
         ? `${plural(deep.length, 'second')} deeper than ${s.maxDepthM} m (first at ${deep[0].second}).`
         : `No second deeper than ${s.maxDepthM} m.`);
+
+    // Each sensor inside its range. A sensor with no readings on the dive is not judged.
+    for (const column of Object.keys(SENSOR_RANGES)) {
+        const lo = s[`${column}Min`]; const hi = s[`${column}Max`];
+        const read = rows.filter((r) => r[column] !== null && r[column] !== undefined);
+        if (!read.length) continue;
+        const out = read.filter((r) => r[column] < lo || r[column] > hi);
+        const name = RANGE_NAMES[column].toLowerCase();
+        // A sensor that gave one value all dive long (often 0) is said as that: it read nothing.
+        const one = out.length === read.length && read.every((r) => r[column] === read[0][column]);
+        add('dive', `${name} range`, out.length ? 'warning' : 'ok', one
+            ? `Every ${name} reading on this dive is ${read[0][column]}.`
+            : out.length
+                ? `${plural(out.length, 'second')} with ${name} outside ${lo} to ${hi} (first at ${clock(out[0].second)} UTC: ${out[0][column]}).`
+                : `Every ${name} reading is within ${lo} to ${hi}.`, { data: { column, outside: out.length, of: read.length, ...(one ? { all: read[0][column] } : {}) } });
+    }
 
     // The same position at two different seconds.
     const seen = new Map();
@@ -113,4 +151,4 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
     return out;
 }
 
-module.exports = { QA_DEFAULTS, checkDive };
+module.exports = { QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES, checkDive };
