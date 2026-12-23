@@ -177,7 +177,20 @@ async function importTable(projectId, kind, text, options = {}) {
         }
         if (missing.length) throw new StepError(`Nothing was saved: these are not in the project yet -- ${[...new Set(missing)].join(', ')}. Add the ${kind === 'stops' ? 'lines' : 'dives'} first.`);
     });
+    if (kind !== 'stops') await linkSessions(projectId);
     return { saved: rows.length, problems: [] };
+}
+
+/**
+ * The cruise's sessions with no transect yet, linked to one now it may exist -- a run on a line
+ * typed in after the run (2026-12-23). The same rule as the position importer (R6) and a run's
+ * own session: the dive and line, a transect before a whole line, marine debris never.
+ */
+async function linkSessions(projectId) {
+    await q(`UPDATE sessions s SET transect_id = (SELECT x.id FROM transects x JOIN dives d ON d.id = x.dive_id
+                                                 WHERE d.project_id = s.project_id AND d.dive_number = s.dive AND x.label = s.line
+                                                 ORDER BY (x.kind = 'line'), x.id LIMIT 1)
+              WHERE s.project_id = :projectId AND s.transect_id IS NULL AND s.type <> 'MarineDebris'`, { projectId });
 }
 
 /**
@@ -218,6 +231,7 @@ async function saveRow(projectId, kind, row, id = null) {
         { id, projectId, x: x.id, type: r.types[0], start: r.start, end: r.end, notes: r.notes });
         if (!hit) throw new StepError('There is no such stop in this project.', 404);
     }
+    if (kind !== 'stops') await linkSessions(projectId);
     return { saved: 1, problems: [] };
 }
 const csvCell = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

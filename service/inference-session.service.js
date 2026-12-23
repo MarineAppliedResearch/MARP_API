@@ -107,8 +107,16 @@ class InferenceSessionService {
         const userId = await inferenceProcessorId(this.db.sequelize, transaction);
 
         const [rows] = await this.db.sequelize.query(
-            `INSERT INTO sessions (project_id, user_id, created_by, is_automated, dive, line, "lineId", type, "createdAt", "updatedAt")
-             VALUES (:projectId, :userId, :createdBy, true, :dive, :line, :lineId, :type, NOW(), NOW())
+            // Linked to its transect as the position importer links sessions (R6): the project's
+            // dive and line, a transect before a whole line, marine debris never. Without the
+            // link the Dive map's live view and its observations cannot find the run (2026-12-23).
+            `INSERT INTO sessions (project_id, user_id, created_by, is_automated, dive, line, "lineId", type, transect_id, "createdAt", "updatedAt")
+             VALUES (:projectId, :userId, :createdBy, true, :dive, :line, :lineId, :type,
+                     CASE WHEN :type = 'MarineDebris' THEN NULL ELSE
+                       (SELECT x.id FROM transects x JOIN dives d ON d.id = x.dive_id
+                         WHERE d.project_id = :projectId AND d.dive_number = :dive AND x.label = :line
+                         ORDER BY (x.kind = 'line'), x.id LIMIT 1) END,
+                     NOW(), NOW())
              RETURNING *`,
             {
                 replacements: {

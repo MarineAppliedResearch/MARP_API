@@ -643,6 +643,11 @@
     let activeDiveDepth = null;  // the open dive's fine depth line, inside depthLayer
 
     let projects = [];                // every project that has dives
+    // Cruises set up for positional processing: their dives and lines link to its Cleaning step.
+    const positionalSetUp = new Set();
+    getJson('/api/v2/positional/projects').then((rows) => rows.filter((r) => r.setUp).forEach((r) => positionalSetUp.add(Number(r.id)))).catch(() => {});
+    const positionalLink = (projectId) => (positionalSetUp.has(Number(projectId))
+      ? ` · <a href="/apps/dashboard/positional.html?project=${Number(projectId)}&step=cleaning" target="marp-positional" title="Fix this cruise's positions: its Cleaning step"><i class="bi bi-geo-alt"></i> Open in positional processing</a>` : '');
     const projectData = new Map();    // projectId -> { dives, tracks }, fetched once and kept
     const checkedProjects = () => [...$('projectList').querySelectorAll('input:checked')].map((cb) => Number(cb.value));
 
@@ -701,13 +706,14 @@
           if (p.kind === 'dive') {
             const d = projectDives.find((x) => x.id === p.diveId);
             const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`;
-            const open = `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a></div>`;
+            // Built when opened: which cruises are set up for positional processing may arrive after the tracks.
+            const open = () => `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a>${positionalLink(id)}</div>`;
             L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85 } })
               .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
-                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open}`).openOn(map))
+                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}`).openOn(map))
               .addTo(diveLayer);
             addDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
-              .setContent(`${title}${readingAt(f, e.latlng)}${open}`).openOn(map));
+              .setContent(`${title}${readingAt(f, e.latlng)}${open()}`).openOn(map));
           } else if (p.kind === 'site') {
             const [lon, lat] = f.geometry.coordinates;
             const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
@@ -792,7 +798,7 @@
               + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
               + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
           L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
-            + (isDive ? '' : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`)).openOn(map);
+            + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)).openOn(map);
         }).addTo(transectLayer);
         if (!isDive) byId.set(p.transectId, layer);
       }
