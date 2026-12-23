@@ -352,7 +352,8 @@
     const el = $('map'); let start = null; let box = null; let adding = false;
     el.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || !(tool === 'box' || e.ctrlKey || e.metaKey)) return;
-      if (e.target.closest('.leaflet-control')) return;
+      // Not on a control, nor on a bend handle: pressing one drags it rather than starting a box.
+      if (e.target.closest('.leaflet-control') || e.target.closest('.leaflet-marker-icon')) return;
       e.preventDefault(); e.stopPropagation();
       map.dragging.disable();
       adding = e.ctrlKey || e.metaKey;
