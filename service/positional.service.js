@@ -1284,6 +1284,23 @@ const RANGE_KEYS = Object.keys(RANGE_DEFAULTS);
 const PROCESSING_KEYS = ['outlierLimitM', 'smoothWindow'];
 const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS, ...RANGE_DEFAULTS };
 
+/**
+ * Whether the fixes for one dive changed since its last run: the steps that apply to it now against
+ * the ones that did then. A fix for other dives only is no reason to run this one again (2026-12-23).
+ *
+ * @param {Array<{stepId: number}>} applied - The last run's record of its fix steps.
+ * @param {Array<{id: number, scope: object}>} inForce - The steps in force now.
+ * @param {Map<number, object>} scopeOf - Every step's scope, withdrawn and earlier versions too.
+ * @param {number} did - The dive.
+ */
+function fixesChanged(applied, inForce, scopeOf, did) {
+    const forDive = (scope) => !scope?.diveIds?.length || scope.diveIds.includes(did);
+    const ids = (list) => JSON.stringify(list.sort((a, b) => a - b));
+    const had = (applied || []).map((x) => x.stepId).filter((id) => forDive(scopeOf.get(id)));
+    const now = inForce.filter((x) => forDive(x.scope)).map((x) => x.id);
+    return ids(had) !== ids(now);
+}
+
 /** The processing settings changed on a cruise, in force or (with `all`) every one, for the record. */
 async function settingsOf(projectId, { all = false } = {}) {
     return q(`SELECT s.id, s.scope, s.key, s.value, s.reason, s.created_at AS "createdAt", cu.name AS "createdBy",
@@ -1372,7 +1389,8 @@ async function processView(projectId) {
     const runIds = [...new Set(reviews.map((r) => r.run_id).filter(Boolean))];
     const reviewRuns = runIds.length ? await q('SELECT * FROM positional_runs WHERE id IN (:runIds)', { runIds }) : [];
     const steps = await stepsOf(projectId);
-    const stepIds = JSON.stringify(steps.map((x) => x.id).sort((a, b) => a - b));
+    // Every version and withdrawn step too: a run's record names steps that may be gone now.
+    const scopeOf = new Map((await stepsOf(projectId, { all: true })).map((x) => [x.id, x.scope]));
     const lastRead = (await q('SELECT MAX(read_at) AS at FROM raw_files WHERE project_id = :projectId', { projectId }))[0]?.at;
     const settings = await settingsOf(projectId);
     const reads = ids.length ? await q(`SELECT DISTINCT ON (dive_id, line_label) dive_id, line_label, status, error FROM positional_video_reads
@@ -1384,7 +1402,7 @@ async function processView(projectId) {
         if (d.imported) needs = null;
         else if (!run) needs = d.start ? 'not run yet' : 'no start or end time';
         else if (run.status === 'failed') needs = 'last run failed';
-        else if (JSON.stringify((run.fixes_applied || []).map((f) => f.stepId).sort((a, b) => a - b)) !== stepIds) needs = 'fixes changed';
+        else if (fixesChanged(run.fixes_applied, steps, scopeOf, d.id)) needs = 'fixes changed';
         else {
             const mine = settings.filter((x) => PROCESSING_KEYS.includes(x.key) && (!x.scope?.diveIds?.length || x.scope.diveIds.includes(d.id))).map((x) => x.id).sort((a, b) => a - b);
             const had = (run.settings?.overrides || []).map((x) => x.id).sort((a, b) => a - b);
@@ -1968,6 +1986,6 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints, fixesChanged,
     findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare,
 };
