@@ -944,16 +944,7 @@
       ].filter(Boolean).join(' · ');
       await refresh(); await go('files');
     });
-    /** Every file in a dropped folder, and in the folders inside it. */
-    const filesIn = (entry) => new Promise((resolve) => {
-      if (entry.isFile) { entry.file((x) => resolve([x]), () => resolve([])); return; }
-      const reader = entry.createReader(); const all = [];
-      const more = () => reader.readEntries(async (batch) => {
-        if (!batch.length) { resolve((await Promise.all(all.map(filesIn))).flat()); return; }
-        all.push(...batch); more();
-      }, () => resolve([]));
-      more();
-    });
+    state.upload = send;
     $('pick').addEventListener('change', (e) => send([...e.target.files]));
     $('pickFolder').addEventListener('change', (e) => send([...e.target.files]));
     const drop = $('drop');
@@ -965,6 +956,30 @@
       send(entries.length ? (await Promise.all(entries.map(filesIn))).flat() : [...e.dataTransfer.files]);
     }));
   }
+
+  /** Every file in a dropped folder, and in the folders inside it. */
+  const filesIn = (entry) => new Promise((resolve) => {
+    if (entry.isFile) { entry.file((x) => resolve([x]), () => resolve([])); return; }
+    const reader = entry.createReader(); const all = [];
+    const more = () => reader.readEntries(async (batch) => {
+      if (!batch.length) { resolve((await Promise.all(all.map(filesIn))).flat()); return; }
+      all.push(...batch); more();
+    }, () => resolve([]));
+    more();
+  });
+  // Files or folders dropped anywhere on the page go to the Files step and are uploaded there, rather
+  // than the browser opening them (2026-12-23). The Files step's own box handles its own drops.
+  document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', async (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    if (e.target.closest?.('#drop') || !state.projectId) return;
+    // The dropped entries have to be taken now: the browser empties the drop once the handler waits.
+    const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+    const loose = [...e.dataTransfer.files];
+    if (state.step !== 'files') await go('files');
+    state.upload?.(entries.length ? (await Promise.all(entries.map(filesIn))).flat() : loose);
+  });
 
   /** Which kind of raw file this is, from its first part: the same rules as kindOf in service/positional-read.js. */
   function rawKind(name, head) {
