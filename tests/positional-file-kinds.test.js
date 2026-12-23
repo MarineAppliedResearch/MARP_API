@@ -30,6 +30,8 @@ describe('what kind of raw file this is', () => {
         expect(kindOf('setup.ini', '[HYPACK]\r\nDevice=1')).toBeNull();
         expect(kindOf('log.csv', 'Dive,Line,Start\r\n1,100,16:00:00')).toBeNull();
         expect(kindOf('blank.txt', '')).toBeNull();
+        // A power log with old Mac-style line endings: not one long SM line.
+        expect(kindOf('Power_1_2_2030.txt', '2030/01/02 16:00:00 : 0\r2030/01/02 16:00:01 : 875\r2030/01/02 16:00:02 : 876\r'.repeat(20))).toBeNull();
         expect(kindOf('Dive4b.out', '')).toBe('sm');
     });
 });

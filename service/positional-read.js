@@ -354,8 +354,10 @@ function kindOf(name, head) {
     const text = String(head ?? '');
     if (/^FTP\s/.test(text) && /^(VER|DEV|POS|INF)\s/m.test(text)) return 'hypack';
     if (/^\$PDOEC,/m.test(text)) return 'osd';
-    const lines = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 20);
-    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && l.trim().split(/\s+/).length >= 8);
+    // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
+    const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
+        && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
     if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
     if (!lines.length && /\.out$/i.test(String(name ?? ''))) return 'sm';
     return null;

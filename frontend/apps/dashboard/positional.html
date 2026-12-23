@@ -985,8 +985,9 @@
   function rawKind(name, head) {
     if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
     if (/^\$PDOEC,/m.test(head)) return 'osd';
-    const lines = head.split(/\r?\n/).filter((l) => l.trim()).slice(0, 20);
-    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && l.trim().split(/\s+/).length >= 8);
+    const lines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
+      && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
     if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
     if (!lines.length && /\.out$/i.test(name)) return 'sm';
     return null;
