@@ -79,12 +79,14 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
         if (!read.length) continue;
         const out = read.filter((r) => r[column] < lo || r[column] > hi);
         const name = RANGE_NAMES[column].toLowerCase();
-        // A sensor that gave one value all dive long (often 0) is said as that: it read nothing.
+        // Out of range first, whatever the cause; a sensor that gave one value all dive long (often
+        // 0) then says so, rather than naming the first of thousands of identical seconds.
         const one = out.length === read.length && read.every((r) => r[column] === read[0][column]);
+        const lead = `${plural(out.length, 'second')} with ${name} outside ${lo} to ${hi}`;
         add('dive', `${name} range`, out.length ? 'warning' : 'ok', one
-            ? `Every ${name} reading on this dive is ${read[0][column]}.`
+            ? `${lead}: every reading on this dive is ${read[0][column]}.`
             : out.length
-                ? `${plural(out.length, 'second')} with ${name} outside ${lo} to ${hi} (first at ${clock(out[0].second)} UTC: ${out[0][column]}).`
+                ? `${lead} (first at ${clock(out[0].second)} UTC: ${out[0][column]}).`
                 : `Every ${name} reading is within ${lo} to ${hi}.`, { data: { column, outside: out.length, of: read.length, ...(one ? { all: read[0][column] } : {}) } });
     }
 

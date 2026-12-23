@@ -86,9 +86,10 @@ describe("each sensor inside its range (2026-12-23: MARP's starting ranges, chan
         expect(find(f, 'dive', 'conductivity range').status).toBe('ok');
     });
 
-    test('a sensor that reads one value all dive is said as that', () => {
+    test('a sensor that reads one value all dive is out of range first, then said as that', () => {
         const f = run(withSensors(() => ({ temperature: 0 })));
-        expect(find(f, 'dive', 'temperature range')).toMatchObject({ status: 'warning', message: 'Every temperature reading on this dive is 0.' });
+        expect(find(f, 'dive', 'temperature range')).toMatchObject({ status: 'warning', data: { outside: 20, of: 20, all: 0 },
+            message: '20 seconds with temperature outside 1 to 30: every reading on this dive is 0.' });
     });
 
     test("a range changed for the cruise or the dive is the one judged, and its low end may be below 0", () => {
