@@ -33,6 +33,8 @@ const STAGES = [
     { key: 'smooth', name: 'Smooth X/Y', script: 'XY_Smooth', setting: 'smoothWindow' },
     { key: 'sensors', name: 'Join sensors', script: 'Merge_OSDHeading_toSM', setting: 'maxDepthM', check: true },
     { key: 'distance', name: 'Distance, lat/long', script: 'XY_Distance · AddLatLong', setting: 'maxDistanceM', check: true },
+    // Not a 5.8 step (R19): where the compass, the altimeter or the video disagree with the track.
+    { key: 'marks', name: 'Places to look', script: 'compass · altimeter · video', check: true },
 ];
 
 /** The manual's check numbers; a cruise or dive may set its own. */
@@ -140,6 +142,16 @@ function judge(report, window, limits = {}) {
         out.distance = { status: fast ? 'look' : 'ok', value: fast ? `${n(fast)} over ${L.maxDistanceM} m` : `max ${d.maxStepM} m`,
             findings: [fast ? look(`${n(fast)} s moved over ${L.maxDistanceM} m`, at) : ok(`Max ${d.maxStepM} m in a second`, d.maxAt),
                 info(d.noLatLon ? `${n(d.noLatLon)} s without lat/long` : 'Every second has lat/long')] };
+    }
+    // ---- places to look (R19): not a pass or fail -- each is somewhere a person should look.
+    if (r.marks) {
+        const list = r.marks.list || [];
+        const look = list.filter((m) => m.kind !== 'bottom');
+        const bottom = list.filter((m) => m.kind === 'bottom');
+        out.marks = { status: look.length ? 'look' : 'ok', value: look.length ? `${look.length} place${look.length === 1 ? '' : 's'}` : 'none',
+            findings: [...look.slice(0, 12).map((m) => ({ status: 'look', text: `${m.from} ${m.line ? `line ${m.line} ` : ''}· ${m.words} · ${m.seconds} s`, at: m.start })),
+                ...(look.length > 12 ? [info(`and ${look.length - 12} more on the map`)] : []),
+                ...(bottom.length ? [info(`Altimeter lost the bottom ${bottom.length} time${bottom.length === 1 ? '' : 's'}`, bottom[0].start)] : [])] };
     }
     return out;
 }

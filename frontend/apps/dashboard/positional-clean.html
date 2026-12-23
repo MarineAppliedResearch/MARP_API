@@ -81,6 +81,9 @@
     .status-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
     .seg-label { background: var(--navy-900) !important; color: var(--white) !important; border: 1px solid var(--border-strong) !important; font-size: 11px !important; padding: 1px 5px !important; box-shadow: none !important; }
     .seg-label:before { display: none; }
+    .place { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 5px 6px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    .place:hover, .place.on { background: color-mix(in srgb, var(--amber-300) 12%, transparent); }
+    .place .muted { font-size: 11px; }
     .depth-legend { background: var(--navy-900); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 6px 8px; color: var(--text); font-size: 11.5px; }
     .depth-legend .bar { height: 9px; width: 170px; margin: 3px 0; }
     .depth-legend .ends { display: flex; justify-content: space-between; }
@@ -116,6 +119,7 @@
         <div class="msg err" id="error" hidden></div>
         <div class="tut-guide" id="guide" hidden></div>
         <div class="card" id="statusCard"></div>
+        <div class="card" id="placesCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card"><h5>Removals on this dive</h5><div id="decisions"></div></div>
@@ -159,6 +163,8 @@
     C.raw = token('--muted'); C.ground = token('--navy-1000'); C.focus = token('--cyan-400');
     // The boat is not a line, a status or the selection: a dark dashed line, readable on the pale base maps.
     C.boat = token('--navy-800');
+    // Places to look are warnings, so the family's warning amber.
+    C.place = token('--amber-300');
   }
 
   // ------------------------------------------------------------------ the map
@@ -201,11 +207,12 @@
   const shipLayer = L.featureGroup();
   const depthLayer = L.featureGroup();
   const videoLayer = L.featureGroup().addTo(map);
+  const placesLayer = L.featureGroup().addTo(map);
   const SHIP_KEY = 'marp.cleaning.ship';
   const DEPTH_KEY = 'marp.cleaning.depth';
   const wanted = (key, dflt) => { try { const v = localStorage.getItem(key); return v === null ? dflt : v === 'on'; } catch (e) { return dflt; } };
   const remember = (key, on) => { try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (e) { /* not kept */ } };
-  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Stops, pulls and offs': segLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
+  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
     'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
   map.on('overlayadd', (e) => {
     if (e.layer === shipLayer) { remember(SHIP_KEY, true); loadShip(); }
@@ -465,6 +472,7 @@
       <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.white}" stroke-width="8" stroke-opacity=".25"/><circle cx="4" cy="8" r="3" fill="${C.white}" stroke="${C.ground}" stroke-width="1.5"/></svg><span>Stop, pull or off transect (labelled)</span>
+      <svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="${C.place}" stroke-width="2.5"/></svg><span>A place to look</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="1.5" stroke-dasharray="4 3"/></svg><span>Boat (ship GPS)</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${C.white}" stroke-width="2"/></svg><span>Where the video is now</span>
       <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading. Turn on <b>ROV depth</b> in the layers to colour them by depth.</span>`;
@@ -521,6 +529,53 @@
       if (row && row.lat !== null) map.panTo([row.lat, row.lon]);
     }
   };
+
+  // ------------------------------------------------------------------ places to look (R19)
+  // Where the compass, the altimeter or the video disagree with the track: worked out by MARP on
+  // every processing, for a person to look at. Nothing here changes the data.
+  const PLACE_TIPS = { 'track off the compass': 'The track heads well away from the compass for 10 s or more: often a tracking error',
+    'track barely moving': 'The track barely moves for 10 s or more on a line: often tracking stuck or wandering',
+    'video and track disagree': 'Where the video says the ROV went and the track differ by more than 4 m over 10 s',
+    'altimeter lost the bottom': 'The altimeter read 0: the ROV lost the bottom (for information)' };
+  let placeAt = -1;
+  function drawPlaces() {
+    placesLayer.clearLayers();
+    const all = state.view.places?.list || [];
+    const look = all.filter((p) => p.kind !== 'bottom');
+    for (const p of all) {
+      const pts = state.view.track.filter((r) => r.second >= p.start && r.second <= p.end && r.lat !== null).map((r) => [r.lat, r.lon]);
+      if (!pts.length) continue;
+      if (p.kind === 'bottom') { L.circleMarker(pts[0], { radius: 4, color: C.ground, weight: 1.5, fillColor: C.raw, fillOpacity: 1 }).bindTooltip(`${p.from} · altimeter lost the bottom`).addTo(placesLayer); continue; }
+      const tip = `${p.from}–${p.to} · ${p.words} · ${p.seconds} s`;
+      L.polyline(pts.length > 1 ? pts : [pts[0], pts[0]], { color: C.place, weight: 16, opacity: 0.35, lineCap: 'round' })
+        .bindTooltip(tip, { sticky: true }).on('click', () => goPlace(look.indexOf(p))).addTo(placesLayer);
+      // A ring at its middle as well: a place where the track barely moved covers almost no ground.
+      L.circleMarker(pts[Math.floor(pts.length / 2)], { radius: 13, color: C.place, weight: 3, opacity: 0.95, fill: false })
+        .bindTooltip(tip).on('click', () => goPlace(look.indexOf(p))).addTo(placesLayer);
+    }
+    placesLayer.bringToBack();
+    const card = $('placesCard');
+    const bottom = all.length - look.length;
+    card.hidden = !all.length;
+    if (!all.length) return;
+    card.innerHTML = `<div class="status-row"><h5 style="margin:0" title="Where the compass, the altimeter or the video disagree with the track. Worked out on every processing; nothing changes the data.">Places to look <span class="muted">(${look.length})</span></h5>
+        <span><button class="btn sm" id="plPrev" title="Previous" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-left"></i></button> <button class="btn sm" id="plNext" title="Next" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-right"></i></button></span></div>
+      <div style="max-height:220px;overflow:auto;margin-top:6px">${look.map((p, i) => `<div class="place${i === placeAt ? ' on' : ''}" data-place="${i}" title="${esc(PLACE_TIPS[p.words] || '')}"><span>${p.from} ${p.line ? `· line ${esc(p.line)}` : ''}</span><span class="muted">${p.seconds} s</span><span class="muted">${esc(p.words)}</span></div>`).join('')}</div>
+      ${bottom ? `<p class="small muted" style="margin:6px 0 0" title="${esc(PLACE_TIPS['altimeter lost the bottom'])}">Altimeter lost the bottom ${bottom} time${bottom === 1 ? '' : 's'} (grey dots)</p>` : ''}`;
+    card.querySelectorAll('[data-place]').forEach((el) => { el.onclick = () => goPlace(Number(el.dataset.place)); });
+    if ($('plPrev')) $('plPrev').onclick = () => goPlace(placeAt <= 0 ? look.length - 1 : placeAt - 1);
+    if ($('plNext')) $('plNext').onclick = () => goPlace(placeAt >= look.length - 1 ? 0 : placeAt + 1);
+  }
+  /** Go to one place: the map on it, a little either side. */
+  function goPlace(i) {
+    const look = (state.view.places?.list || []).filter((p) => p.kind !== 'bottom');
+    const p = look[i]; if (!p) return;
+    placeAt = i;
+    const pts = state.view.track.filter((r) => r.second >= p.start - 15 && r.second <= p.end + 15 && r.lat !== null).map((r) => [r.lat, r.lon]);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 21 });
+    $('placesCard').querySelectorAll('[data-place]').forEach((el) => el.classList.toggle('on', Number(el.dataset.place) === i));
+    $('placesCard').querySelector('.place.on')?.scrollIntoView({ block: 'nearest' });
+  }
 
   // ------------------------------------------------------------------ "this dive is cleaned"
   function renderStatus() {
@@ -718,7 +773,7 @@
     $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${v.source === 'hypack' ? 'Hypack raw' : 'SM and OSD'}`
       + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
     $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
-    drawTrack(); drawSegments(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
+    drawTrack(); drawSegments(); drawPlaces(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
     if (map.hasLayer(depthLayer)) drawDepth();
     state.shipLoaded = false; if (map.hasLayer(shipLayer)) loadShip();
     if (!keepView) {

@@ -9,7 +9,7 @@ const window = { start: 1000, end: 4599 };
 
 describe('stage checks', () => {
     test('labelling comes straight after the fixes, and each stage names the 5.8 script it replaces', () => {
-        expect(STAGES.map((x) => x.key)).toEqual(['fixes', 'labels', 'crop', 'repeats', 'jumps', 'fill', 'smooth', 'sensors', 'distance']);
+        expect(STAGES.map((x) => x.key)).toEqual(['fixes', 'labels', 'crop', 'repeats', 'jumps', 'fill', 'smooth', 'sensors', 'distance', 'marks']);
         expect(STAGES.every((x) => x.script)).toBe(true);
     });
 

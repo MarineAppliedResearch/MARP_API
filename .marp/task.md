@@ -237,16 +237,12 @@ second, usable area, subunits and site details) comes later and is not part of t
   automatically. Reading the burned-in clock is not relied on. Proposed under A24: each
   recording's offset found automatically by matching the video's turning to the compass (the
   study found 0.7-1.2 s this way), and the file name's time used when that cannot be found.
-- [ ] **A24 · architectural · blocking** — how MARP_API reads the video (R19, A18). Proposed:
-  ffmpeg (already used for thumbnails) decodes the video, and OpenCV's JavaScript build follows
-  the points, in a background thread so the server stays responsive. That is a new dependency.
-  The alternative is writing the point-following in plain JavaScript: no new dependency, but more
-  code and slower.
-- [ ] **A25 · performance/concurrency · blocking** — how much video goes through the video
-  server (R19). Downloaded at full size, a dive's video is about 4 GB an hour, roughly 700 GB for a
-  40-dive cruise, read once. Alternatively, ask the video server for a small copy (640 px wide,
-  which is enough): far less to download, but the video server does the shrinking, as it does
-  for playback at a lower quality.
+- [x] **A24 · architectural · blocking** — answered 2026-12-22: OpenCV, fully installed with MARP
+  and never fetched from the internet when it runs; ffmpeg decodes, OpenCV follows the points, in a
+  background thread.
+- [x] **A25 · performance/concurrency · blocking** — answered 2026-12-22: stream from Jellyfin as
+  it is meant to be used -- that is what the video server is for -- asking for the size the
+  reading needs, as the player's lower qualities do.
 - [ ] **A23 · product/UI · non-blocking** — R19's thresholds. Proposed: set from the scoring
   against CAMPA 2025's hand cleaning, changeable per cruise like the check numbers.
 

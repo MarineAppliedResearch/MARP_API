@@ -24,6 +24,7 @@ const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEF
 const fixes = require('./positional-fixes');
 const stagesOf = require('./positional-stages');
 const queries = require('./positional-queries');
+const marksLib = require('./positional-marks');
 const { derive } = require('./positional-derived');
 const { checkDive } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
@@ -555,6 +556,8 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
         const more = await labelsAndDistance(did, track);
         Object.assign(report, { labels: more.labels, distance: more.distance });
         if (report.sensors) Object.assign(report.sensors, more.depth);
+        // Places to look (R19), from this run's track; the video's are added when it has been read.
+        report.marks = await marksFromRun(did, track, g);
         // What each stage did is kept; it is judged when shown, so a changed limit needs no new run.
         await run('UPDATE positional_runs SET stages = :stages WHERE id = :id', { id: runRow.id, stages: JSON.stringify({ report, window: g.window }) }, t);
         await run('DELETE FROM position_samples WHERE dive_id = :did', { did }, t);
@@ -640,7 +643,8 @@ async function cleaningView(did) {
         prev = p;
         return { second, time: p.recorded_at, lat: p.lat, lon: p.lon, heading: p.heading, depth: p.depth, origin: p.origin, moved, line: lineOf(second, lines) };
     });
-    return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now), cleaned: (await cleanedMarks([did])).get(did) || null };
+    return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now), cleaned: (await cleanedMarks([did])).get(did) || null,
+        places: await marksOfDive(did).catch(() => ({ list: [], counts: {} })) };
 }
 
 /** The raw tracking fixes inside the dive's window, as measured: before jumps are removed or anything is smoothed. */
@@ -800,6 +804,42 @@ async function withdrawCleaning(did, decisionId, reason, userId) {
     if (!row) throw new StepError('There is no such cleaning in force on this dive.', 404);
     const result = await processDive(did, { source: now.source, reason: `Cleaning: undid decision ${decisionId}` }, userId);
     return { withdrawn: decisionId, ...result };
+}
+
+// ---------------------------------------------------------------------------------- places to look (R19)
+
+/** The dive's lines and its stops, pulls and offs, in seconds. */
+async function segmentsOf(did) {
+    return (await q(`SELECT g.type, g.start_utc, g.end_utc FROM transect_segments g JOIN transects x ON x.id = g.transect_id
+                      WHERE x.dive_id = :did AND g.start_utc IS NOT NULL`, { did }))
+        .map((g) => ({ type: g.type, start: secondOf(g.start_utc), end: secondOf(g.end_utc ?? g.start_utc) }));
+}
+
+/** Seconds of the dive where a raw altimeter reading was 0: the ROV lost the bottom. */
+const lostBottomOf = (sensors, window) => new Set(sensors.filter((r) => r.altitude_m === 0).map((r) => secondOf(r.stamped_at)).filter((x) => x >= window.start && x <= window.end));
+
+/** The dive's video motion by second, once read (empty until then). */
+async function videoMotionOf(did) {
+    const rows = await q('SELECT second, yaw_dps, fwd_h, side_h, points, fit_px FROM positional_video_motion WHERE dive_id = :did', { did }).catch(() => []);
+    return new Map(rows.map((r) => [r.second, { yaw: r.yaw_dps, fwd: r.fwd_h, side: r.side_h, points: r.points, fitPx: r.fit_px }]));
+}
+
+/** Places to look from a run's track as processing made it, with what is known now. */
+async function marksFromRun(did, track, g) {
+    const rows = [...track].map(([second, r]) => ({ second, x: r.x, y: r.y, heading: r.heading, altitude: r.altitude_m }));
+    const marks = marksLib.marksOf({ rows, lines: await linesOf(did), segments: await segmentsOf(did), lostBottom: lostBottomOf(g.sensors, g.window), video: await videoMotionOf(did) });
+    return { list: marks, counts: countMarks(marks) };
+}
+const countMarks = (marks) => ({ track: marks.filter((m) => m.kind === 'track').length, video: marks.filter((m) => m.kind === 'video').length, bottom: marks.filter((m) => m.kind === 'bottom').length });
+
+/** Places to look on the dive's current track, worked out now (the map asks for this). */
+async function marksOfDive(did) {
+    const now = await currentRun(did);
+    const samples = await q(`SELECT recorded_at, easting AS x, northing AS y, heading, altitude_m AS altitude FROM position_samples WHERE dive_id = :did ORDER BY recorded_at`, { did });
+    const rows = samples.map((p) => ({ second: secondOf(p.recorded_at), x: p.x, y: p.y, heading: p.heading, altitude: p.altitude }));
+    const g = await gatheredFor(did, now);
+    const marks = marksLib.marksOf({ rows, lines: await linesOf(did), segments: await segmentsOf(did), lostBottom: lostBottomOf(g.sensors, g.window), video: await videoMotionOf(did) });
+    return { list: marks, counts: countMarks(marks) };
 }
 
 // ---------------------------------------------------------------------------------- saved queries (R8a)
@@ -1304,6 +1344,15 @@ async function qa(did) {
     const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
     // The cruise's own saved checks (R8a): each expects no rows on the dive.
     findings.push(...await savedChecksOn(pd.project_id, did));
+    // Places to look (R19), as the latest run found them: one line for the dive, the list is on its map.
+    const [lr] = await q(`SELECT stages FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
+    const mc = lr?.stages?.report?.marks?.counts;
+    if (mc) {
+        const n = (mc.track || 0) + (mc.video || 0);
+        findings.push({ scope: 'dive', check: 'places to look', status: n ? 'warning' : 'ok',
+            message: n ? `${n} place${n === 1 ? '' : 's'} to look at on the map${mc.video ? ` (${mc.video} from the video)` : ''}${mc.bottom ? `; the altimeter lost the bottom ${mc.bottom} time${mc.bottom === 1 ? '' : 's'}` : ''}.`
+                : `No places to look${mc.bottom ? `; the altimeter lost the bottom ${mc.bottom} time${mc.bottom === 1 ? '' : 's'}` : ''}.` });
+    }
     // Cleaning made before an earlier step changed needs another look (R12).
     const [now] = await q(`SELECT * FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
     if (now) {
@@ -1336,5 +1385,5 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive,
 };
