@@ -1684,16 +1684,20 @@
     const runDives = act(async (ids) => {
       let i = 0; let failed = 0; const began = Date.now();
       // A bar, the dive being run, and roughly how long is left from the dives done so far.
-      const show = (d) => {
+      const show = (d, step = '') => {
         const left = i > 1 ? Math.round(((Date.now() - began) / (i - 1)) * (ids.length - i + 1) / 60000) : null;
         $('runStatus').innerHTML = `${barHtml(pctOf(i - 1, ids.length), `Running dive ${esc(String(d?.dive ?? ''))} · ${i} of ${ids.length}`)}`
-          + `${left !== null ? ` · about ${left < 1 ? 'a minute' : `${left} min`} left` : ''}${failed ? ` · ${failed} failed` : ''}`;
+          + `${left !== null ? ` · about ${left < 1 ? 'a minute' : `${left} min`} left` : ''}${failed ? ` · ${failed} failed` : ''}`
+          + (step ? `<div class="small muted" style="margin-top:2px"><i class="bi bi-gear"></i> ${esc(step)}</div>` : '');
       };
       for (const id of ids) {
         i += 1; const d = dives.find((x) => x.id === id);
         show(d);
+        // What the server is doing with this dive, asked every second until it answers.
+        const poll = setInterval(() => api(`dives/${id}/progress`).then((p) => { if (p?.step) show(d, p.step); }).catch(() => {}), 1000);
         try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || 'sm_osd' } }); }
         catch (e) { failed += 1; }
+        finally { clearInterval(poll); }
       }
       state.procSel = new Set();
       await refresh(); await go('process');

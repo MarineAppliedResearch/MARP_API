@@ -696,7 +696,21 @@ function trackOf(g, removals, report = null, compass = g.compass || []) {
  * @param {number} did - The dive.
  * @param {{source?: 'sm_osd'|'hypack', reason?: string}} options
  */
+/**
+ * The step each dive being processed is on, for the page to show while it waits. Kept in memory:
+ * it only says what is happening now, and a restart has nothing running.
+ */
+const runSteps = new Map();
+const nextTick = () => new Promise((ok) => setImmediate(ok));
+async function stepOf(did, text) { runSteps.set(did, { step: text, at: new Date() }); await nextTick(); }
+function runProgress(did) { return runSteps.get(did) || null; }
+
 async function processDive(did, { source = 'sm_osd', reason = null } = {}, userId = null) {
+    try { return await processDiveSteps(did, { source, reason }, userId); } finally { runSteps.delete(did); }
+}
+
+async function processDiveSteps(did, { source = 'sm_osd', reason = null } = {}, userId = null) {
+    await stepOf(did, 'Reading the files and applying the fixes');
     const g = await gather(did, source);
     const { d } = g;
     const result = await sequelize.transaction(async (t) => {
@@ -711,12 +725,15 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
         { did, source, version: g.version?.id ?? null, settings: JSON.stringify(g.settings), code: CODE_VERSION,
             fixes: JSON.stringify(g.fixReport), clean: JSON.stringify(g.cleaningIds), reason, userId }, t);
         const report = {};
+        await stepOf(did, `Processing the track (${g.positions.length.toLocaleString()} tracking fixes, ${g.sensors.length.toLocaleString()} sensor readings)`);
         const track = trackOf(g, g.removals, report);
+        await stepOf(did, 'Lines, stops and distance');
         report.fixes = { applied: g.fixReport.map((f) => ({ stepId: f.stepId, caught: f.caught, name: nameOf(f.stepId) })), warnings };
         const more = await labelsAndDistance(did, track);
         Object.assign(report, { labels: more.labels, distance: more.distance });
         if (report.sensors) Object.assign(report.sensors, more.depth);
         // Places to look (R19), from this run's track; the video's are added when it has been read.
+        await stepOf(did, 'Finding places to look');
         report.marks = await marksFromRun(did, track, g);
         // What each stage did is kept; it is judged when shown, so a changed limit needs no new run.
         await run('UPDATE positional_runs SET stages = :stages WHERE id = :id', { id: runRow.id, stages: JSON.stringify({ report, window: g.window }) }, t);
@@ -732,6 +749,7 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
         const rows = [...track].map(([s, r]) => ({ ...r, dive_id: did, recorded_at: momentOf(s), utm_zone: d.utmZone, easting: r.x, northing: r.y,
             easting_raw: r.x_raw, northing_raw: r.y_raw, run_id: runRow.id, power_v: volts.get(s) ?? volts.get(s - 1) ?? volts.get(s + 1) ?? null }));
         for (let i = 0; i < rows.length; i += 5000) {
+            await stepOf(did, `Saving the positions: ${Math.round((100 * i) / rows.length)}% of ${rows.length.toLocaleString()} seconds`);
             const part = rows.slice(i, i + 5000);
             await sequelize.query(`INSERT INTO position_samples (${cols.map(([c]) => c).join(', ')})
                                    SELECT * FROM unnest(${cols.map(([, ty], k) => `$${k + 1}::${ty}[]`).join(', ')})`,
@@ -2055,6 +2073,7 @@ async function qaProject(projectId) {
 }
 
 module.exports = {
+    runProgress,
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,

@@ -193,6 +193,10 @@ module.exports = function registerPositionalRoutes(app) {
         "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd (default) or hypack. A dive with imported positions is refused.",
         step((req) => service.processDive(id(req.params.diveId, 'diveId'), { source: req.body?.source || 'sm_osd', reason: req.body?.reason || null }, userOf(req))));
 
+    route('get', 'projects:read', '/api/positional/dives/:diveId/progress', 'What a dive being processed is doing',
+        "The step a dive's processing is on now (`step`, `at`), or null when it is not being processed.",
+        step((req) => service.runProgress(id(req.params.diveId, 'diveId'))));
+
     route('get', 'projects:read', '/api/positional/dives/:diveId/qa', "A dive's QA/QC findings",
         "The manual's checks on the dive's current positions, each a plain sentence.", step((req) => service.qa(id(req.params.diveId, 'diveId'))));
 
