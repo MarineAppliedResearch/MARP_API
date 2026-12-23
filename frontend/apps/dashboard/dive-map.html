@@ -531,7 +531,7 @@
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
+            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o))
           .addTo(layer);
       }
@@ -541,7 +541,7 @@
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
-          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`
+          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
           + thumbnail(o))
         .addTo(layer);
     }
@@ -648,6 +648,13 @@
     getJson('/api/v2/positional/projects').then((rows) => rows.filter((r) => r.setUp).forEach((r) => positionalSetUp.add(Number(r.id)))).catch(() => {});
     const positionalLink = (projectId) => (positionalSetUp.has(Number(projectId))
       ? ` · <a href="/apps/dashboard/positional.html?project=${Number(projectId)}&step=cleaning" target="marp-positional" title="Fix this cruise's positions: its Cleaning step"><i class="bi bi-geo-alt"></i> Open in positional processing</a>` : '');
+    /** An observation's moment on its dive's cleaning map, when its cruise is set up for positional processing. */
+    const obsPositionalLink = (o) => {
+      const projectId = [...projectData].find(([, v]) => v.dives.some((d) => d.id === o.diveId))?.[0];
+      if (!o.diveId || !o.observedUtc || !positionalSetUp.has(Number(projectId))) return '';
+      const second = Math.floor((new Date(o.observedUtc).getTime() - 946684800000) / 1000);
+      return ` · <a href="/apps/dashboard/positional-clean.html?dive=${o.diveId}&second=${second}" target="marp-positional" title="This moment on the dive's cleaning map, to fix its position"><i class="bi bi-geo-alt"></i> Open in positional processing</a>`;
+    };
     const projectData = new Map();    // projectId -> { dives, tracks }, fetched once and kept
     const checkedProjects = () => [...$('projectList').querySelectorAll('input:checked')].map((cb) => Number(cb.value));
 
