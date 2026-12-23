@@ -34,6 +34,8 @@ const { checkDive } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
 const { utmToLatLon } = require('../scripts/load-position-data');
 const jellyfinRepository = require('../repository/jellyfin.repository');
+// Videos are found on Jellyfin by name, never by a stored item id: ids change, names do not.
+const { resolveVideo } = require('./mosaic-video-context.service');
 const { PROXY_PATH } = require('../middleware/jellyfin-proxy.middleware');
 const { MEDIA_CLIENT_IDENTITY } = require('../config/gpu-orchestration');
 const { version: CODE_VERSION } = require('../package.json');
@@ -1301,17 +1303,18 @@ async function videoAt(did, second) {
     const sec = Number(second);
     if (!Number.isInteger(sec)) throw new StepError('Say which second to find the video for.');
     const at = momentOf(sec);
-    const candidates = await q(`SELECT video_source, jellyfin_item_id, recorded_start, start_source FROM videos
+    const candidates = await q(`SELECT video_source, recorded_start, start_source FROM videos
                                  WHERE recorded_start <= :at AND recorded_start > :at::timestamptz - make_interval(hours => :hours)
                                  ORDER BY recorded_start DESC`, { at, hours: VIDEO_LOOKBACK_HOURS });
     const known = [];
     for (const v of candidates) {
         let item = null;
-        if (v.jellyfin_item_id) {
-            try { item = await jellyfinRepository.getItem(v.jellyfin_item_id, MEDIA_CLIENT_IDENTITY); }
+        const { itemId } = await resolveVideo(v.video_source);
+        if (itemId) {
+            try { item = await jellyfinRepository.getItem(itemId, MEDIA_CLIENT_IDENTITY); }
             catch (error) { throw new StepError(`The video server could not be reached to check ${v.video_source}: ${error.message}`, 502); }
         }
-        known.push({ videoSource: v.video_source, jellyfinItemId: v.jellyfin_item_id, recordedStart: v.recorded_start, clockFrom: v.start_source,
+        known.push({ videoSource: v.video_source, jellyfinItemId: itemId, recordedStart: v.recorded_start, clockFrom: v.start_source,
             inServer: Boolean(item), lengthS: item && item.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null });
     }
     const { videos, message } = videosAt(at, known);
@@ -1333,18 +1336,19 @@ let pumping = false;
 
 /** The dive's forward-camera recordings overlapping a stretch, with the part of each to read. */
 async function recordingsOf(from, to) {
-    const candidates = await q(`SELECT video_source, jellyfin_item_id, recorded_start FROM videos
-                                 WHERE recorded_start <= :end AND recorded_start > :start::timestamptz - make_interval(hours => :hours) AND jellyfin_item_id IS NOT NULL
+    const candidates = await q(`SELECT video_source, recorded_start FROM videos
+                                 WHERE recorded_start <= :end AND recorded_start > :start::timestamptz - make_interval(hours => :hours)
                                  ORDER BY recorded_start`, { start: momentOf(from), end: momentOf(to), hours: VIDEO_LOOKBACK_HOURS });
     const out = [];
     for (const v of candidates.filter((x) => VIDEO_READ.camera.test(x.video_source))) {
-        const item = await jellyfinRepository.getItem(v.jellyfin_item_id, VIDEO_READ.identity).catch(() => null);
+        const { itemId } = await resolveVideo(v.video_source);
+        const item = itemId ? await jellyfinRepository.getItem(itemId, VIDEO_READ.identity).catch(() => null) : null;
         const lengthS = item?.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null;
         if (!lengthS) continue;
         const start = v.recorded_start.getTime() / 1000 - 946684800;
         const a = Math.max(start, from); const b = Math.min(start + lengthS, to + 1);
         if (b - a < 5) continue;
-        out.push({ name: v.video_source, itemId: v.jellyfin_item_id, start, from: a, to: b });
+        out.push({ name: v.video_source, itemId, start, from: a, to: b });
     }
     return out;
 }

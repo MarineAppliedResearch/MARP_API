@@ -322,6 +322,8 @@ const SUBSYSTEMS = {
             'positional-marks',
             // #405: the ROV's motion read from its forward camera (R19).
             'positional-motion',
+            // #405: a dive's video found on Jellyfin by its name, never a stored item id.
+            'positional-video-lookup',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in
