@@ -233,7 +233,7 @@
   // Turning off stops, pulls and offs hides their seconds as well: track, raw fixes and all.
   map.on('overlayadd overlayremove', (e) => {
     if (e.layer === betweenLayer) remember(BETWEEN_KEY, e.type === 'overlayadd');
-    if ((e.layer === segLayer || e.layer === betweenLayer) && state.view) { drawTrack(); drawRaw(); }
+    if ((e.layer === segLayer || e.layer === betweenLayer) && state.view) { drawTrack(); drawRaw(); drawShip(); }
   });
   const onALine = (s) => state.view.lines.some((l) => s >= l.start && s <= l.end);
   const hiddenSecond = (s) => (!map.hasLayer(segLayer) && !!segmentAt(s)) || (!map.hasLayer(betweenLayer) && !onALine(s));
@@ -686,6 +686,15 @@
     specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation', suspect: 'Suspect', origin: 'How it was made',
     x: 'X', y: 'Y', ship_x: 'Ship X', ship_y: 'Ship Y', ship_heading: 'Ship heading', ship_satellites: 'Ship satellites', ship_gps_mode: 'Ship GPS mode', stamped_at: 'time', power_v: 'Power (V)', message: 'ROV error' };
   const num = (v) => (typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toFixed(2) : String(Math.round(v * 10000) / 10000)) : String(v));
+  /** The boat at this second, if its track is loaded: how far, and the least tether out. */
+  function boatLine(second) {
+    const p = state.ship?.get(second);
+    if (!p) return '';
+    const { r, across, straight } = boatAndRov(p);
+    if (!r) return '';
+    return `<p class="small" style="margin:0 0 8px" title="Straight line from the boat's GPS to the ROV: the tether is at least this long, more with any slack">
+      <i class="bi bi-life-preserver"></i> Boat ${across.toFixed(0)} m away${p.heading !== null ? `, heading ${Math.round(p.heading)}°` : ''}${straight !== null ? ` · tether at least <b>${straight.toFixed(0)} m</b>` : ''}</p>`;
+  }
   function readingHtml(r) {
     const p = r.processed || {};
     const how = { measured: 'measured (a reading within half a second)', filled: 'filled in between readings', cleaned: 'cleaned: a straight line' }[p.origin] || p.origin;
@@ -698,6 +707,7 @@
     return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
       <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
         · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+      ${boatLine(r.second)}
       ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
       ${(r.errors || []).length ? `<p class="small" style="margin:6px 0"><i class="bi bi-exclamation-triangle"></i> ROV error: ${r.errors.map((x) => esc(x.values.message)).join('; ')}</p>` : ''}
       ${rawCount ? `<details style="margin-top:8px"><summary class="small" title="The lines in the raw files, two seconds either side, that this second was made from">Raw lines behind this second (${rawCount})</summary>
@@ -759,24 +769,86 @@
     if (state.shipLoaded || !map.hasLayer(shipLayer)) return;
     state.shipLoaded = true;
     try {
-      const pts = await api(`dives/${diveId}/ship`);
-      state.ship = new Map(pts.map((p) => [p.second, p]));
-      shipLayer.clearLayers();
-      if (!pts.length) { showError(new Error("No boat positions for this dive: the SM files were read without the ship's columns. Map them on the Read step (Ship X, Ship Y) and read the files again.")); return; }
+      state.shipPts = await api(`dives/${diveId}/ship`);
+      state.ship = new Map(state.shipPts.map((p) => [p.second, p]));
+      if (!state.shipPts.length) { showError(new Error("No boat positions for this dive: the SM files were read without the ship's columns. Map them on the Read step (Ship X, Ship Y) and read the files again.")); return; }
+      drawShip();
+    } catch (e) { state.shipLoaded = false; showError(e); }
+  }
+
+  /** The boat's track, leaving out the seconds hidden with the ROV's (between lines; stops, pulls and offs). */
+  function drawShip() {
+      shipLayer.clearLayers(); boatMarker = null;
+      const pts = (state.shipPts || []).filter((p) => !hiddenSecond(p.second));
+      if (!pts.length) return;
+      // Broken where seconds are hidden, so no line is drawn across them.
+      const runs = [];
+      pts.forEach((p, i) => { if (!i || p.second - pts[i - 1].second > 5) runs.push([]); runs.at(-1).push([p.lat, p.lon]); });
       // A thin dashed line: it sits close to the ROV's track and must not read as part of it.
-      L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.boat, weight: 1.5, opacity: 0.9, dashArray: '5 5' })
+      // Hovering it finds the nearest boat second and shows it with the ROV at that second.
+      const line = L.polyline(runs, { color: C.boat, weight: 1.5, opacity: 0.9, dashArray: '5 5' })
         .bindTooltip('Boat (ship GPS)', { sticky: true }).addTo(shipLayer);
+      const nearest = (ll) => pts.reduce((best, p) => (metres(ll, p) < metres(ll, best) ? p : best), pts[0]);
+      line.on('mousemove', (e) => { const p = nearest({ lat: e.latlng.lat, lon: e.latlng.lng }); line.setTooltipContent(boatTip(p)); pairWith(p); });
+      line.on('mouseout', () => pairWith(null));
+      line.on('click', (e) => { L.DomEvent.stopPropagation(e); pickBoat(nearest({ lat: e.latlng.lat, lon: e.latlng.lng })); });
       // The boat's heading: an arrow every 30 seconds along its track.
       let lastArrow = -Infinity;
       for (const p of pts) {
         if (p.heading === null || p.second - lastArrow < 30) continue;
         lastArrow = p.second;
         new Arrow([p.lat, p.lon], { radius: 4, heading: p.heading, color: C.ground, weight: 1, fillColor: C.boat, fillOpacity: 0.9 })
-          .bindTooltip(`Boat · ${clock(p.second)} UTC · heading ${Math.round(p.heading)}°`, { direction: 'top' }).addTo(shipLayer);
+          .bindTooltip(() => boatTip(p), { direction: 'top' })
+          .on('mouseover', () => pairWith(p)).on('mouseout', () => pairWith(null))
+          .on('click', (e) => { L.DomEvent.stopPropagation(e); pickBoat(p); })
+          .addTo(shipLayer);
       }
       shipLayer.bringToBack();
-    } catch (e) { state.shipLoaded = false; showError(e); }
   }
+
+  // ------------------------------------------------------------------ the boat and the ROV together
+  /** Metres between two {lat, lon}: flat-earth, plenty for a few hundred metres. */
+  function metres(a, b) {
+    const k = Math.PI / 180;
+    return 6371000 * Math.hypot((b.lon - a.lon) * k * Math.cos(((a.lat + b.lat) / 2) * k), (b.lat - a.lat) * k);
+  }
+  /** The boat at a second, the ROV at that second, and how far apart they are. */
+  function boatAndRov(p) {
+    const r = state.bySecond.get(p.second);
+    if (!r || r.lat === null) return { r: null };
+    const across = metres(p, r);
+    return { r, across, straight: r.depth !== null ? Math.hypot(across, r.depth) : null };
+  }
+  function boatTip(p) {
+    const { r, across, straight } = boatAndRov(p);
+    const gps = [p.heading !== null ? `heading ${Math.round(p.heading)}°` : null, p.satellites !== null ? `${p.satellites} satellites` : null,
+      p.gpsMode !== null ? `GPS mode ${p.gpsMode}` : null].filter(Boolean).join(' · ');
+    return `<b>Boat · ${clock(p.second)} UTC</b>${gps ? `<br>${gps}` : ''}
+      ${r ? `<br>ROV ${across.toFixed(0)} m away${r.depth !== null ? `, ${r.depth.toFixed(1)} m deep` : ''}${r.heading !== null ? `, heading ${Math.round(r.heading)}°` : ''}
+        ${straight !== null ? `<br>Tether out: at least ${straight.toFixed(0)} m <span style="opacity:.7">(straight line, boat to ROV)</span>` : ''}`
+        : '<br><span style="opacity:.7">No ROV position at this second</span>'}`;
+  }
+  // The pairing: a ring on the ROV at the boat's second, and a line between them.
+  const pairLayer = L.featureGroup().addTo(map);
+  let pinned = null;
+  function pairWith(p) {
+    const show = p || pinned;
+    pairLayer.clearLayers();
+    if (!show) return;
+    const { r } = boatAndRov(show);
+    if (!r) return;
+    L.polyline([[show.lat, show.lon], [r.lat, r.lon]], { color: C.focus, weight: 2, dashArray: '2 4', interactive: false }).addTo(pairLayer);
+    L.circleMarker([r.lat, r.lon], { radius: 10, color: C.ground, weight: 5, fill: false, interactive: false }).addTo(pairLayer);
+    L.circleMarker([r.lat, r.lon], { radius: 10, color: C.focus, weight: 2.5, fill: false, interactive: false }).addTo(pairLayer);
+    L.circleMarker([show.lat, show.lon], { radius: 5, color: C.ground, weight: 2, fillColor: C.boat, fillOpacity: 1, interactive: false }).addTo(pairLayer);
+  }
+  /** A click on the boat: keep the pairing on the map and open that second's readings. */
+  function pickBoat(p) {
+    pinned = p; pairWith(null);
+    state.readingSecond = p.second; showReading(p.second);
+  }
+  map.on('click', () => { if (pinned) { pinned = null; pairWith(null); } });
+  map.on('overlayremove', (e) => { if (e.layer === shipLayer) { pinned = null; pairWith(null); } });
 
   // ------------------------------------------------------------------ where the video is, live
   let videoMarker = null; let boatMarker = null;
