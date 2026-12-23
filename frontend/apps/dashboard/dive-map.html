@@ -417,6 +417,21 @@
     // A query's matches per transect, drawn while zoomed out; the observations replace them close in.
     const hitLayer = L.featureGroup().addTo(map);
     const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
+    /**
+     * A spot observation's colour: inverts in the pink family, each species its own hue in it, so
+     * several invert models' groups stay apart while still reading as inverts. The same species
+     * is always the same hue (from its name). Everything else keeps its type's colour.
+     */
+    // The invert species on the map now, each given its own hue, spread evenly from violet-pink to
+    // rose so no two land on top of each other; set whenever the observations are drawn.
+    let invertHues = new Map();
+    function spreadInvertHues(list) {
+      const names = [...new Set(list.filter((o) => /invert/i.test(o.sessionType || '')).map((o) => String(o.comname || o.scientific || '')))].sort();
+      invertHues = new Map(names.map((n, i) => [n, `hsl(${Math.round(285 + (names.length > 1 ? (70 * i) / (names.length - 1) : 35))}, 85%, ${i % 2 ? 70 : 60}%)`]));
+    }
+    const SPOT_COLOUR = (o) => (/invert/i.test(o.sessionType || '')
+      ? invertHues.get(String(o.comname || o.scientific || '')) || OBS_COLOUR(o.sessionType)
+      : OBS_COLOUR(o.sessionType));
     let diveObservations = [];
     let activeDiveTrack = null;   // the open dive's fine track feature, for habitat ranges
     let activeTransects = new Map();  // the open dive's transect features, by id, for the live view
@@ -520,6 +535,7 @@
       const ranged = placed.filter((o) => isHabitat(o) && o.endUtc && o.endLat !== null);
       const points = placed.filter((o) => !ranged.includes(o));
       obsMarkers.clear();
+      spreadInvertHues(placed);
       for (const o of [...ranged, ...points]) obsMarkers.set(String(o.observationId), drawObservation(o, obsLayer));
       stackObservations();
     }
@@ -596,7 +612,7 @@
             + thumbnail(o);
     }
     function drawSpot(o, layer) {
-      return L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: OBS_COLOUR(o.sessionType) })
+      return L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) })
         .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
           + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
@@ -656,7 +672,7 @@
         + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
         + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
         + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
-        + '<span class="swatch ms-1" style="background:#f472b6;border-radius:50%"></span>inverts</div>'
+        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));border-radius:50%"></span>inverts (a hue per species)</div>'
         + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>'
         + '<div>Habitat ranges: <span class="swatch" style="background:#ef4444"></span>rock '
         + '<span class="swatch ms-1" style="background:#f97316"></span>boulder '
@@ -1305,6 +1321,8 @@
       // wash out the observations on it; what each run has done goes over them, or they hid it.
       map.createPane('liveLines').style.zIndex = 350;
       map.createPane('liveDone').style.zIndex = 450;
+      // The ROV's trail under the observations, so the spots it found stay on top of it.
+      map.createPane('liveTrail').style.zIndex = 380;
       // Under the ROVs: the whole line each run is on, so where it is along it shows.
       const lineLayer = L.layerGroup().addTo(map);
       const rovLayer = L.layerGroup().addTo(map);
@@ -1398,7 +1416,7 @@
               + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
           zIndexOffset: 1000,
         }).addTo(rovLayer);
-        const trail = L.polyline([at], { color: colour, weight: 6, opacity: 0.95, pane: 'liveDone' }).addTo(rovLayer);
+        const trail = L.polyline([at], { color: colour, weight: 6, opacity: 0.95, pane: 'liveTrail', interactive: false }).addTo(rovLayer);
         r = { marker, trail, piece: p, liveAt: 0, motion: null, from: at, to: at, started: performance.now() };
         rovs.set(p.attemptId, r);
         return r;
@@ -1670,7 +1688,7 @@
           seen += 1;
           if (o.lat === null) continue;
           drawObservation(o, obsNew);
-          ping(o.lat, o.lon, isHabitat(o) ? habitatColour(o.comname) : OBS_COLOUR(o.sessionType));
+          ping(o.lat, o.lon, isHabitat(o) ? habitatColour(o.comname) : SPOT_COLOUR(o));
         }
         draw();
       }
