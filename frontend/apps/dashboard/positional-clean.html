@@ -262,6 +262,7 @@
     const held = seg && (seg.type === 'stop' || seg.type === 'pull');
     // Selected: dark with the focus accent round it, which stands out on a pale map and a dark one.
     if (sel) return { radius: 6, stroke: true, color: C.focus, weight: 2.5, fillColor: C.ground, fillOpacity: 1, opacity: 1 };
+    if (state.lineEnds?.has(row.second)) return { radius: 8, stroke: true, color: C.stop, weight: 3.5, fillColor: colour, fillOpacity: 0.95, opacity: 1 };
     const filled = row.origin === 'filled';
     return {
       radius: row.line && !off ? 4.5 : 3.5,
@@ -287,6 +288,8 @@
       m.addTo(trackLayer);
       state.markers.set(row.second, m);
     }
+    // Line ends on top, so the arrows either side do not cover their red ring.
+    for (const s of state.lineEnds || []) state.markers.get(s)?.bringToFront();
   }
 
   /**
@@ -593,6 +596,7 @@
     $('legend').innerHTML = `${lines}${arrow(C.between)}<span>Between lines, or off transect</span>
       ${arrow(C.stop, C.ground, 1.5)}<span>A stop</span>
       ${arrow(C.pull, C.ground, 1.5)}<span>A pull</span>
+      ${arrow(C.lines[0], C.stop, 2)}<span>A line's first or last second</span>
       ${arrow(C.lines[0], C.lines[0], 1, 0.45)}<span>Filled in (no fix that second)</span>
       ${arrow('none', C.lines[0], 1.5)}<span>Cleaned: refilled by you</span>
       ${arrow(C.ground, C.focus, 1.5)}<span>Selected</span>
@@ -993,6 +997,12 @@
     state.view = v;
     state.bySecond = new Map(v.track.map((r) => [r.second, r]));
     state.lineColour = new Map(v.lines.map((l, i) => [l.label, C.lines[i % C.lines.length]]));
+    // Each line's first and last second with a position: ringed in red on the map.
+    state.lineEnds = new Set();
+    for (const l of v.lines) {
+      const on = v.track.filter((r) => r.line === l.label && r.lat !== null);
+      if (on.length) { state.lineEnds.add(on[0].second); state.lineEnds.add(on[on.length - 1].second); }
+    }
     state.selected = new Set([...state.selected].filter((s) => state.bySecond.has(s)));
     document.title = `MARP Cleaning · dive ${v.dive}`;
     $('pageTitle').textContent = `Cleaning dive ${v.dive}`;
