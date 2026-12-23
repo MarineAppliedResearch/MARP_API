@@ -1967,12 +1967,19 @@
       { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 80 },
       { title: 'Seconds', field: 'seconds', sorter: 'number', hozAlign: 'right', width: 110, formatter: (c) => (c.getValue() ? c.getValue().toLocaleString() : '') },
       { title: 'Removals', field: 'cleanings', sorter: 'number', hozAlign: 'right', width: 110, formatter: (c) => c.getValue() || '' },
+      // Marked cleaned on its map: who and when, with the note it was marked with.
+      { title: 'Cleaned', field: 'cleanedSort', sorter: 'number', widthGrow: 3, tooltip: (e, c) => c.getRow().getData().cleaned?.note || '',
+        formatter: (c) => { const m = c.getRow().getData().cleaned; if (!m) return '<span class="muted">not marked</span>';
+          const who = `${esc(m.markedBy || 'someone')}, ${esc(when(m.markedAt))}`;
+          return (m.changed?.length ? `<span class="finding-warning" title="${esc(m.changed.join(', and '))} since it was marked"><i class="bi bi-exclamation-triangle"></i> look again</span>`
+            : '<span class="finding-ok"><i class="bi bi-check-circle"></i> cleaned</span>') + ` <span class="muted small">${who}</span>${m.note ? ` · ${esc(m.note)}` : ''}`; } },
       { title: 'To look at again', field: 'flagged', sorter: 'number', widthGrow: 2,
         formatter: (c) => (c.getValue() ? `<span class="finding-warning" data-flagged><i class="bi bi-exclamation-triangle"></i> ${c.getValue()} made before an earlier step changed</span>` : '') },
       { title: '', field: 'id', headerSort: false, width: 150,
         formatter: (c) => { const d = c.getRow().getData(); return d.importedSeconds ? '<span class="muted small">imported</span>' : d.lastRun?.status === 'succeeded' ? '<button class="btn sm" data-open><i class="bi bi-map"></i> Open the map</button>' : '<span class="muted small">process it first</span>'; },
         cellClick: (e, cell) => { const d = cell.getRow().getData(); if (!d.importedSeconds && d.lastRun?.status === 'succeeded') open(d.id); } },
-    ], state.o.dives.map((d) => ({ ...d, flagged: byDive.get(d.id)?.flagged || 0 })), { placeholder: 'No dives yet.' });
+    ], state.o.dives.map((d) => ({ ...d, flagged: byDive.get(d.id)?.flagged || 0, cleaned: byDive.get(d.id)?.cleaned || null,
+      cleanedSort: byDive.get(d.id)?.cleaned ? (byDive.get(d.id).cleaned.changed?.length ? 1 : 2) : 0 })), { placeholder: 'No dives yet.' });
   }
   /**
    * Each sensor's range, low and high, as the Check page judges it: MARP's starting range, or the

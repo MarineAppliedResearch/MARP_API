@@ -2073,6 +2073,13 @@ async function cleaningOverview(projectId) {
         if (!now) continue;
         out.push({ diveId: did, flagged: (await decisionsOf(did, now)).filter((x) => x.changed.length).length });
     }
+    // Each dive marked cleaned: who, when, its note, and whether an earlier step changed since.
+    const all = await q('SELECT id FROM dives WHERE project_id = :projectId', { projectId });
+    const marks = await cleanedMarks(all.map((d) => d.id));
+    for (const [diveId, cleaned] of marks) {
+        const row = out.find((x) => x.diveId === diveId);
+        if (row) row.cleaned = cleaned; else out.push({ diveId, flagged: 0, cleaned });
+    }
     return out;
 }
 

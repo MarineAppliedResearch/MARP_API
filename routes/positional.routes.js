@@ -217,7 +217,7 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.shipTrack(id(req.params.diveId, 'diveId'))));
 
     route('get', 'projects:read', '/api/positional/projects/:projectId/cleaning', "A cruise's cleaning at a glance",
-        'For each dive with cleaning in force, how many decisions need another look because an earlier step changed.',
+        'For each dive with cleaning in force, how many decisions need another look because an earlier step changed; and each dive marked cleaned, with who, when, its note and anything changed since (`cleaned`).',
         step((req) => service.cleaningOverview(id(req.params.projectId, 'projectId'))));
 
     route('get', 'projects:read', '/api/positional/dives/:diveId/raw-fixes', "A dive's raw tracking fixes",
