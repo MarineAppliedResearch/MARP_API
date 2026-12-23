@@ -813,6 +813,13 @@
       </div>`;
     body.querySelectorAll('[data-table]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.table = a.dataset.table; go('tables'); }));
     $('csvFile').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('paste').value = await f.text(); });
+    // A table dropped on the page (see tableDrop): into the box, to be looked at and saved.
+    const waiting = state.tableQueue?.[0];
+    if (waiting && waiting.kind === state.table) {
+      $('paste').value = waiting.text;
+      const next = state.tableQueue.slice(1).map((x) => x.name);
+      $('tableResult').innerHTML = `<p class="small mt-2 mb-0">${ICON.ok} ${esc(waiting.name)} loaded: press Save.${next.length ? ` Then ${next.map(esc).join(', then ')}.` : ''}</p>`;
+    }
     // A row ending before it starts on the same date is asked about: past midnight? (2026-12-22)
     const saveTable = act(async (pastMidnight = false) => {
       const r = await api(`projects/${state.projectId}/tables/${state.table}`, { json: { text: $('paste').value, pastMidnight } });
@@ -823,6 +830,9 @@
         $('nextDay')?.addEventListener('click', () => saveTable(true));
         return;
       }
+      // The next dropped table, if any, follows on its own tab.
+      if (state.tableQueue?.[0]?.kind === state.table) state.tableQueue.shift();
+      if (state.tableQueue?.length) state.table = state.tableQueue[0].kind;
       await refresh(); await go('tables');
     });
     $('saveTable').addEventListener('click', () => saveTable(false));
@@ -974,12 +984,33 @@
     if (!e.dataTransfer?.types?.includes('Files')) return;
     e.preventDefault();
     if (e.target.closest?.('#drop') || !state.projectId) return;
+    // Tables (CSV), on the Tables step or anywhere when nothing else is dropped with them.
+    const dropped = [...e.dataTransfer.files];
+    const tables = dropped.filter((fl) => /\.(csv|txt)$/i.test(fl.name));
+    if (tables.length && (state.step === 'tables' || tables.length === dropped.length)) { await tableDrop(tables); return; }
     // The dropped entries have to be taken now: the browser empties the drop once the handler waits.
     const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
     const loose = [...e.dataTransfer.files];
     if (state.step !== 'files') await go('files');
     state.upload?.(entries.length ? (await Promise.all(entries.map(filesIn))).flat() : loose);
   });
+
+  /**
+   * Dropped tables: which is which from their columns (a Type column is stops, pulls and offs; a Line
+   * column is lines; otherwise dives), taken in that order, each into its tab's box to be saved.
+   */
+  async function tableDrop(files) {
+    const order = { dives: 0, lines: 1, stops: 2 };
+    const read = await Promise.all(files.map(async (fl) => {
+      const text = await fl.text();
+      const head = (text.split(/\r?\n/)[0] || '').toLowerCase().split(/[,\t]/).map((h) => h.replace(/[^a-z]/g, ''));
+      const kind = head.some((h) => ['type', 'stoptype', 'event'].includes(h)) ? 'stops' : head.some((h) => ['line', 'transect', 'linenumber', 'label'].includes(h)) ? 'lines' : 'dives';
+      return { name: fl.name, text, kind };
+    }));
+    state.tableQueue = read.sort((a, b) => order[a.kind] - order[b.kind]);
+    state.table = state.tableQueue[0].kind;
+    await go('tables');
+  }
 
   /** Which kind of raw file this is, from its first part: the same rules as kindOf in service/positional-read.js. */
   function rawKind(name, head) {
