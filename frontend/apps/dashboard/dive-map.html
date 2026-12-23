@@ -521,21 +521,58 @@
       const points = placed.filter((o) => !ranged.includes(o));
       obsMarkers.clear();
       for (const o of [...ranged, ...points]) obsMarkers.set(String(o.observationId), drawObservation(o, obsLayer));
+      stackObservations();
     }
+    /**
+     * Observations above the transects, and spot observations above habitat ranges: on the one
+     * canvas whatever is drawn last is on top and takes the click, so they are brought forward in
+     * that order whenever either is drawn again.
+     */
+    let stackQueued = false;
+    function stackObservations() {
+      if (stackQueued) return;
+      stackQueued = true;
+      setTimeout(() => {
+        stackQueued = false;
+        for (const m of obsMarkers.values()) m.bringToFront?.(); // habitat ranges were added first, points last
+      }, 0);
+    }
+    for (const layer of [transectLayer, diveLayer, depthLayer]) layer.on('layeradd', () => { if (obsMarkers.size) stackObservations(); });
     /** One observation on a layer: a habitat range along the track, anything else a dot. */
+    /**
+     * Every habitat range under a point of the map, the one clicked first: ranges overlap (two
+     * models, or two runs), and the one drawn on top hides the rest. Within half a range's width.
+     */
+    function habitatsAt(latlng, clicked) {
+      const at = map.latLngToContainerPoint(latlng);
+      const near = [...obsMarkers.values()].filter((l) => l.habitat && l.getLatLngs().some((p, i, all) => i > 0
+        && L.LineUtil.pointToSegmentDistance(at, map.latLngToContainerPoint(all[i - 1]), map.latLngToContainerPoint(p)) <= 10));
+      return [clicked, ...near.filter((l) => l !== clicked).map((l) => l.habitat)];
+    }
     function drawObservation(o, layer) {
       if (isHabitat(o) && o.endUtc && o.endLat !== null) {
-        return L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' })
-          .bindPopup(() => `<strong>${esc(o.comname || 'habitat')}</strong> <span class="muted">habitat range</span>`
+        const range = L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' });
+        range.habitat = o;
+        return range.bindPopup((l) => {
+          const all = habitatsAt(l.getPopup().getLatLng() || l.getCenter(), o);
+          return (all.length > 1 ? `<div class="muted small mb-1">${all.length} habitat ranges here</div>` : '')
+            + all.map(habitatHtml).join('<hr style="margin:8px 0;opacity:.3">');
+        }).addTo(layer);
+      }
+      return drawSpot(o, layer);
+    }
+    /** One habitat range's details. */
+    function habitatHtml(o) {
+      return `<strong>${esc(o.comname || 'habitat')}</strong> <span class="muted">habitat range</span>`
             + `<div>${esc(o.sessionType)} · transect ${esc(o.transect)}</div>`
             + `<div class="muted">${utc(o.observedUtc)} → ${utc(o.endUtc).slice(11)} (${Math.round((new Date(o.endUtc) - new Date(o.observedUtc)) / 1000)} s)</div>`
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
             + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
-            + thumbnail(o))
-          .addTo(layer);
-      }
+            + thumbnail(o);
+    }
+    function drawSpot(o, layer) {
       return L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: OBS_COLOUR(o.sessionType) })
         .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
           + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
