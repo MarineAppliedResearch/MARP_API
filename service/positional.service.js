@@ -762,12 +762,11 @@ async function processDiveSteps(did, { source = 'sm_osd', reason = null } = {}, 
         return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length, fixes: g.fixReport.map((f) => ({ ...f, words: g.steps.find((x) => x.id === f.stepId)?.words })), warnings };
     });
     // The dive's recordings are looked for on the video server on every processing, so later
-    // uploads are picked up; then its video is read in the background (R19, A19).
+    // uploads are picked up (R19). Its video is read only when someone asks (Isaac, 2026-12-23).
     // Not in tests: they stand in for the database, and finding asks the real video server.
     if (videoQueueOn()) {
         findRecordings(did, userId)
-            .catch((error) => logger.error(`positional: finding dive ${did}'s recordings failed: ${error.message}`))
-            .finally(() => queueVideoRead(did).catch(() => {}));
+            .catch((error) => logger.error(`positional: finding dive ${did}'s recordings failed: ${error.message}`));
     }
     return result;
 }
@@ -1661,7 +1660,10 @@ async function findRecordings(did, userId = null) {
     return { found: found.size, added: added.map((r) => r.name), failed, reread };
 }
 
-/** Read again the dive's lines a newly added forward recording covers. */
+/**
+ * The dive's lines a newly added forward recording covers need reading again: their reads are
+ * marked out of date, so the next time someone asks for the video they are read. Nothing is queued.
+ */
 async function rereadUnder(did, recordings) {
     const fwd = recordings.filter((r) => VIDEO_READ.camera.test(r.name));
     if (!fwd.length) return 0;
@@ -1669,7 +1671,11 @@ async function rereadUnder(did, recordings) {
                             WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL`, { did });
     const under = lines.filter((l) => fwd.some((r) => r.start.getTime() <= new Date(l.end).getTime()
         && r.start.getTime() + (r.lengthMs ?? VIDEO_LOOKBACK_HOURS * HOUR_MS) >= new Date(l.start).getTime()));
-    return under.length ? queueLines(under.map(({ diveId, label }) => ({ diveId, label })), { again: true }) : 0;
+    if (under.length) {
+        await q(`UPDATE positional_video_reads SET code_version = 'out of date' WHERE dive_id = :did AND line_label IN (:labels) AND status IN ('done', 'none')`,
+            { did, labels: under.map((l) => l.label) });
+    }
+    return under.length;
 }
 
 /**

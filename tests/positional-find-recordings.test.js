@@ -112,7 +112,7 @@ describe('finding a dive\'s recordings on the video server', () => {
         expect(result.failed).toEqual([{ name: inside, error: 'refused' }]);
     });
 
-    test('the lines a newly added forward recording covers are queued to be read again, and no others', async () => {
+    test('the lines a newly added forward recording covers are marked to read again, and nothing is queued', async () => {
         const lines = [
             { diveId: 1, label: 'A', start: new Date(START.getTime() + 5 * MIN), end: new Date(START.getTime() + 20 * MIN) },
             { diveId: 1, label: 'B', start: new Date(START.getTime() + 40 * MIN), end: new Date(START.getTime() + 50 * MIN) },
@@ -126,8 +126,10 @@ describe('finding a dive\'s recordings on the video server', () => {
         process.env.POSITIONAL_VIDEO_READ = 'off';
         try {
             const result = await service.findRecordings(1, 7);
-            const queued = sqls.filter((s) => /INSERT INTO positional_video_reads/.test(s.sql)).map((s) => s.replacements.label);
-            expect(queued).toEqual(['B']);
+            // Read only when someone asks (2026-12-23): marked out of date, never queued.
+            expect(sqls.filter((s) => /INSERT INTO positional_video_reads/.test(s.sql))).toEqual([]);
+            const marked = sqls.filter((s) => /UPDATE positional_video_reads SET code_version = 'out of date'/.test(s.sql)).map((s) => s.replacements.labels);
+            expect(marked).toEqual([['B']]);
             expect(result.reread).toBe(1);
         } finally {
             process.env.JEST_WORKER_ID = env.worker;
