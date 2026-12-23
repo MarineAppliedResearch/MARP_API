@@ -439,6 +439,39 @@ function applyCleaning(track, removals) {
     return out;
 }
 
+/**
+ * Compass to track: over each stretch, the heading becomes the direction the track is moving,
+ * measured across `windowS` seconds centred on the second. A second where the ROV moved less than
+ * `minMoveM` over that window has no direction of its own, so it takes the nearest one in its
+ * stretch; a stretch with none at all is left as it was. Everything else is untouched.
+ *
+ * @param {Map<number, object>} track - After any removals.
+ * @param {{start: number, end: number}[]} stretches - Seconds, inclusive.
+ * @returns {Map<number, object>} A new track.
+ */
+function compassToTrack(track, stretches, { windowS = 10, minMoveM = 0.5 } = {}) {
+    const out = new Map(track);
+    const half = Math.floor(windowS / 2);
+    for (const st of stretches) {
+        const bearing = new Map();
+        for (let s = st.start; s <= st.end; s += 1) {
+            const a = track.get(s - half); const b = track.get(s + half);
+            if (!track.has(s) || !a || !b || a.x === null || b.x === null || a.x === undefined || b.x === undefined) continue;
+            const dx = b.x - a.x; const dy = b.y - a.y;
+            if (Math.hypot(dx, dy) < minMoveM) continue;
+            bearing.set(s, ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360);
+        }
+        if (!bearing.size) continue;
+        const known = [...bearing.keys()];
+        for (let s = st.start; s <= st.end; s += 1) {
+            if (!track.has(s)) continue;
+            const near = bearing.has(s) ? s : known.reduce((best, k) => (Math.abs(k - s) < Math.abs(best - s) ? k : best), known[0]);
+            out.set(s, { ...track.get(s), heading: Math.round(bearing.get(near) * 10) / 10 });
+        }
+    }
+    return out;
+}
+
 /** Latitude and longitude for each second of a track, from its smoothed UTM position. */
 function withLatLon(track, utmZone) {
     for (const r of track.values()) {
@@ -451,5 +484,5 @@ function withLatLon(track, utmZone) {
 
 module.exports = {
     DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, exactOf, atEachSecond, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
-    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, withLatLon,
+    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, compassToTrack, withLatLon,
 };

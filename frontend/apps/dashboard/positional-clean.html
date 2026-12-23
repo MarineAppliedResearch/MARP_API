@@ -47,6 +47,10 @@
     .ok-text { color: var(--green-400); }
     .inp { width: 100%; box-sizing: border-box; }
     .row-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    .ctx-menu { position: absolute; z-index: 1000; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 4px 0; min-width: 210px; }
+    .ctx-menu button { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 7px 12px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; color: inherit; }
+    .ctx-menu button:hover { background: var(--hover, rgba(0,0,0,.06)); }
+    .mode-pick { display: flex; gap: 6px; margin: 4px 0 8px; }
     .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
     .linkbtn:hover { text-decoration: underline; }
     .stretch { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -122,7 +126,7 @@
         <div class="card" id="placesCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
-        <div class="card"><h5>Removals on this dive</h5><div id="decisions"></div></div>
+        <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
         <div class="card"><h5>Key</h5><div class="legend" id="legend"></div></div>
       </aside>
     </div>
@@ -222,11 +226,14 @@
     if (e.layer === shipLayer) remember(SHIP_KEY, false);
     if (e.layer === depthLayer) { remember(DEPTH_KEY, false); depthLegend.remove(); restyle(state.bySecond.keys()); }
   });
+  // Turning off stops, pulls and offs hides their seconds as well: track, raw fixes and all.
+  map.on('overlayadd overlayremove', (e) => { if (e.layer === segLayer && state.view) { drawTrack(); drawRaw(); } });
+  const hiddenSecond = (s) => !map.hasLayer(segLayer) && !!segmentAt(s);
   map.on('overlayadd', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'on'); } catch (err) { /* */ } loadRaw(); } });
   map.on('overlayremove', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'off'); } catch (err) { /* */ } } });
 
   // ------------------------------------------------------------------ state
-  const state = { view: null, bySecond: new Map(), markers: new Map(), selected: new Set(), anchor: null, preview: null, rawLoaded: false, lineColour: new Map() };
+  const state = { view: null, bySecond: new Map(), markers: new Map(), selected: new Set(), anchor: null, preview: null, rawLoaded: false, rawFixes: [], lineColour: new Map(), mode: 'remove' };
   const channel = new BroadcastChannel('marp-cleaning');
   const me = Math.random().toString(36).slice(2);
 
@@ -257,7 +264,7 @@
   function drawTrack() {
     trackLayer.clearLayers(); state.markers.clear();
     for (const row of state.view.track) {
-      if (row.lat === null) continue;
+      if (row.lat === null || hiddenSecond(row.second)) continue;
       const m = new Arrow([row.lat, row.lon], { ...styleFor(row), heading: row.heading });
       m.second = row.second;
       m.bindTooltip(() => tip(row), { direction: 'top', offset: [0, -6] });
@@ -380,10 +387,16 @@
     }
     const p = state.preview;
     const n = state.selected.size;
-    let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>`;
+    let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>
+      <div class="mode-pick"><button class="btn sm${state.mode === 'remove' ? ' primary' : ''}" type="button" data-mode="remove" title="Remove them as tracking errors: a straight line between the good points either side"><i class="bi bi-eraser"></i> Remove</button>
+      <button class="btn sm${state.mode === 'compass_to_track' ? ' primary' : ''}" type="button" data-mode="compass_to_track" title="Keep the positions; set the ROV's heading to the direction the track is moving"><i class="bi bi-compass"></i> Fix compass to track</button></div>`;
     // The video at the first of them, whatever the preview says (R11).
     body += `<p class="small"><button class="linkbtn" type="button" id="selVideo"><i class="bi bi-play-circle"></i> Watch the video at ${clock(Math.min(...state.selected))} UTC</button></p>`;
-    if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
+    if (state.mode === 'compass_to_track') {
+      body += `<label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: track off compass">
+        <div class="row-btns"><button class="btn primary" type="button" id="confirm"><i class="bi bi-compass"></i> Set compass to track for ${n} second${n === 1 ? '' : 's'}</button>
+        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
+    } else if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
     else if (!p) body += '<p class="muted">Working out the straight line…</p>';
     else {
       const removing = p.stretches.reduce((t, s) => t + s.seconds, 0);
@@ -400,13 +413,33 @@
     if ($('clearSel')) $('clearSel').onclick = () => setSelection(new Set());
     if ($('confirm')) $('confirm').onclick = act(confirm);
     if ($('selVideo')) $('selVideo').onclick = () => openVideo(Math.min(...state.selected));
+    card.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { state.mode = b.dataset.mode; renderSelection(); }; });
     renderGuide();
   }
 
+  // Right-click a selection: remove it, or set the compass to the track.
+  let ctxMenu = null;
+  const closeMenu = () => { if (ctxMenu) { ctxMenu.remove(); ctxMenu = null; } };
+  map.on('contextmenu', (e) => {
+    closeMenu();
+    if (!state.selected.size) return;
+    const n = state.selected.size;
+    ctxMenu = document.createElement('div');
+    ctxMenu.className = 'ctx-menu';
+    ctxMenu.style.left = `${e.containerPoint.x}px`; ctxMenu.style.top = `${e.containerPoint.y}px`;
+    ctxMenu.innerHTML = `<button type="button" data-mode="compass_to_track"><i class="bi bi-compass"></i> Fix compass to track (${n} s)</button>
+      <button type="button" data-mode="remove"><i class="bi bi-eraser"></i> Remove as tracking error</button>`;
+    ctxMenu.querySelectorAll('button').forEach((b) => { b.onclick = () => { state.mode = b.dataset.mode; closeMenu(); renderSelection(); $('reason')?.focus(); }; });
+    L.DomEvent.disableClickPropagation(ctxMenu);
+    map.getContainer().appendChild(ctxMenu);
+  });
+  map.on('click movestart zoomstart', closeMenu);
+
   async function confirm() {
-    $('confirm').disabled = true; $('confirm').textContent = 'Removing and processing again…';
+    const kind = state.mode;
+    $('confirm').disabled = true; $('confirm').textContent = kind === 'compass_to_track' ? 'Setting the compass and processing again…' : 'Removing and processing again…';
     try {
-      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason').value } });
+      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason').value, kind } });
     } finally { if ($('confirm')) $('confirm').disabled = false; }
     state.selected = new Set(); previewLayer.clearLayers(); state.preview = null;
     channel.postMessage({ type: 'changed', diveId, from: me });
@@ -419,14 +452,14 @@
     const ds = state.view.decisions;
     const active = ds.filter((d) => !d.withdrawnAt); const undone = ds.filter((d) => d.withdrawnAt);
     const one = (d) => `<div class="decision${d.withdrawnAt ? ' undone' : ''}" data-id="${d.id}">
-        <div><b>${d.seconds} second${d.seconds === 1 ? '' : 's'}</b> in ${d.stretches.length} stretch${d.stretches.length === 1 ? '' : 'es'}${d.lines.length ? ` · line${d.lines.length === 1 ? '' : 's'} ${d.lines.map(esc).join(', ')}` : ''}</div>
+        <div>${d.kind === 'compass_to_track' ? '<i class="bi bi-compass"></i> Compass set to track · ' : '<i class="bi bi-eraser"></i> Removed · '}<b>${d.seconds} second${d.seconds === 1 ? '' : 's'}</b> in ${d.stretches.length} stretch${d.stretches.length === 1 ? '' : 'es'}${d.lines.length ? ` · line${d.lines.length === 1 ? '' : 's'} ${d.lines.map(esc).join(', ')}` : ''}</div>
         <div class="who">${esc(d.createdBy || 'unknown')} · ${when(d.createdAt)}${d.reason ? ` · ${esc(d.reason)}` : ''}</div>
         ${d.withdrawnAt ? `<div class="who">Undone by ${esc(d.withdrawnBy || 'unknown')} · ${when(d.withdrawnAt)}${d.withdrawnReason && d.withdrawnReason !== 'Undone' ? ` · ${esc(d.withdrawnReason)}` : ''}</div>` : ''}
         ${d.changed.length ? `<div class="warn-text mt-1"><i class="bi bi-exclamation-triangle"></i> Needs another look: ${esc(d.changed.join(', and '))} after this was made.</div>` : ''}
         ${!d.withdrawnAt && d.checkedAt && !d.changed.length ? `<div class="who"><i class="bi bi-check-circle ok-text"></i> Looked at again by ${esc(d.checkedBy || 'unknown')} · ${when(d.checkedAt)}</div>` : ''}
         <div class="row-btns"><button class="linkbtn" data-show="${d.id}">Show on the map</button>
         ${d.withdrawnAt ? '' : `<button class="linkbtn" data-undo="${d.id}">Undo</button>${d.changed.length ? `<button class="linkbtn" data-check="${d.id}">Still right</button>` : ''}`}</div></div>`;
-    $('decisions').innerHTML = (active.length ? active.map(one).join('') : '<p class="muted">Nothing removed yet.</p>')
+    $('decisions').innerHTML = (active.length ? active.map(one).join('') : '<p class="muted">Nothing cleaned yet.</p>')
       + (undone.length ? `<details class="mt-2"><summary class="small muted">Undone (${undone.length})</summary>${undone.map(one).join('')}</details>` : '');
     $('decisions').querySelectorAll('[data-show]').forEach((b) => { b.onclick = () => showDecision(Number(b.dataset.show)); });
     $('decisions').querySelectorAll('[data-undo]').forEach((b) => { b.onclick = () => undo(Number(b.dataset.undo)); });
@@ -656,7 +689,7 @@
         ${x.fixed.length ? `<div class="fixed"><i class="bi bi-wrench"></i> changed by a fix: ${x.fixed.map((k) => esc(NAMES[k] || k)).join(', ')}</div>` : ''}</div>`).join('')}` : '');
     return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
       <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
-        · ${esc(how || 'no position')}${r.cleaning ? ` · removed by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+        · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
       ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
       ${(r.errors || []).length ? `<p class="small" style="margin:6px 0"><i class="bi bi-exclamation-triangle"></i> ROV error: ${r.errors.map((x) => esc(x.values.message)).join('; ')}</p>` : ''}
       ${rawCount ? `<details style="margin-top:8px"><summary class="small" title="The lines in the raw files, two seconds either side, that this second was made from">Raw lines behind this second (${rawCount})</summary>
@@ -766,16 +799,21 @@
     if (state.rawLoaded || !map.hasLayer(rawLayer)) return;
     state.rawLoaded = true;
     try {
-      const fixes = await api(`dives/${diveId}/raw-fixes`);
+      state.rawFixes = await api(`dives/${diveId}/raw-fixes`);
+      drawRaw();
+    } catch (e) { state.rawLoaded = false; showError(e); }
+  }
+
+  function drawRaw() {
       rawLayer.clearLayers();
-      for (const f of fixes) {
+      for (const f of state.rawFixes) {
+        if (hiddenSecond(f.second)) continue;
         L.circleMarker([f.lat, f.lon], { radius: 2.6, stroke: false, fillColor: C.raw, fillOpacity: 0.7 })
           .bindTooltip(`Raw fix · ${clock(f.second)} UTC<br><span style="opacity:.7">Click for every reading</span>`, { direction: 'top' })
           .on('click', (e) => { L.DomEvent.stopPropagation(e); state.readingSecond = f.second; showReading(f.second); })
           .addTo(rawLayer);
       }
       rawLayer.bringToBack();
-    } catch (e) { state.rawLoaded = false; showError(e); }
   }
 
   async function load({ keepView = false } = {}) {
