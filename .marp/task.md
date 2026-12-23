@@ -158,6 +158,19 @@ second, usable area, subunits and site details) comes later and is not part of t
 - **R18** — The survey data never reaches GitHub: no raw files, exports or cuts of them in a
   commit, fixture, release or issue. Tests use made-up data. Nothing reports to an outside
   server (5.8 posts the computer name, username and folder on every run).
+- **R19** — Places to look (2026-12-22): MARP marks seconds where independent evidence
+  disagrees with the processed track, for a biologist to check on the cleaning map. A mark never
+  changes the data; it is worked out again on every processing, like R15's checks. Three kinds:
+  - **compass against track:** on the bottom, the track's direction of travel against the compass
+    heading (no video needed);
+  - **lost bottom:** the altimeter reading 0, which usually means the ROV lost the bottom, so a
+    possible off-bottom stretch;
+  - **video motion:** forward speed and turning read from the dive video by optical flow, on
+    demand ("read the video" for a dive or a cruise), against the track and the compass.
+  Shown as a layer and a list on the cleaning map, counted on the Process page and the Check
+  page, and tuned against cruises already cleaned by hand (CAMPA 2025's finished track, project
+  72, against its uncleaned processing). Feasibility study: video-flow-feasibility/report.md in the
+  local positional processing folder (private: CAMPA video and values).
 
 ## Open assumptions
 
@@ -201,6 +214,28 @@ second, usable area, subunits and site details) comes later and is not part of t
   separate DFG and MARE readings) does not fit one vehicle per project. Not needed for Beagle now.
 - [ ] **A17 · product/UI · non-blocking** — R15a's limits (how far a jump, how long a stuck
   heading). Proposed: R10's 3 m per second and 10 seconds to start, changeable per project.
+- [ ] **A18 · architectural · blocking** — where the video is read (R19). Proposed: a new job
+  type on the GPU worker, which already streams video from Jellyfin, has a queue and reports
+  progress; the reading is CPU work (about 75 core-minutes for a 5-hour dive) and needs no GPU.
+  The rest of R19 runs in MARP_API. This narrows A4, which put positional processing in
+  MARP_API with the worker not involved.
+- [ ] **A19 · product/UI · blocking** — where it shows (R19). Proposed: a "Video" stage on
+  the Process page with a "Read the video" button for ticked dives and its progress; a "Places to
+  look" layer and list on the cleaning map, with next and previous; counts on the Check page.
+- [ ] **A20 · database/schema · blocking** — what is stored (R19). Proposed: per second, the
+  video's turning rate, forward and sideways speed over height, the height used, how many
+  points it followed and how well they fitted, and whether that second is usable; the marks
+  themselves are worked out on every processing, not stored.
+- [ ] **A21 · scientific or data-meaning · blocking** — an altimeter reading of 0 (R19, and R14's
+  screen widths). Proposed: kept as recorded, never altered, but read as "lost the bottom": it
+  marks a possible off-bottom second and is skipped by screen widths and areas rather than used
+  as a height of 0.
+- [ ] **A22 · behavioural · blocking** — the video's clock (R19). Each recording's start is taken
+  from its file name in whole seconds, and the clock burned into the video shows the true start
+  is 0.2-1.3 s earlier. Proposed: correct each recording from the burned-in clock (read
+  automatically), which also puts the cleaning map's video window on the right moment.
+- [ ] **A23 · product/UI · non-blocking** — R19's thresholds. Proposed: set from the scoring
+  against CAMPA 2025's hand cleaning, changeable per cruise like the check numbers.
 
 ## Decisions
 
