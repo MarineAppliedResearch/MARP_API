@@ -219,15 +219,40 @@
   const depthLayer = L.featureGroup();
   const videoLayer = L.featureGroup().addTo(map);
   const placesLayer = L.featureGroup().addTo(map);
+  // California MPAs: CDFW's boundaries, served by MARP (frontend/shared/data/README.md), coloured as
+  // the Dive map colours them. Drawn under the track, each named on the map; they take no clicks.
+  const MPA_KEY = 'marp.cleaning.mpa';
+  const MPA_COLOUR = { SMR: '#ef4444', FMR: '#b91c1c', SMCA: '#f59e0b', FMCA: '#d97706', 'SMCA (No-Take)': '#f97316',
+    SMP: '#a78bfa', SMRMA: '#22c55e', 'Special Closure': '#64748b' };
+  map.createPane('mpaPane').style.zIndex = 350;
+  const mpaLayer = L.featureGroup();
+  let mpaLoaded = false;
+  mpaLayer.on('add', async () => {
+    remember(MPA_KEY, true);
+    if (mpaLoaded) return;
+    mpaLoaded = true;
+    try {
+      const r = await fetch('/shared/data/ca-mpa-boundaries.geojson');
+      if (!r.ok) throw new Error(`MPA boundaries failed (${r.status})`);
+      L.geoJSON(await r.json(), {
+        pane: 'mpaPane', renderer: L.svg({ pane: 'mpaPane' }), interactive: false,
+        style: (ft) => ({ color: MPA_COLOUR[ft.properties.Type] || '#e2e8f0', weight: 1.5, fillOpacity: 0.12 }),
+        onEachFeature: (ft, layer) => layer.bindTooltip(`${ft.properties.FULLNAME || ft.properties.NAME}`,
+          { permanent: true, direction: 'center', className: 'seg-label', interactive: false }),
+      }).addTo(mpaLayer);
+    } catch (e) { mpaLoaded = false; showError(e); }
+  });
+  mpaLayer.on('remove', () => remember(MPA_KEY, false));
   const SHIP_KEY = 'marp.cleaning.ship';
   const DEPTH_KEY = 'marp.cleaning.depth';
   const wanted = (key, dflt) => { try { const v = localStorage.getItem(key); return v === null ? dflt : v === 'on'; } catch (e) { return dflt; } };
   const remember = (key, on) => { try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (e) { /* not kept */ } };
+  if (wanted(MPA_KEY, false)) mpaLayer.addTo(map);
   // The key starts closed, and stays as it was last left.
   try { $('keyCard').open = localStorage.getItem('marp.cleaning.key') === 'on'; } catch (e) { /* closed */ }
   $('keyCard').addEventListener('toggle', () => remember('marp.cleaning.key', $('keyCard').open));
   L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'Between lines': betweenLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
-    'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
+    'MPA zones': mpaLayer, 'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
   map.on('overlayadd', (e) => {
     if (e.layer === shipLayer) { remember(SHIP_KEY, true); loadShip(); }
     if (e.layer === depthLayer) { remember(DEPTH_KEY, true); depthLegend.addTo(map); drawDepth(); restyle(state.bySecond.keys()); }
@@ -606,6 +631,7 @@
       <svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="${C.place}" stroke-width="2.5"/></svg><span>A place to look</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="1.5" stroke-dasharray="4 3"/></svg><span>Boat (ship GPS)</span>
       ${arrow(C.boat, C.ground, 1)}<span>Boat heading (every 30 s)</span>
+      <svg width="16" height="16"><rect x="2" y="3" width="12" height="10" fill="#ef4444" fill-opacity=".15" stroke="#ef4444" stroke-width="1.5"/></svg><span>MPA zone (SMR red, SMCA amber, SMP violet)</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${C.white}" stroke-width="2"/></svg><span>Where the video is now</span>
       <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading. Turn on <b>ROV depth</b> in the layers to colour them by depth.</span>`;
   }
