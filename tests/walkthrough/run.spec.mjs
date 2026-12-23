@@ -20,6 +20,8 @@ walkthrough({
   expect,
   scenarios,
   url: '/',
+  // The cruise films go to a folder on this machine (tools/record-cruise.mjs); the timings must go with them.
+  outDir: process.env.FILM_OUT || 'demo',
   async settled({ page }) {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(300);

@@ -15,6 +15,11 @@
  */
 
 import { positionalScenarios } from './positional-scenarios.mjs';
+import { pathToFileURL } from 'node:url';
+
+// A survey's own films (tools/record-cruise.mjs) describe the survey, so they live beside its data on
+// the machine that has it, never here (#405, R18). FILM_SCENARIOS names that file.
+const cruiseScenarios = process.env.FILM_SCENARIOS ? (await import(pathToFileURL(process.env.FILM_SCENARIOS).href)).cruiseScenarios : {};
 
 const USERNAME = process.env.MARP_DEMO_USERNAME || '';
 const PASSWORD = process.env.MARP_DEMO_PASSWORD || '';
@@ -126,6 +131,7 @@ export const scenarios = {
   },
 
   ...positionalScenarios,
+  ...cruiseScenarios,
 };
 
 export const scenarioIds = Object.keys(scenarios);
