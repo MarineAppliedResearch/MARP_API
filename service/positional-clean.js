@@ -85,6 +85,8 @@ function summarise(before, after, stretches, lines) {
         return {
             start: st.start, end: st.end, seconds: st.end - st.start + 1, line: lineOf(st.start, lines),
             drawn, lengthM: drawn ? round(gap(from, to)) : null, maxShiftM: drawn ? round(maxShiftM) : null,
+            // Which side has no good point to draw from, when it cannot be drawn.
+            missing: drawn ? null : (!from || from.x === null) && (!to || to.x === null) ? 'both' : (!from || from.x === null) ? 'before' : 'after',
         };
     });
 }
