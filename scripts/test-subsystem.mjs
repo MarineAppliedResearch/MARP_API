@@ -328,6 +328,8 @@ const SUBSYSTEMS = {
             'positional-read-preview',
             // #405: formula fixes -- the language, applying one, and the check as it is typed.
             'positional-formula',
+            // #405: which sensor readings a dive is processed with -- Hypack fills days with no OSD file.
+            'positional-sensor-sources',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

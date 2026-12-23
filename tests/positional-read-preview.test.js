@@ -82,12 +82,37 @@ test('files are grouped by kind and by how many fields their lines have', async 
         { id: 12, kind: 'sm', name: 'Dive2.out', text: SM },
         { id: 13, kind: 'sm', name: 'Dive3.out', text: wider },
         { id: 14, kind: 'osd', name: '01_02_2030.txt', text: 'not data\r\n$PDOEC,01/02/2030,16:00:00,1,2\r\n' },
+        { id: 15, kind: 'sm', name: 'Dive4b.out', text: '' },
     ], 7);
     const shapes = await service.shapesOf(7);
 
     expect(shapes.map((g) => [g.key, g.files.map((f) => f.name)])).toEqual([
         ['sm|5', ['Dive1.out', 'Dive2.out']],
         ['sm|6', ['Dive3.out']],
+        ['sm|0', ['Dive4b.out']],
         ['osd|5', ['01_02_2030.txt']],
     ]);
+    expect(shapes.find((g) => g.key === 'sm|0').fieldCount).toBe(0); // an empty file is named as that
+});
+
+test('an empty file is read as it is uploaded: it never waits on the Read step', async () => {
+    const sqls = [];
+    jest.spyOn(db.sequelize, 'query').mockImplementation(async (sql) => {
+        sqls.push(sql);
+        if (/FROM projects/.test(sql)) return [{ id: 7, name: 'Made-up cruise' }];
+        if (/SELECT id, file_name FROM raw_files/.test(sql)) return [];
+        if (/INSERT INTO raw_files/.test(sql)) return [{ id: 21 }];
+        return [];
+    });
+    jest.spyOn(storage, 'keep').mockResolvedValue({ storageKey: 'k21', backedUp: true });
+    jest.spyOn(storage, 'rotate').mockResolvedValue({});
+
+    const r = await service.addFile(7, { name: 'Dive4b.out', buffer: Buffer.from(''), kind: 'sm' }, 1);
+    expect(r.empty).toBe(true);
+    expect(sqls.some((s) => /UPDATE raw_files SET storage_key = :key, read_at = NOW\(\)/.test(s))).toBe(true);
+
+    sqls.length = 0;
+    const full = await service.addFile(7, { name: 'Dive4.out', buffer: Buffer.from('01/02/2030 1 16:00:00 400000 4000000\r\n'), kind: 'sm' }, 1);
+    expect(full.empty).toBeUndefined();
+    expect(sqls.some((s) => /read_at/.test(s))).toBe(false);
 });

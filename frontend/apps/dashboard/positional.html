@@ -375,14 +375,14 @@
       about: 'Each cruise is a project. Choose the cruise you are processing, or start a new one. Then say which ROV recorded it and which UTM zone its positions are in.',
       next: (o) => (!state.projectId ? ['#projectPick', 'Choose the cruise here, or type a new cruise name below and press Start.']
         : !o.setup ? ['#saveSetup', 'Check the ROV and the UTM zone, then press Save.']
-          : ['[data-step="tables"]', 'This step is done. Go on to Dives, lines and stops.']),
+          : ['[data-step="files"]', 'This step is done. Go on to the raw files.']),
     },
     tables: {
       about: 'Processing needs to know when each dive started and ended, and when each line ran. Stops, pulls and off-transect times are optional. Paste the rows from your spreadsheet, upload the CSV, or type them one at a time. All times are UTC.',
       next: (o) => (!o.dives.some((d) => d.start) ? (state.table === 'dives' ? ['#paste', 'Paste the dive table here (or choose its CSV file), then press Save. Use the example in the box for the column names.'] : ['[data-table="dives"]', 'Start with the dives: open this tab.'])
         : !o.lines.length ? (state.table === 'lines' ? ['#paste', 'Paste the line table here (or choose its CSV file), then press Save.'] : ['[data-table="lines"]', 'Now the lines: open this tab.'])
           : !o.stops.length && state.table !== 'stops' ? ['[data-table="stops"]', 'Add stops, pulls and off-transect times here if the cruise log has them. They are optional.']
-            : ['[data-step="files"]', 'The tables are in. You can still fix any row with Edit. Go on to Raw files.']),
+            : ['[data-step="fixes"]', 'The tables are in. You can still fix any row by clicking it. Go on to Queries and fixes.']),
     },
     files: {
       about: 'Upload every SM file (one per dive, ending .out) and every OSD file (one per day, ending .txt). Only add the Hypack raw files (.RAW) if a dive\'s SM or OSD was not recorded. MARP keeps a copy of each file.',
@@ -394,7 +394,7 @@
       about: 'Files are grouped by the shape of their lines, and each group is read with its own mapping. Say what each column is with the picker over it, check the figures, then read the files. It starts from what the files were read with before, or your positional processing header files.',
       next: (o) => {
         const unread = o.files.filter((f) => !f.readAt);
-        if (!unread.length) return ['[data-step="fixes"]', 'Every file is read. Go on to Queries and fixes.'];
+        if (!unread.length) return ['[data-step="tables"]', 'Every file is read. Go on to the dives, lines and stops.'];
         if (!document.querySelector('.shape.on .st[data-state="queued"]')) return ['.shape .st[data-state="queued"]', 'These files still need reading: open this group.'];
         return ['#readBtn', 'Check the heading over each column and the figures under Before reading. Then press this to read the files.'];
       },
@@ -476,9 +476,9 @@
   // ------------------------------------------------------------------ the steps
   const STEPS = [
     ['overview', 'Cruise overview', 'bi-grid'],
-    ['tables', 'Tables', 'bi-table'],
     ['files', 'Files', 'bi-upload'],
     ['mapping', 'Read', 'bi-columns-gap'],
+    ['tables', 'Tables', 'bi-table'],
     ['fixes', 'Queries', 'bi-funnel'],
     ['process', 'Process', 'bi-gear'],
     ['cleaning', 'Clean', 'bi-brush'],
@@ -609,9 +609,9 @@
     const worst = [...dives].filter((d) => d.processed === 'done' && (d.flagged || d.warns.length)).sort((a, b) => (b.flagged - a.flagged) || (b.warns.length - a.warns.length))[0];
     let next;
     if (!o.setup) next = { icon: 'bi-gear-wide', title: 'Set the cruise up', text: 'Say which ROV recorded it and its UTM zone.', go: 'cruise', label: 'Set it up' };
-    else if (!o.dives.length || !o.lines.length) next = { icon: 'bi-table', title: 'Add the dive and line tables', text: 'Paste them, upload a CSV, or type them.', go: 'tables', label: 'Open Tables' };
     else if (!o.files.length) next = { icon: 'bi-upload', title: 'Upload the raw files', text: 'The SM and OSD files, and Hypack raw for any dive missing them.', go: 'files', label: 'Open Files' };
     else if (unread.length) next = { icon: 'bi-columns-gap', title: `Read ${unread.length} file${unread.length === 1 ? '' : 's'}`, text: 'Check which field is which, then read them.', go: 'mapping', label: 'Open Read' };
+    else if (!o.dives.length || !o.lines.length) next = { icon: 'bi-table', title: 'Add the dive and line tables', text: 'Type them from the dive log, paste them, or upload a CSV.', go: 'tables', label: 'Open Tables' };
     else if (notYet.length) next = { icon: 'bi-gear', title: `Process ${notYet.length} dive${notYet.length === 1 ? '' : 's'}`, text: `${processedN} of ${processable.length} are processed.`, go: 'process', label: 'Open Process' };
     else if (failed.length) next = { icon: 'bi-exclamation-triangle', title: `${failed.length} dive${failed.length === 1 ? '' : 's'} did not process`, text: `Dive ${esc(failed[0].dive)}: ${esc(failed[0].needs)}`, go: 'process', label: 'Open Process' };
     else if (worst) next = { stage: worst.flagged ? 'cleaning' : 'qa', icon: 'bi-cursor', title: `${warnTotal + flaggedTotal} thing${warnTotal + flaggedTotal === 1 ? '' : 's'} to look at`, text: `Start with dive ${esc(worst.dive)}: ${esc(worst.needs)}`, open: worst.id, label: `Open dive ${esc(worst.dive)} on the map`, also: 'qa' };
@@ -624,9 +624,9 @@
       <span class="stat-ico"><i class="bi ${icon}"></i></span><span class="stat-lab"><span class="stage-n">${n}</span>${esc(STEPS.find(([k]) => k === key)[1])}</span>
       <b class="stat-num">${num}</b><span class="stat-sub">${sub}</span></a>`;
     const stages = [
-      card('tables', 1, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines · ${o.stops.length} stops`),
-      card('files', 2, 'bi-upload', o.files.length ? 'done' : 'queued', o.files.length, kinds.length ? kinds.map(([k, n]) => `${n} ${k.toUpperCase()}`).join(' · ') : 'none yet'),
-      card('mapping', 3, 'bi-columns-gap', !o.files.length ? 'queued' : unread.length ? 'running' : 'done', o.files.length - unread.length, unread.length ? `of ${o.files.length} · ${unread.length} to read` : 'all read'),
+      card('files', 1, 'bi-upload', o.files.length ? 'done' : 'queued', o.files.length, kinds.length ? kinds.map(([k, n]) => `${n} ${k.toUpperCase()}`).join(' · ') : 'none yet'),
+      card('mapping', 2, 'bi-columns-gap', !o.files.length ? 'queued' : unread.length ? 'running' : 'done', o.files.length - unread.length, unread.length ? `of ${o.files.length} · ${unread.length} to read` : 'all read'),
+      card('tables', 3, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines · ${o.stops.length} stops`),
       card('fixes', 4, 'bi-funnel', 'idle', fixes.length, fixes.length ? `fix${fixes.length === 1 ? '' : 'es'} in force` : 'no fixes'),
       card('process', 5, 'bi-gear', failed.length ? 'failed' : !processable.length ? 'idle' : processedN === processable.length ? 'done' : processedN ? 'running' : 'queued', processedN, `of ${processable.length} dives${failed.length ? ` · ${failed.length} failed` : ''}`),
       card('cleaning', 6, 'bi-brush', flaggedTotal || staleN ? 'issues' : !processable.length ? 'idle' : cleanedN === processable.length ? 'done' : cleanedN ? 'running' : 'queued', cleanedN,
@@ -925,7 +925,8 @@
   const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : n === 'dive' ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
   const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
   const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
-  const shapeTitle = (g) => (g.kind === 'hypack' ? KIND_NAME.hypack : !g.stored ? `${KIND_NAME[g.kind]} · not on this server` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns`);
+  const shapeTitle = (g) => (g.kind === 'hypack' ? KIND_NAME.hypack : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
+    : g.fieldCount === 0 ? `${KIND_NAME[g.kind]} · empty` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns`);
   const fileSpan = (g) => (g.files.length === 1 ? g.files[0].name : g.files.length <= 4 ? g.files.map((f) => f.name).join(', ') : `${g.files[0].name} … ${g.files[g.files.length - 1].name}`);
 
   async function viewMapping(body) {
@@ -933,7 +934,7 @@
     if (!o.setup) { body.innerHTML = '<span class="needs">Set the cruise up first: a mapping belongs to its ROV.</span>'; return; }
     const shapes = await api(`projects/${state.projectId}/shapes`);
     if (!shapes.length) { body.innerHTML = '<span class="needs">No files yet.</span>'; return; }
-    const g = shapes.find((x) => x.key === state.shapeKey) || shapes.find((x) => x.stored && x.read < x.files.length) || shapes[0];
+    const g = shapes.find((x) => x.key === state.shapeKey) || shapes.find((x) => x.stored && x.fieldCount !== 0 && x.read < x.files.length) || shapes[0];
     state.shapeKey = g.key;
     const saved = (await api(`vehicles/${o.setup.vehicleId}/layouts`)).filter((l) => l.kind === g.kind);
     // Start from what these files were read with; else a saved mapping of the same width; else 5.8's own.
@@ -958,7 +959,8 @@
         <span class="t"><b>${esc(shapeTitle(x))}</b><span class="st" data-state="${!x.stored ? 'failed' : x.read === x.files.length ? 'done' : 'queued'}"><span class="dot"></span>${x.read === x.files.length ? 'read' : x.read ? `${x.read} of ${x.files.length} read` : 'not read'}</span></span>
         <span class="files">${x.files.length} file${x.files.length === 1 ? '' : 's'}: ${esc(fileSpan(x))}</span>
         <span class="muted">${x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
-      ${!g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
+      ${g.fieldCount === 0 ? '<span class="needs" title="These files have no lines to read">Empty: nothing to read</span>'
+        : !g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
       <section class="panel">
         <header class="panel-hd"><h2>${esc(shapeTitle(g))} <span class="count">· first lines of</span>
             <select class="sel mini" id="mapSample" style="width:auto">${g.files.map((f) => `<option value="${f.id}" ${f.id === m.sampleFile ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></h2>
@@ -980,7 +982,7 @@
       </div>`}`;
 
     body.querySelectorAll('[data-shape]').forEach((b) => b.addEventListener('click', () => { state.shapeKey = b.dataset.shape; go('mapping'); }));
-    if (!g.stored) return;
+    if (!g.stored || g.fieldCount === 0) return;
 
     /** The sample, its headings each a picker: a column's colour says what it was given. */
     function drawTable() {

@@ -263,9 +263,11 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     const [row] = await q(`INSERT INTO raw_files (project_id, kind, file_name, sha256, size_bytes, uploaded_by_user_id)
                            VALUES (:projectId, :k, :name, :sha256, :size, :userId) RETURNING id`, { projectId, k, name, sha256, size: buffer.length, userId });
     const kept = await storage.keep(projectId, row.id, name, buffer);
-    await run('UPDATE raw_files SET storage_key = :key WHERE id = :id', { key: kept.storageKey, id: row.id });
+    // A file with nothing in it has nothing to read: it is read as it arrives, so it never waits on the Read step.
+    const empty = !buffer.toString('latin1').trim();
+    await run(`UPDATE raw_files SET storage_key = :key${empty ? ', read_at = NOW()' : ''} WHERE id = :id`, { key: kept.storageKey, id: row.id });
     const rotation = await storage.rotate();
-    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, rotation };
+    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, rotation, ...(empty ? { empty: true } : {}) };
 }
 
 async function fileText(fileId) {
@@ -372,7 +374,8 @@ async function fieldCountOf(file) {
         const { text } = await fileText(file.id);
         const tally = new Map();
         for (const l of dataLines(file.kind, text).slice(0, 500)) { const n = fieldsOf(l, SEPARATOR[file.kind]).length; tally.set(n, (tally.get(n) || 0) + 1); }
-        count = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        // A file with no data lines at all is empty: 0, so it is grouped and named as that.
+        count = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
     } catch (error) { if (!(error instanceof StepError)) throw error; }
     shapeCache.set(file.id, count);
     return count;
@@ -619,9 +622,8 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     // The fix steps in force, in order, on copies of the stored readings (R8).
     const { readings: shifted, report: fixReport } = fixes.applySteps(stored, steps, did);
     const positionKinds = source === 'hypack' ? ['hypack'] : ['sm'];
-    const sensorKinds = source === 'hypack' ? ['hypack', 'osd'] : ['osd'];
     const positions = shifted.filter((r) => r.reading_kind === 'position' && positionKinds.includes(r.file_kind));
-    const sensors = shifted.filter((r) => r.reading_kind === 'sensors' && sensorKinds.includes(r.file_kind));
+    const sensors = sensorsFor(source, shifted);
     if (!positions.length) throw new StepError(`There are no ${source === 'hypack' ? 'Hypack raw' : 'SM'} positions inside dive ${d.dive}'s times. Check the files are read and any clock correction.`);
 
     const cleaning = await q(`SELECT c.id, s.start_utc, s.end_utc FROM cleaning_decisions c JOIN cleaning_stretches s ON s.decision_id = c.id
@@ -631,6 +633,20 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     return { d, source, version, positions, sensors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
         cleaningIds: [...new Set(cleaning.map((c) => c.id))],
         removals: cleaning.map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })) };
+}
+
+/**
+ * The sensor readings a dive is processed with. From Hypack: Hypack's and the OSD files'. From SM:
+ * the OSD files', and Hypack's only for seconds no OSD file has -- a day whose OSD file was not
+ * recorded, as Hypack logs the same sentences (CAMPA 2024, 2026-12-23).
+ */
+function sensorsFor(source, readings) {
+    const sensors = readings.filter((r) => r.reading_kind === 'sensors');
+    if (source === 'hypack') return sensors.filter((r) => ['hypack', 'osd'].includes(r.file_kind));
+    const osd = sensors.filter((r) => r.file_kind === 'osd');
+    const covered = new Set(osd.map((r) => Math.floor(r.stamped_at.getTime() / 1000)));
+    const gaps = sensors.filter((r) => r.file_kind === 'hypack' && !covered.has(Math.floor(r.stamped_at.getTime() / 1000)));
+    return gaps.length ? [...osd, ...gaps].sort((a, b) => a.stamped_at - b.stamped_at) : osd;
 }
 
 /** The dive's track from what `gather` found, with the given seconds removed and refilled. */
@@ -1926,6 +1942,6 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor,
     findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare,
 };
