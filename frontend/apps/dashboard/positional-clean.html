@@ -93,6 +93,12 @@
     .depth-legend .bar { height: 9px; width: 170px; margin: 3px 0; }
     .depth-legend .ends { display: flex; justify-content: space-between; }
     @media (max-width: 900px) { .work { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } .side { border-left: 0; border-top: 1px solid var(--hairline); } }
+    /* "This dive is cleaned" sits in the top bar, in one row. */
+    .topstatus { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+    .topstatus .status-row { display: flex; align-items: center; gap: 8px; margin: 0; }
+    .topstatus p { margin: 0 !important; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topstatus .row-btns { margin-top: 0; flex-wrap: nowrap; }
+    .topstatus #markNote { width: 200px; }
   </style>
 </head>
 <body>
@@ -104,6 +110,7 @@
           <button type="button" id="toolMove" class="on" title="Drag to move the map. Click points to select them."><i class="bi bi-arrows-move"></i> Move</button>
           <button type="button" id="toolBox" title="Drag a box to select every point in it. Ctrl adds another box."><i class="bi bi-bounding-box"></i> Select with a box</button>
         </div>
+        <div class="topstatus" id="statusCard"></div>
         <button class="btn sm" type="button" id="openTable"><i class="bi bi-table"></i> Open the seconds table</button>
         <button class="btn sm" type="button" id="openVideo" title="The dive's video at the first selected second, or at the start of the dive"><i class="bi bi-play-circle"></i> Watch the video</button>
         <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-question-circle"></i> <span>Help</span></button>
@@ -123,10 +130,9 @@
       <aside class="side">
         <div class="msg err" id="error" hidden></div>
         <div class="tut-guide" id="guide" hidden></div>
-        <div class="card" id="statusCard"></div>
+        <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card" id="placesCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
-        <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
         <details class="card" id="keyCard"><summary style="cursor:pointer"><h5 style="display:inline">Key</h5></summary><div class="legend" id="legend" style="margin-top:8px"></div></details>
       </aside>
