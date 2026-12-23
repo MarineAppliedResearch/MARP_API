@@ -36,6 +36,8 @@ const { utmToLatLon } = require('../scripts/load-position-data');
 const jellyfinRepository = require('../repository/jellyfin.repository');
 // Videos are found on Jellyfin by name, never by a stored item id: ids change, names do not.
 const { resolveVideo } = require('./mosaic-video-context.service');
+const videoClock = require('./video-clock.service');
+const logger = require('../logger/api.logger');
 const { PROXY_PATH } = require('../middleware/jellyfin-proxy.middleware');
 const { MEDIA_CLIENT_IDENTITY } = require('../config/gpu-orchestration');
 const { version: CODE_VERSION } = require('../package.json');
@@ -584,8 +586,14 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
         await run(`UPDATE positional_runs SET status = 'succeeded', finished_at = NOW() WHERE id = :id`, { id: runRow.id }, t);
         return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length, fixes: g.fixReport.map((f) => ({ ...f, words: g.steps.find((x) => x.id === f.stepId)?.words })), warnings };
     });
-    // The dive's video is read in the background the first time it is processed (R19, A19).
-    queueVideoRead(did).catch(() => {});
+    // The dive's recordings are looked for on the video server on every processing, so later
+    // uploads are picked up; then its video is read in the background (R19, A19).
+    // Not in tests: they stand in for the database, and finding asks the real video server.
+    if (videoQueueOn()) {
+        findRecordings(did, userId)
+            .catch((error) => logger.error(`positional: finding dive ${did}'s recordings failed: ${error.message}`))
+            .finally(() => queueVideoRead(did).catch(() => {}));
+    }
     return result;
 }
 
@@ -1321,6 +1329,183 @@ async function videoAt(did, second) {
     return { second: sec, time: at.toISOString(), jellyfinServer: jellyfinRepository.baseUrl ? PROXY_PATH : null, videos, message };
 }
 
+// ---------------------------------------------------------------------------------- finding a dive's recordings
+
+/**
+ * A camera recording's file name: its start, then its camera (`20300102_160000_Fwd.mp4`). Clips
+ * cut from a recording carry more words around the same stamp and are not recordings.
+ */
+const RECORDING_NAME = /^\d{8}_\d{6}_[A-Za-z]+\.[A-Za-z0-9]+$/;
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const FIND_IDENTITY = { name: 'MARP positional video' };
+
+/** The file name observations and `videos` use, from a Jellyfin item. */
+const fileOf = (item) => String(item?.path || '').replace(/\\/g, '/').split('/').pop() || item?.name || '';
+
+/** The dive's start and end, or a refusal. */
+async function diveSpan(did) {
+    const [d] = await q('SELECT id, dive_number AS dive, start_utc AS start, end_utc AS "end" FROM dives WHERE id = :did', { did });
+    if (!d) throw new StepError('There is no such dive.', 404);
+    if (!d.start || !d.end) throw new StepError(`Dive ${d.dive} has no start and end yet.`);
+    return { ...d, from: new Date(d.start).getTime(), to: new Date(d.end).getTime() };
+}
+
+/**
+ * Find the dive's recordings on the video server, by name (never by a stored item id).
+ *
+ * Every camera recording whose name puts it inside the dive -- started before the dive ends, and
+ * still recording after it starts -- is added to MARP with the clock its name gives, unless MARP
+ * has a clock for it already (an entered or synced one is better than the name). Lines an added
+ * forward recording covers are read again. Runs on every processing, so later uploads are found.
+ *
+ * @returns {Promise<{found: number, added: string[], failed: Array<{name: string, error: string}>, reread: number}>}
+ */
+async function findRecordings(did, userId = null) {
+    const d = await diveSpan(did);
+    // Recordings are found by the day in their name; one started the evening before can still run.
+    const days = new Set();
+    for (let t = Math.floor((d.from - VIDEO_LOOKBACK_HOURS * HOUR_MS) / DAY_MS) * DAY_MS; t <= d.to; t += DAY_MS) {
+        days.add(new Date(t).toISOString().slice(0, 10).replace(/-/g, ''));
+    }
+    const found = new Map();
+    for (const day of days) {
+        let items;
+        try { items = await jellyfinRepository.searchVideoItems(day, 500, FIND_IDENTITY); }
+        catch (error) { throw new StepError(`The video server could not be searched: ${error.message}`, 502); }
+        for (const item of items) {
+            const name = fileOf(item);
+            const start = RECORDING_NAME.test(name) ? videoClock.startFromName(name) : null;
+            if (!start) continue;
+            const s = start.getTime();
+            const lengthMs = item.runtimeTicks ? Number(item.runtimeTicks) / 1e4 : null;
+            const overlaps = s <= d.to && (lengthMs ? s + lengthMs >= d.from : s >= d.from - VIDEO_LOOKBACK_HOURS * HOUR_MS);
+            if (overlaps) found.set(name.toLowerCase(), { name, start, lengthMs });
+        }
+    }
+    // Only the names found are checked: a clock MARP has, however it was set, is left alone.
+    const names = [...found.keys()];
+    const held = new Set(names.length ? (await q('SELECT lower(video_source) AS name FROM videos WHERE recorded_start IS NOT NULL AND lower(video_source) IN (:names)', { names }))
+        .map((r) => r.name) : []);
+    const added = []; const failed = [];
+    for (const [key, r] of found) {
+        if (held.has(key)) continue;
+        // One recording that cannot be added does not stop the others.
+        try { await videoClock.setClock({ videoSource: r.name, start: r.start.toISOString(), source: 'file-name', userId }); added.push(r); }
+        catch (error) { failed.push({ name: r.name, error: error.message }); }
+    }
+    const reread = await rereadUnder(did, added);
+    return { found: found.size, added: added.map((r) => r.name), failed, reread };
+}
+
+/** Read again the dive's lines a newly added forward recording covers. */
+async function rereadUnder(did, recordings) {
+    const fwd = recordings.filter((r) => VIDEO_READ.camera.test(r.name));
+    if (!fwd.length) return 0;
+    const lines = await q(`SELECT dive_id AS "diveId", label, start_utc AS start, end_utc AS "end" FROM transects
+                            WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL`, { did });
+    const under = lines.filter((l) => fwd.some((r) => r.start.getTime() <= new Date(l.end).getTime()
+        && r.start.getTime() + (r.lengthMs ?? VIDEO_LOOKBACK_HOURS * HOUR_MS) >= new Date(l.start).getTime()));
+    return under.length ? queueLines(under.map(({ diveId, label }) => ({ diveId, label })), { again: true }) : 0;
+}
+
+/**
+ * The recordings MARP knows inside a dive, each with its clock and whether the video server has
+ * it, and how much of each line a forward recording covers: what the manual fallback shows.
+ */
+async function recordingsOfDive(did) {
+    const d = await diveSpan(did);
+    const rows = await q(`SELECT v.video_source AS name, v.recorded_start AS start, v.start_source AS "clockFrom", v.start_set_at AS "setAt", u.name AS "setBy"
+                            FROM videos v LEFT JOIN users u ON u.user_id = v.start_set_by
+                           WHERE v.recorded_start <= :end AND v.recorded_start > :start::timestamptz - make_interval(hours => :hours)
+                           ORDER BY v.recorded_start`, { start: d.start, end: d.end, hours: VIDEO_LOOKBACK_HOURS });
+    const recordings = [];
+    for (const r of rows) {
+        const { itemId } = await resolveVideo(r.name);
+        const item = itemId ? await jellyfinRepository.getItem(itemId, FIND_IDENTITY).catch(() => null) : null;
+        const lengthS = item?.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null;
+        const s = new Date(r.start).getTime();
+        if (lengthS && s + lengthS * 1000 < d.from) continue;
+        recordings.push({ ...r, inServer: Boolean(item), lengthS, forward: VIDEO_READ.camera.test(r.name) });
+    }
+    const lines = await q(`SELECT label, start_utc AS start, end_utc AS "end" FROM transects
+                            WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL ORDER BY start_utc`, { did });
+    // Only a forward recording the server has counts: it is the only one the reader can read.
+    const spans = recordings.filter((r) => r.forward && r.lengthS).map((r) => [new Date(r.start).getTime(), new Date(r.start).getTime() + r.lengthS * 1000]);
+    return {
+        dive: d.dive,
+        start: d.start,
+        end: d.end,
+        recordings,
+        lines: lines.map((l) => {
+            const a = new Date(l.start).getTime(); const b = new Date(l.end).getTime();
+            return { label: l.label, start: l.start, end: l.end, covered: coveredShare(a, b, spans) };
+        }),
+    };
+}
+
+/** The share (0-1) of [a, b] that some span covers. */
+function coveredShare(a, b, spans) {
+    if (b <= a) return 0;
+    const parts = spans.map(([x, y]) => [Math.max(a, x), Math.min(b, y)]).filter(([x, y]) => y > x).sort((p, r) => p[0] - r[0]);
+    let total = 0; let reach = a;
+    for (const [x, y] of parts) { if (y > reach) { total += y - Math.max(x, reach); reach = y; } }
+    return total / (b - a);
+}
+
+/** Recordings on the video server matching what someone typed: the manual fallback's search. */
+async function searchRecordings(text) {
+    const term = String(text ?? '').trim();
+    if (term.length < 3) throw new StepError('Type at least three letters of the file name.');
+    let items;
+    try { items = await jellyfinRepository.searchVideoItems(term, 25, FIND_IDENTITY); }
+    catch (error) { throw new StepError(`The video server could not be searched: ${error.message}`, 502); }
+    const names = items.map(fileOf).filter(Boolean);
+    const held = new Map(names.length ? (await q('SELECT video_source AS name, recorded_start AS start, start_source AS "clockFrom" FROM videos WHERE video_source IN (:names)', { names }))
+        .map((r) => [r.name, r]) : []);
+    return items.map((item) => {
+        const name = fileOf(item);
+        const suggested = videoClock.startFromName(name);
+        // `recording`: named as a camera recording is; a clip's time is not its recording's start.
+        return { name, recording: RECORDING_NAME.test(name), lengthS: item.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null,
+            suggestedStart: suggested ? suggested.toISOString() : null, start: held.get(name)?.start ?? null, clockFrom: held.get(name)?.clockFrom ?? null };
+    }).filter((r) => r.name);
+}
+
+/** A typed date and time, read as UTC when it names no zone (file-name times are UTC too). */
+const typedUtc = (v) => new Date(/(Z|[+-]\d{2}:?\d{2})$/i.test(String(v).trim()) ? String(v).trim() : `${String(v).trim().replace(' ', 'T')}Z`);
+/** A file name without its extension, lower case: what two spellings of one recording share. */
+const bareName = (n) => String(n).toLowerCase().replace(/\.[a-z0-9]+$/, '');
+
+/**
+ * Add a recording by hand: one the search found, with the start typed in when its name has no
+ * time, or to put right a clock its name got wrong. Without a typed start, a clock MARP already
+ * has is kept. A recording the start puts outside the dive is refused. Lines of the dive it
+ * covers are read again.
+ */
+async function addRecording(did, { videoSource, start } = {}, userId = null) {
+    const d = await diveSpan(did);
+    const asked = String(videoSource ?? '').trim();
+    if (!asked) throw new StepError('Say which recording.');
+    const { itemId } = await resolveVideo(asked);
+    const item = itemId ? await jellyfinRepository.getItem(itemId, FIND_IDENTITY).catch(() => null) : null;
+    // The lookup matches loosely: only the recording that was asked for is added, under its own file name.
+    const name = item ? fileOf(item) : '';
+    if (!item || bareName(name) !== bareName(asked)) throw new StepError(`The video server has no recording called ${asked}.`, 404);
+    const typed = start !== undefined && start !== null && String(start).trim() !== '';
+    const [have] = await q('SELECT recorded_start AS start, start_source AS "clockFrom" FROM videos WHERE video_source = :name AND recorded_start IS NOT NULL', { name });
+    if (!typed && have) return { added: name, start: new Date(have.start).toISOString(), clockFrom: have.clockFrom, kept: true, reread: 0 };
+    const at = typed ? typedUtc(start) : videoClock.startFromName(name);
+    if (!at || Number.isNaN(at.getTime())) throw new StepError(typed ? 'The start is not a date and time.' : 'This name has no time in it: say when it started.');
+    const lengthMs = item.runtimeTicks ? Number(item.runtimeTicks) / 1e4 : null;
+    if (at.getTime() > d.to || at.getTime() + (lengthMs ?? VIDEO_LOOKBACK_HOURS * HOUR_MS) < d.from) {
+        throw new StepError(`Starting ${at.toISOString().replace('T', ' ').slice(0, 19)}, ${name} is not inside dive ${d.dive}.`);
+    }
+    await videoClock.setClock({ videoSource: name, start: at.toISOString(), source: typed ? 'entered' : 'file-name', userId });
+    const reread = await rereadUnder(did, [{ name, start: at, lengthMs }]);
+    return { added: name, start: at.toISOString(), clockFrom: typed ? 'entered' : 'file-name', kept: false, reread };
+}
+
 // ---------------------------------------------------------------------------------- the dive video's motion (R19)
 
 /**
@@ -1436,10 +1621,14 @@ async function readLine(readId) {
 
 /**
  * Queue lines to be read, one after another. `lines` are {diveId, label}; with `again`, lines
- * already read are read again; without it they are skipped. Off in tests and when
- * POSITIONAL_VIDEO_READ is "off". Returns how many were queued.
+ * already read are read again; without it they are skipped. Returns how many were queued.
+ *
+ * Queueing is off in tests. Reading is off there too, and on a server started with
+ * POSITIONAL_VIDEO_READ "off": that server still queues lines, and the one that reads takes them,
+ * so two servers on one database never read the same line twice.
  */
-const videoReadingOn = () => !process.env.JEST_WORKER_ID && process.env.POSITIONAL_VIDEO_READ !== 'off';
+const videoQueueOn = () => !process.env.JEST_WORKER_ID;
+const videoReadingOn = () => videoQueueOn() && process.env.POSITIONAL_VIDEO_READ !== 'off';
 
 /** Read the waiting lines, oldest first, one at a time, until none is left. */
 async function pumpVideoReads() {
@@ -1470,7 +1659,7 @@ async function resumeVideoReads() {
 }
 
 async function queueLines(lines, { again = false } = {}) {
-    if (!videoReadingOn()) return 0;
+    if (!videoQueueOn()) return 0;
     let n = 0;
     for (const { diveId: did, label } of lines) {
         const [l] = await q(`SELECT start_utc, end_utc FROM transects WHERE dive_id = :did AND label = :label AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL`, { did, label });
@@ -1620,4 +1809,5 @@ module.exports = {
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
     queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads,
+    findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare,
 };

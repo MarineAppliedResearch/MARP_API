@@ -291,6 +291,25 @@ module.exports = function registerPositionalRoutes(app) {
             return { queued: await service.queueDives(dives, { again }) };
         }));
 
+    // A dive's recordings, found on the video server by file name (never by a Jellyfin item id).
+    route('get', 'projects:read', '/api/positional/dives/:diveId/recordings', "A dive's recordings",
+        "Every recording MARP has a clock for inside the dive: its name, start, where the clock came from and who set it, and whether the video server has it. Each survey line with the share of it (0-1) a forward recording covers.",
+        step((req) => service.recordingsOfDive(id(req.params.diveId, 'diveId'))));
+
+    // projects:write, as processing: it does what processing does on every run, and never replaces a clock.
+    route('post', 'projects:write', '/api/positional/dives/:diveId/recordings/find', "Find a dive's recordings on the video server",
+        "Searches the video server by the day in recordings' names. Each camera recording (`YYYYMMDD_HHMMSS_Camera.ext`) the dive falls in, and MARP has no clock for, is added with its name's clock, set by you; lines an added forward recording covers are queued to be read again. Processing a dive does the same.",
+        step((req) => service.findRecordings(id(req.params.diveId, 'diveId'), userOf(req))));
+
+    route('get', 'projects:read', '/api/positional/recordings/search', 'Search the video server for a recording',
+        '`q`: at least three letters of the file name. Each match with its length, the start its name suggests, and the clock MARP has for it, if any.',
+        step((req) => service.searchRecordings(req.query?.q)));
+
+    // observations:write, as the video clock route: a typed start replaces a clock and re-times every observation in the video.
+    route('post', 'observations:write', '/api/positional/dives/:diveId/recordings', 'Add a recording to a dive by hand',
+        "`videoSource`: the file name, as the search gave it. `start` (UTC): when it started, for a name with no time, or to correct a clock; without it, the name's time is used and a clock MARP already has is kept. Refused when the start puts it outside the dive. Lines it covers are queued to be read again.",
+        step((req) => service.addRecording(id(req.params.diveId, 'diveId'), { videoSource: req.body?.videoSource, start: req.body?.start }, userOf(req))));
+
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
 

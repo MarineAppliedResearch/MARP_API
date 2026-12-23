@@ -324,6 +324,8 @@ const SUBSYSTEMS = {
             'positional-motion',
             // #405: a dive's video found on Jellyfin by its name, never a stored item id.
             'positional-video-lookup',
+            // #405: a dive's recordings found on the video server by name and added with their clocks.
+            'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in
