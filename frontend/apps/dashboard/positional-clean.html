@@ -208,6 +208,10 @@
   let rawWanted = true; try { rawWanted = localStorage.getItem(RAW_KEY) !== 'off'; } catch (e) { /* default on */ }
   // Stops, pulls and offs, labelled; the ship; the ROV's depth along the track; where the video is.
   const segLayer = L.featureGroup().addTo(map);
+  // Draws nothing itself: turning it off hides the seconds that are on no line.
+  const betweenLayer = L.featureGroup();
+  const BETWEEN_KEY = 'marp.cleaning.between';
+  try { if (localStorage.getItem(BETWEEN_KEY) !== 'off') betweenLayer.addTo(map); } catch (e) { betweenLayer.addTo(map); }
   const shipLayer = L.featureGroup();
   const depthLayer = L.featureGroup();
   const videoLayer = L.featureGroup().addTo(map);
@@ -216,7 +220,7 @@
   const DEPTH_KEY = 'marp.cleaning.depth';
   const wanted = (key, dflt) => { try { const v = localStorage.getItem(key); return v === null ? dflt : v === 'on'; } catch (e) { return dflt; } };
   const remember = (key, on) => { try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (e) { /* not kept */ } };
-  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
+  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'Between lines': betweenLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
     'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
   map.on('overlayadd', (e) => {
     if (e.layer === shipLayer) { remember(SHIP_KEY, true); loadShip(); }
@@ -227,8 +231,12 @@
     if (e.layer === depthLayer) { remember(DEPTH_KEY, false); depthLegend.remove(); restyle(state.bySecond.keys()); }
   });
   // Turning off stops, pulls and offs hides their seconds as well: track, raw fixes and all.
-  map.on('overlayadd overlayremove', (e) => { if (e.layer === segLayer && state.view) { drawTrack(); drawRaw(); } });
-  const hiddenSecond = (s) => !map.hasLayer(segLayer) && !!segmentAt(s);
+  map.on('overlayadd overlayremove', (e) => {
+    if (e.layer === betweenLayer) remember(BETWEEN_KEY, e.type === 'overlayadd');
+    if ((e.layer === segLayer || e.layer === betweenLayer) && state.view) { drawTrack(); drawRaw(); }
+  });
+  const onALine = (s) => state.view.lines.some((l) => s >= l.start && s <= l.end);
+  const hiddenSecond = (s) => (!map.hasLayer(segLayer) && !!segmentAt(s)) || (!map.hasLayer(betweenLayer) && !onALine(s));
   map.on('overlayadd', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'on'); } catch (err) { /* */ } loadRaw(); } });
   map.on('overlayremove', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'off'); } catch (err) { /* */ } } });
 
