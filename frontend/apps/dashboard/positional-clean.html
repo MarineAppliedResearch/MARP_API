@@ -474,6 +474,7 @@
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.white}" stroke-width="8" stroke-opacity=".25"/><circle cx="4" cy="8" r="3" fill="${C.white}" stroke="${C.ground}" stroke-width="1.5"/></svg><span>Stop, pull or off transect (labelled)</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="${C.place}" stroke-width="2.5"/></svg><span>A place to look</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="1.5" stroke-dasharray="4 3"/></svg><span>Boat (ship GPS)</span>
+      ${arrow(C.boat, C.ground, 1)}<span>Boat heading (every 30 s)</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${C.white}" stroke-width="2"/></svg><span>Where the video is now</span>
       <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading. Turn on <b>ROV depth</b> in the layers to colour them by depth.</span>`;
   }
@@ -642,12 +643,13 @@
     utm_zone: 'UTM zone', depth_m: 'Depth (m)', heading: 'Heading', pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', altitude_m: 'Down range (m)',
     forward_range_m: 'Forward range (m)', temperature: 'Temperature', conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity',
     specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation', suspect: 'Suspect', origin: 'How it was made',
-    x: 'X', y: 'Y', ship_x: 'Ship X', ship_y: 'Ship Y', ship_heading: 'Ship heading', ship_satellites: 'Ship satellites', ship_gps_mode: 'Ship GPS mode', stamped_at: 'time' };
+    x: 'X', y: 'Y', ship_x: 'Ship X', ship_y: 'Ship Y', ship_heading: 'Ship heading', ship_satellites: 'Ship satellites', ship_gps_mode: 'Ship GPS mode', stamped_at: 'time', power_v: 'Power (V)', message: 'ROV error' };
   const num = (v) => (typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toFixed(2) : String(Math.round(v * 10000) / 10000)) : String(v));
   function readingHtml(r) {
     const p = r.processed || {};
     const how = { measured: 'measured (a reading within half a second)', filled: 'filled in between readings', cleaned: 'cleaned: a straight line' }[p.origin] || p.origin;
     const rows = Object.entries(p).filter(([k]) => !['recorded_at', 'origin'].includes(k)).map(([k, v]) => `<dt>${esc(NAMES[k] || k)}</dt><dd>${esc(num(v))}</dd>`).join('');
+    const rawCount = r.positions.length + r.sensors.length + (r.power || []).length + (r.errors || []).length;
     const raw = (list, title) => (list.length ? `<h5 class="mt-2" style="margin-top:10px">${title}</h5>${list.map((x) => `<div class="raw${Math.abs(x.offsetS) < 0.5 ? ' hit' : ''}">
         <div class="src">${esc(x.file)} · line ${x.line} · ${x.offsetS >= 0 ? '+' : ''}${x.offsetS.toFixed(3)} s</div>
         <div>${Object.entries(x.values).map(([k, v]) => `${esc(NAMES[k] || k)} <b>${esc(num(v))}</b>`).join(' · ')}</div>
@@ -656,8 +658,10 @@
       <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
         · ${esc(how || 'no position')}${r.cleaning ? ` · removed by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
       ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
-      ${raw(r.positions, 'Tracking fixes either side')}${raw(r.sensors, 'Sensor readings either side')}
-      ${!r.positions.length && !r.sensors.length ? '<p class="muted small">No raw readings within two seconds: this second was filled in.</p>' : ''}`;
+      ${(r.errors || []).length ? `<p class="small" style="margin:6px 0"><i class="bi bi-exclamation-triangle"></i> ROV error: ${r.errors.map((x) => esc(x.values.message)).join('; ')}</p>` : ''}
+      ${rawCount ? `<details style="margin-top:8px"><summary class="small" title="The lines in the raw files, two seconds either side, that this second was made from">Raw lines behind this second (${rawCount})</summary>
+        ${raw(r.positions, 'Tracking fixes')}${raw(r.sensors, 'Sensor readings')}${raw(r.power || [], 'Power')}${raw(r.errors || [], 'ROV errors')}</details>`
+        : '<p class="muted small">No raw lines within two seconds: this second was filled in.</p>'}`;
   }
   const secondOfIso = (v) => Math.floor((new Date(v).getTime() - 946684800000) / 1000);
 
@@ -721,6 +725,14 @@
       // A thin dashed line: it sits close to the ROV's track and must not read as part of it.
       L.polyline(pts.map((p) => [p.lat, p.lon]), { color: C.boat, weight: 1.5, opacity: 0.9, dashArray: '5 5' })
         .bindTooltip('Boat (ship GPS)', { sticky: true }).addTo(shipLayer);
+      // The boat's heading: an arrow every 30 seconds along its track.
+      let lastArrow = -Infinity;
+      for (const p of pts) {
+        if (p.heading === null || p.second - lastArrow < 30) continue;
+        lastArrow = p.second;
+        new Arrow([p.lat, p.lon], { radius: 4, heading: p.heading, color: C.ground, weight: 1, fillColor: C.boat, fillOpacity: 0.9 })
+          .bindTooltip(`Boat · ${clock(p.second)} UTC · heading ${Math.round(p.heading)}°`, { direction: 'top' }).addTo(shipLayer);
+      }
       shipLayer.bringToBack();
     } catch (e) { state.shipLoaded = false; showError(e); }
   }
@@ -741,7 +753,8 @@
     videoMarker.ring.setTooltipContent(`<i class="bi bi-camera-video"></i> Video ${clock(second)}`);
     const ship = state.ship?.get(second);
     if (ship && map.hasLayer(shipLayer)) {
-      if (!boatMarker) boatMarker = L.circleMarker([ship.lat, ship.lon], { radius: 6, color: C.ground, weight: 2, fillColor: C.boat, fillOpacity: 1, interactive: false }).addTo(shipLayer);
+      if (!boatMarker) boatMarker = new Arrow([ship.lat, ship.lon], { radius: 7, heading: ship.heading, color: C.ground, weight: 2, fillColor: C.boat, fillOpacity: 1, interactive: false }).addTo(shipLayer);
+      boatMarker.options.heading = ship.heading;
       boatMarker.setLatLng([ship.lat, ship.lon]);
     }
     // Keep it in view while the video plays.

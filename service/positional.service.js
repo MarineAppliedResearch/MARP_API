@@ -17,7 +17,7 @@
 
 const db = require('../model');
 const storage = require('./positional-storage.service');
-const { readFile } = require('./positional-read.service');
+const { readFile, readLog } = require('./positional-read.service');
 const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
@@ -261,8 +261,10 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     // A file with nothing in it has nothing to read: it is read as it arrives, so it never waits on the Read step.
     const empty = !buffer.toString('latin1').trim();
     await run(`UPDATE raw_files SET storage_key = :key${empty ? ', read_at = NOW()' : ''} WHERE id = :id`, { key: kept.storageKey, id: row.id });
+    // A power or error log's format is fixed: it is read now, with nothing to map.
+    const read = ['power', 'errors'].includes(k) ? await readLog(row.id, buffer.toString('latin1'), k, name) : null;
     const rotation = await storage.rotate();
-    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, rotation, ...(empty ? { empty: true } : {}) };
+    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, rotation, ...(empty ? { empty: true } : {}), ...(read ? { read } : {}) };
 }
 
 async function fileText(fileId) {
@@ -413,12 +415,12 @@ async function shapesOf(projectId) {
                              FROM raw_files f LEFT JOIN column_layouts l ON l.id = f.column_layout_id WHERE f.project_id = :projectId ORDER BY f.file_name`, { projectId });
     const groups = new Map();
     for (const f of files) {
-        const fieldCount = f.kind === 'hypack' || !f.stored ? null : await fieldCountOf(f);
+        const fieldCount = ['hypack', 'power', 'errors'].includes(f.kind) || !f.stored ? null : await fieldCountOf(f);
         const key = `${f.kind}|${fieldCount ?? (f.stored ? '' : 'gone')}`;
         if (!groups.has(key)) groups.set(key, { key, kind: f.kind, fieldCount, stored: f.stored, files: [] });
         groups.get(key).files.push({ id: f.id, name: f.name, readAt: f.readAt, layoutId: f.layoutId, layoutName: f.layoutName });
     }
-    const order = { sm: 0, osd: 1, hypack: 2 };
+    const order = { sm: 0, osd: 1, hypack: 2, power: 3, errors: 4 };
     return [...groups.values()].map((g) => ({ ...g, read: g.files.filter((f) => f.readAt).length,
         layouts: [...new Set(g.files.map((f) => f.layoutName).filter(Boolean))] }))
         .sort((a, b) => order[a.kind] - order[b.kind] || b.files.length - a.files.length);
@@ -645,13 +647,15 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     const positionKinds = source === 'hypack' ? ['hypack'] : ['sm'];
     const positions = shifted.filter((r) => r.reading_kind === 'position' && positionKinds.includes(r.file_kind));
     const sensors = sensorsFor(source, shifted);
+    const powers = shifted.filter((r) => r.reading_kind === 'power');
+    const errors = shifted.filter((r) => r.reading_kind === 'error');
     if (!positions.length) throw new StepError(`There are no ${source === 'hypack' ? 'Hypack raw' : 'SM'} positions inside dive ${d.dive}'s times. Check the files are read and any clock correction.`);
 
     const cleaning = await q(`SELECT c.id, s.start_utc, s.end_utc FROM cleaning_decisions c JOIN cleaning_stretches s ON s.decision_id = c.id
                                WHERE c.dive_id = :did AND c.withdrawn_at IS NULL`, { did });
     const window = { start: secondOf(d.start), end: secondOf(d.end) };
     const settings = { ...DEFAULTS, utmZone: d.utmZone, ...(await settingsFor(d.projectId, did)) };
-    return { d, source, version, positions, sensors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
+    return { d, source, version, positions, sensors, powers, errors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
         cleaningIds: [...new Set(cleaning.map((c) => c.id))],
         removals: cleaning.map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })) };
 }
@@ -715,9 +719,11 @@ async function processDive(did, { source = 'sm_osd', reason = null } = {}, userI
             ['heading', 'float8'], ['pitch', 'float8'], ['roll', 'float8'], ['camera_tilt', 'float8'], ['altitude_m', 'float8'],
             ['forward_range_m', 'float8'], ['temperature', 'float8'], ['conductivity', 'float8'], ['total_dissolved_solids', 'float8'],
             ['salinity', 'float8'], ['specific_gravity', 'float8'], ['dissolved_oxygen', 'float8'], ['o2_saturation', 'float8'],
-            ['run_id', 'int'], ['origin', 'text']];
+            ['run_id', 'int'], ['origin', 'text'], ['power_v', 'float8']];
+        // The power system's volts at each second: the reading in that second, or the one either side.
+        const volts = new Map(g.powers.map((p) => [Math.floor((p.stamped_at.getTime() - 946684800000) / 1000), p.power_v]));
         const rows = [...track].map(([s, r]) => ({ ...r, dive_id: did, recorded_at: momentOf(s), utm_zone: d.utmZone, easting: r.x, northing: r.y,
-            easting_raw: r.x_raw, northing_raw: r.y_raw, run_id: runRow.id }));
+            easting_raw: r.x_raw, northing_raw: r.y_raw, run_id: runRow.id, power_v: volts.get(s) ?? volts.get(s - 1) ?? volts.get(s + 1) ?? null }));
         for (let i = 0; i < rows.length; i += 5000) {
             const part = rows.slice(i, i + 5000);
             await sequelize.query(`INSERT INTO position_samples (${cols.map(([c]) => c).join(', ')})
@@ -792,14 +798,16 @@ async function cleaningView(did) {
     const segments = (await q(`SELECT g.type, g.start_utc, g.end_utc, x.label AS line FROM transect_segments g JOIN transects x ON x.id = g.transect_id
                                 WHERE x.dive_id = :did AND g.start_utc IS NOT NULL ORDER BY g.start_utc`, { did }))
         .map((g) => ({ type: g.type, line: g.line, start: secondOf(g.start_utc), end: secondOf(g.end_utc ?? g.start_utc) }));
-    const samples = await q(`SELECT recorded_at, latitude AS lat, longitude AS lon, easting AS x, northing AS y, heading, depth_m AS depth, origin
+    const samples = await q(`SELECT recorded_at, latitude AS lat, longitude AS lon, easting AS x, northing AS y, heading, depth_m AS depth, origin, power_v AS power
                                FROM position_samples WHERE dive_id = :did ORDER BY recorded_at`, { did });
+    const errorAt = await errorsOfDive(did);
     let prev = null;
     const track = samples.map((p) => {
         const second = secondOf(p.recorded_at);
         const moved = prev && prev.x !== null && p.x !== null ? Math.round(Math.hypot(p.x - prev.x, p.y - prev.y) * 100) / 100 : null;
         prev = p;
-        return { second, time: p.recorded_at, lat: p.lat, lon: p.lon, heading: p.heading, depth: p.depth, origin: p.origin, moved, line: lineOf(second, lines) };
+        return { second, time: p.recorded_at, lat: p.lat, lon: p.lon, heading: p.heading, depth: p.depth, origin: p.origin, moved, line: lineOf(second, lines),
+            power: p.power, error: errorAt.get(second) || null };
     });
     return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now), cleaned: (await cleanedMarks([did])).get(did) || null,
         places: await marksOfDive(did).catch(() => ({ list: [], counts: {} })), video: await videoReadOf(did).catch(() => null) };
@@ -830,9 +838,19 @@ async function gatheredFor(did, now) {
     return gathered.get(key);
 }
 
+/** The ROV's errors logged during a dive (with an hour either side), by second: the message(s) at each. */
+async function errorsOfDive(did) {
+    const rows = await q(`SELECT r.stamped_at, r.message FROM raw_readings r JOIN raw_files f ON f.id = r.raw_file_id JOIN dives d ON d.project_id = f.project_id
+                           WHERE d.id = :did AND r.reading_kind = 'error'
+                             AND r.stamped_at BETWEEN d.start_utc - INTERVAL '1 hour' AND d.end_utc + INTERVAL '1 hour' ORDER BY r.stamped_at`, { did });
+    const out = new Map();
+    for (const r of rows) { const s = secondOf(r.stamped_at); out.set(s, out.has(s) ? `${out.get(s)}; ${r.message}` : r.message); }
+    return out;
+}
+
 const READING_COLUMNS = ['x', 'y', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature',
     'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation',
-    'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'];
+    'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode', 'power_v', 'message'];
 
 /**
  * Everything MARP holds for one second of a dive: the processed row, the line and any stop, pull or
@@ -871,7 +889,7 @@ async function secondDetail(did, second) {
         second: sec, time: at, runId: now.id, source: now.source,
         processed: row ? Object.fromEntries(Object.entries(row).filter(([k, v]) => !['dive_id', 'import_id', 'source_id', 'run_id'].includes(k) && v !== null)) : null,
         line: lineOf(sec, lines), segment: segment || null, cleaning: cleaning || null,
-        positions: near(g.positions), sensors: near(g.sensors),
+        positions: near(g.positions), sensors: near(g.sensors), power: near(g.powers), errors: near(g.errors),
     };
 }
 
@@ -1940,6 +1958,20 @@ async function qa(did) {
     const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
     // The cruise's own saved checks (R8a): each expects no rows on the dive.
     findings.push(...await savedChecksOn(pd.project_id, did));
+    // The ROV's own logs (2026-12-23): errors it logged during the dive, and seconds its power read 0.
+    const [dv] = await q('SELECT start_utc, end_utc FROM dives WHERE id = :did', { did });
+    const errs = [...(await errorsOfDive(did))].filter(([s]) => dv.start_utc && s >= secondOf(dv.start_utc) && s <= secondOf(dv.end_utc));
+    if (errs.length) {
+        findings.push({ scope: 'dive', check: 'ROV errors', status: 'warning',
+            message: `${errs.length} error${errs.length === 1 ? '' : 's'} logged by the ROV during the dive (first at ${new Date((errs[0][0] + 946684800) * 1000).toISOString().slice(11, 19)} UTC: ${errs[0][1]}).` });
+    }
+    const [pw] = await q(`SELECT COUNT(power_v)::int AS n, COUNT(*) FILTER (WHERE power_v = 0)::int AS zero, MIN(power_v) AS lo, MAX(power_v) AS hi
+                           FROM position_samples WHERE dive_id = :did`, { did });
+    if (pw?.n) {
+        findings.push({ scope: 'dive', check: 'power', status: pw.zero ? 'warning' : 'info',
+            message: pw.zero ? `The power read 0 for ${pw.zero} second${pw.zero === 1 ? '' : 's'} of the dive (lowest ${pw.lo}, highest ${pw.hi}).`
+                : `Power between ${pw.lo} and ${pw.hi} V through the dive.` });
+    }
     // Places to look (R19), as the latest run found them: one line for the dive, the list is on its map.
     const [lr] = await q(`SELECT stages FROM positional_runs WHERE dive_id = :did AND status = 'succeeded' ORDER BY started_at DESC, id DESC LIMIT 1`, { did });
     const mc = lr?.stages?.report?.marks?.counts;

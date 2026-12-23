@@ -104,6 +104,8 @@
         { title: 'Depth (m)', field: 'depth', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(1) },
         { title: 'Latitude', field: 'lat', hozAlign: 'right', sorter: 'number', formatter: fixed(6) },
         { title: 'Longitude', field: 'lon', hozAlign: 'right', sorter: 'number', formatter: fixed(6) },
+        { title: 'Power (V)', field: 'power', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(0) },
+        { title: 'ROV error', field: 'error', headerFilter: 'input', minWidth: 160, formatter: 'plaintext', tooltip: true },
       ],
     });
     table.on('rowSelectionChanged', (data) => {

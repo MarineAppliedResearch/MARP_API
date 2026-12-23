@@ -16,7 +16,7 @@
 'use strict';
 
 const db = require('../model');
-const { readText, readHypackText } = require('./positional-read');
+const { readText, readHypackText, readPowerText, readErrorText } = require('./positional-read');
 
 const { sequelize } = db;
 
@@ -28,6 +28,7 @@ const COLUMNS = [
     ['conductivity', 'float8'], ['total_dissolved_solids', 'float8'], ['salinity', 'float8'], ['specific_gravity', 'float8'],
     ['dissolved_oxygen', 'float8'], ['o2_saturation', 'float8'],
     ['ship_x', 'float8'], ['ship_y', 'float8'], ['ship_heading', 'float8'], ['ship_satellites', 'float8'], ['ship_gps_mode', 'float8'],
+    ['power_v', 'float8'], ['message', 'text'],
 ];
 
 /** Rows per insert: large enough to be quick, small enough to keep one statement modest. */
@@ -76,4 +77,27 @@ async function readFile(rawFileId, text, columnLayoutId, { transaction } = {}) {
     return { stored: result.readings.length, problems: result.problems, skipped: result.skipped };
 }
 
-module.exports = { readFile };
+/**
+ * A power or error log, read as it is uploaded: its format is fixed, so it needs no mapping.
+ * Its readings replace any it had, and it is marked read.
+ *
+ * @returns {Promise<{stored: number, problems: string[], skipped: number}>}
+ */
+async function readLog(rawFileId, text, kind, name, { transaction } = {}) {
+    const result = kind === 'power' ? readPowerText(text) : readErrorText(text, name);
+    const work = async (t) => {
+        await sequelize.query('DELETE FROM raw_readings WHERE raw_file_id = :file', { replacements: { file: rawFileId }, transaction: t });
+        for (let i = 0; i < result.readings.length; i += BATCH) {
+            const rows = result.readings.slice(i, i + BATCH).map((r) => ({ ...r, raw_file_id: rawFileId }));
+            await sequelize.query(
+                `INSERT INTO raw_readings (${COLUMNS.map(([c]) => c).join(', ')})
+                 SELECT * FROM unnest(${COLUMNS.map(([, type], k) => `$${k + 1}::${type}[]`).join(', ')})`,
+                { bind: COLUMNS.map(([c]) => rows.map((r) => r[c] ?? null)), transaction: t });
+        }
+        await sequelize.query('UPDATE raw_files SET read_at = NOW() WHERE id = :file', { replacements: { file: rawFileId }, transaction: t });
+    };
+    if (transaction) await work(transaction); else await sequelize.transaction(work);
+    return { stored: result.readings.length, problems: result.problems, skipped: result.skipped };
+}
+
+module.exports = { readFile, readLog };

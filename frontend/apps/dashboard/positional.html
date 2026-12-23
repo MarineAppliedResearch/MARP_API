@@ -909,7 +909,7 @@
       <div id="fileView"></div>`;
     grid($('filesGrid'), [
       { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
-      { title: 'Kind', field: 'kind', formatter: (c) => (c.getValue() === 'hypack' ? 'Hypack raw' : c.getValue().toUpperCase()), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw' } }, width: 120 },
+      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', power: 'Power log', errors: 'Error log' } }, width: 120 },
       { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
       { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
       { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
@@ -985,6 +985,12 @@
   function rawKind(name, head) {
     if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
     if (/^\$PDOEC,/m.test(head)) return 'osd';
+    // Power and error logs: the same rules as kindOf on the server.
+    const start = head.search(/\S/);
+    if (start >= 0 && /^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}:\d{2}(\.\d+)?\s*:\s*-?\d/.test(head.slice(start))) return 'power';
+    const logLines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    if (/^error/i.test(name) && logLines.every((l) => /^\s*\d{1,2}:\d{2}:\d{2}\s+\S/.test(l))) return 'errors';
+    if (!logLines.length && /^power/i.test(name)) return 'power';
     const lines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
     const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
       && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
@@ -1032,11 +1038,11 @@
   // The Read step, as an import wizard does it (mockup 2026-12-22): the files grouped by the shape of
   // their lines, one mapping per shape; the sample as a table whose headings say what each column
   // is; a dry run of the whole shape before anything is stored; then one button.
-  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw' };
+  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', power: 'Power log', errors: 'Error log' };
   const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : n === 'dive' ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
   const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
   const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
-  const shapeTitle = (g) => (g.kind === 'hypack' ? KIND_NAME.hypack : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
+  const shapeTitle = (g) => (['hypack', 'power', 'errors'].includes(g.kind) ? KIND_NAME[g.kind] : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
     : g.fieldCount === 0 ? `${KIND_NAME[g.kind]} · empty` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns`);
   const fileSpan = (g) => (g.files.length === 1 ? g.files[0].name : g.files.length <= 4 ? g.files.map((f) => f.name).join(', ') : `${g.files[0].name} … ${g.files[g.files.length - 1].name}`);
 
@@ -1070,7 +1076,8 @@
         <span class="t"><b>${esc(shapeTitle(x))}</b><span class="st" data-state="${!x.stored ? 'failed' : x.read === x.files.length ? 'done' : 'queued'}"><span class="dot"></span>${x.read === x.files.length ? 'read' : x.read ? `${x.read} of ${x.files.length} read` : 'not read'}</span></span>
         <span class="files">${x.files.length} file${x.files.length === 1 ? '' : 's'}: ${esc(fileSpan(x))}</span>
         <span class="muted">${x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
-      ${g.fieldCount === 0 ? '<span class="needs" title="These files have no lines to read">Empty: nothing to read</span>'
+      ${['power', 'errors'].includes(g.kind) ? '<span class="needs" title="Their format is fixed, so they are read as they are uploaded: nothing to map"><i class="bi bi-check-circle finding-ok"></i> Read as uploaded</span>'
+        : g.fieldCount === 0 ? '<span class="needs" title="These files have no lines to read">Empty: nothing to read</span>'
         : !g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
       <section class="panel">
         <header class="panel-hd"><h2>${esc(shapeTitle(g))} <span class="count">· first lines of</span>
@@ -1093,7 +1100,7 @@
       </div>`}`;
 
     body.querySelectorAll('[data-shape]').forEach((b) => b.addEventListener('click', () => { state.shapeKey = b.dataset.shape; go('mapping'); }));
-    if (!g.stored || g.fieldCount === 0) return;
+    if (!g.stored || g.fieldCount === 0 || ['power', 'errors'].includes(g.kind)) return;
 
     /** The sample, its headings each a picker: a column's colour says what it was given. */
     function drawTable() {

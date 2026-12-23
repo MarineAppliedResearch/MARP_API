@@ -344,16 +344,29 @@ function zoneFromHypackHeader(text) {
  * - Hypack raw: its header starts `FTP`, with `VER`, `DEV` or `POS` records.
  * - OSD: lines starting `$PDOEC,`.
  * - SM: lines starting with a date (M/D/YYYY or YYYY/M/D), then a time and many fields, space-separated.
- * - An empty `.out` file is an SM file with nothing in it; any other empty file is nothing.
+ * - Power log: lines of `YYYY/MM/DD hh:mm:ss : volts`.
+ * - Error log: lines of `hh:mm:ss message`, in a file named Error_M_D_YYYY. An empty error log
+ *   (no errors that day) is kept; so is an empty power log or `.out` file. Any other empty file is nothing.
  *
  * @param {string} name - The file name.
  * @param {string} head - The start of the file (a few tens of kilobytes is plenty).
- * @returns {'sm'|'osd'|'hypack'|null} null for a file that is none of them.
+ * @returns {'sm'|'osd'|'hypack'|'power'|'errors'|null} null for a file that is none of them.
  */
+// One power record: `YYYY/MM/DD hh:mm:ss : volts`. The ROV writes them with no line breaks at all, each
+// running into the next date, so a record is found by where the next date starts, not by lines.
+const POWER_RECORD = /(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2}(?:\.\d+)?)\s*:\s*(-?\d+?(?:\.\d+)?)(?=\d{4}\/\d{1,2}\/\d{1,2}\s|\s|$)/g;
+const powerRecords = (text) => [...String(text ?? '').matchAll(POWER_RECORD)];
+const ERROR_LINE = /^\s*(\d{1,2}):(\d{2}):(\d{2})\s+(\S.*?)\s*$/;
+
 function kindOf(name, head) {
     const text = String(head ?? '');
     if (/^FTP\s/.test(text) && /^(VER|DEV|POS|INF)\s/m.test(text)) return 'hypack';
     if (/^\$PDOEC,/m.test(text)) return 'osd';
+    const n = String(name ?? '');
+    const first = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    if (first.length && powerRecords(text.slice(0, 2000)).some((m) => m.index === text.search(/\S/))) return 'power';
+    if (/^error/i.test(n) && first.every((l) => ERROR_LINE.test(l))) return 'errors';
+    if (!first.length && /^power/i.test(n)) return 'power';
     // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
     const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
     const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
@@ -363,7 +376,45 @@ function kindOf(name, head) {
     return null;
 }
 
+/**
+ * A power log's lines: the power system's volts at each time (UTC, the ROV's clock, as the OSD).
+ *
+ * @returns {{readings: object[], problems: string[], skipped: number}}
+ */
+function readPowerText(text) {
+    // Each record is numbered in order, as a line would be: there are no lines to number.
+    const readings = powerRecords(text).map((m, i) => ({ reading_kind: 'power', line_number: i + 1, power_v: Number(m[7]),
+        stamped_at: new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0) + Number(m[6]) * 1000) }));
+    const problems = readings.length || !String(text ?? '').trim() ? [] : ['No "date time : volts" records in the file.'];
+    return { readings, problems, skipped: 0 };
+}
+
+/**
+ * An error log's lines: what the ROV logged, at each time of day. The day is the file's own,
+ * from its name (Error_9_10_2026.txt); a time earlier than the one before is the next day.
+ *
+ * @returns {{readings: object[], problems: string[], skipped: number}}
+ */
+function readErrorText(text, name) {
+    const day = /(\d{1,2})_(\d{1,2})_(\d{4})/.exec(String(name ?? ''));
+    if (!day) return { readings: [], problems: [`${name}: the day is not in its name (like Error_9_10_2026.txt).`], skipped: 0 };
+    let base = Date.UTC(+day[3], +day[1] - 1, +day[2]);
+    const readings = []; const problems = []; let skipped = 0; let last = -1;
+    String(text ?? '').split(/\r\n|\r|\n/).forEach((line, i) => {
+        if (!line.trim()) { skipped += 1; return; }
+        const m = ERROR_LINE.exec(line);
+        if (!m) { problems.push({ line: i + 1, problem: 'is not "time message"' }); return; }
+        const ofDay = ((+m[1] * 60) + +m[2]) * 60 + +m[3];
+        if (ofDay < last) base += 86400000;
+        last = ofDay;
+        readings.push({ reading_kind: 'error', stamped_at: new Date(base + ofDay * 1000), message: m[4], line_number: i + 1 });
+    });
+    return { readings, problems: summarise(problems), skipped };
+}
+
 module.exports = {
+    readPowerText,
+    readErrorText,
     kindOf,
     zoneFromHypackHeader,
     READINGS, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };

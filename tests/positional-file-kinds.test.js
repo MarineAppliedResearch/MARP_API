@@ -30,8 +30,8 @@ describe('what kind of raw file this is', () => {
         expect(kindOf('setup.ini', '[HYPACK]\r\nDevice=1')).toBeNull();
         expect(kindOf('log.csv', 'Dive,Line,Start\r\n1,100,16:00:00')).toBeNull();
         expect(kindOf('blank.txt', '')).toBeNull();
-        // A power log with old Mac-style line endings: not one long SM line.
-        expect(kindOf('Power_1_2_2030.txt', '2030/01/02 16:00:00 : 0\r2030/01/02 16:00:01 : 875\r2030/01/02 16:00:02 : 876\r'.repeat(20))).toBeNull();
+        // A power log with old Mac-style line endings: a power log, not one long SM line.
+        expect(kindOf('Power_1_2_2030.txt', '2030/01/02 16:00:00 : 0\r2030/01/02 16:00:01 : 875\r2030/01/02 16:00:02 : 876\r'.repeat(20))).toBe('power');
         expect(kindOf('Dive4b.out', '')).toBe('sm');
     });
 });
@@ -49,5 +49,24 @@ describe('uploading a file that is not a raw file', () => {
             .rejects.toThrow('notes.docx is not an SM, OSD or Hypack raw file, so it was left out.');
         expect(keep).not.toHaveBeenCalled();
         expect(sqls.some((s) => /INSERT/.test(s))).toBe(false);
+    });
+});
+
+describe('power and error logs', () => {
+    const { readPowerText, readErrorText } = require('../service/positional-read');
+
+    test('power records written with no line breaks are each read, with their volts', () => {
+        const text = '2030/01/02 16:00:00 : 02030/01/02 16:00:01 : 8752030/01/02 16:00:02 : 876';
+        expect(kindOf('Power_1_2_2030.txt', text)).toBe('power');
+        const r = readPowerText(text);
+        expect(r.readings.map((x) => [x.stamped_at.toISOString().slice(11, 19), x.power_v])).toEqual([['16:00:00', 0], ['16:00:01', 875], ['16:00:02', 876]]);
+    });
+
+    test("an error log takes its day from its name, rolls past midnight, and an empty one is kept", () => {
+        const text = '23:59:58 No communication from power module.\r\n00:00:03 Thruster fault.\r\n';
+        expect(kindOf('Error_1_2_2030.txt', text)).toBe('errors');
+        expect(kindOf('Error_1_3_2030.txt', '')).toBe('errors');
+        expect(readErrorText(text, 'Error_1_2_2030.txt').readings.map((x) => [x.stamped_at.toISOString(), x.message]))
+            .toEqual([['2030-01-02T23:59:58.000Z', 'No communication from power module.'], ['2030-01-03T00:00:03.000Z', 'Thruster fault.']]);
     });
 });
