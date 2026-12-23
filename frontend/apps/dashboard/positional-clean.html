@@ -405,6 +405,29 @@
    * The fill each stretch would get, with its bends: click the dashed line to add one, drag one to
    * shape the curve, double-click one to take it out. Each change is previewed again.
    */
+  /**
+   * A smooth curve through [lat, lon] points, the same kind the server draws (centripetal
+   * Catmull-Rom), worked in metres so it is not stretched by longitude.
+   */
+  function curveThrough(lls, perSegment = 16) {
+    const k = Math.cos((lls[0][0] * Math.PI) / 180);
+    const P0 = lls.map(([lat, lon]) => ({ x: lon * 111320 * k, y: lat * 110946 }));
+    const P = [P0[0], ...P0, P0[P0.length - 1]];
+    const out = [lls[0]];
+    const knot = (a, b) => Math.max(Math.hypot(b.x - a.x, b.y - a.y) ** 0.5, 1e-6);
+    const lerp = (a, b, ta, tb, t) => ({ x: ((tb - t) * a.x + (t - ta) * b.x) / (tb - ta), y: ((tb - t) * a.y + (t - ta) * b.y) / (tb - ta) });
+    for (let i = 1; i < P.length - 2; i += 1) {
+      const [p0, p1, p2, p3] = [P[i - 1], P[i], P[i + 1], P[i + 2]];
+      const t1 = knot(p0, p1); const t2 = t1 + knot(p1, p2); const t3 = t2 + knot(p2, p3);
+      for (let s = 1; s <= perSegment; s += 1) {
+        const t = t1 + ((t2 - t1) * s) / perSegment;
+        const a1 = lerp(p0, p1, 0, t1, t); const a2 = lerp(p1, p2, t1, t2, t); const a3 = lerp(p2, p3, t2, t3, t);
+        const q = lerp(lerp(a1, a2, 0, t2, t), lerp(a2, a3, t1, t3, t), t1, t2, t);
+        out.push([q.y / 110946, q.x / (111320 * k)]);
+      }
+    }
+    return out;
+  }
   // Above the track's arrows, so a click on the fill reaches it rather than the point underneath.
   map.createPane('bendPane').style.zIndex = 450;
   const bendRenderer = L.svg({ pane: 'bendPane' });
@@ -416,8 +439,10 @@
       const start = state.preview.stretches[i]?.start;
       if (path.length < 2 || start === undefined) return;
       // A dark casing under the dashes, so the line reads on any base map.
-      L.polyline(path, { color: C.ground, weight: 5, opacity: 0.85, interactive: false }).addTo(previewLayer);
-      L.polyline(path, { color: C.pick, weight: 2.5, dashArray: '6 5', opacity: 1, interactive: false }).addTo(previewLayer);
+      const casing = L.polyline(path, { color: C.ground, weight: 5, opacity: 0.85, interactive: false }).addTo(previewLayer);
+      const dashes = L.polyline(path, { color: C.pick, weight: 2.5, dashArray: '6 5', opacity: 1, interactive: false }).addTo(previewLayer);
+      // While a bend is dragged the curve is drawn here; the server's, with the seconds on it, follows on letting go.
+      const redraw = () => { const ll = curveThrough([path[0], ...(state.bends.get(start) || []).map((b) => [b.lat, b.lon]), path[path.length - 1]]); casing.setLatLngs(ll); dashes.setLatLngs(ll); };
       // A wide invisible line over it, easy to click.
       L.polyline(path, { color: C.pick, weight: 14, opacity: 0, pane: 'bendPane', renderer: bendRenderer })
         .bindTooltip('Click to bend the line here', { sticky: true })
@@ -433,6 +458,7 @@
       for (const b of state.bends.get(start) || []) {
         L.marker([b.lat, b.lon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="bend-handle"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
           .bindTooltip('Drag to bend · double-click to remove', { direction: 'top', offset: [0, -8] })
+          .on('drag', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; redraw(); })
           .on('dragend', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; preview(); })
           .on('dblclick', (e) => { L.DomEvent.stop(e); state.bends.set(start, (state.bends.get(start) || []).filter((x) => x !== b)); preview(); })
           .on('click', (e) => L.DomEvent.stopPropagation(e))
