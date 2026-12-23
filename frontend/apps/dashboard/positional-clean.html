@@ -827,6 +827,8 @@
     return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
       <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
         · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+      ${r.segment?.notes ? `<p class="small" style="margin:0 0 4px"><i class="bi bi-sticky"></i> <b>${esc(({ stop: 'Stop', pull: 'Pull', off: 'Off transect', sample: 'Sample', snag: 'Snag' })[r.segment.type] || r.segment.type)} note:</b> ${esc(r.segment.notes)}</p>` : ''}
+      ${r.lineNote ? `<p class="small" style="margin:0 0 4px"><i class="bi bi-sticky"></i> <b>Line ${esc(r.line)} note:</b> ${esc(r.lineNote)}</p>` : ''}
       ${speedAt(state.bySecond, r.second) !== null ? `<p class="small" style="margin:0 0 4px" title="From two seconds before to two after"><i class="bi bi-speedometer2"></i> ROV ${speedText(speedAt(state.bySecond, r.second))}${speedAt(state.ship, r.second) !== null ? ` · boat ${speedText(speedAt(state.ship, r.second))}` : ''}</p>` : ''}
       ${boatLine(r.second)}
       ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
@@ -844,7 +846,7 @@
     for (const g of state.view.segments) {
       const pts = state.view.track.filter((r) => r.second >= g.start && r.second <= g.end && r.lat !== null).map((r) => [r.lat, r.lon]);
       if (!pts.length) continue;
-      const label = `${NAME[g.type] || g.type}${g.line ? ` · line ${esc(g.line)}` : ''} · ${clock(g.start)}–${clock(g.end)}`;
+      const label = `${NAME[g.type] || g.type}${g.line ? ` · line ${esc(g.line)}` : ''} · ${clock(g.start)}–${clock(g.end)}${g.notes ? ` · ${esc(g.notes)}` : ''}`;
       // A wide pale band under the arrows marks the stretch; the label sits at its start.
       if (pts.length > 1) L.polyline(pts, { color: C.white, weight: 14, opacity: 0.18, interactive: false }).addTo(segLayer);
       L.circleMarker(pts[0], { radius: 5, color: C.ground, weight: 2, fillColor: C.white, fillOpacity: 1 })

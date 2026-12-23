@@ -820,9 +820,9 @@ async function cleaningView(did) {
     const [d] = await q(`SELECT d.id, d.project_id AS "projectId", d.dive_number AS dive, p.name AS project
                            FROM dives d JOIN projects p ON p.project_id = d.project_id WHERE d.id = :did`, { did });
     const lines = await linesOf(did);
-    const segments = (await q(`SELECT g.type, g.start_utc, g.end_utc, x.label AS line FROM transect_segments g JOIN transects x ON x.id = g.transect_id
+    const segments = (await q(`SELECT g.type, g.start_utc, g.end_utc, g.notes, x.label AS line FROM transect_segments g JOIN transects x ON x.id = g.transect_id
                                 WHERE x.dive_id = :did AND g.start_utc IS NOT NULL ORDER BY g.start_utc`, { did }))
-        .map((g) => ({ type: g.type, line: g.line, start: secondOf(g.start_utc), end: secondOf(g.end_utc ?? g.start_utc) }));
+        .map((g) => ({ type: g.type, line: g.line, start: secondOf(g.start_utc), end: secondOf(g.end_utc ?? g.start_utc), notes: g.notes || null }));
     const samples = await q(`SELECT recorded_at, latitude AS lat, longitude AS lon, easting AS x, northing AS y, heading, depth_m AS depth, origin, power_v AS power
                                FROM position_samples WHERE dive_id = :did ORDER BY recorded_at`, { did });
     const errorAt = await errorsOfDive(did);
@@ -914,6 +914,8 @@ async function secondDetail(did, second) {
         second: sec, time: at, runId: now.id, source: now.source,
         processed: row ? Object.fromEntries(Object.entries(row).filter(([k, v]) => !['dive_id', 'import_id', 'source_id', 'run_id'].includes(k) && v !== null)) : null,
         line: lineOf(sec, lines), segment: segment || null, cleaning: cleaning || null,
+        // The note written against the line in the dive log, if any.
+        lineNote: lineOf(sec, lines) ? ((await q(`SELECT notes FROM transects WHERE dive_id = :did AND label = :l AND notes IS NOT NULL LIMIT 1`, { did, l: lineOf(sec, lines) }))[0]?.notes || null) : null,
         positions: near(g.positions), sensors: near(g.sensors), power: near(g.powers), errors: near(g.errors),
     };
 }
