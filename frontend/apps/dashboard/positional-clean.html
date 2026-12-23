@@ -51,6 +51,7 @@
     .ctx-menu button { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 7px 12px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; color: inherit; }
     .ctx-menu button:hover { background: var(--hover, rgba(0,0,0,.06)); }
     .mode-pick { display: flex; gap: 6px; margin: 4px 0 8px; }
+    .bend-handle { width: 14px; height: 14px; border-radius: 50%; background: var(--white, #fff); border: 3px solid var(--cyan-300, #4dd0e1); box-shadow: 0 0 0 2px var(--navy-1000, #000); cursor: grab; }
     .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
     .linkbtn:hover { text-decoration: underline; }
     .stretch { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -165,6 +166,8 @@
     C.lines = LINE_TOKENS.map(token);
     C.between = token('--grey-400'); C.white = token('--white'); C.pick = token('--cyan-300');
     C.raw = token('--muted'); C.ground = token('--navy-1000'); C.focus = token('--cyan-400');
+    // Stops red, pulls orange; a filled-in second keeps its line's colour with an orange ring.
+    C.stop = token('--red-500'); C.pull = token('--amber-300');
     // The boat is not a line, a status or the selection: a dark dashed line, readable on the pale base maps.
     C.boat = token('--navy-800');
     // Places to look are warnings, so the family's warning amber.
@@ -259,15 +262,15 @@
     const held = seg && (seg.type === 'stop' || seg.type === 'pull');
     // Selected: dark with the focus accent round it, which stands out on a pale map and a dark one.
     if (sel) return { radius: 6, stroke: true, color: C.focus, weight: 2.5, fillColor: C.ground, fillOpacity: 1, opacity: 1 };
+    const filled = row.origin === 'filled';
     return {
       radius: row.line && !off ? 4.5 : 3.5,
-      // A stop or pull has a dark ring; a cleaned second is an outline only.
-      stroke: Boolean(held || row.origin === 'cleaned'),
-      color: held ? C.ground : colour,
-      weight: held ? 1.5 : 2,
-      fillColor: off && !byDepth ? C.between : colour,
-      // Filled-in seconds are a little fainter; cleaned ones are outlines.
-      fillOpacity: row.origin === 'cleaned' ? 0 : (row.origin === 'filled' ? 0.55 : 0.95),
+      // A stop or pull has a dark ring; a filled-in second an orange one; a cleaned second is an outline only.
+      stroke: Boolean(held || filled || row.origin === 'cleaned'),
+      color: held ? C.ground : filled ? C.pull : colour,
+      weight: held ? 1.5 : filled ? 1.5 : 2,
+      fillColor: held ? (seg.type === 'stop' ? C.stop : C.pull) : off && !byDepth ? C.between : colour,
+      fillOpacity: row.origin === 'cleaned' ? 0 : 0.95,
       opacity: 1,
     };
   }
@@ -285,11 +288,23 @@
     }
   }
 
+  /**
+   * Speed at a second: the distance from two seconds before to two after, over those four seconds.
+   * `byS` maps seconds to {lat, lon}. Null where either end has no position.
+   */
+  function speedAt(byS, s, half = 2) {
+    const a = byS?.get(s - half); const b = byS?.get(s + half);
+    if (!a || !b || a.lat === null || b.lat === null) return null;
+    return metres(a, b) / (2 * half);
+  }
+  const speedText = (v) => (v === null ? '' : `${v.toFixed(2)} m/s (${(v * 1.943844).toFixed(1)} kn)`);
   function tip(row) {
     const seg = segmentAt(row.second);
-    const how = { measured: 'measured', filled: 'filled in', cleaned: 'cleaned (straight line)' }[row.origin] || row.origin;
+    const how = { measured: 'measured', filled: 'filled in', cleaned: 'cleaned (refilled)' }[row.origin] || row.origin;
+    const v = speedAt(state.bySecond, row.second);
     return `<b>${clock(row.second)} UTC</b>${row.line ? ` · line ${esc(row.line)}` : ' · between lines'}${seg ? ` · ${esc(seg.type)}` : ''}<br>`
       + `${how}${row.heading !== null ? ` · heading ${Math.round(row.heading)}°` : ''}${row.depth !== null ? ` · ${row.depth.toFixed(1)} m deep` : ''}${row.moved !== null ? ` · moved ${row.moved} m` : ''}`
+      + (v !== null ? `<br>Speed ${speedText(v)} <span style="opacity:.7">over 5 s</span>` : '')
       + '<br><span style="opacity:.7">Click for every reading</span>';
   }
 
@@ -302,6 +317,8 @@
   function setSelection(next, { tell = true } = {}) {
     const changed = new Set([...state.selected, ...next].filter((s) => state.selected.has(s) !== next.has(s)));
     state.selected = next;
+    // Bends belong to the stretches of one selection.
+    if (changed.size) state.bends = new Map();
     restyle(changed);
     if (tell) channel.postMessage({ type: 'select', diveId, seconds: [...next], from: me });
     schedulePreview();
@@ -369,19 +386,14 @@
     if (!state.selected.size) return;
     previewTimer = setTimeout(preview, 250);
   }
+  const bendsJson = () => Object.fromEntries([...(state.bends || new Map())].filter(([, v]) => v.length));
   async function preview() {
     const ask = ++previewAsk; const seconds = [...state.selected];
     try {
-      const p = await api(`dives/${diveId}/cleaning/preview`, { json: { seconds } });
+      const p = await api(`dives/${diveId}/cleaning/preview`, { json: { seconds, bends: bendsJson() } });
       if (ask !== previewAsk) return;
       state.preview = p; state.previewError = null;
-      previewLayer.clearLayers();
-      // A dark casing under the dashes, so the line reads on any base map.
-      for (const path of p.paths) {
-        if (path.length < 2) continue;
-        L.polyline(path, { color: C.ground, weight: 5, opacity: 0.85, interactive: false }).addTo(previewLayer);
-        L.polyline(path, { color: C.pick, weight: 2.5, dashArray: '6 5', opacity: 1, interactive: false }).addTo(previewLayer);
-      }
+      drawFill();
     } catch (e) {
       if (ask !== previewAsk) return;
       state.preview = null; state.previewError = e.message;
@@ -389,6 +401,45 @@
     renderSelection();
   }
 
+  /**
+   * The fill each stretch would get, with its bends: click the dashed line to add one, drag one to
+   * shape the curve, double-click one to take it out. Each change is previewed again.
+   */
+  // Above the track's arrows, so a click on the fill reaches it rather than the point underneath.
+  map.createPane('bendPane').style.zIndex = 450;
+  const bendRenderer = L.svg({ pane: 'bendPane' });
+  function drawFill() {
+    previewLayer.clearLayers();
+    if (state.mode === 'compass_to_track' || !state.preview) return;
+    if (!state.bends) state.bends = new Map();
+    state.preview.paths.forEach((path, i) => {
+      const start = state.preview.stretches[i]?.start;
+      if (path.length < 2 || start === undefined) return;
+      // A dark casing under the dashes, so the line reads on any base map.
+      L.polyline(path, { color: C.ground, weight: 5, opacity: 0.85, interactive: false }).addTo(previewLayer);
+      L.polyline(path, { color: C.pick, weight: 2.5, dashArray: '6 5', opacity: 1, interactive: false }).addTo(previewLayer);
+      // A wide invisible line over it, easy to click.
+      L.polyline(path, { color: C.pick, weight: 14, opacity: 0, pane: 'bendPane', renderer: bendRenderer })
+        .bindTooltip('Click to bend the line here', { sticky: true })
+        .on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          const list = state.bends.get(start) || [];
+          // In order along the line: where on it each bend sits.
+          const along = (ll) => path.reduce((best, p, k) => (map.distance(ll, p) < map.distance(ll, path[best]) ? k : best), 0);
+          list.push({ lat: e.latlng.lat, lon: e.latlng.lng });
+          list.sort((a, b) => along([a.lat, a.lon]) - along([b.lat, b.lon]));
+          state.bends.set(start, list); preview();
+        }).addTo(previewLayer);
+      for (const b of state.bends.get(start) || []) {
+        L.marker([b.lat, b.lon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="bend-handle"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
+          .bindTooltip('Drag to bend · double-click to remove', { direction: 'top', offset: [0, -8] })
+          .on('dragend', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; preview(); })
+          .on('dblclick', (e) => { L.DomEvent.stop(e); state.bends.set(start, (state.bends.get(start) || []).filter((x) => x !== b)); preview(); })
+          .on('click', (e) => L.DomEvent.stopPropagation(e))
+          .addTo(previewLayer);
+      }
+    });
+  }
   function renderSelection() {
     const card = $('selectionCard');
     if (!state.selected.size) {
@@ -411,7 +462,8 @@
     else if (!p) body += '<p class="muted">Working out the straight line…</p>';
     else {
       const removing = p.stretches.reduce((t, s) => t + s.seconds, 0);
-      body += `<p class="muted small">The dashed line is what will replace ${removing === n ? 'them' : `the ${removing} that will be removed`}: a straight line between the good points either side.</p>`;
+      const bent = [...(state.bends || new Map()).values()].some((v) => v.length);
+      body += `<p class="muted small" title="Click the dashed line to add a bend; drag a bend to shape it; double-click a bend to remove it">The dashed line is what will replace ${removing === n ? 'them' : `the ${removing} that will be removed`}: ${bent ? 'a curve through your bends' : 'a straight line'} between the good points either side. <i class="bi bi-bezier2"></i> Click the line to bend it.</p>`;
       body += p.stretches.map((s) => `<div class="stretch"><span>${clock(s.start)}${s.seconds > 1 ? `–${clock(s.end)}` : ''} UTC${s.line ? ` · line ${esc(s.line)}` : ''}</span><span>${s.seconds} s</span>
         <span class="muted">${s.drawn ? `line ${s.lengthM} m · moves the track up to ${s.maxShiftM} m` : '<span class="warn-text">at the start or end of the dive: there is nothing to draw a line from, so these seconds will have no position</span>'}</span><span></span></div>`).join('');
       if (p.protected.length) body += `<p class="small mt-2">Kept, because a line's first and last points are never removed: ${p.protected.map((x) => `the ${x.which} point of line ${esc(x.line)} (${clock(x.second)})`).join('; ')}.</p>`;
@@ -450,7 +502,7 @@
     const kind = state.mode;
     $('confirm').disabled = true; $('confirm').textContent = kind === 'compass_to_track' ? 'Setting the compass and processing again…' : 'Removing and processing again…';
     try {
-      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason').value, kind } });
+      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason').value, kind, bends: kind === 'remove' ? bendsJson() : undefined } });
     } finally { if ($('confirm')) $('confirm').disabled = false; }
     state.selected = new Set(); previewLayer.clearLayers(); state.preview = null;
     channel.postMessage({ type: 'changed', diveId, from: me });
@@ -509,9 +561,10 @@
     const arrow = (fill, stroke = 'none', sw = 0, op = 1) => `<svg width="16" height="16" viewBox="-8 -8 16 16"><path d="M0,-7 L5,5 L0,2 L-5,5 Z" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="${sw}"/></svg>`;
     const lines = state.view.lines.map((l) => `${arrow(state.lineColour.get(l.label))}<span>Line ${esc(l.label)}</span>`).join('');
     $('legend').innerHTML = `${lines}${arrow(C.between)}<span>Between lines, or off transect</span>
-      ${arrow(C.lines[0], C.ground, 1.5)}<span>A stop or a pull</span>
-      ${arrow(C.lines[0], 'none', 0, 0.55)}<span>Filled in (no fix that second)</span>
-      ${arrow('none', C.lines[0], 1.5)}<span>Cleaned: a straight line</span>
+      ${arrow(C.stop, C.ground, 1.5)}<span>A stop</span>
+      ${arrow(C.pull, C.ground, 1.5)}<span>A pull</span>
+      ${arrow(C.lines[0], C.pull, 1.5)}<span>Filled in (no fix that second)</span>
+      ${arrow('none', C.lines[0], 1.5)}<span>Cleaned: refilled by you</span>
       ${arrow(C.ground, C.focus, 1.5)}<span>Selected</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
       <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
@@ -714,6 +767,7 @@
     return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
       <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
         · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+      ${speedAt(state.bySecond, r.second) !== null ? `<p class="small" style="margin:0 0 4px" title="From two seconds before to two after"><i class="bi bi-speedometer2"></i> ROV ${speedText(speedAt(state.bySecond, r.second))}${speedAt(state.ship, r.second) !== null ? ` · boat ${speedText(speedAt(state.ship, r.second))}` : ''}</p>` : ''}
       ${boatLine(r.second)}
       ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
       ${(r.errors || []).length ? `<p class="small" style="margin:6px 0"><i class="bi bi-exclamation-triangle"></i> ROV error: ${r.errors.map((x) => esc(x.values.message)).join('; ')}</p>` : ''}
@@ -830,7 +884,8 @@
     const { r, across, straight } = boatAndRov(p);
     const gps = [p.heading !== null ? `heading ${Math.round(p.heading)}°` : null, p.satellites !== null ? `${p.satellites} satellites` : null,
       p.gpsMode !== null ? `GPS mode ${p.gpsMode}` : null].filter(Boolean).join(' · ');
-    return `<b>Boat · ${clock(p.second)} UTC</b>${gps ? `<br>${gps}` : ''}
+    const v = speedAt(state.ship, p.second);
+    return `<b>Boat · ${clock(p.second)} UTC</b>${gps ? `<br>${gps}` : ''}${v !== null ? `<br>Speed ${speedText(v)} <span style="opacity:.7">over 5 s</span>` : ''}
       ${r ? `<br>ROV ${across.toFixed(0)} m away${r.depth !== null ? `, ${r.depth.toFixed(1)} m deep` : ''}${r.heading !== null ? `, heading ${Math.round(r.heading)}°` : ''}
         ${straight !== null ? `<br>Tether out: at least ${straight.toFixed(0)} m <span style="opacity:.7">(straight line, boat to ROV)</span>` : ''}`
         : '<br><span style="opacity:.7">No ROV position at this second</span>'}`;

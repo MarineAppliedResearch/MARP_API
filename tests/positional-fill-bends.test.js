@@ -1,0 +1,23 @@
+'use strict';
+/** Bends in a removal's fill (#405): the gap is refilled along a curve through them. */
+const { applyCleaning } = require('../service/positional-process');
+
+// Ten seconds due north, 1 m a second, on x = 0.
+const track = () => new Map(Array.from({ length: 11 }, (_, i) => [i, { x: 0, y: i, origin: 'measured' }]));
+
+test('with no bends the fill is the straight line, as before', () => {
+    const out = applyCleaning(track(), [{ start: 3, end: 7 }]);
+    expect(out.get(5)).toMatchObject({ x: 0, y: 5, origin: 'cleaned' });
+});
+
+test('a bend pulls the fill through it, ends still joined, seconds spread along the curve', () => {
+    const out = applyCleaning(track(), [{ start: 3, end: 7, via: [{ x: 4, y: 5 }] }]);
+    // The middle second sits on the bend; the seconds either side lean towards it.
+    expect(out.get(5).x).toBeCloseTo(4, 1);
+    expect(out.get(5).y).toBeCloseTo(5, 1);
+    expect(out.get(3).x).toBeGreaterThan(0);
+    expect(out.get(7).x).toBeGreaterThan(0);
+    expect(out.get(2)).toMatchObject({ x: 0, y: 2, origin: 'measured' });
+    expect(out.get(8)).toMatchObject({ x: 0, y: 8, origin: 'measured' });
+    for (let s = 3; s <= 7; s += 1) expect(out.get(s).origin).toBe('cleaned');
+});

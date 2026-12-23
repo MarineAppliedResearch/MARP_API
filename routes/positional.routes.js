@@ -225,12 +225,12 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.videoAt(id(req.params.diveId, 'diveId'), req.query.second)));
 
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/preview', 'Preview removing seconds',
-        "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Returns each stretch with the straight line that would replace it, its length and the furthest it moves the track. Nothing is stored.",
-        step((req) => service.previewCleaning(id(req.params.diveId, 'diveId'), req.body?.seconds)));
+        "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Optional `bends`: for a stretch, keyed by its first second, the points (`{lat, lon}`) its fill is bent through. Returns each stretch with the line that would replace it, its length and the furthest it moves the track. Nothing is stored.",
+        step((req) => service.previewCleaning(id(req.params.diveId, 'diveId'), req.body?.seconds, req.body?.bends)));
 
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning', 'Clean seconds: remove them, or set the compass to the track',
         "`seconds`, an optional `reason`, and `kind`: `remove` (default; the seconds are removed as tracking errors and redrawn as a straight line) or `compass_to_track` (their heading becomes the direction the track is moving). Records one decision covering every stretch, then processes the dive again with it.",
-        step((req) => service.addCleaning(id(req.params.diveId, 'diveId'), { seconds: req.body?.seconds, reason: req.body?.reason, kind: req.body?.kind }, userOf(req))));
+        step((req) => service.addCleaning(id(req.params.diveId, 'diveId'), { seconds: req.body?.seconds, reason: req.body?.reason, kind: req.body?.kind, bends: req.body?.bends }, userOf(req))));
 
     route('post', 'projects:write', '/api/positional/dives/:diveId/cleaning/:decisionId/withdraw', 'Undo a cleaning decision',
         'The decision is kept, with who undid it and why, and the dive is processed again without it.',

@@ -337,6 +337,7 @@ const SUBSYSTEMS = {
             // #405: raw files recognised by what is in them; anything else left out.
             'positional-file-kinds',
             'positional-compass-to-track',
+            'positional-fill-bends',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

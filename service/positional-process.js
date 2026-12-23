@@ -422,7 +422,10 @@ function perSecondExact({ positions, sensors, window, outlierLimitM, outlierRule
  * position are left as they were.
  *
  * @param {Map<number, object>} track - processDive's result.
- * @param {{start: number, end: number}[]} removals - Seconds, inclusive.
+ * A removal with `via` points is refilled along a smooth curve through them instead, its seconds
+ * spread evenly along it.
+ *
+ * @param {{start: number, end: number, via?: {x: number, y: number}[]}[]} removals - Seconds, inclusive.
  * @returns {Map<number, object>} A new track.
  */
 function applyCleaning(track, removals) {
@@ -436,7 +439,55 @@ function applyCleaning(track, removals) {
         // A removal at the very start or end of the track has nothing to draw a line from.
         out.set(s, p && p.x !== undefined ? { ...r, x: p.x, y: p.y, origin: 'cleaned' } : { ...r, x: null, y: null, origin: 'cleaned' });
     }
+    for (const rm of removals) {
+        if (!rm.via?.length) continue;
+        const from = kept.get(rm.start - 1); const to = kept.get(rm.end + 1);
+        // With nothing to join at either end, the bends cannot be drawn: the plain fill stands.
+        if (!from || !to || from.x === null || to.x === null || from.x === undefined || to.x === undefined) continue;
+        const steps = rm.end - rm.start + 2;
+        const at = alongCurve([from, ...rm.via, to], Array.from({ length: steps - 1 }, (_, i) => (i + 1) / steps));
+        for (let s = rm.start; s <= rm.end; s += 1) {
+            const r = out.get(s);
+            if (r) out.set(s, { ...r, x: at[s - rm.start].x, y: at[s - rm.start].y, origin: 'cleaned' });
+        }
+    }
     return out;
+}
+
+/**
+ * Points at the given fractions of the way along a smooth curve (centripetal Catmull-Rom, so it
+ * never loops) through `pts`, measured by distance along it.
+ *
+ * @param {{x: number, y: number}[]} pts - At least two.
+ * @param {number[]} fractions - Each 0..1.
+ * @returns {{x: number, y: number}[]}
+ */
+function alongCurve(pts, fractions, perSegment = 32) {
+    const P = [pts[0], ...pts, pts[pts.length - 1]];
+    const dense = [pts[0]];
+    for (let i = 1; i < P.length - 2; i += 1) {
+        const [p0, p1, p2, p3] = [P[i - 1], P[i], P[i + 1], P[i + 2]];
+        const knot = (a, b) => Math.max(Math.hypot(b.x - a.x, b.y - a.y) ** 0.5, 1e-6);
+        const t1 = knot(p0, p1); const t2 = t1 + knot(p1, p2); const t3 = t2 + knot(p2, p3);
+        const lerp = (a, b, ta, tb, t) => ({ x: ((tb - t) * a.x + (t - ta) * b.x) / (tb - ta), y: ((tb - t) * a.y + (t - ta) * b.y) / (tb - ta) });
+        for (let k = 1; k <= perSegment; k += 1) {
+            const t = t1 + ((t2 - t1) * k) / perSegment;
+            const a1 = lerp(p0, p1, 0, t1, t); const a2 = lerp(p1, p2, t1, t2, t); const a3 = lerp(p2, p3, t2, t3, t);
+            const b1 = lerp(a1, a2, 0, t2, t); const b2 = lerp(a2, a3, t1, t3, t);
+            dense.push(lerp(b1, b2, t1, t2, t));
+        }
+    }
+    const len = [0];
+    for (let i = 1; i < dense.length; i += 1) len.push(len[i - 1] + Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y));
+    const total = len[len.length - 1];
+    let j = 1;
+    return fractions.map((fr) => {
+        const want = fr * total;
+        while (j < dense.length - 1 && len[j] < want) j += 1;
+        const span = len[j] - len[j - 1] || 1;
+        const u = Math.min(1, Math.max(0, (want - len[j - 1]) / span));
+        return { x: dense[j - 1].x + (dense[j].x - dense[j - 1].x) * u, y: dense[j - 1].y + (dense[j].y - dense[j - 1].y) * u };
+    });
 }
 
 /**
@@ -484,5 +535,5 @@ function withLatLon(track, utmZone) {
 
 module.exports = {
     DEFAULTS, SENSOR_FIELDS, secondOf, momentOf, exactOf, atEachSecond, oneASecond, crop, headingStep, fill, distances, dropOutliers, dropOutliers58,
-    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, compassToTrack, withLatLon,
+    rollingMean, smooth, smoothAlong, stretchesIn, longest, processDive, applyCleaning, alongCurve, compassToTrack, withLatLon,
 };
