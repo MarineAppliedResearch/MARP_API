@@ -1071,11 +1071,17 @@
     const rows = g.kind === 'hypack' ? (s?.osdFields?.length ? [s.osdFields.map((f) => f.value)] : []) : (s?.lines || []).map((l) => splitLine(l, sep));
     const width = Math.max(g.fieldCount || 0, ...rows.map((r) => r.length), 0);
 
+    const readable = (x) => x.stored && x.fieldCount !== 0 && !['power', 'errors'].includes(x.kind);
+    const waiting = shapes.filter((x) => readable(x) && x.read < x.files.length);
+    const waitingFiles = waiting.reduce((t, x) => t + x.files.length - x.read, 0);
     body.innerHTML = `
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
+        <button class="btn primary sm" id="readAllBtn" ${waiting.length ? '' : 'disabled'} title="Each group with the mapping it would start from here: the one it was read with, a saved one of the same width, or else 5.8's own. Click a group to check or change its mapping first."><i class="bi bi-box-arrow-in-down"></i> Read all (${waitingFiles} file${waitingFiles === 1 ? '' : 's'} not read)</button>
+        <span class="small" id="readAllResult"></span></div>
       <div class="shapes">${shapes.map((x) => `<button type="button" class="shape${x.key === g.key ? ' on' : ''}" data-shape="${esc(x.key)}" title="${esc(x.files.map((f) => f.name).join('\n'))}">
         <span class="t"><b>${esc(shapeTitle(x))}</b><span class="st" data-state="${!x.stored ? 'failed' : x.read === x.files.length ? 'done' : 'queued'}"><span class="dot"></span>${x.read === x.files.length ? 'read' : x.read ? `${x.read} of ${x.files.length} read` : 'not read'}</span></span>
         <span class="files">${x.files.length} file${x.files.length === 1 ? '' : 's'}: ${esc(fileSpan(x))}</span>
-        <span class="muted">${x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
+        <span class="muted">${['power', 'errors'].includes(x.kind) ? 'read as uploaded: nothing to map' : x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
       ${['power', 'errors'].includes(g.kind) ? '<span class="needs" title="Their format is fixed, so they are read as they are uploaded: nothing to map"><i class="bi bi-check-circle finding-ok"></i> Read as uploaded</span>'
         : g.fieldCount === 0 ? '<span class="needs" title="These files have no lines to read">Empty: nothing to read</span>'
         : !g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
@@ -1100,6 +1106,33 @@
       </div>`}`;
 
     body.querySelectorAll('[data-shape]').forEach((b) => b.addEventListener('click', () => { state.shapeKey = b.dataset.shape; go('mapping'); }));
+    // Every group not read yet, one after another, each with the mapping it would start from.
+    $('readAllBtn').addEventListener('click', act(async () => {
+      $('readAllBtn').disabled = true;
+      const layouts = await api(`vehicles/${o.setup.vehicleId}/layouts`);
+      const lines = [];
+      for (const x of waiting) {
+        $('readAllResult').textContent = `Reading ${shapeTitle(x)}…`;
+        const mine = layouts.filter((l) => l.kind === x.kind);
+        const usedId = x.files.map((fl) => fl.layoutId).filter(Boolean).sort((a, b) => b - a)[0];
+        // Hypack files have no width to match: the ROV's newest saved Hypack mapping (its tracking device).
+        let layoutId = (mine.find((l) => l.id === usedId) || (x.kind === 'hypack' ? mine.sort((a, b) => b.id - a.id)[0] : mine.find((l) => l.fields?.fieldCount === x.fieldCount)))?.id;
+        if (!layoutId) {
+          const d = (await api('layouts/default', { json: { kind: x.kind } })).layout;
+          if (x.kind === 'hypack' && !Number.isInteger(d.rovDevice)) { lines.push(`${ICON.look} ${esc(shapeTitle(x))}: choose the ROV tracking device first (click the group)`); continue; }
+          const c = x.kind === 'hypack' ? d : { separator: x.kind === 'sm' ? 'spaces' : 'comma', fieldCount: x.fieldCount || undefined, fields: { ...(d.fields || {}) }, ...(x.kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}) };
+          const s = await api('layouts', { json: { vehicleId: o.setup.vehicleId, kind: x.kind, name: `${o.project.name} ${KIND_NAME[x.kind]}, ${x.fieldCount ?? ''} columns`.replace(/, $/, ''), fields: c } });
+          if (s.problems.length) { lines.push(`${ICON.look} ${esc(shapeTitle(x))}: ${esc(s.problems.join('; '))} (click the group to map it)`); continue; }
+          layoutId = s.id;
+        }
+        const unread = x.files.filter((fl) => !fl.readAt).map((fl) => fl.id);
+        const results = await api('files/read', { json: { fileIds: unread.length ? unread : x.files.map((fl) => fl.id), layoutId } });
+        const probs = results.reduce((t, r) => t + r.problems.length, 0);
+        lines.push(`${probs ? ICON.look : ICON.ok} ${esc(shapeTitle(x))}: ${results.reduce((t, r) => t + r.stored, 0).toLocaleString()} readings${probs ? `, ${probs} problem${probs === 1 ? '' : 's'} (click the group)` : ''}`);
+      }
+      state.map = null; await refresh(); await go('mapping');
+      $('readAllResult').innerHTML = lines.join(' · ');
+    }));
     if (!g.stored || g.fieldCount === 0 || ['power', 'errors'].includes(g.kind)) return;
 
     /** The sample, its headings each a picker: a column's colour says what it was given. */
