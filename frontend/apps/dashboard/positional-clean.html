@@ -265,12 +265,13 @@
     const filled = row.origin === 'filled';
     return {
       radius: row.line && !off ? 4.5 : 3.5,
-      // A stop or pull has a dark ring; a filled-in second an orange one; a cleaned second is an outline only.
+      // A stop or pull has a dark ring; a cleaned second is an outline only. A filled-in second only
+      // slightly differs: its own colour round a paler middle, since on a spotty track most seconds are.
       stroke: Boolean(held || filled || row.origin === 'cleaned'),
-      color: held ? C.ground : filled ? C.pull : colour,
-      weight: held ? 1.5 : filled ? 1.5 : 2,
+      color: held ? C.ground : colour,
+      weight: held ? 1.5 : filled ? 1 : 2,
       fillColor: held ? (seg.type === 'stop' ? C.stop : C.pull) : off && !byDepth ? C.between : colour,
-      fillOpacity: row.origin === 'cleaned' ? 0 : 0.95,
+      fillOpacity: row.origin === 'cleaned' ? 0 : filled ? 0.45 : 0.95,
       opacity: 1,
     };
   }
@@ -592,7 +593,7 @@
     $('legend').innerHTML = `${lines}${arrow(C.between)}<span>Between lines, or off transect</span>
       ${arrow(C.stop, C.ground, 1.5)}<span>A stop</span>
       ${arrow(C.pull, C.ground, 1.5)}<span>A pull</span>
-      ${arrow(C.lines[0], C.pull, 1.5)}<span>Filled in (no fix that second)</span>
+      ${arrow(C.lines[0], C.lines[0], 1, 0.45)}<span>Filled in (no fix that second)</span>
       ${arrow('none', C.lines[0], 1.5)}<span>Cleaned: refilled by you</span>
       ${arrow(C.ground, C.focus, 1.5)}<span>Selected</span>
       <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
