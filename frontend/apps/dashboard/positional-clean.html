@@ -508,34 +508,32 @@
     }
     const p = state.preview;
     const n = state.selected.size;
-    let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>
-      <div class="mode-pick"><button class="btn sm${state.mode === 'remove' ? ' primary' : ''}" type="button" data-mode="remove" title="Remove them as tracking errors: a straight line between the good points either side"><i class="bi bi-eraser"></i> Remove</button>
-      <button class="btn sm${state.mode === 'compass_to_track' ? ' primary' : ''}" type="button" data-mode="compass_to_track" title="Keep the positions; set the ROV's heading to the direction the track is moving"><i class="bi bi-compass"></i> Fix compass to track</button></div>`;
+    let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>`;
     // The video at the first of them, whatever the preview says (R11).
     body += `<p class="small"><button class="linkbtn" type="button" id="selVideo"><i class="bi bi-play-circle"></i> Watch the video at ${clock(Math.min(...state.selected))} UTC</button></p>`;
-    if (state.mode === 'compass_to_track') {
-      body += `<label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: track off compass">
-        <div class="row-btns"><button class="btn primary" type="button" id="confirm"><i class="bi bi-compass"></i> Set compass to track for ${n} second${n === 1 ? '' : 's'}</button>
-        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
-    } else if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
+    let removing = 0;
+    if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
     else if (!p) body += '<p class="muted">Working out the straight line…</p>';
     else {
-      const removing = p.stretches.reduce((t, s) => t + s.seconds, 0);
+      removing = p.stretches.reduce((t, s) => t + s.seconds, 0);
       const bent = [...(state.bends || new Map()).values()].some((v) => v.length);
       body += `<p class="muted small" title="Click the dashed line to add a bend; drag a bend to shape it; double-click a bend to remove it">The dashed line is what will replace ${removing === n ? 'them' : `the ${removing} that will be removed`}: ${bent ? 'a curve through your bends' : 'a straight line'} between the good points either side. <i class="bi bi-bezier2"></i> Click the line to bend it.</p>`;
       body += p.stretches.map((s) => `<div class="stretch"><span>${clock(s.start)}${s.seconds > 1 ? `–${clock(s.end)}` : ''} UTC${s.line ? ` · line ${esc(s.line)}` : ''}</span><span>${s.seconds} s</span>
         <span class="muted">${s.drawn ? `line ${s.lengthM} m · moves the track up to ${s.maxShiftM} m` : '<span class="warn-text">at the start or end of the dive: there is nothing to draw a line from, so these seconds will have no position</span>'}</span><span></span></div>`).join('');
       if (p.protected.length) body += `<p class="small mt-2">Kept, because a line's first and last points are never removed: ${p.protected.map((x) => `the ${x.which} point of line ${esc(x.line)} (${clock(x.second)})`).join('; ')}.</p>`;
-      body += `<label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: tracking jumped to the ship">
-        <div class="row-btns"><button class="btn primary" type="button" id="confirm"><i class="bi bi-eraser"></i> Remove ${removing} second${removing === 1 ? '' : 's'}</button>
-        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
     }
+    // Three things to do with the selection: replace it with the line, fix its compass, or let it go.
+    body += `<label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: tracking jumped to the ship">
+      <div class="row-btns">
+        <button class="btn primary" type="button" id="confirm" ${removing ? '' : 'disabled'} title="Their positions are tracking errors: replace them with the dashed line"><i class="bi bi-bezier2"></i> Replace ${removing || n} second${(removing || n) === 1 ? '' : 's'} with the line</button>
+        <button class="btn" type="button" id="compassBtn" title="Keep the positions; set the ROV's heading to the direction the track is moving"><i class="bi bi-compass"></i> Fix compass to track</button>
+        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
     card.innerHTML = body;
     renderReading();
     if ($('clearSel')) $('clearSel').onclick = () => setSelection(new Set());
-    if ($('confirm')) $('confirm').onclick = act(confirm);
+    if ($('confirm')) $('confirm').onclick = act(() => confirm('remove'));
+    if ($('compassBtn')) $('compassBtn').onclick = act(() => confirm('compass_to_track'));
     if ($('selVideo')) $('selVideo').onclick = () => openVideo(Math.min(...state.selected));
-    card.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { state.mode = b.dataset.mode; renderSelection(); }; });
     renderGuide();
   }
 
@@ -550,19 +548,21 @@
     ctxMenu.className = 'ctx-menu';
     ctxMenu.style.left = `${e.containerPoint.x}px`; ctxMenu.style.top = `${e.containerPoint.y}px`;
     ctxMenu.innerHTML = `<button type="button" data-mode="compass_to_track"><i class="bi bi-compass"></i> Fix compass to track (${n} s)</button>
-      <button type="button" data-mode="remove"><i class="bi bi-eraser"></i> Remove as tracking error</button>`;
-    ctxMenu.querySelectorAll('button').forEach((b) => { b.onclick = () => { state.mode = b.dataset.mode; closeMenu(); renderSelection(); $('reason')?.focus(); }; });
+      <button type="button" data-mode="remove"><i class="bi bi-bezier2"></i> Redraw the track</button>`;
+    // Fixing the compass needs nothing more; redrawing points to the line and its button.
+    ctxMenu.querySelectorAll('button').forEach((b) => { b.onclick = act(async () => { closeMenu(); if (b.dataset.mode === 'compass_to_track') await confirm('compass_to_track'); else $('confirm')?.focus(); }); });
     L.DomEvent.disableClickPropagation(ctxMenu);
     map.getContainer().appendChild(ctxMenu);
   });
   map.on('click movestart zoomstart', closeMenu);
 
-  async function confirm() {
-    const kind = state.mode;
-    $('confirm').disabled = true; $('confirm').textContent = kind === 'compass_to_track' ? 'Setting the compass and processing again…' : 'Removing and processing again…';
+  async function confirm(kind) {
+    const buttons = ['confirm', 'compassBtn', 'clearSel'].map($).filter(Boolean);
+    buttons.forEach((b) => { b.disabled = true; });
+    $(kind === 'compass_to_track' ? 'compassBtn' : 'confirm').textContent = kind === 'compass_to_track' ? 'Setting the compass and processing again…' : 'Redrawing and processing again…';
     try {
-      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason').value, kind, bends: kind === 'remove' ? bendsJson() : undefined } });
-    } finally { if ($('confirm')) $('confirm').disabled = false; }
+      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason')?.value || '', kind, bends: kind === 'remove' ? bendsJson() : undefined } });
+    } finally { buttons.forEach((b) => { b.disabled = false; }); }
     state.selected = new Set(); previewLayer.clearLayers(); state.preview = null;
     channel.postMessage({ type: 'changed', diveId, from: me });
     channel.postMessage({ type: 'select', diveId, seconds: [], from: me });
