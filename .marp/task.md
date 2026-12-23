@@ -160,13 +160,17 @@ second, usable area, subunits and site details) comes later and is not part of t
   server (5.8 posts the computer name, username and folder on every run).
 - **R19** — Places to look (2026-12-22): MARP marks seconds where independent evidence
   disagrees with the processed track, for a biologist to check on the cleaning map. A mark never
-  changes the data; it is worked out again on every processing, like R15's checks. Three kinds:
-  - **compass against track:** on the bottom, the track's direction of travel against the compass
-    heading (no video needed);
-  - **lost bottom:** the altimeter reading 0, which usually means the ROV lost the bottom, so a
-    possible off-bottom stretch;
-  - **video motion:** forward speed and turning read from the dive video by optical flow, on
-    demand ("read the video" for a dive or a cruise), against the track and the compass.
+  changes the data; it is worked out again on every processing, like R15's checks. Kinds:
+  - **compass and speed against track** (no video): the track's direction of travel more than
+    60° off the compass, or the track slower than 0.15 m/s, for 10 s or more, outside stops,
+    pulls and offs. Scored against CAMPA 2025's hand cleaning: it catches most of the large
+    cleaned stretches, with some flags on stretches nobody cleaned;
+  - **video motion**, on demand ("read the video" for a dive or a cruise): where the video and
+    the track disagree by more than 4 m over 10 s, on textured bottom. A second opinion: it
+    roughly halved the false flags among large moving errors and is no help on bare sand or off
+    the bottom;
+  - **lost bottom**: the altimeter reading 0 is shown as information, not as a place to clean;
+    it did not predict cleaning (no better than chance on either dive).
   Shown as a layer and a list on the cleaning map, counted on the Process page and the Check
   page, and tuned against cruises already cleaned by hand (CAMPA 2025's finished track, project
   72, against its uncleaned processing). Feasibility study: video-flow-feasibility/report.md in the
