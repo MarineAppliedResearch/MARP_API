@@ -557,8 +557,8 @@
     const card = $('placesCard');
     const bottom = all.length - look.length;
     const v = state.view.video;
-    const vWords = !v ? 'The video is read when the dive is processed.' : v.status === 'reading' ? `Reading the video${v.progress?.totalS ? ` (${Math.floor((100 * (v.progress.doneS || 0)) / v.progress.totalS)}%)` : ''}: its places appear when it is done.`
-      : v.status === 'queued' ? 'The video is waiting to be read.' : v.status === 'done' ? '' : v.status === 'none' ? 'No forward video for this dive.' : `Reading the video failed: ${v.error || ''}`;
+    const vWords = !v ? 'The video is read when the dive is processed.' : v.status === 'reading' ? `Reading the video: ${v.done} of ${v.lines} lines so far; their places appear as each is done.`
+      : v.status === 'done' ? '' : v.status === 'failed' ? `Reading the video failed on some lines (${v.done} of ${v.lines} read): see the Process page.` : '';
     card.hidden = !all.length && !vWords;
     if (!all.length && !vWords) return;
     card.innerHTML = `<div class="status-row"><h5 style="margin:0" title="Where the compass, the altimeter or the video disagree with the track. Worked out on every processing; nothing changes the data.">Places to look <span class="muted">(${look.length})</span></h5>

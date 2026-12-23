@@ -277,13 +277,19 @@ module.exports = function registerPositionalRoutes(app) {
         '`direction`: up (earlier) or down (later). Fixes run in this order on every processing.',
         step((req) => service.moveStep(id(req.params.projectId, 'projectId'), id(req.params.stepId, 'stepId'), req.body?.direction)));
 
-    route('get', 'projects:read', '/api/positional/dives/:diveId/video-read', "Where reading the dive's video stands",
-        "Processing a dive reads its forward-camera video in the background the first time (R19). Status queued, reading, done, none (no forward video) or failed, with progress and each recording's clock offset.",
-        step((req) => service.videoReadOf(id(req.params.diveId, 'diveId'))));
+    route('get', 'projects:read', '/api/positional/projects/:projectId/video', "Where reading the video stands, line by line",
+        "Every line of every dive with its latest reading: not read, queued, reading, done, none (no forward video) or failed, with how many of its seconds are read. Processing a dive reads its unread lines in the background (R19).",
+        step((req) => service.videoOf(id(req.params.projectId, 'projectId'))));
 
-    route('post', 'projects:write', '/api/positional/dives/:diveId/video-read', "Read the dive's video again",
-        'Starts a new reading in the background, replacing the stored video motion when it finishes.',
-        step(async (req) => ({ readId: await service.queueVideoRead(id(req.params.diveId, 'diveId'), { again: true }) })));
+    route('post', 'projects:write', '/api/positional/projects/:projectId/video', 'Read the video for lines, dives or the whole cruise',
+        "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background.",
+        step(async (req) => {
+            const projectId = id(req.params.projectId, 'projectId');
+            const again = req.body?.again === true;
+            if (Array.isArray(req.body?.lines) && req.body.lines.length) return { queued: await service.queueLines(req.body.lines.map((l) => ({ diveId: Number(l.diveId), label: String(l.label) })), { again }) };
+            const dives = Array.isArray(req.body?.diveIds) && req.body.diveIds.length ? req.body.diveIds.map(Number) : (await service.overview(projectId)).dives.map((d) => d.id);
+            return { queued: await service.queueDives(dives, { again }) };
+        }));
 
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));

@@ -223,6 +223,17 @@
     .qfoot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
     .qfoot .inp { flex: 1; min-width: 220px; }
     .ms-auto { margin-left: auto; }
+    /* ---- the video's progress: a bar for the cruise, each dive and each line */
+    .bar { display: inline-block; position: relative; width: 120px; height: 7px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline); overflow: hidden; vertical-align: middle; margin-right: 6px; }
+    .bar > span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--cyan-400); }
+    .bar.bad > span { background: var(--amber-300); }
+    .vidbar { display: inline-flex; align-items: center; }
+    .vidbar.mini .bar { width: 54px; height: 5px; margin: 3px 0 0; }
+    .vidlines { border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); padding: 8px; display: grid; gap: 6px; }
+    .vidline { display: grid; grid-template-columns: 74px auto 1fr auto; gap: 6px; align-items: center; font-size: 12px; }
+    .vidline .bar { width: 100%; min-width: 80px; }
+    .vidline.total { grid-template-columns: 74px auto 1fr auto; }
+    #vidLines { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
     details.more { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
     details.more summary { cursor: pointer; color: var(--cyan-300); }
 
@@ -1214,8 +1225,8 @@
   /** A stage still waiting for a look: its check asks, and nobody has looked since it last changed. */
   const waiting = (d, key) => d.stages[key]?.status === 'look' && !(d.looked[key] && !d.looked[key].changed.length);
   async function viewProcess(body) {
-    const v = await api(`projects/${state.projectId}/process`);
-    state.proc = v;
+    const [v, vid] = await Promise.all([api(`projects/${state.projectId}/process`), api(`projects/${state.projectId}/video`).catch(() => ({ dives: [], reading: false }))]);
+    state.proc = v; state.vid = vid;
     const dives = v.dives;
     if (!state.procPick || !dives.some((d) => d.id === state.procPick.dive)) {
       const want = state.processDive && dives.find((d) => d.id === state.processDive);
@@ -1244,8 +1255,9 @@
       const seen = d.looked[s.key] && !d.looked[s.key].changed.length;
       if (!x) return '<td class="pc"><span class="needs">—</span></td>';
       const icon = x.status === 'look' && seen ? '<i class="bi bi-check2-circle finding-ok"></i>' : ICON[x.status] || '';
+      const vbar = s.key === 'marks' ? `<span class="vidbar mini" data-vid-dive="${d.id}"></span>` : '';
       return `<td class="pc"><a href="#" class="pcell${picked ? ' picked' : ''}" data-dive="${d.id}" data-stage="${s.key}"
-        title="${esc((x.findings || []).map((f) => f.text).join(' · '))}${seen ? ` · looked at by ${esc(d.looked[s.key].by || 'someone')}` : ''}">${icon}<small>${esc(x.value)}</small></a></td>`;
+        title="${esc((x.findings || []).map((f) => f.text).join(' · '))}${seen ? ` · looked at by ${esc(d.looked[s.key].by || 'someone')}` : ''}">${icon}<small>${esc(x.value)}</small>${vbar}</a></td>`;
     };
     const rows = dives.map((d) => {
       const pick = `<input type="checkbox" data-sel="${d.id}" ${state.procSel.has(d.id) ? 'checked' : ''} ${d.imported ? 'disabled' : ''}>`;
@@ -1263,6 +1275,8 @@
       <div class="runbar">
         <button class="btn primary sm" id="runNeeded" ${needing.length ? '' : 'disabled'} title="Runs every dive whose fixes, settings or files changed since its last run"><i class="bi bi-play-fill"></i> Run the dives that need it (${needing.length})</button>
         <button class="btn sm" id="runPicked" ${state.procSel.size ? '' : 'disabled'}><i class="bi bi-play"></i> Run ticked (${state.procSel.size})</button>
+        <button class="btn sm" id="readAll" title="Read every line of every dive that has not been read yet; one line at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: whole cruise</button>
+        <span class="vidbar" id="cruiseVid" title="Video read, the whole cruise"></span>
         <span class="muted small" id="runStatus"></span>
         <span class="settings-chips">${v.settings.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key].replace(/ \(.*\)/, ''))} ${x.value}${x.scope?.diveIds?.length ? ` · dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : ' · cruise'}${x.scope?.from ? ' · stretch' : ''}</span>`).join('')}</span>
       </div>
@@ -1317,7 +1331,62 @@
     });
     $('runNeeded').addEventListener('click', () => runDives(needing.map((d) => d.id)));
     $('runPicked').addEventListener('click', () => runDives([...state.procSel]));
+    $('readAll').addEventListener('click', act(async () => { const r = await api(`projects/${state.projectId}/video`, { json: {} }); $('runStatus').textContent = r.queued ? `${r.queued} line${r.queued === 1 ? '' : 's'} queued` : 'Every line is read already'; await refreshVideo(); }));
+    drawVideoBars();
+    startVideoPolling();
     stagePanel();
+  }
+
+  // ---- reading the video, line by line, with a bar for every line and dive (2026-12-22)
+  const pctOf = (done, total) => (total ? Math.min(100, Math.round((100 * done) / total)) : 0);
+  const barHtml = (pct, statusWord, cls = '') => `<span class="bar ${cls}"><span style="width:${pct}%"></span></span><span class="small muted">${statusWord}</span>`;
+  const lineWord = (l) => ({ 'not read': 'not read', queued: 'waiting', reading: `${pctOf(l.doneS, l.totalS)}%`, done: 'read', none: 'no video', failed: 'failed' }[l.status] || l.status);
+  /** Draw every bar from state.vid: the cruise's, each dive's in the table, and the open dive's lines. */
+  function drawVideoBars() {
+    const vid = state.vid; if (!vid) return;
+    const all = vid.dives.reduce((t, d) => [t[0] + d.doneS, t[1] + d.totalS], [0, 0]);
+    const cruise = $('cruiseVid');
+    if (cruise) cruise.innerHTML = all[1] ? barHtml(pctOf(all[0], all[1]), `${pctOf(all[0], all[1])}% read${vid.reading ? ' · reading' : ''}`) : '';
+    document.querySelectorAll('[data-vid-dive]').forEach((el) => {
+      const d = vid.dives.find((x) => x.diveId === Number(el.dataset.vidDive));
+      el.innerHTML = d && (d.doneS || d.reading) ? `<span class="bar"><span style="width:${pctOf(d.doneS, d.totalS)}%"></span></span>` : '';
+      el.title = d ? `Video: ${pctOf(d.doneS, d.totalS)}% of its lines read${d.reading ? ', reading' : ''}` : '';
+    });
+    const box = $('vidLines'); const pick = state.procPick;
+    if (!box || !pick) return;
+    const d = vid.dives.find((x) => x.diveId === pick.dive);
+    if (!d) { box.innerHTML = '<span class="needs">No lines with times.</span>'; return; }
+    box.innerHTML = `<div class="vidline total"><b>Dive ${esc(d.dive)}</b>${barHtml(pctOf(d.doneS, d.totalS), `${pctOf(d.doneS, d.totalS)}%`)}<span></span></div>`
+      + d.lines.map((l) => `<div class="vidline" title="${esc([l.error, l.clock.length ? `clock: ${l.clock.join(', ')}` : ''].filter(Boolean).join(' · '))}">
+        <span>Line ${esc(l.label)}</span>${barHtml(pctOf(l.doneS, l.totalS), lineWord(l), l.status === 'failed' ? 'bad' : '')}
+        <button class="linkbtn" data-read-line="${esc(l.label)}" title="${l.status === 'done' ? 'Read this line again' : 'Read this line'}" ${['queued', 'reading'].includes(l.status) ? 'disabled' : ''}><i class="bi bi-${l.status === 'done' ? 'arrow-repeat' : 'play'}"></i></button></div>`).join('');
+    box.querySelectorAll('[data-read-line]').forEach((b) => b.addEventListener('click', act(async () => {
+      await api(`projects/${state.projectId}/video`, { json: { lines: [{ diveId: d.diveId, label: b.dataset.readLine }], again: true } }); await refreshVideo();
+    })));
+  }
+  async function refreshVideo() {
+    state.vid = await api(`projects/${state.projectId}/video`).catch(() => state.vid);
+    drawVideoBars();
+    startVideoPolling();
+  }
+  /** While anything is being read, the bars move by themselves; the places count follows when a line is done. */
+  function startVideoPolling() {
+    clearInterval(state.vidTimer);
+    if (!state.vid?.reading) return;
+    let doneBefore = state.vid.dives.reduce((t, d) => t + d.lines.filter((l) => l.status === 'done').length, 0);
+    state.vidTimer = setInterval(async () => {
+      if (state.step !== 'process') { clearInterval(state.vidTimer); return; }
+      state.vid = await api(`projects/${state.projectId}/video`).catch(() => state.vid);
+      drawVideoBars();
+      const doneNow = state.vid.dives.reduce((t, d) => t + d.lines.filter((l) => l.status === 'done').length, 0);
+      if (doneNow !== doneBefore || !state.vid.reading) {
+        doneBefore = doneNow;
+        // A line finished: its places to look are in; bring the counts up to date.
+        const v = await api(`projects/${state.projectId}/process`).catch(() => null);
+        if (v) { state.proc = v; stagePanel(); document.querySelectorAll('.pcell[data-stage="marks"] small').forEach((el) => { const dv = v.dives.find((x) => x.id === Number(el.closest('.pcell').dataset.dive)); if (dv?.stages.marks) el.textContent = dv.stages.marks.value; }); }
+        if (!state.vid.reading) clearInterval(state.vidTimer);
+      }
+    }, 3000);
   }
 
   /** One stage on one dive: its findings, where in the dive, its setting, and saying it is right. */
@@ -1357,10 +1426,12 @@
         ${!x ? `<span class="needs">${esc(d.needs || 'Not run')}</span>` : `
         <div class="bigval">${esc(x.value)}</div>
         ${timeline}
+        ${s.key === 'marks' ? `<div class="vidlines"><div class="d-flex justify-content-between align-items-center"><span class="small" title="The forward camera, read line by line; its places appear as each line is done"><i class="bi bi-camera-video"></i> Video</span>
+          <button class="btn sm" id="readDive" title="Read every line of this dive that has not been read"><i class="bi bi-play"></i> Read this dive</button></div>
+          <div id="vidLines"></div></div>` : ''}
         <div>${(x.findings || []).map((f) => `<div class="check">${ICON[f.status] || ''}<span>${esc(f.text)}${f.at ? ` <a href="${mapAt(f.at)}" target="marp-cleaning-map" title="Open the map at ${hms(f.at)}"><i class="bi bi-geo-alt"></i></a>` : ''}</span></div>`).join('')}</div>
         ${setting}
-        ${s.key === 'marks' ? `<div class="check" title="${esc((d.video?.recordings || []).map((r) => `${r.name}: clock ${r.clock}${r.offsetS ? ` (${r.offsetS} s)` : ''}`).join(' · '))}"><i class="bi bi-camera-video ${d.video?.status === 'failed' ? 'finding-warning' : 'finding-info'}"></i>
-          <span>${esc(videoWords(d.video))}${['done', 'failed', 'none'].includes(d.video?.status) ? ' · <button class="linkbtn" id="readAgain">read again</button>' : ''}</span></div>` : ''}
+
         <div class="d-flex gap-2 flex-wrap">
           ${waiting(d, s.key) ? `<button class="btn primary sm" id="looked" title="Recorded against this run, with your name"><i class="bi bi-check2"></i> Looked at: right</button>` : ''}
           <button class="btn sm" id="runOne"><i class="bi bi-arrow-repeat"></i> Run again</button>
@@ -1369,7 +1440,8 @@
         ${seen ? `<div class="small muted" title="${esc(seen.note || '')}">${seen.changed.length ? `<span class="warn-text"><i class="bi bi-exclamation-triangle"></i> looked at before: ${esc(seen.changed[0])}</span>` : `<i class="bi bi-check2-circle finding-ok"></i> ${esc(seen.by || 'someone')} · ${when(seen.at).slice(0, 16)}`}</div>` : ''}`}
       </div>`;
     $('closePanel')?.addEventListener('click', () => box.classList.remove('open'));
-    $('readAgain')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/video-read`, { json: {} }); await go('process'); }));
+    $('readDive')?.addEventListener('click', act(async () => { await api(`projects/${state.projectId}/video`, { json: { diveIds: [d.id] } }); await refreshVideo(); }));
+    drawVideoBars();
     $('looked')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/stages/${s.key}/review`, { json: {} }); await go('process'); }));
     $('runOne')?.addEventListener('click', act(async () => {
       $('runOne').disabled = true; $('runOne').textContent = 'Running…';

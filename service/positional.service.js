@@ -1207,7 +1207,8 @@ async function processView(projectId) {
     const stepIds = JSON.stringify(steps.map((x) => x.id).sort((a, b) => a - b));
     const lastRead = (await q('SELECT MAX(read_at) AS at FROM raw_files WHERE project_id = :projectId', { projectId }))[0]?.at;
     const settings = await settingsOf(projectId);
-    const reads = ids.length ? await q(`SELECT DISTINCT ON (dive_id) dive_id, status, progress, recordings, error FROM positional_video_reads WHERE dive_id IN (:ids) ORDER BY dive_id, id DESC`, { ids }).catch(() => []) : [];
+    const reads = ids.length ? await q(`SELECT DISTINCT ON (dive_id, line_label) dive_id, line_label, status, error FROM positional_video_reads
+                                         WHERE dive_id IN (:ids) AND line_label IS NOT NULL ORDER BY dive_id, line_label, id DESC`, { ids }).catch(() => []) : [];
     const out = [];
     for (const d of dives) {
         const run = latest.find((r) => r.dive_id === d.id) || null;
@@ -1231,7 +1232,13 @@ async function processView(projectId) {
         out.push({ id: d.id, dive: d.dive, imported: d.imported > 0, start: d.start, end: d.end, needs,
             run: run ? { id: run.id, status: run.status, error: run.error, source: run.source, at: run.finished_at || run.started_at } : null,
             stages: run?.status === 'succeeded' && run.stages?.report ? stagesOf.judge(run.stages.report, run.stages.window, checkLimitsOf(settings, d.id)) : {}, looked,
-            video: reads.find((r) => r.dive_id === d.id) || null });
+            video: (() => {
+                const mine = reads.filter((r) => r.dive_id === d.id);
+                if (!mine.length) return null;
+                const reading = mine.filter((r) => ['reading', 'queued'].includes(r.status)).length;
+                return { status: reading ? 'reading' : mine.some((r) => r.status === 'failed') ? 'failed' : mine.every((r) => r.status === 'none') ? 'none' : 'done',
+                    lines: mine.length, done: mine.filter((r) => ['done', 'none'].includes(r.status)).length, error: mine.find((r) => r.error)?.error || null };
+            })() });
     }
     return { project: p, stages: stagesOf.STAGES, defaults: DEFAULT_OF, processingKeys: PROCESSING_KEYS, settingNames: SETTING_NAMES, settings, dives: out };
 }
@@ -1315,29 +1322,28 @@ async function videoAt(did, second) {
 
 /**
  * How MARP reads a dive's video (A18-A25): its forward camera only -- the camera the motion fit
- * assumes -- at 10 frames a second and 640x360, streamed from Jellyfin at that size. Bump
- * `version` when the reading changes, so dives are read again on their next processing.
+ * assumes -- at 10 frames a second and 640x360, streamed from Jellyfin at that size, one line of
+ * one dive at a time (only the lines: the places to look are on them). Bump `version` when the
+ * reading changes, so lines are read again on their dive's next processing.
  */
-const VIDEO_READ = { fps: 10, camera: /fwd/i, size: { maxWidth: 640, maxHeight: 360, maxStreamingBitrate: 1_500_000 }, identity: { name: 'MARP positional video' }, version: 'video-motion 2' };
+const VIDEO_READ = { fps: 10, camera: /fwd/i, size: { maxWidth: 640, maxHeight: 360, maxStreamingBitrate: 1_500_000 }, identity: { name: 'MARP positional video' }, version: 'video-motion 3' };
 let videoQueue = Promise.resolve();
 let staleCleared = false;
 
-/** The dive's forward-camera recordings that overlap its times, with the stretch of each to read. */
-async function recordingsOf(did) {
-    const [d] = await q('SELECT start_utc, end_utc FROM dives WHERE id = :did', { did });
-    if (!d?.start_utc || !d?.end_utc) return [];
+/** The dive's forward-camera recordings overlapping a stretch, with the part of each to read. */
+async function recordingsOf(from, to) {
     const candidates = await q(`SELECT video_source, jellyfin_item_id, recorded_start FROM videos
                                  WHERE recorded_start <= :end AND recorded_start > :start::timestamptz - make_interval(hours => :hours) AND jellyfin_item_id IS NOT NULL
-                                 ORDER BY recorded_start`, { start: d.start_utc, end: d.end_utc, hours: VIDEO_LOOKBACK_HOURS });
+                                 ORDER BY recorded_start`, { start: momentOf(from), end: momentOf(to), hours: VIDEO_LOOKBACK_HOURS });
     const out = [];
     for (const v of candidates.filter((x) => VIDEO_READ.camera.test(x.video_source))) {
         const item = await jellyfinRepository.getItem(v.jellyfin_item_id, VIDEO_READ.identity).catch(() => null);
         const lengthS = item?.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null;
         if (!lengthS) continue;
         const start = v.recorded_start.getTime() / 1000 - 946684800;
-        const from = Math.max(start, secondOf(d.start_utc)); const to = Math.min(start + lengthS, secondOf(d.end_utc) + 1);
-        if (to - from < 10) continue;
-        out.push({ name: v.video_source, itemId: v.jellyfin_item_id, start, from, to });
+        const a = Math.max(start, from); const b = Math.min(start + lengthS, to + 1);
+        if (b - a < 5) continue;
+        out.push({ name: v.video_source, itemId: v.jellyfin_item_id, start, from: a, to: b });
     }
     return out;
 }
@@ -1356,18 +1362,32 @@ function readStretch({ url, seekS, durationS, startT }, onProgress) {
 }
 
 /**
- * Read a dive's video: each forward recording over the dive, its clock lined up with the compass
- * where the ROV turned enough to tell (A22), and the motion stored per second on the OSD clock.
- * Then the dive's places to look are worked out again with the video in them.
+ * A recording's clock offset found on another line already (A22): a straight line often has too
+ * little turning to match on its own, so a recording matched anywhere is matched everywhere.
  */
-async function readVideo(did, readId) {
+async function knownOffset(name) {
+    const rows = await q(`SELECT recordings FROM positional_video_reads WHERE status = 'done' AND recordings::text LIKE :like ORDER BY id DESC LIMIT 50`, { like: `%${name}%` });
+    for (const r of rows) for (const x of r.recordings || []) if (x.name === name && x.match) return x.match.offsetS;
+    return null;
+}
+
+/**
+ * Read one line of a dive: each forward recording over it, its clock lined up with the compass
+ * (on this line, or as found on another), and the motion stored per second on the OSD clock,
+ * replacing what was stored for those seconds. Then the dive's places to look are worked out again.
+ */
+async function readLine(readId) {
     const set = (fields) => q(`UPDATE positional_video_reads SET ${Object.keys(fields).map((k) => `${k} = :${k}`).join(', ')} WHERE id = :readId RETURNING id`,
         { readId, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v])) });
+    const [row] = await q('SELECT * FROM positional_video_reads WHERE id = :readId', { readId });
+    if (!row || row.status !== 'queued') return;
+    const did = row.dive_id; const from = secondOf(row.from_utc); const to = secondOf(row.to_utc);
     try {
-        await set({ status: 'reading', started_at: new Date() });
-        const recs = await recordingsOf(did);
-        if (!recs.length) { await set({ status: 'none', finished_at: new Date(), error: 'No forward-camera video found for this dive.' }); return; }
-        const heading = new Map((await q('SELECT recorded_at, heading FROM position_samples WHERE dive_id = :did', { did })).map((r) => [secondOf(r.recorded_at), r.heading]));
+        await set({ status: 'reading', started_at: new Date(), progress: { doneS: 0, totalS: to - from + 1 } });
+        const recs = await recordingsOf(from, to);
+        if (!recs.length) { await set({ status: 'none', finished_at: new Date(), error: 'No forward-camera video over this line.' }); return; }
+        const heading = new Map((await q('SELECT recorded_at, heading FROM position_samples WHERE dive_id = :did AND recorded_at BETWEEN :a AND :b',
+            { did, a: momentOf(from - 5), b: momentOf(to + 5) })).map((r) => [secondOf(r.recorded_at), r.heading]));
         const total = recs.reduce((t, r) => t + (r.to - r.from), 0);
         let done = 0;
         const seconds = new Map();
@@ -1375,30 +1395,30 @@ async function readVideo(did, readId) {
         for (const r of recs) {
             const url = await jellyfinRepository.buildTranscodeStreamUrl(r.itemId, VIDEO_READ.size, VIDEO_READ.identity);
             const frames = await readStretch({ url, seekS: r.from - r.start, durationS: r.to - r.from, startT: r.from }, (doneS) => {
-                set({ progress: { doneS: Math.round(done + doneS), totalS: Math.round(total), recording: r.name } }).catch(() => {});
+                set({ progress: { doneS: Math.round(done + doneS), totalS: Math.round(total) } }).catch(() => {});
             });
             const match = motion.clockOffset(frames, heading);
-            const per = motion.perSecond(frames, match?.offsetS ?? 0);
-            for (const [sec, v] of per) {
-                // Where two recordings overlap, the one that followed more points.
+            const offsetS = match?.offsetS ?? (await knownOffset(r.name)) ?? 0;
+            for (const [sec, v] of motion.perSecond(frames, offsetS)) {
+                if (sec < from || sec > to) continue;
                 if (!seconds.has(sec) || (seconds.get(sec).points ?? 0) < v.points) seconds.set(sec, v);
             }
-            info.push({ name: r.name, itemId: r.itemId, offsetS: match?.offsetS ?? 0, clock: match ? 'matched to the compass' : 'file name', match, seconds: per.size });
+            info.push({ name: r.name, itemId: r.itemId, offsetS, clock: match ? 'matched to the compass' : offsetS ? 'matched on another line' : 'file name', match });
             done += r.to - r.from;
         }
         await sequelize.transaction(async (t) => {
-            await run('DELETE FROM positional_video_motion WHERE dive_id = :did', { did }, t);
+            await run('DELETE FROM positional_video_motion WHERE dive_id = :did AND second BETWEEN :from AND :to', { did, from, to }, t);
             const rows = [...seconds].map(([second, v]) => ({ second, ...v }));
             const cols = [['dive_id', 'int'], ['second', 'int'], ['read_id', 'int'], ['yaw_dps', 'float8'], ['fwd_h', 'float8'], ['side_h', 'float8'], ['down_h', 'float8'], ['points', 'int'], ['fit_px', 'float8']];
             const val = (r, c) => ({ dive_id: did, second: r.second, read_id: readId, yaw_dps: r.yaw, fwd_h: r.fwd, side_h: r.side, down_h: r.down, points: r.points, fit_px: r.fitPx }[c]);
             for (let i = 0; i < rows.length; i += 5000) {
                 const part = rows.slice(i, i + 5000);
                 await sequelize.query(`INSERT INTO positional_video_motion (${cols.map(([c]) => c).join(', ')}) SELECT * FROM unnest(${cols.map(([, ty], k) => `$${k + 1}::${ty}[]`).join(', ')})`,
-                    { bind: cols.map(([c]) => part.map((r) => val(r, c) ?? null)), transaction: t });
+                    { bind: cols.map(([c]) => part.map((x) => val(x, c) ?? null)), transaction: t });
             }
         });
         await set({ status: 'done', finished_at: new Date(), recordings: info, progress: { doneS: Math.round(total), totalS: Math.round(total) }, error: null });
-        // The places to look again, now with the video.
+        // The places to look again, now with this line's video.
         const now = await currentRun(did).catch(() => null);
         if (now?.stages?.report) {
             const marks = await marksOfDive(did);
@@ -1410,30 +1430,80 @@ async function readVideo(did, readId) {
 }
 
 /**
- * Read the dive's video in the background unless it has been read already (A19: part of processing
- * a dive, with nothing anyone has to start). `again` reads it even so. Off in tests and when
- * POSITIONAL_VIDEO_READ is "off".
+ * Queue lines to be read, one after another. `lines` are {diveId, label}; with `again`, lines
+ * already read are read again; without it they are skipped. Off in tests and when
+ * POSITIONAL_VIDEO_READ is "off". Returns how many were queued.
  */
-async function queueVideoRead(did, { again = false } = {}) {
-    if (process.env.JEST_WORKER_ID || process.env.POSITIONAL_VIDEO_READ === 'off') return null;
+async function queueLines(lines, { again = false } = {}) {
+    if (process.env.JEST_WORKER_ID || process.env.POSITIONAL_VIDEO_READ === 'off') return 0;
     if (!staleCleared) {
         staleCleared = true;
-        // Readings cut short when MARP stopped: failed, so the next processing reads them again.
+        // Readings cut short when MARP stopped: failed, so they are read again.
         await q(`UPDATE positional_video_reads SET status = 'failed', error = 'MARP stopped while reading', finished_at = NOW() WHERE status IN ('queued', 'reading') RETURNING id`);
     }
-    const [last] = await q(`SELECT id, status, code_version FROM positional_video_reads WHERE dive_id = :did ORDER BY id DESC LIMIT 1`, { did });
-    if (!again && last && last.code_version === VIDEO_READ.version && ['queued', 'reading', 'done', 'none'].includes(last.status)) return last.id;
-    if (last && ['queued', 'reading'].includes(last.status)) return last.id;
-    const [row] = await q(`INSERT INTO positional_video_reads (dive_id, status, code_version) VALUES (:did, 'queued', :v) RETURNING id`, { did, v: VIDEO_READ.version });
-    videoQueue = videoQueue.then(() => readVideo(did, row.id)).catch(() => {});
-    return row.id;
+    let n = 0;
+    for (const { diveId: did, label } of lines) {
+        const [l] = await q(`SELECT start_utc, end_utc FROM transects WHERE dive_id = :did AND label = :label AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL`, { did, label });
+        if (!l) continue;
+        const [last] = await q(`SELECT id, status, code_version FROM positional_video_reads WHERE dive_id = :did AND line_label = :label ORDER BY id DESC LIMIT 1`, { did, label });
+        if (last && ['queued', 'reading'].includes(last.status)) continue;
+        if (!again && last && last.code_version === VIDEO_READ.version && ['done', 'none'].includes(last.status)) continue;
+        const [row] = await q(`INSERT INTO positional_video_reads (dive_id, line_label, from_utc, to_utc, status, code_version) VALUES (:did, :label, :a, :b, 'queued', :v) RETURNING id`,
+            { did, label, a: l.start_utc, b: l.end_utc, v: VIDEO_READ.version });
+        videoQueue = videoQueue.then(() => readLine(row.id)).catch(() => {});
+        n += 1;
+    }
+    return n;
 }
 
-/** Where the dive's video reading stands, for the pages. */
+/** Queue every line of some dives (a dive, or every dive of a cruise). */
+async function queueDives(diveIds, options = {}) {
+    if (!diveIds.length) return 0;
+    const lines = await q(`SELECT dive_id AS "diveId", label FROM transects WHERE dive_id IN (:diveIds) AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL
+                            ORDER BY start_utc`, { diveIds });
+    return queueLines(lines, options);
+}
+
+/** Processing a dive reads its unread lines in the background (A19): nothing anyone has to start. */
+const queueVideoRead = (did) => queueDives([did]);
+
+/**
+ * Where reading the video stands for a cruise: per dive, every line's latest reading with its
+ * progress, and the dive's total.
+ */
+async function videoOf(projectId) {
+    await project(projectId);
+    const lines = await q(`SELECT x.dive_id AS "diveId", d.dive_number AS dive, x.label, x.start_utc AS start, x.end_utc AS "end"
+                             FROM transects x JOIN dives d ON d.id = x.dive_id
+                            WHERE d.project_id = :projectId AND x.kind = 'survey' AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL ORDER BY x.start_utc`, { projectId });
+    const reads = await q(`SELECT DISTINCT ON (r.dive_id, r.line_label) r.id, r.dive_id AS "diveId", r.line_label AS label, r.status, r.progress, r.recordings, r.error, r.code_version AS version
+                             FROM positional_video_reads r JOIN dives d ON d.id = r.dive_id WHERE d.project_id = :projectId AND r.line_label IS NOT NULL
+                            ORDER BY r.dive_id, r.line_label, r.id DESC`, { projectId });
+    const byKey = new Map(reads.map((r) => [`${r.diveId}|${r.label}`, r]));
+    const dives = new Map();
+    for (const l of lines) {
+        const r = byKey.get(`${l.diveId}|${l.label}`) || null;
+        const totalS = Math.max(1, Math.round((l.end - l.start) / 1000) + 1);
+        const doneS = !r ? 0 : r.status === 'done' || r.status === 'none' ? totalS : Math.min(totalS, r.progress?.doneS || 0);
+        if (!dives.has(l.diveId)) dives.set(l.diveId, { diveId: l.diveId, dive: l.dive, lines: [] });
+        dives.get(l.diveId).lines.push({ label: l.label, status: r?.status || 'not read', current: !r || r.version === VIDEO_READ.version, doneS, totalS, error: r?.error || null,
+            clock: r?.recordings?.map((x) => x.clock) || [] });
+    }
+    for (const d of dives.values()) {
+        d.totalS = d.lines.reduce((t, l) => t + l.totalS, 0);
+        d.doneS = d.lines.reduce((t, l) => t + l.doneS, 0);
+        d.reading = d.lines.some((l) => l.status === 'reading' || l.status === 'queued');
+    }
+    return { dives: [...dives.values()], reading: reads.some((r) => r.status === 'reading' || r.status === 'queued') };
+}
+
+/** Where the dive's video reading stands, for the cleaning map. */
 async function videoReadOf(did) {
-    const [r] = await q(`SELECT id, status, progress, recordings, error, queued_at AS "queuedAt", started_at AS "startedAt", finished_at AS "finishedAt"
-                          FROM positional_video_reads WHERE dive_id = :did ORDER BY id DESC LIMIT 1`, { did });
-    return r || null;
+    const rows = await q(`SELECT DISTINCT ON (line_label) line_label, status, progress FROM positional_video_reads WHERE dive_id = :did AND line_label IS NOT NULL ORDER BY line_label, id DESC`, { did });
+    if (!rows.length) return null;
+    const reading = rows.filter((r) => ['reading', 'queued'].includes(r.status)).length;
+    const done = rows.filter((r) => ['done', 'none'].includes(r.status)).length;
+    return { status: reading ? 'reading' : rows.some((r) => r.status === 'failed') ? 'failed' : 'done', lines: rows.length, done, reading };
 }
 
 /** For each dive of a cruise with cleaning in force: how many decisions need another look. */
@@ -1519,5 +1589,5 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf,
 };

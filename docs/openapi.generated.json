@@ -11369,16 +11369,16 @@
         }
       }
     },
-    "/v2/positional/dives/{diveId}/video-read": {
+    "/v2/positional/projects/{projectId}/video": {
       "get": {
-        "summary": "Where reading the dive's video stands",
-        "description": "Processing a dive reads its forward-camera video in the background the first time (R19). Status queued, reading, done, none (no forward video) or failed, with progress and each recording's clock offset. Requires the `projects:read` permission.",
+        "summary": "Where reading the video stands, line by line",
+        "description": "Every line of every dive with its latest reading: not read, queued, reading, done, none (no forward video) or failed, with how many of its seconds are read. Processing a dive reads its unread lines in the background (R19). Requires the `projects:read` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
         "responses": {
           "200": {
-            "description": "Where reading the dive's video stands"
+            "description": "Where reading the video stands, line by line"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -11389,14 +11389,14 @@
         }
       },
       "post": {
-        "summary": "Read the dive's video again",
-        "description": "Starts a new reading in the background, replacing the stored video motion when it finishes. Requires the `projects:write` permission.",
+        "summary": "Read the video for lines, dives or the whole cruise",
+        "description": "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background. Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
         "responses": {
           "200": {
-            "description": "Read the dive's video again"
+            "description": "Read the video for lines, dives or the whole cruise"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
