@@ -134,6 +134,14 @@ module.exports = function registerPositionalRoutes(app) {
         'vehicleId, kind, name and fields. A mapping that cannot be used is not saved; `problems` says why.',
         step((req) => service.saveLayout({ vehicleId: Number(req.body?.vehicleId), kind: req.body?.kind, name: String(req.body?.name ?? 'Mapping'), fields: req.body?.fields }, userOf(req))));
 
+    route('get', 'projects:read', '/api/positional/projects/:projectId/shapes', "A cruise's files grouped by the shape of their lines",
+        'One group per kind of file and number of fields on its lines, each read with its own mapping: its files, how many are read, and the mappings they were read with.',
+        step((req) => service.shapesOf(id(req.params.projectId, 'projectId'))));
+
+    route('post', 'projects:read', '/api/positional/projects/:projectId/files/preview', 'Read files with a mapping, storing nothing',
+        "`fileIds`, `kind` (sm or osd) and `fields` (`{fieldCount, fields: {reading: field number}}`). Figures for each reading, the problems each kind of line has, whether time goes forward, and the first lines as MARP would read them.",
+        step((req) => service.previewRead({ fileIds: req.body?.fileIds, kind: String(req.body?.kind ?? ''), fields: req.body?.fields || {} }, id(req.params.projectId, 'projectId'))));
+
     route('post', 'projects:write', '/api/positional/files/read', 'Read files with a column mapping',
         "Each file in `fileIds` is read with `layoutId`, replacing its earlier readings. Each file's result: how many readings were stored, and its problems in plain words.",
         step((req) => service.readFiles((req.body?.fileIds ?? []).map((v) => id(v, 'fileId')), id(req.body?.layoutId, 'layoutId'))));

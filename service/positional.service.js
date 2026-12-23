@@ -18,7 +18,7 @@
 const db = require('../model');
 const storage = require('./positional-storage.service');
 const { readFile } = require('./positional-read.service');
-const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems } = require('./positional-read');
+const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
@@ -350,6 +350,109 @@ async function readFiles(fileIds, layoutId) {
             out.push({ id, stored: 0, problems: [error.message], skipped: 0 });
         }
     }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------- the Read step: shapes and a dry run
+
+/** A file's data lines: an OSD file's are its `$PDOEC` sentences, an SM file's every non-blank line. */
+const dataLines = (kind, text) => text.split(/\r?\n/).filter((l) => l.trim() && (kind !== 'osd' || l.startsWith('$PDOEC')));
+const SEPARATOR = { sm: 'spaces', osd: 'comma' };
+// A file never changes once uploaded, so its shape is worked out once per server.
+const shapeCache = new Map();
+
+/** How many fields most of a file's data lines have (its first 500 are enough to say). */
+async function fieldCountOf(file) {
+    if (shapeCache.has(file.id)) return shapeCache.get(file.id);
+    let count = null;
+    try {
+        const { text } = await fileText(file.id);
+        const tally = new Map();
+        for (const l of dataLines(file.kind, text).slice(0, 500)) { const n = fieldsOf(l, SEPARATOR[file.kind]).length; tally.set(n, (tally.get(n) || 0) + 1); }
+        count = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    } catch (error) { if (!(error instanceof StepError)) throw error; }
+    shapeCache.set(file.id, count);
+    return count;
+}
+
+/**
+ * A cruise's files grouped by the shape of their lines: one group per kind and number of fields,
+ * each read with its own mapping. Hypack raw files are one group. A file no longer on the server
+ * has no shape to find and is grouped as "not on this server".
+ */
+async function shapesOf(projectId) {
+    await project(projectId);
+    const files = await q(`SELECT f.id, f.kind, f.file_name AS name, f.read_at AS "readAt", f.column_layout_id AS "layoutId", l.name AS "layoutName", f.storage_key IS NOT NULL AS stored
+                             FROM raw_files f LEFT JOIN column_layouts l ON l.id = f.column_layout_id WHERE f.project_id = :projectId ORDER BY f.file_name`, { projectId });
+    const groups = new Map();
+    for (const f of files) {
+        const fieldCount = f.kind === 'hypack' || !f.stored ? null : await fieldCountOf(f);
+        const key = `${f.kind}|${fieldCount ?? (f.stored ? '' : 'gone')}`;
+        if (!groups.has(key)) groups.set(key, { key, kind: f.kind, fieldCount, stored: f.stored, files: [] });
+        groups.get(key).files.push({ id: f.id, name: f.name, readAt: f.readAt, layoutId: f.layoutId, layoutName: f.layoutName });
+    }
+    const order = { sm: 0, osd: 1, hypack: 2 };
+    return [...groups.values()].map((g) => ({ ...g, read: g.files.filter((f) => f.readAt).length,
+        layouts: [...new Set(g.files.map((f) => f.layoutName).filter(Boolean))] }))
+        .sort((a, b) => order[a.kind] - order[b.kind] || b.files.length - a.files.length);
+}
+
+/**
+ * Read files with a mapping that is not saved yet, storing nothing: what the Read step shows
+ * before the button is pressed. Figures for every reading the mapping gives, the problems each
+ * kind of line has, whether time goes forward, and the first lines as MARP would read them.
+ */
+async function previewRead({ fileIds, kind, fields }, projectId = null) {
+    if (!['sm', 'osd'].includes(kind)) throw new StepError('A dry run is for SM or OSD files.');
+    const ids = (fileIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) throw new StepError('Say which files.');
+    const layoutKind = kind === 'sm' ? 'position' : 'sensors';
+    const mapping = { separator: SEPARATOR[kind], ...(kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}), ...fields };
+    const bad = layoutProblems(mapping, layoutKind);
+    const out = { files: 0, lines: 0, read: 0, skipped: 0, problems: bad, backwards: 0, stepS: null, from: null, to: null, readings: [], utm: null, shipM: null, sample: [] };
+    if (bad.length) return out;
+    const names = Object.keys(mapping.fields).filter((n) => n !== 'date' && n !== 'time' && n !== 'dive');
+    const stats = Object.fromEntries(names.map((n) => [n, { min: Infinity, max: -Infinity, missing: 0, zeros: 0 }]));
+    const steps = []; const ship = []; let utmOk = 0; let utmOut = 0; const problems = [];
+    for (const id of ids) {
+        const { file, text } = await fileText(id);
+        if (projectId && file.project_id !== projectId) throw new StepError('That file is not in this cruise.', 404);
+        out.files += 1;
+        const all = text.split(/\r?\n/);
+        let prev = null;
+        all.forEach((line, i) => {
+            const r = readRawLine(line, mapping, layoutKind);
+            if (r === null) { out.skipped += 1; return; }
+            out.lines += 1;
+            if (out.sample.length < 6 && out.files === 1) out.sample.push({ file: file.file_name, line: i + 1, fields: fieldsOf(line, mapping.separator), ...(r.problem ? { problem: r.problem } : { reading: r.reading }) });
+            if (r.problem) { if (problems.length < 5000) problems.push({ line: `${file.file_name}:${i + 1}`, problem: r.problem }); return; }
+            out.read += 1;
+            const x = r.reading;
+            const t = x.stamped_at.getTime();
+            if (prev !== null) { if (t < prev) out.backwards += 1; else if (t > prev && steps.length < 200000) steps.push(t - prev); }
+            prev = t;
+            if (out.from === null || t < out.from) out.from = t;
+            if (out.to === null || t > out.to) out.to = t;
+            for (const n of names) {
+                const v = x[n]; const s = stats[n];
+                if (v === null || v === undefined) { s.missing += 1; continue; }
+                if (v === 0) s.zeros += 1;
+                if (v < s.min) s.min = v; if (v > s.max) s.max = v;
+            }
+            if (kind === 'sm' && x.x && x.y) {
+                // Inside what a UTM easting and northing can be at all; anything else is not a position.
+                if (x.x >= 100000 && x.x <= 900000 && x.y >= 0 && x.y <= 9400000) utmOk += 1; else utmOut += 1;
+                if (x.ship_x && x.ship_y && ship.length < 200000) ship.push(Math.hypot(x.x - x.ship_x, x.y - x.ship_y));
+            }
+        });
+    }
+    const median = (a) => { if (!a.length) return null; const s = [...a].sort((p, r) => p - r); return s[Math.floor(s.length / 2)]; };
+    out.problems = summariseProblems(problems);
+    out.stepS = steps.length ? median(steps) / 1000 : null;
+    out.from = out.from === null ? null : new Date(out.from).toISOString();
+    out.to = out.to === null ? null : new Date(out.to).toISOString();
+    out.readings = names.map((n) => ({ name: n, label: READINGS[n] || n, ...stats[n], min: Number.isFinite(stats[n].min) ? stats[n].min : null, max: Number.isFinite(stats[n].max) ? stats[n].max : null }));
+    if (kind === 'sm') { out.utm = { ok: utmOk, outside: utmOut }; out.shipM = median(ship); }
     return out;
 }
 
@@ -1619,5 +1722,5 @@ module.exports = {
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, guessKind, addFile, sample, defaultLayout,
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
-    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads,
+    queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead,
 };

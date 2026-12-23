@@ -102,6 +102,30 @@
                   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
     .field-chip b { color: var(--cyan-300); margin-right: 4px; }
     pre.sample { background: var(--sunk); border: 1px solid var(--hairline); padding: 8px; border-radius: var(--r-sm); font-size: 11.5px; white-space: pre; overflow-x: auto; margin: 0 0 8px; }
+    /* ---- Read: files grouped by shape, the sample's headings as pickers (mockup 2026-12-22) ---- */
+    .shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .shape { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 11px 12px; border: 1px solid var(--hairline-2); border-radius: var(--r); background: var(--card-flat); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
+    .shape.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .shape .t { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .shape b { color: var(--white); font-size: 13.5px; }
+    .shape .files { color: var(--muted); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .startfrom { display: flex; gap: 8px; align-items: center; font-size: 12.5px; flex-wrap: wrap; }
+    .pick th { padding: 6px 4px; vertical-align: bottom; }
+    .pick th .sel { font-size: 11.5px; padding: 3px 18px 3px 6px; min-width: 96px; }
+    .pick th .fn { display: block; color: var(--faint); font-size: 10.5px; font-weight: 500; text-align: center; margin-bottom: 3px; }
+    .pick td { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: nowrap; text-align: right; cursor: pointer; }
+    .pick .time { background: color-mix(in srgb, var(--cyan-400) 10%, transparent); }
+    .pick .pos { background: color-mix(in srgb, var(--blue-500) 14%, transparent); }
+    .pick .ship { background: color-mix(in srgb, var(--violet-400) 12%, transparent); }
+    .pick .sens { background: color-mix(in srgb, var(--green-400) 9%, transparent); }
+    .pick td.unused { color: var(--faint); }
+    .pick th.time .sel { border-color: var(--cyan-400); } .pick th.pos .sel { border-color: var(--blue-500); } .pick th.ship .sel { border-color: var(--violet-400); } .pick th.sens .sel { border-color: var(--green-400); }
+    .pick tr.on td { box-shadow: inset 0 1px 0 var(--cyan-300), inset 0 -1px 0 var(--cyan-300); }
+    .two { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; margin-top: 14px; }
+    @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; margin: 0; }
+    .kv dt { color: var(--muted); font-weight: 400; } .kv dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
+    .figs { font-size: 12px; } .figs .num { text-align: right; font-variant-numeric: tabular-nums; }
     .problems { margin: 6px 0 0; padding-left: 18px; }
     .problems li { color: var(--amber-300); }
     .drop { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 24px; text-align: center; background: var(--sunk); }
@@ -350,13 +374,12 @@
           : ['[data-step="mapping"]', 'Files are uploaded. Go on to Column mapping to read them.']),
     },
     mapping: {
-      about: 'Each kind of file has its readings in numbered fields. Tell MARP which field is the date, time, X, Y and so on, by matching them to the sample line, then read the files. It starts from your positional processing header files; you can load a cruise\'s own OSD_HEADER_CONFIG.txt or SM_HEADER_CONFIG.txt instead.',
+      about: 'Files are grouped by the shape of their lines, and each group is read with its own mapping. Say what each column is with the picker over it, check the figures, then read the files. It starts from what the files were read with before, or your positional processing header files.',
       next: (o) => {
         const unread = o.files.filter((f) => !f.readAt);
-        if (!unread.length) return ['[data-step="fixes"]', 'Every file is read. Go on to Fixes.'];
-        if (!unread.some((f) => f.kind === state.mapKind)) return [`[data-kind="${unread[0].kind}"]`, 'These files still need reading: open this tab.'];
-        if (document.querySelector('.alert-warning')) return ['#fieldCount', 'The sample line does not match the mapping. Set this to the number of fields in the sample, and check each reading below.'];
-        return ['#readBtn', 'Check that each reading points at the right field in the sample. Then press this to save the mapping and read the ticked files.'];
+        if (!unread.length) return ['[data-step="fixes"]', 'Every file is read. Go on to Queries and fixes.'];
+        if (!document.querySelector('.shape.on .st[data-state="queued"]')) return ['.shape .st[data-state="queued"]', 'These files still need reading: open this group.'];
+        return ['#readBtn', 'Check the heading over each column and the figures under Before reading. Then press this to read the files.'];
       },
     },
     fixes: {
@@ -878,73 +901,158 @@
     conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity', specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation' };
   Object.assign(READING_NAMES, { ship_x: 'Ship X (easting)', ship_y: 'Ship Y (northing)', ship_heading: 'Ship heading', ship_satellites: 'Ship GPS satellites', ship_gps_mode: 'Ship GPS mode' });
   const FOR_KIND = { sm: ['date', 'time', 'dive', 'x', 'y', 'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
+  // The Read step, as an import wizard does it (mockup 2026-12-22): the files grouped by the shape of
+  // their lines, one mapping per shape; the sample as a table whose headings say what each column
+  // is; a dry run of the whole shape before anything is stored; then one button.
+  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw' };
+  const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : n === 'dive' ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
+  const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
+  const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
+  const shapeTitle = (g) => (g.kind === 'hypack' ? KIND_NAME.hypack : !g.stored ? `${KIND_NAME[g.kind]} · not on this server` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns`);
+  const fileSpan = (g) => (g.files.length === 1 ? g.files[0].name : g.files.length <= 4 ? g.files.map((f) => f.name).join(', ') : `${g.files[0].name} … ${g.files[g.files.length - 1].name}`);
+
   async function viewMapping(body) {
-    const o = state.o; const kind = state.mapKind;
-    const files = o.files.filter((f) => f.kind === kind);
-    const sampleFile = files.find((f) => f.id === state.sampleFileId) || files[0];
-    // Start from the mapping the sample file was last read with; otherwise 5.8's own.
-    if (!state.layout || state.layout.kind !== kind || (sampleFile?.layoutId && state.layout.fromFile !== sampleFile.id)) {
-      const saved = sampleFile?.layoutId && o.setup ? (await api(`vehicles/${o.setup.vehicleId}/layouts`)).find((l) => l.id === sampleFile.layoutId) : null;
-      state.layout = saved ? { kind, layout: saved.fields, notes: [], fromFile: sampleFile.id, name: saved.name }
-        : { kind, ...(await api('layouts/default', { json: { kind } })), fromFile: sampleFile?.id };
+    const o = state.o;
+    if (!o.setup) { body.innerHTML = '<span class="needs">Set the cruise up first: a mapping belongs to its ROV.</span>'; return; }
+    const shapes = await api(`projects/${state.projectId}/shapes`);
+    if (!shapes.length) { body.innerHTML = '<span class="needs">No files yet.</span>'; return; }
+    const g = shapes.find((x) => x.key === state.shapeKey) || shapes.find((x) => x.stored && x.read < x.files.length) || shapes[0];
+    state.shapeKey = g.key;
+    const saved = (await api(`vehicles/${o.setup.vehicleId}/layouts`)).filter((l) => l.kind === g.kind);
+    // Start from what these files were read with; else a saved mapping of the same width; else 5.8's own.
+    if (!state.map || state.map.key !== g.key) {
+      const usedId = g.files.map((f) => f.layoutId).filter(Boolean).sort((a, b) => b - a)[0];
+      const pick = saved.find((l) => l.id === usedId) || saved.find((l) => l.fields?.fieldCount === g.fieldCount);
+      state.map = pick ? { key: g.key, from: `saved:${pick.id}`, layout: structuredClone(pick.fields), name: pick.name }
+        : { key: g.key, from: 'default', layout: (await api('layouts/default', { json: { kind: g.kind } })).layout, name: `${o.project.name} ${KIND_NAME[g.kind]}, ${g.fieldCount ?? ''} columns`.replace(/, $/, '') };
+      state.map.sampleFile = g.files[0]?.id; state.map.line = 0; state.map.preview = null;
     }
-    const L = state.layout.layout; const osdL = kind === 'hypack' ? L.osd : L;
-    const s = sampleFile ? await api(`files/${sampleFile.id}/sample`) : null;
-    const fields = kind === 'hypack' ? s?.osdFields : s?.fields;
-    const pick = (name, current, max) => `<select class="sel" data-reading="${name}"><option value="">not in these files</option>${Array.from({ length: Math.max(max, current || 0) }, (_, i) => `<option value="${i + 1}" ${current === i + 1 ? 'selected' : ''}>field ${i + 1}${fields?.[i] ? ` (${esc(fields[i].value)})` : ''}</option>`).join('')}</select>`;
-    const names = kind === 'sm' ? FOR_KIND.sm : FOR_KIND.osd;
-    const max = Math.max(fields?.length || 0, osdL.fieldCount || 0);
+    const m = state.map;
+    const core = g.kind === 'hypack' ? (m.layout.osd ||= { fields: {} }) : m.layout;
+    core.fields ||= {};
+    const readings = g.kind === 'sm' ? FOR_KIND.sm : FOR_KIND.osd;
+    const s = g.stored && m.sampleFile ? await api(`files/${m.sampleFile}/sample`).catch(() => null) : null;
+    const sep = g.kind === 'sm' ? 'spaces' : 'comma';
+    const rows = g.kind === 'hypack' ? (s?.osdFields?.length ? [s.osdFields.map((f) => f.value)] : []) : (s?.lines || []).map((l) => splitLine(l, sep));
+    const width = Math.max(g.fieldCount || 0, ...rows.map((r) => r.length), 0);
+
     body.innerHTML = `
-      <div class="tabstrip" role="tablist">${['sm', 'osd', 'hypack'].map((k) => `<button type="button" role="tab" class="${k === kind ? 'on' : ''}" data-kind="${k}">${k === 'hypack' ? 'Hypack raw' : k.toUpperCase()} <span class="tag">${o.files.filter((f) => f.kind === k).length}</span></button>`).join('')}</div>
-      ${!files.length ? '<p class="muted">No files of this kind uploaded.</p>' : `
-      <div class="panel pad mb-3">
-        <div class="d-flex gap-2 align-items-center mb-2"><span class="small">Sample from</span>
-          <select id="sampleFile" class="sel w-auto">${files.map((f) => `<option value="${f.id}" ${f.id === sampleFile.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
-        <pre class="sample">${esc((s?.lines || []).join('\n'))}</pre>
-        ${fields?.length ? `<div>${fields.map((f) => `<span class="field-chip"><b>${f.number}</b>${esc(f.value)}</span>`).join('')}</div><div class="muted mt-1">This line has ${fields.length} fields.</div>` : ''}
-        ${fields?.length && osdL.fieldCount && osdL.fieldCount !== fields.length ? `<div class="msg warn mt-2">The mapping below expects ${osdL.fieldCount} fields on every line, but this line has ${fields.length}. Lines like it would not be read: change the mapping to fit this file, or use a separate mapping for files like it.</div>` : ''}
-        ${state.layout.name ? `<div class="muted mt-1">This file was read with the mapping "${esc(state.layout.name)}".</div>` : ''}
-        ${kind === 'hypack' ? `<div class="muted mt-2">Devices in this file's Hypack setup:<br>${(s?.devices || []).map(esc).join('<br>')}</div>` : ''}
-      </div>
-      <div class="panel pad mb-3">
-        <div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-semibold">Which field is which</span>
-          <label class="small">Start from a 5.8 header config file <input type="file" id="headerFile" accept=".txt" class="inp d-inline-block w-auto"></label></div>
-        ${state.layout.notes?.length ? problemsList(state.layout.notes) : ''}
-        ${kind === 'hypack' ? `<div class="row g-2 mb-2"><div class="col-md-4"><label class="lab" for="rovDevice">ROV tracking device number</label><input id="rovDevice" type="number" min="0" class="inp" value="${L.rovDevice}"></div></div><div class="small mb-1">OSD sentences in the file:</div>` : ''}
-        <div class="row g-2">
-          <div class="col-md-3"><label class="lab" for="fieldCount">Fields on every line</label><input id="fieldCount" type="number" min="1" class="inp" value="${osdL.fieldCount ?? ''}"></div>
-          ${names.map((n) => `<div class="col-6 col-md-3"><label class="lab">${READING_NAMES[n]}${['date', 'time', 'x', 'y'].includes(n) && (kind === 'sm' || ['date', 'time'].includes(n)) ? ' *' : ''}</label>${pick(n, osdL.fields[n], max)}</div>`).join('')}
-        </div>
-        <div class="muted mt-2">* needed. A line with a different number of fields is reported, not read.</div>
-      </div>
-      <div class="panel pad">
-        <div class="fw-semibold mb-2">Read the files with this mapping</div>
-        <div class="small mb-2">${files.map((f) => `<label class="me-3"><input type="checkbox" class="readPick" value="${f.id}" ${f.readAt ? '' : 'checked'}> ${esc(f.name)}${f.readAt ? ' <span class="muted">(read)</span>' : ''}</label>`).join('')}</div>
-        <div class="d-flex gap-2"><input id="layoutName" class="inp w-auto" value="${esc(`${o.project.name} ${kind.toUpperCase()}`)}" aria-label="Mapping name"><button class="btn primary sm" id="readBtn">Save the mapping and read the ticked files</button></div>
-        <div id="readResult" class="mt-2 small"></div>
+      <div class="shapes">${shapes.map((x) => `<button type="button" class="shape${x.key === g.key ? ' on' : ''}" data-shape="${esc(x.key)}" title="${esc(x.files.map((f) => f.name).join('\n'))}">
+        <span class="t"><b>${esc(shapeTitle(x))}</b><span class="st" data-state="${!x.stored ? 'failed' : x.read === x.files.length ? 'done' : 'queued'}"><span class="dot"></span>${x.read === x.files.length ? 'read' : x.read ? `${x.read} of ${x.files.length} read` : 'not read'}</span></span>
+        <span class="files">${x.files.length} file${x.files.length === 1 ? '' : 's'}: ${esc(fileSpan(x))}</span>
+        <span class="muted">${x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
+      ${!g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
+      <section class="panel">
+        <header class="panel-hd"><h2>${esc(shapeTitle(g))} <span class="count">· first lines of</span>
+            <select class="sel mini" id="mapSample" style="width:auto">${g.files.map((f) => `<option value="${f.id}" ${f.id === m.sampleFile ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></h2>
+          <div class="startfrom"><span class="muted">Start from</span><select class="sel" id="mapFrom" style="width:auto">
+            ${saved.map((l) => `<option value="saved:${l.id}" ${m.from === `saved:${l.id}` ? 'selected' : ''}>${esc(l.name)}${l.fields?.fieldCount ? ` · ${l.fields.fieldCount} columns` : ''}</option>`).join('')}
+            <option value="default" ${m.from === 'default' ? 'selected' : ''}>5.8's own</option><option value="header">a 5.8 header file…</option><option value="nothing" ${m.from === 'nothing' ? 'selected' : ''}>nothing</option></select>
+            <input type="file" id="mapHeader" accept=".txt" hidden></div></header>
+        ${g.kind === 'hypack' ? `<div class="panel-bd small d-flex gap-3 align-items-center"><label class="d-flex gap-2 align-items-center" title="${esc((s?.devices || []).join('\n'))}">ROV tracking device <input id="rovDevice" type="number" min="0" class="inp" style="width:70px" value="${m.layout.rovDevice ?? ''}"></label><span class="muted">OSD sentences in the file</span></div>` : ''}
+        <div class="panel-bd flush"><div class="tblwrap" style="overflow:auto"><table class="tbl pick" id="mapTable"></table></div></div>
+      </section>
+      <div class="two">
+        <section class="panel"><header class="panel-hd"><h2 title="Every line of every file in this group, read with the mapping above. Nothing is stored until the button is pressed.">Before reading</h2><span class="muted small" id="pvState"></span></header>
+          <div class="panel-bd" id="pvChecks"></div></section>
+        <section class="panel"><header class="panel-hd"><h2 id="lineTitle">A line, as MARP will read it</h2></header>
+          <div class="panel-bd"><div id="pvLine"></div>
+            <div style="display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap"><input class="inp" id="layoutName" value="${esc(m.name || '')}" style="flex:1;min-width:200px" aria-label="Name for this mapping" title="Name for this mapping">
+              <button class="btn primary sm" id="readBtn" title="The files never change. Reading again with a changed mapping replaces what was read; the dives then need running again."><i class="bi bi-box-arrow-in-down"></i> Read the ${g.files.length} file${g.files.length === 1 ? '' : 's'}</button></div>
+            <div id="readResult" class="mt-2 small"></div></div></section>
       </div>`}`;
-    body.querySelectorAll('[data-kind]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.mapKind = a.dataset.kind; go('mapping'); }));
-    if (!files.length) return;
-    $('sampleFile').addEventListener('change', (e) => { state.sampleFileId = Number(e.target.value); go('mapping'); });
-    $('headerFile').addEventListener('change', act(async (e) => {
+
+    body.querySelectorAll('[data-shape]').forEach((b) => b.addEventListener('click', () => { state.shapeKey = b.dataset.shape; go('mapping'); }));
+    if (!g.stored) return;
+
+    /** The sample, its headings each a picker: a column's colour says what it was given. */
+    function drawTable() {
+      const at = (i) => Object.keys(core.fields).find((n) => core.fields[n] === i + 1) || '';
+      const cls = (i) => GROUP(at(i)) || 'unused';
+      $('mapTable').innerHTML = `<thead><tr>${Array.from({ length: width }, (_, i) => `<th class="${cls(i)}"><span class="fn">${i + 1}</span>
+          <select class="sel" data-col="${i + 1}"><option value="">not used</option>${readings.map((n) => `<option value="${n}" ${at(i) === n ? 'selected' : ''}>${esc(READING_NAMES[n])}</option>`).join('')}</select></th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r, k) => `<tr data-line="${k}" class="${k === m.line ? 'on' : ''}" title="Show this line as MARP will read it">${Array.from({ length: width }, (_, i) => `<td class="${cls(i)}">${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+      $('mapTable').querySelectorAll('[data-col]').forEach((sel) => sel.addEventListener('change', () => {
+        const col = Number(sel.dataset.col);
+        for (const n of Object.keys(core.fields)) if (core.fields[n] === col || n === sel.value) delete core.fields[n];
+        if (sel.value) core.fields[sel.value] = col;
+        m.from = 'edited'; drawTable(); check();
+      }));
+      $('mapTable').querySelectorAll('[data-line]').forEach((tr) => tr.addEventListener('click', () => { m.line = Number(tr.dataset.line); drawTable(); drawLine(); }));
+    }
+
+    /** The mapping as it is saved. */
+    const mapping = () => {
+      const c = { separator: sep, fieldCount: g.fieldCount || undefined, fields: { ...core.fields } };
+      if (g.kind !== 'sm') c.lineStartsWith = '$PDOEC';
+      return g.kind === 'hypack' ? { rovDevice: Number($('rovDevice').value), osd: c } : c;
+    };
+
+    function drawLine() {
+      const box = $('pvLine'); const p = m.preview?.sample?.[m.line];
+      $('lineTitle').textContent = p ? `Line ${p.line}, as MARP will read it` : 'A line, as MARP will read it';
+      if (!p) { box.innerHTML = g.kind === 'hypack' ? '' : '<span class="muted small">–</span>'; return; }
+      if (p.problem) { box.innerHTML = `<div class="check"><i class="bi bi-exclamation-triangle finding-warning"></i><span>${esc(p.problem)}</span></div>`; return; }
+      const r = p.reading;
+      const kv = [['Time', `${isoText(r.stamped_at)}.${String(new Date(r.stamped_at).getUTCMilliseconds()).padStart(3, '0')} UTC`],
+        ...readings.filter((n) => !['date', 'time'].includes(n) && n in r).map((n) => [READING_NAMES[n], r[n] ?? '–'])];
+      box.innerHTML = `<dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+    }
+
+    /** The dry run, again whenever the mapping changes: the newest answer wins. */
+    let asked = 0;
+    async function check() {
+      if (g.kind === 'hypack') { $('pvChecks').innerHTML = '<span class="muted small">–</span>'; return; }
+      const mine = ++asked;
+      $('pvState').textContent = 'checking…';
+      let p;
+      try { p = await api(`projects/${state.projectId}/files/preview`, { json: { fileIds: g.files.map((f) => f.id), kind: g.kind, fields: mapping() } }); }
+      catch (e) { if (mine === asked) { $('pvState').textContent = ''; $('pvChecks').innerHTML = `<div class="check"><i class="bi bi-exclamation-triangle finding-warning"></i><span>${esc(e.message)}</span></div>`; } return; }
+      if (mine !== asked) return;
+      m.preview = p; $('pvState').textContent = `${p.files} file${p.files === 1 ? '' : 's'}`;
+      const row = (ok, text, tip = '') => `<div class="check" title="${esc(tip)}">${ok === null ? ICON.info : ok ? ICON.ok : ICON.look}<span>${text}</span></div>`;
+      const nums = p.readings.filter((x) => x.min !== null || x.missing).sort((a, b) => readings.indexOf(a.name) - readings.indexOf(b.name));
+      const zeros = g.kind === 'sm' ? (p.readings.find((x) => x.name === 'x')?.zeros || 0) : 0;
+      $('pvChecks').innerHTML = !p.lines && p.problems.length ? problemsList(p.problems) : `
+        ${row(!p.problems.length, `${p.read.toLocaleString()} of ${p.lines.toLocaleString()} lines read`, `${p.skipped.toLocaleString()} lines are not data (blank, or not a reading)`)}
+        ${p.problems.length ? problemsList(p.problems) : ''}
+        ${row(!p.backwards, p.backwards ? `time goes back ${p.backwards === 1 ? 'once' : `${p.backwards.toLocaleString()} times`}` : `time goes forward${p.stepS ? `, a reading every ${fmt(p.stepS)} s` : ''}`, 'Within each file, line after line')}
+        ${p.from ? row(null, `${isoText(p.from)} – ${isoText(p.to)} UTC`) : ''}
+        ${p.utm ? row(!p.utm.outside, p.utm.outside ? `${p.utm.outside.toLocaleString()} X, Y outside UTM` : `${p.utm.ok.toLocaleString()} X, Y in UTM range`, 'An easting of 100,000-900,000 m and a northing of 0-9,400,000 m: anything else is not a UTM position, so a column is likely wrong') : ''}
+        ${zeros ? row(null, `${zeros.toLocaleString()} lines with X and Y of 0`, 'The tracking had no fix yet') : ''}
+        ${p.shipM !== null && p.shipM !== undefined ? row(null, `ROV ${Math.round(p.shipM).toLocaleString()} m from the ship`, 'The middle value over every line with both positions') : ''}
+        ${nums.length ? `<table class="tbl figs mt-2"><thead><tr><th>Reading</th><th class="num">Lowest</th><th class="num">Highest</th><th class="num" title="Lines where this field is empty">Empty</th></tr></thead>
+          <tbody>${nums.map((x) => `<tr><td>${esc(READING_NAMES[x.name] || x.label)}</td><td class="num">${fmt(x.min)}</td><td class="num">${fmt(x.max)}</td><td class="num">${x.missing ? x.missing.toLocaleString() : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
+      drawLine();
+    }
+
+    drawTable(); drawLine(); check();
+    $('rovDevice')?.addEventListener('change', () => { m.from = 'edited'; });
+    $('mapSample').addEventListener('change', (e) => { m.sampleFile = Number(e.target.value); m.line = 0; go('mapping'); });
+    $('mapFrom').addEventListener('change', act(async (e) => {
+      const v = e.target.value;
+      if (v === 'header') { $('mapHeader').click(); e.target.value = m.from; return; }
+      if (v === 'nothing') m.layout = g.kind === 'hypack' ? { rovDevice: m.layout.rovDevice, osd: { fields: {} } } : { fields: {} };
+      else if (v === 'default') m.layout = (await api('layouts/default', { json: { kind: g.kind } })).layout;
+      else { const l = saved.find((x) => `saved:${x.id}` === v); m.layout = structuredClone(l.fields); m.name = l.name; }
+      m.from = v; await go('mapping');
+    }));
+    $('mapHeader').addEventListener('change', act(async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      state.layout = { kind, ...(await api('layouts/default', { json: { kind, headerText: await f.text() } })) }; await go('mapping');
+      const r = await api('layouts/default', { json: { kind: g.kind, headerText: await f.text() } });
+      m.layout = r.layout; m.from = 'edited'; await go('mapping');
+      if (r.notes?.length) $('readResult').innerHTML = problemsList(r.notes);
     }));
     $('readBtn').addEventListener('click', act(async () => {
-      const chosen = {}; body.querySelectorAll('[data-reading]').forEach((sel) => { if (sel.value) chosen[sel.dataset.reading] = Number(sel.value); });
-      const core = { separator: kind === 'sm' ? 'spaces' : 'comma', fieldCount: Number($('fieldCount').value) || undefined, fields: chosen };
-      if (kind === 'osd') core.lineStartsWith = '$PDOEC';
-      const fieldsToSave = kind === 'hypack' ? { rovDevice: Number($('rovDevice').value), osd: core } : core;
-      const saved = await api('layouts', { json: { vehicleId: o.setup?.vehicleId, kind, name: $('layoutName').value, fields: fieldsToSave } });
-      if (saved.problems.length) { $('readResult').innerHTML = `The mapping cannot be used yet:${problemsList(saved.problems)}`; return; }
-      const ids = [...body.querySelectorAll('.readPick:checked')].map((c) => Number(c.value));
-      if (!ids.length) { $('readResult').textContent = 'Tick at least one file.'; return; }
-      $('readResult').textContent = `Reading ${ids.length} file(s)…`;
-      const results = await api('files/read', { json: { fileIds: ids, layoutId: saved.id } });
-      await refresh();
-      $('readResult').innerHTML = results.map((r) => `<div><b>${esc(r.name || `file ${r.id}`)}</b>: ${r.stored} readings stored${r.problems.length ? problemsList(r.problems) : ''}</div>`).join('');
+      const savedNow = await api('layouts', { json: { vehicleId: o.setup.vehicleId, kind: g.kind, name: $('layoutName').value, fields: mapping() } });
+      if (savedNow.problems.length) { $('readResult').innerHTML = problemsList(savedNow.problems); return; }
+      $('readBtn').disabled = true; $('readResult').textContent = `Reading ${g.files.length} file${g.files.length === 1 ? '' : 's'}…`;
+      const results = await api('files/read', { json: { fileIds: g.files.map((f) => f.id), layoutId: savedNow.id } });
+      state.map = null; await refresh(); await go('mapping');
+      const stored = results.reduce((t, r) => t + r.stored, 0);
+      const probs = results.flatMap((r) => r.problems.map((p) => `${r.name}: ${p}`));
+      $('readResult').innerHTML = `<div>${ICON.ok} ${stored.toLocaleString()} readings stored</div>${probs.length ? problemsList(probs) : ''}`;
     }));
-    if (!o.setup) showError(new Error('Set the cruise up first (step 1): the mapping belongs to its ROV.'));
   }
 
   // ------------------------------------------------------------------ 5. queries and fixes (R8, R8a)
