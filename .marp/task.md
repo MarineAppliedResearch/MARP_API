@@ -218,26 +218,35 @@ second, usable area, subunits and site details) comes later and is not part of t
   separate DFG and MARE readings) does not fit one vehicle per project. Not needed for Beagle now.
 - [ ] **A17 · product/UI · non-blocking** — R15a's limits (how far a jump, how long a stuck
   heading). Proposed: R10's 3 m per second and 10 seconds to start, changeable per project.
-- [ ] **A18 · architectural · blocking** — where the video is read (R19). Proposed: a new job
-  type on the GPU worker, which already streams video from Jellyfin, has a queue and reports
-  progress; the reading is CPU work (about 75 core-minutes for a 5-hour dive) and needs no GPU.
-  The rest of R19 runs in MARP_API. This narrows A4, which put positional processing in
-  MARP_API with the worker not involved.
-- [ ] **A19 · product/UI · blocking** — where it shows (R19). Proposed: a "Video" stage on
-  the Process page with a "Read the video" button for ticked dives and its progress; a "Places to
-  look" layer and list on the cleaning map, with next and previous; counts on the Check page.
-- [ ] **A20 · database/schema · blocking** — what is stored (R19). Proposed: per second, the
-  video's turning rate, forward and sideways speed over height, the height used, how many
-  points it followed and how well they fitted, and whether that second is usable; the marks
-  themselves are worked out on every processing, not stored.
-- [ ] **A21 · scientific or data-meaning · blocking** — an altimeter reading of 0 (R19, and R14's
-  screen widths). Proposed: kept as recorded, never altered, but read as "lost the bottom": it
-  marks a possible off-bottom second and is skipped by screen widths and areas rather than used
-  as a height of 0.
-- [ ] **A22 · behavioural · blocking** — the video's clock (R19). Each recording's start is taken
-  from its file name in whole seconds, and the clock burned into the video shows the true start
-  is 0.2-1.3 s earlier. Proposed: correct each recording from the burned-in clock (read
-  automatically), which also puts the cleaning map's video window on the right moment.
+- [x] **A18 · architectural · blocking** — answered 2026-12-22: not the GPU worker, which is for
+  machine learning only. The video is read by MARP_API itself, as background work alongside
+  processing (it already runs ffmpeg for thumbnails).
+- [x] **A19 · product/UI · blocking** — answered 2026-12-22: as automatic as possible, part of
+  processing a dive; nobody should need to know about it or how to run it. The marks (video,
+  compass and speed, lost bottom) appear on the cleaning map and are counted on the Process and
+  Check pages. Proposed detail, under A24: processing a dive reads its video the first time, in
+  the background, and every later processing reuses what was read.
+- [x] **A20 · database/schema · blocking** — answered 2026-12-22: as proposed. Per second, the
+  video's turning rate, forward and sideways speed over height, the height used, how many points
+  it followed and how well they fitted, and whether the second is usable; the marks are worked out
+  on every processing, not stored.
+- [x] **A21 · scientific or data-meaning · blocking** — answered 2026-12-22: as proposed. An
+  altimeter reading of 0 is kept as recorded and read as "lost the bottom"; it is marked for a look,
+  and screen widths and areas skip it.
+- [x] **A22 · behavioural · blocking** — answered 2026-12-22: only what can be done
+  automatically. Reading the burned-in clock is not relied on. Proposed under A24: each
+  recording's offset found automatically by matching the video's turning to the compass (the
+  study found 0.7-1.2 s this way), and the file name's time used when that cannot be found.
+- [ ] **A24 · architectural · blocking** — how MARP_API reads the video (R19, A18). Proposed:
+  ffmpeg (already used for thumbnails) decodes the video, and OpenCV's JavaScript build follows
+  the points, in a background thread so the server stays responsive. That is a new dependency.
+  The alternative is writing the point-following in plain JavaScript: no new dependency, but more
+  code and slower.
+- [ ] **A25 · performance/concurrency · blocking** — how much video goes through the video
+  server (R19). Downloaded at full size, a dive's video is about 4 GB an hour, roughly 700 GB for a
+  40-dive cruise, read once. Alternatively, ask the video server for a small copy (640 px wide,
+  which is enough): far less to download, but the video server does the shrinking, as it does
+  for playback at a lower quality.
 - [ ] **A23 · product/UI · non-blocking** — R19's thresholds. Proposed: set from the scoring
   against CAMPA 2025's hand cleaning, changeable per cruise like the check numbers.
 
