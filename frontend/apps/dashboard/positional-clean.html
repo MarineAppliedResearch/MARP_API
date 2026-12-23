@@ -175,7 +175,8 @@
   }
 
   // ------------------------------------------------------------------ the map
-  const MAX_ZOOM = 23;
+  // Close enough to pick single seconds apart on a slow line; the base maps stretch their last tiles.
+  const MAX_ZOOM = 26;
   const map = L.map('map', { renderer: L.canvas({ tolerance: 4 }), maxZoom: MAX_ZOOM, boxZoom: false }).setView([36, -121], 6);
   const tiles = (layer, nativeZoom, options) => L.tileLayer(`/api/v2/position/tiles/${layer}/{z}/{x}/{y}`, { maxZoom: MAX_ZOOM, maxNativeZoom: nativeZoom, ...options });
   const BASEMAPS = {
