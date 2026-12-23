@@ -1644,6 +1644,7 @@
       <div class="runbar">
         <button class="btn primary sm" id="runNeeded" ${needing.length ? '' : 'disabled'} title="Runs every dive whose fixes, settings or files changed since its last run"><i class="bi bi-play-fill"></i> Run the dives that need it (${needing.length})</button>
         <button class="btn sm" id="runPicked" ${state.procSel.size ? '' : 'disabled'}><i class="bi bi-play"></i> Run ticked (${state.procSel.size})</button>
+        <button class="btn sm" id="readPicked" ${state.procSel.size ? '' : 'disabled'} title="Read the video of the ticked dives: every line not read yet, one at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: ticked (${state.procSel.size})</button>
         <button class="btn sm" id="readAll" title="Read every line of every dive that has not been read yet; one line at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: whole cruise</button>
         <span class="vidbar" id="cruiseVid" title="Video read, the whole cruise"></span>
         <span class="muted small" id="runStatus"></span>
@@ -1686,6 +1687,7 @@
     body.querySelectorAll('[data-sel]').forEach((c) => c.addEventListener('change', () => {
       const id = Number(c.dataset.sel); if (c.checked) state.procSel.add(id); else state.procSel.delete(id);
       $('runPicked').disabled = !state.procSel.size; $('runPicked').innerHTML = `<i class="bi bi-play"></i> Run ticked (${state.procSel.size})`;
+      $('readPicked').disabled = !state.procSel.size; $('readPicked').innerHTML = `<i class="bi bi-camera-video"></i> Read the video: ticked (${state.procSel.size})`;
     }));
     $('selAll').addEventListener('change', (e) => { body.querySelectorAll('[data-sel]:not(:disabled)').forEach((c) => { c.checked = e.target.checked; c.dispatchEvent(new Event('change')); }); });
     body.querySelectorAll('[data-source]').forEach((s) => s.addEventListener('change', () => { state.procSource = { ...(state.procSource || {}), [s.dataset.source]: s.value }; }));
@@ -1712,6 +1714,11 @@
     });
     $('runNeeded').addEventListener('click', () => runDives(needing.map((d) => d.id)));
     $('runPicked').addEventListener('click', () => runDives([...state.procSel]));
+    $('readPicked').addEventListener('click', act(async () => {
+      const r = await api(`projects/${state.projectId}/video`, { json: { diveIds: [...state.procSel] } });
+      $('runStatus').textContent = r.queued ? `${r.queued} line${r.queued === 1 ? '' : 's'} queued` : 'Every line of those dives is read already';
+      await refreshVideo();
+    }));
     $('readAll').addEventListener('click', act(async () => { const r = await api(`projects/${state.projectId}/video`, { json: {} }); $('runStatus').textContent = r.queued ? `${r.queued} line${r.queued === 1 ? '' : 's'} queued` : 'Every line is read already'; await refreshVideo(); }));
     drawVideoBars();
     startVideoPolling();
