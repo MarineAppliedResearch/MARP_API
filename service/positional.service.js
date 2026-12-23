@@ -1899,7 +1899,9 @@ async function pumpVideoReads() {
     pumping = true;
     try {
         for (;;) {
-            const [next] = await q(`SELECT id FROM positional_video_reads WHERE status = 'queued' AND line_label IS NOT NULL ORDER BY id LIMIT 1`);
+            // Lines a person asked for first, in the order asked; then the rest, oldest first.
+            const [next] = await q(`SELECT id FROM positional_video_reads WHERE status = 'queued' AND line_label IS NOT NULL
+                                    ORDER BY asked_at IS NULL, asked_at, id LIMIT 1`);
             if (!next) break;
             await readLine(next.id);
         }
@@ -1921,21 +1923,26 @@ async function resumeVideoReads() {
     return n;
 }
 
-async function queueLines(lines, { again = false } = {}) {
-    if (!videoQueueOn()) return 0;
-    let n = 0;
+async function queueLines(lines, { again = false, asked = false } = {}) {
+    if (!videoQueueOn()) return asked ? { queued: 0, moved: 0, reading: 0 } : 0;
+    let n = 0; let moved = 0; let reading = 0;
     for (const { diveId: did, label } of lines) {
         const [l] = await q(`SELECT start_utc, end_utc FROM transects WHERE dive_id = :did AND label = :label AND kind = 'survey' AND start_utc IS NOT NULL AND end_utc IS NOT NULL`, { did, label });
         if (!l) continue;
         const [last] = await q(`SELECT id, status, code_version FROM positional_video_reads WHERE dive_id = :did AND line_label = :label ORDER BY id DESC LIMIT 1`, { did, label });
-        if (last && ['queued', 'reading'].includes(last.status)) continue;
+        if (last?.status === 'reading') { reading += 1; continue; }
+        // Already waiting: asked for now, so it goes to the front.
+        if (last?.status === 'queued') {
+            if (asked) { await q('UPDATE positional_video_reads SET asked_at = NOW() WHERE id = :id', { id: last.id }); moved += 1; }
+            continue;
+        }
         if (!again && last && last.code_version === VIDEO_READ.version && ['done', 'none'].includes(last.status)) continue;
-        await q(`INSERT INTO positional_video_reads (dive_id, line_label, from_utc, to_utc, status, code_version) VALUES (:did, :label, :a, :b, 'queued', :v) RETURNING id`,
-            { did, label, a: l.start_utc, b: l.end_utc, v: VIDEO_READ.version });
+        await q(`INSERT INTO positional_video_reads (dive_id, line_label, from_utc, to_utc, status, code_version, asked_at) VALUES (:did, :label, :a, :b, 'queued', :v, :asked) RETURNING id`,
+            { did, label, a: l.start_utc, b: l.end_utc, v: VIDEO_READ.version, asked: asked ? new Date() : null });
         n += 1;
     }
     pumpVideoReads().catch(() => {});
-    return n;
+    return asked ? { queued: n, moved, reading } : n;
 }
 
 /** Queue every line of some dives (a dive, or every dive of a cruise). */
@@ -1976,7 +1983,21 @@ async function videoOf(projectId) {
         d.doneS = d.lines.reduce((t, l) => t + l.doneS, 0);
         d.reading = d.lines.some((l) => l.status === 'reading' || l.status === 'queued');
     }
-    return { dives: [...dives.values()], reading: reads.some((r) => r.status === 'reading' || r.status === 'queued') };
+    return { dives: [...dives.values()], reading: reads.some((r) => r.status === 'reading' || r.status === 'queued'), reader: await videoReader(projectId) };
+}
+
+/**
+ * What the video reader is doing, across every cruise: the line it is reading now and how far,
+ * and how many lines wait -- in all, for this cruise, and asked for by someone.
+ */
+async function videoReader(projectId) {
+    const [now] = await q(`SELECT r.line_label AS line, r.progress, r.started_at AS "startedAt", d.dive_number AS dive, d.project_id AS "projectId", p.name AS project
+                             FROM positional_video_reads r JOIN dives d ON d.id = r.dive_id JOIN projects p ON p.project_id = d.project_id
+                            WHERE r.status = 'reading' AND r.line_label IS NOT NULL ORDER BY r.started_at DESC LIMIT 1`);
+    const [w] = await q(`SELECT COUNT(*)::int AS waiting, COUNT(*) FILTER (WHERE d.project_id = :projectId)::int AS here, COUNT(*) FILTER (WHERE r.asked_at IS NOT NULL)::int AS asked
+                           FROM positional_video_reads r JOIN dives d ON d.id = r.dive_id WHERE r.status = 'queued' AND r.line_label IS NOT NULL`, { projectId });
+    const pct = now?.progress?.totalS ? Math.round((100 * (now.progress.doneS || 0)) / now.progress.totalS) : null;
+    return { on: videoReadingOn(), now: now ? { project: now.project, here: now.projectId === projectId, dive: now.dive, line: now.line, pct, startedAt: now.startedAt } : null, ...w };
 }
 
 /** Where the dive's video reading stands, for the cleaning map. */

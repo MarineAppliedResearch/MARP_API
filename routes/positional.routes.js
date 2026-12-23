@@ -305,13 +305,14 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.videoOf(id(req.params.projectId, 'projectId'))));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/video', 'Read the video for lines, dives or the whole cruise',
-        "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background.",
+        "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background, ahead of lines queued by processing. Returns `queued` (new), `moved` (already waiting, moved to the front) and `reading` (being read now).",
         step(async (req) => {
             const projectId = id(req.params.projectId, 'projectId');
             const again = req.body?.again === true;
-            if (Array.isArray(req.body?.lines) && req.body.lines.length) return { queued: await service.queueLines(req.body.lines.map((l) => ({ diveId: Number(l.diveId), label: String(l.label) })), { again }) };
+            // Asked for by a person: these go ahead of what processing queued on its own.
+            if (Array.isArray(req.body?.lines) && req.body.lines.length) return service.queueLines(req.body.lines.map((l) => ({ diveId: Number(l.diveId), label: String(l.label) })), { again, asked: true });
             const dives = Array.isArray(req.body?.diveIds) && req.body.diveIds.length ? req.body.diveIds.map(Number) : (await service.overview(projectId)).dives.map((d) => d.id);
-            return { queued: await service.queueDives(dives, { again }) };
+            return service.queueDives(dives, { again, asked: true });
         }));
 
     // A dive's recordings, found on the video server by file name (never by a Jellyfin item id).

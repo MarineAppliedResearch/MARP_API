@@ -1647,6 +1647,7 @@
         <button class="btn sm" id="readPicked" ${state.procSel.size ? '' : 'disabled'} title="Read the video of the ticked dives: every line not read yet, one at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: ticked (${state.procSel.size})</button>
         <button class="btn sm" id="readAll" title="Read every line of every dive that has not been read yet; one line at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: whole cruise</button>
         <span class="vidbar" id="cruiseVid" title="Video read, the whole cruise"></span>
+        <span class="small muted" id="videoReader" title="The video reader reads one line at a time, for every cruise: lines asked for with a button first, then those processing queued"></span>
         <span class="muted small" id="runStatus"></span>
         <span class="settings-chips">${v.settings.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key].replace(/ \(.*\)/, ''))} ${x.value}${x.scope?.diveIds?.length ? ` · dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : ' · cruise'}${x.scope?.from ? ' · stretch' : ''}</span>`).join('')}</span>
       </div>
@@ -1716,13 +1717,22 @@
     $('runPicked').addEventListener('click', () => runDives([...state.procSel]));
     $('readPicked').addEventListener('click', act(async () => {
       const r = await api(`projects/${state.projectId}/video`, { json: { diveIds: [...state.procSel] } });
-      $('runStatus').textContent = r.queued ? `${r.queued} line${r.queued === 1 ? '' : 's'} queued` : 'Every line of those dives is read already';
+      $('runStatus').textContent = videoQueued(r, 'of the ticked dives');
       await refreshVideo();
     }));
-    $('readAll').addEventListener('click', act(async () => { const r = await api(`projects/${state.projectId}/video`, { json: {} }); $('runStatus').textContent = r.queued ? `${r.queued} line${r.queued === 1 ? '' : 's'} queued` : 'Every line is read already'; await refreshVideo(); }));
+    $('readAll').addEventListener('click', act(async () => { const r = await api(`projects/${state.projectId}/video`, { json: {} }); $('runStatus').textContent = videoQueued(r, 'of the cruise'); await refreshVideo(); }));
     drawVideoBars();
     startVideoPolling();
     stagePanel();
+  }
+
+  /** What asking for the video did, in words: lines queued, moved to the front, or being read. */
+  function videoQueued(r, whose) {
+    const next = (r.queued || 0) + (r.moved || 0);
+    const parts = [];
+    if (next) parts.push(`${next} line${next === 1 ? '' : 's'} ${whose} ${next === 1 ? 'is' : 'are'} next in the video queue`);
+    if (r.reading) parts.push(`${r.reading} being read now`);
+    return parts.length ? parts.join(' · ') : `Every line ${whose} is read already`;
   }
 
   // ---- reading the video, line by line, with a bar for every line and dive (2026-12-22)
@@ -1731,6 +1741,13 @@
   const lineWord = (l) => ({ 'not read': 'not read', queued: 'waiting', reading: `${pctOf(l.doneS, l.totalS)}%`, done: 'read', none: 'no video', failed: 'failed' }[l.status] || l.status);
   /** Draw every bar from state.vid: the cruise's, each dive's in the table, and the open dive's lines. */
   function drawVideoBars() {
+    // The reader itself: what it is reading now, and what waits.
+    const rd = state.vid?.reader; const rbox = $('videoReader');
+    if (rbox && rd) {
+      rbox.innerHTML = !rd.on ? '<i class="bi bi-pause-circle"></i> Video reader is off on this server'
+        : `<i class="bi bi-camera-video"></i> Video reader: ${rd.now ? `reading ${rd.now.here ? '' : `${esc(rd.now.project)} `}dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}${rd.now.pct !== null ? ` (${rd.now.pct}%)` : ''}` : 'idle'}`
+          + `${rd.waiting ? ` · ${rd.here} line${rd.here === 1 ? '' : 's'} of this cruise waiting${rd.waiting > rd.here ? `, ${rd.waiting - rd.here} of others` : ''}` : ''}`;
+    }
     const vid = state.vid; if (!vid) return;
     const all = vid.dives.reduce((t, d) => [t[0] + d.doneS, t[1] + d.totalS], [0, 0]);
     const cruise = $('cruiseVid');
