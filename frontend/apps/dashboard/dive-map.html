@@ -540,24 +540,44 @@
     for (const layer of [transectLayer, diveLayer, depthLayer]) layer.on('layeradd', () => { if (obsMarkers.size) stackObservations(); });
     /** One observation on a layer: a habitat range along the track, anything else a dot. */
     /**
-     * Every habitat range under a point of the map, the one clicked first: ranges overlap (two
-     * models, or two runs), and the one drawn on top hides the rest. Within half a range's width.
+     * The habitats at the spot clicked: the moment the ROV was there, found along the range that
+     * was clicked, and every habitat range of that dive holding that moment. The model reports
+     * several habitats at once, so they overlap -- but each is there once, or not at all.
      */
     function habitatsAt(latlng, clicked) {
       const at = map.latLngToContainerPoint(latlng);
-      const near = [...obsMarkers.values()].filter((l) => l.habitat && l.getLatLngs().some((p, i, all) => i > 0
-        && L.LineUtil.pointToSegmentDistance(at, map.latLngToContainerPoint(all[i - 1]), map.latLngToContainerPoint(p)) <= 10));
-      return [clicked, ...near.filter((l) => l !== clicked).map((l) => l.habitat)];
+      // The clicked range's points with their moments: its start, the track between, its end.
+      const pts = [{ ll: L.latLng(clicked.lat, clicked.lon), t: new Date(clicked.observedUtc).getTime() }];
+      const track = activeDiveTrack || scope?.tracks.get(clicked.transectId);
+      if (track) {
+        const c = track.geometry.coordinates; const times = track.properties.times;
+        const a = new Date(clicked.observedUtc).getTime(); const b = new Date(clicked.endUtc).getTime();
+        for (let i = 0; i < c.length; i++) { const ti = new Date(times[i]).getTime(); if (ti > a && ti < b) pts.push({ ll: L.latLng(c[i][1], c[i][0]), t: ti }); }
+      }
+      pts.push({ ll: L.latLng(clicked.endLat, clicked.endLon), t: new Date(clicked.endUtc).getTime() });
+      let moment = pts[0].t; let best = Infinity;
+      for (let i = 1; i < pts.length; i++) {
+        const p = map.latLngToContainerPoint(pts[i - 1].ll); const q = map.latLngToContainerPoint(pts[i].ll);
+        const d = L.LineUtil.pointToSegmentDistance(at, p, q);
+        if (d < best) {
+          best = d;
+          const len = p.distanceTo(q); const along = len ? Math.min(1, Math.max(0, ((at.x - p.x) * (q.x - p.x) + (at.y - p.y) * (q.y - p.y)) / (len * len))) : 0;
+          moment = pts[i - 1].t + along * (pts[i].t - pts[i - 1].t);
+        }
+      }
+      const here = [...obsMarkers.values()].map((l) => l.habitat).filter((h) => h && h.diveId === clicked.diveId
+        && new Date(h.observedUtc).getTime() <= moment && new Date(h.endUtc).getTime() >= moment);
+      return { moment, all: [clicked, ...here.filter((h) => h !== clicked)] };
     }
     function drawObservation(o, layer) {
       if (isHabitat(o) && o.endUtc && o.endLat !== null) {
         const range = L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' });
         range.habitat = o;
         return range.bindPopup((l) => {
-          const all = habitatsAt(l.getPopup().getLatLng() || l.getCenter(), o);
+          const { moment, all } = habitatsAt(l.getPopup().getLatLng() || l.getCenter(), o);
           if (all.length === 1) return habitatHtml(o);
           // Several: a list that scrolls inside the popup, at most about half the map high.
-          return `<div class="muted small mb-1">${all.length} habitat ranges here · scroll for more</div>`
+          return `<div class="muted small mb-1">${all.length} habitats here, at ${utc(new Date(moment).toISOString()).slice(11)} · scroll for more</div>`
             + `<div style="max-height:${Math.max(220, Math.round(map.getSize().y * 0.5))}px;overflow-y:auto;padding-right:6px">`
             + all.map(habitatHtml).join('<hr style="margin:8px 0;opacity:.3">') + '</div>';
         }).addTo(layer);
