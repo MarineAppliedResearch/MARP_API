@@ -1682,12 +1682,18 @@
     $('selAll').addEventListener('change', (e) => { body.querySelectorAll('[data-sel]:not(:disabled)').forEach((c) => { c.checked = e.target.checked; c.dispatchEvent(new Event('change')); }); });
     body.querySelectorAll('[data-source]').forEach((s) => s.addEventListener('change', () => { state.procSource = { ...(state.procSource || {}), [s.dataset.source]: s.value }; }));
     const runDives = act(async (ids) => {
-      let i = 0;
+      let i = 0; let failed = 0; const began = Date.now();
+      // A bar, the dive being run, and roughly how long is left from the dives done so far.
+      const show = (d) => {
+        const left = i > 1 ? Math.round(((Date.now() - began) / (i - 1)) * (ids.length - i + 1) / 60000) : null;
+        $('runStatus').innerHTML = `${barHtml(pctOf(i - 1, ids.length), `Running dive ${esc(String(d?.dive ?? ''))} · ${i} of ${ids.length}`)}`
+          + `${left !== null ? ` · about ${left < 1 ? 'a minute' : `${left} min`} left` : ''}${failed ? ` · ${failed} failed` : ''}`;
+      };
       for (const id of ids) {
         i += 1; const d = dives.find((x) => x.id === id);
-        $('runStatus').textContent = `Dive ${d?.dive}: ${i} of ${ids.length}…`;
+        show(d);
         try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || 'sm_osd' } }); }
-        catch (e) { $('runStatus').textContent = `Dive ${d?.dive}: ${e.message}`; }
+        catch (e) { failed += 1; }
       }
       state.procSel = new Set();
       await refresh(); await go('process');
@@ -1709,7 +1715,7 @@
     const vid = state.vid; if (!vid) return;
     const all = vid.dives.reduce((t, d) => [t[0] + d.doneS, t[1] + d.totalS], [0, 0]);
     const cruise = $('cruiseVid');
-    if (cruise) cruise.innerHTML = all[1] ? barHtml(pctOf(all[0], all[1]), `${pctOf(all[0], all[1])}% read${vid.reading ? ' · reading' : ''}`) : '';
+    if (cruise) cruise.innerHTML = all[1] ? barHtml(pctOf(all[0], all[1]), `Video ${pctOf(all[0], all[1])}% read${vid.reading ? ' · reading' : ''}`) : '';
     document.querySelectorAll('[data-vid-dive]').forEach((el) => {
       const d = vid.dives.find((x) => x.diveId === Number(el.dataset.vidDive));
       el.innerHTML = d && (d.doneS || d.reading) ? `<span class="bar"><span style="width:${pctOf(d.doneS, d.totalS)}%"></span></span>` : '';
