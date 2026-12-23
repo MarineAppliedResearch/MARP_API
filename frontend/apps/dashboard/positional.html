@@ -793,7 +793,7 @@
 
   // ------------------------------------------------------------------ 2. dives, lines and stops
   const TABLES = {
-    dives: { title: 'Dives', cols: ['dive', 'start', 'end', 'notes'], example: 'Dive,BDate,BTC,EDate,ETC,Notes\n1,10/7/2025,16:40:00,10/7/2025,21:50:00,' },
+    dives: { title: 'Dives', cols: ['dive', 'site', 'start', 'end', 'notes'], example: 'Dive,Site,BDate,BTC,EDate,ETC,Notes\n1,PSG-2,10/7/2025,16:40:00,10/7/2025,21:50:00,' },
     lines: { title: 'Lines', cols: ['dive', 'line', 'start', 'end', 'notes'], example: 'Dive,Line,BDate,BTC,EDate,ETC,Notes\n1,940,10/7/2025,16:47:15,10/7/2025,17:27:06,' },
     stops: { title: 'Stops, pulls and offs', cols: ['dive', 'line', 'type', 'start', 'end', 'notes'], example: 'Dive,Line,Type,BDate,BTC,EDate,ETC,Notes\n1,940,Stop,10/7/2025,17:01:00,10/7/2025,17:04:50,Restart tracking' },
   };
@@ -819,6 +819,7 @@
       </div>`;
     body.querySelectorAll('[data-table]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.table = a.dataset.table; go('tables'); }));
     $('csvFile').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('paste').value = await f.text(); });
+    if (state.siteNote) { $('tableResult').innerHTML = `<p class="small mt-2 mb-0">${ICON.look} ${esc(state.siteNote)}</p>`; state.siteNote = null; }
     // A table dropped on the page (see tableDrop): into the box, to be looked at and saved.
     const waiting = state.tableQueue?.[0];
     if (waiting && waiting.kind === state.table) {
@@ -836,6 +837,8 @@
         $('nextDay')?.addEventListener('click', () => saveTable(true));
         return;
       }
+      // Site codes no site has are told, after the table is shown again.
+      state.siteNote = r.unmatchedSites?.length ? `Saved. No site has the code ${r.unmatchedSites.map((s) => `"${s}"`).join(', ')}, so ${r.unmatchedSites.length === 1 ? 'that one is' : 'those are'} left without a site.` : null;
       // The next dropped table, if any, follows on its own tab.
       if (state.tableQueue?.[0]?.kind === state.table) state.tableQueue.shift();
       if (state.tableQueue?.length) state.table = state.tableQueue[0].kind;
@@ -846,12 +849,14 @@
     // Each row as the API row form wants it, from what the table shows.
     const asRow = (d) => {
       const start = splitMoment(d.startText); const end = splitMoment(d.endText);
-      return { dive: d.dive, line: d.line, type: d.type, startDate: start?.date ?? '', startTime: start?.time ?? '', endDate: end?.date ?? '', endTime: end?.time ?? '', notes: d.notes ?? '', doNotProcess: d.doNotProcess };
+      return { dive: d.dive, line: d.line, type: d.type, site: d.site ?? '', startDate: start?.date ?? '', startTime: start?.time ?? '', endDate: end?.date ?? '', endTime: end?.time ?? '', notes: d.notes ?? '', doNotProcess: d.doNotProcess };
     };
     const text = { editor: 'input', cssClass: 'editable' };
     const columns = [
       { title: 'Dive', field: 'dive', ...text, sorter: 'alphanum', width: 80 },
       ...(state.table !== 'dives' ? [{ title: 'Line', field: 'line', ...text, sorter: 'alphanum', width: 90 }] : []),
+      // The site, matched to MARP's site codes: a dive's lines take it unless they have their own.
+      ...(state.table !== 'stops' ? [{ title: 'Site', field: 'site', ...text, sorter: 'alphanum', width: 90, headerTooltip: 'A site code, as in the dive log (PSG-2 finds PSG2). A dive\'s lines take its site.' }] : []),
       ...(state.table === 'stops' ? [{ title: 'Type', field: 'type', editor: 'list', editorParams: { values: ['stop', 'pull', 'off', 'sample', 'snag'] }, cssClass: 'editable', width: 90 }] : []),
       { title: 'Start (UTC)', field: 'startText', ...text, sorter: 'string', width: 170 },
       { title: 'End (UTC)', field: 'endText', ...text, sorter: 'string', width: 170 },
@@ -877,7 +882,7 @@
           r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: { ...asRow(d), pastMidnight: true } });
         }
         if (r.problems?.length) { cell.restoreOldValue(); $('rowResult').innerHTML = `Not saved:${problemsList(r.problems)}`; return; }
-        $('rowResult').textContent = 'Saved.';
+        $('rowResult').innerHTML = r.unmatchedSites?.length ? `Saved, but no site has the code ${r.unmatchedSites.map((s) => `"${esc(s)}"`).join(', ')}: its site is left as it was.` : 'Saved.';
         await refresh();
       } catch (e) { cell.restoreOldValue(); $('rowResult').textContent = ''; throw e; }
     }));
@@ -897,13 +902,14 @@
         <div class="col-6 col-md-3"><input class="inp" id="fST" placeholder="Start time hh:mm:ss" value="${time(row?.start)}"></div>
         <div class="col-6 col-md-3"><input type="date" class="inp" id="fED" value="${date(row?.end)}" aria-label="End date (UTC)"></div>
         <div class="col-6 col-md-3"><input class="inp" id="fET" placeholder="End time hh:mm:ss" value="${time(row?.end)}"></div>
+        ${k !== 'stops' ? `<div class="col-3"><input class="inp" id="fSite" placeholder="Site (PSG-2)" value="${val(row?.site)}"></div>` : ''}
         <div class="col-12"><input class="inp" id="fNotes" placeholder="Notes" value="${val(row?.notes)}"></div>
       </div>
       <div class="d-flex gap-2 mt-2"><button class="btn primary sm" id="fSave">${row ? 'Save changes' : 'Add'}</button>${row ? '<button class="btn sm" id="fCancel">Cancel</button>' : ''}</div>
       <div id="rowResult"></div>`;
     const ymd = (v) => v.replaceAll('-', '/');
     $('fSave').addEventListener('click', act(async () => {
-      const r = { dive: $('fDive').value, line: $('fLine')?.value, type: $('fType')?.value, startDate: ymd($('fSD').value), startTime: $('fST').value, endDate: ymd($('fED').value), endTime: $('fET').value, notes: $('fNotes').value };
+      const r = { dive: $('fDive').value, line: $('fLine')?.value, type: $('fType')?.value, site: $('fSite')?.value, startDate: ymd($('fSD').value), startTime: $('fST').value, endDate: ymd($('fED').value), endTime: $('fET').value, notes: $('fNotes').value };
       let res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: r });
       if (res.pastMidnight?.length && confirm('It ends before it starts on the same date. Did it run past midnight? OK moves the end to the next day.')) {
         res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: { ...r, pastMidnight: true } });

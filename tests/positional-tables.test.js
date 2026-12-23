@@ -31,3 +31,14 @@ describe('a dive past midnight', () => {
         expect(r.problems).toEqual(['Row 2: ends before it starts.']);
     });
 });
+
+describe('a site column', () => {
+    test('a dive or line table reads its Site as written; a table without one has none', () => {
+        const dives = parseTable('dives', 'Dive,Site,BDate,BTC,EDate,ETC\n61, PSG-2 ,9/4/2026,21:10:00,9/5/2026,00:30:00\n62,,9/6/2026,14:30:00,9/6/2026,19:18:30');
+        expect(dives.problems).toEqual([]);
+        expect(dives.rows.map((r) => r.site)).toEqual(['PSG-2', null]);
+        const lines = parseTable('lines', 'Dive,Line,Survey Site,BDate,BTC,EDate,ETC\n61,450,PSG-2,9/5/2026,00:00:25,9/5/2026,00:26:23');
+        expect(lines.rows[0].site).toBe('PSG-2');
+        expect(parseTable('dives', 'Dive,BDate,BTC,EDate,ETC\n61,9/4/2026,21:10:00,9/5/2026,00:30:00').rows[0].site).toBeUndefined();
+    });
+});

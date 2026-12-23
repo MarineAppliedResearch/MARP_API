@@ -121,6 +121,7 @@ function parseTable(kind, text, options = {}) {
         lineId: column(header, 'Line ID', 'LineID'),
         type: column(header, 'Type', 'Stop Type', 'Event'),
         notes: column(header, 'Note', 'Notes', 'Comment', 'Comments'),
+        site: column(header, 'Site', 'Survey Site', 'Site Code'),
         dnp: column(header, 'Do Not Process', 'DoNotProcess'),
         ...timeColumns(header),
     };
@@ -161,6 +162,8 @@ function parseTable(kind, text, options = {}) {
         const given = cols.notes >= 0 ? (String(r[cols.notes] ?? '').trim() || null) : null;
         const note = moved ? 'End moved to the next day: ran past midnight.' : null;
         const row = { dive, start, end, notes: [given, note].filter(Boolean).join(' ') || null };
+        // The site as the dive log writes it (PSG-2); matched to a site code when saved.
+        if (cols.site >= 0) row.site = String(r[cols.site] ?? '').trim() || null;
         if (kind !== 'dives') {
             if (!line) { problems.push(`Row ${n}: has no line.`); return; }
             row.line = line;
