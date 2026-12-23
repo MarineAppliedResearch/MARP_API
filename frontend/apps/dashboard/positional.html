@@ -98,6 +98,11 @@
     .rail-nav a[aria-current="page"] .hint { color: var(--muted); }
     .topbar h1 { font-size: 17px; }
     .content { max-width: 1280px; }
+    /* The Process step is a wide table: it takes the whole screen. */
+    .content.wide { max-width: none; }
+    .matrix th .sn { display: block; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: normal; max-width: 92px; margin: 2px auto 0; text-transform: none; letter-spacing: 0; }
+    .proc-key { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px; border-bottom: 1px solid var(--hairline); }
+    .proc-key span { display: inline-flex; gap: 5px; align-items: center; }
 
     /* ---- page pieces -------------------------------------------------------------------------- */
     .field-chip { display: inline-block; padding: 2px 6px; margin: 2px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline);
@@ -557,6 +562,7 @@
     if (step !== 'cruise' && !state.projectId) { showError(new Error('Choose a cruise first.')); step = 'cruise'; }
     else showError(null);
     state.step = step; renderSteps();
+    document.querySelector('main.content')?.classList.toggle('wide', step === 'process');
     // Tables go before their elements do: Tabulator cannot tidy up a table already taken off the page.
     while (grids.length) { try { grids.pop().destroy(); } catch { /* already gone */ } }
     const body = $('stepBody');
@@ -1648,9 +1654,11 @@
           <header class="panel-hd"><h2>Dives <span class="count">(${dives.length})</span></h2>
             <div class="seg" id="procFilter">${[['all', 'All'], ['look', `To look at (${dives.filter((d) => Object.keys(d.stages).some((k) => waiting(d, k))).length})`], ['needs', `Needs a run (${needing.length})`]]
               .map(([k, t]) => `<button type="button" data-filter="${k}" class="${(state.procFilter || 'all') === k ? 'on' : ''}">${t}</button>`).join('')}</div></header>
+          <div class="proc-key small muted"><span>${ICON.ok} checked: fine</span><span>${ICON.look} to look at</span><span><i class="bi bi-check2-circle finding-ok"></i> looked at</span>
+            <span>${ICON.info} a figure: nothing to check</span><span>${ICON.none} nothing done</span><span>— not run</span><span class="ms-auto">Click a cell for what it found</span></div>
           <div class="panel-bd flush"><div class="tblwrap proc-wrap">
             <table class="tbl matrix"><thead><tr><th><input type="checkbox" id="selAll" title="Tick every dive"></th><th>Dive</th><th title="Where the positions come from">From</th>
-              ${v.stages.map((s, i) => `<th title="${esc(s.name)}: ${esc(STAGE_TIPS[s.key])}">${i + 1}</th>`).join('')}<th></th></tr></thead>
+              ${v.stages.map((s, i) => `<th title="${esc(s.name)}: ${esc(STAGE_TIPS[s.key])}">${i + 1}<span class="sn">${esc(s.name)}</span></th>`).join('')}<th></th></tr></thead>
             <tbody>${rows || '<tr><td colspan="13" class="needs">No dives yet.</td></tr>'}</tbody></table>
           </div></div>
         </section>
