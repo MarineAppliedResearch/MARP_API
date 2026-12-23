@@ -11369,6 +11369,44 @@
         }
       }
     },
+    "/v2/positional/dives/{diveId}/video-read": {
+      "get": {
+        "summary": "Where reading the dive's video stands",
+        "description": "Processing a dive reads its forward-camera video in the background the first time (R19). Status queued, reading, done, none (no forward video) or failed, with progress and each recording's clock offset. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Where reading the dive's video stands"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Read the dive's video again",
+        "description": "Starts a new reading in the background, replacing the stored video motion when it finishes. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the dive's video again"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/admin/positional-storage": {
       "get": {
         "summary": "Rotating storage for raw positional files",

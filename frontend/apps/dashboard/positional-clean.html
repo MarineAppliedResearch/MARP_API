@@ -556,12 +556,16 @@
     placesLayer.bringToBack();
     const card = $('placesCard');
     const bottom = all.length - look.length;
-    card.hidden = !all.length;
-    if (!all.length) return;
+    const v = state.view.video;
+    const vWords = !v ? 'The video is read when the dive is processed.' : v.status === 'reading' ? `Reading the video${v.progress?.totalS ? ` (${Math.floor((100 * (v.progress.doneS || 0)) / v.progress.totalS)}%)` : ''}: its places appear when it is done.`
+      : v.status === 'queued' ? 'The video is waiting to be read.' : v.status === 'done' ? '' : v.status === 'none' ? 'No forward video for this dive.' : `Reading the video failed: ${v.error || ''}`;
+    card.hidden = !all.length && !vWords;
+    if (!all.length && !vWords) return;
     card.innerHTML = `<div class="status-row"><h5 style="margin:0" title="Where the compass, the altimeter or the video disagree with the track. Worked out on every processing; nothing changes the data.">Places to look <span class="muted">(${look.length})</span></h5>
         <span><button class="btn sm" id="plPrev" title="Previous" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-left"></i></button> <button class="btn sm" id="plNext" title="Next" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-right"></i></button></span></div>
       <div style="max-height:220px;overflow:auto;margin-top:6px">${look.map((p, i) => `<div class="place${i === placeAt ? ' on' : ''}" data-place="${i}" title="${esc(PLACE_TIPS[p.words] || '')}"><span>${p.from} ${p.line ? `· line ${esc(p.line)}` : ''}</span><span class="muted">${p.seconds} s</span><span class="muted">${esc(p.words)}</span></div>`).join('')}</div>
-      ${bottom ? `<p class="small muted" style="margin:6px 0 0" title="${esc(PLACE_TIPS['altimeter lost the bottom'])}">Altimeter lost the bottom ${bottom} time${bottom === 1 ? '' : 's'} (grey dots)</p>` : ''}`;
+      ${bottom ? `<p class="small muted" style="margin:6px 0 0" title="${esc(PLACE_TIPS['altimeter lost the bottom'])}">Altimeter lost the bottom ${bottom} time${bottom === 1 ? '' : 's'} (grey dots)</p>` : ''}
+      ${vWords ? `<p class="small muted" style="margin:6px 0 0"><i class="bi bi-camera-video"></i> ${esc(vWords)}</p>` : ''}`;
     card.querySelectorAll('[data-place]').forEach((el) => { el.onclick = () => goPlace(Number(el.dataset.place)); });
     if ($('plPrev')) $('plPrev').onclick = () => goPlace(placeAt <= 0 ? look.length - 1 : placeAt - 1);
     if ($('plNext')) $('plNext').onclick = () => goPlace(placeAt >= look.length - 1 ? 0 : placeAt + 1);

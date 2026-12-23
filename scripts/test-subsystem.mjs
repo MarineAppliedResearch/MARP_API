@@ -320,6 +320,8 @@ const SUBSYSTEMS = {
             'positional-queries',
             // #405: places to look -- compass, altimeter and video against the track (R19).
             'positional-marks',
+            // #405: the ROV's motion read from its forward camera (R19).
+            'positional-motion',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in

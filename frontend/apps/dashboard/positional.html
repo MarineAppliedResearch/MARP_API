@@ -1200,7 +1200,12 @@
     sensors: 'The OSD readings (depth, heading, ...) joined to each second.',
     labels: 'Each second labelled with its line, and any stop, pull or off.',
     distance: 'Distance moved each second, and latitude and longitude from the cruise\'s UTM zone.',
+    marks: 'Where the compass, the altimeter or the dive video disagree with the track: places for a person to look. The video is read automatically the first time a dive is processed.',
   };
+  /** How the dive's video reading stands, in a few words. */
+  const videoWords = (v) => (!v ? 'video not read yet' : v.status === 'reading' ? `reading the video${v.progress?.totalS ? ` ${Math.floor((100 * (v.progress.doneS || 0)) / v.progress.totalS)}%` : ''}`
+    : v.status === 'queued' ? 'video waiting to be read' : v.status === 'done' ? `video read (${(v.recordings || []).length} recording${(v.recordings || []).length === 1 ? '' : 's'})`
+      : v.status === 'none' ? 'no forward video' : `video reading failed: ${v.error || ''}`);
   // ok: its check passed · look: its check failed · info: figures only, nothing graded · none: nothing to do.
   const ICON = { ok: '<i class="bi bi-check-circle finding-ok"></i>', look: '<i class="bi bi-exclamation-triangle finding-warning"></i>',
     info: '<i class="bi bi-circle finding-info" style="font-size:9px"></i>', none: '<i class="bi bi-dash-circle finding-info"></i>' };
@@ -1354,6 +1359,8 @@
         ${timeline}
         <div>${(x.findings || []).map((f) => `<div class="check">${ICON[f.status] || ''}<span>${esc(f.text)}${f.at ? ` <a href="${mapAt(f.at)}" target="marp-cleaning-map" title="Open the map at ${hms(f.at)}"><i class="bi bi-geo-alt"></i></a>` : ''}</span></div>`).join('')}</div>
         ${setting}
+        ${s.key === 'marks' ? `<div class="check" title="${esc((d.video?.recordings || []).map((r) => `${r.name}: clock ${r.clock}${r.offsetS ? ` (${r.offsetS} s)` : ''}`).join(' · '))}"><i class="bi bi-camera-video ${d.video?.status === 'failed' ? 'finding-warning' : 'finding-info'}"></i>
+          <span>${esc(videoWords(d.video))}${['done', 'failed', 'none'].includes(d.video?.status) ? ' · <button class="linkbtn" id="readAgain">read again</button>' : ''}</span></div>` : ''}
         <div class="d-flex gap-2 flex-wrap">
           ${waiting(d, s.key) ? `<button class="btn primary sm" id="looked" title="Recorded against this run, with your name"><i class="bi bi-check2"></i> Looked at: right</button>` : ''}
           <button class="btn sm" id="runOne"><i class="bi bi-arrow-repeat"></i> Run again</button>
@@ -1362,6 +1369,7 @@
         ${seen ? `<div class="small muted" title="${esc(seen.note || '')}">${seen.changed.length ? `<span class="warn-text"><i class="bi bi-exclamation-triangle"></i> looked at before: ${esc(seen.changed[0])}</span>` : `<i class="bi bi-check2-circle finding-ok"></i> ${esc(seen.by || 'someone')} · ${when(seen.at).slice(0, 16)}`}</div>` : ''}`}
       </div>`;
     $('closePanel')?.addEventListener('click', () => box.classList.remove('open'));
+    $('readAgain')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/video-read`, { json: {} }); await go('process'); }));
     $('looked')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/stages/${s.key}/review`, { json: {} }); await go('process'); }));
     $('runOne')?.addEventListener('click', act(async () => {
       $('runOne').disabled = true; $('runOne').textContent = 'Running…';

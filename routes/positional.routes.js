@@ -277,6 +277,14 @@ module.exports = function registerPositionalRoutes(app) {
         '`direction`: up (earlier) or down (later). Fixes run in this order on every processing.',
         step((req) => service.moveStep(id(req.params.projectId, 'projectId'), id(req.params.stepId, 'stepId'), req.body?.direction)));
 
+    route('get', 'projects:read', '/api/positional/dives/:diveId/video-read', "Where reading the dive's video stands",
+        "Processing a dive reads its forward-camera video in the background the first time (R19). Status queued, reading, done, none (no forward video) or failed, with progress and each recording's clock offset.",
+        step((req) => service.videoReadOf(id(req.params.diveId, 'diveId'))));
+
+    route('post', 'projects:write', '/api/positional/dives/:diveId/video-read', "Read the dive's video again",
+        'Starts a new reading in the background, replacing the stored video motion when it finishes.',
+        step(async (req) => ({ readId: await service.queueVideoRead(id(req.params.diveId, 'diveId'), { again: true }) })));
+
     route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
         'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
 
