@@ -21,3 +21,13 @@ test('a bend pulls the fill through it, ends still joined, seconds spread along 
     expect(out.get(8)).toMatchObject({ x: 0, y: 8, origin: 'measured' });
     for (let s = 3; s <= 7; s += 1) expect(out.get(s).origin).toBe('cleaned');
 });
+
+test('a bent stretch inside an earlier straight removal joins that removal\'s fill', () => {
+    // A zig-zag removed and straightened over seconds 1-9; then seconds 4-6 bent out to x = 4.
+    const zig = new Map(Array.from({ length: 11 }, (_, i) => [i, { x: i % 2 ? 3 : 0, y: i, origin: 'measured' }]));
+    zig.set(0, { x: 0, y: 0, origin: 'measured' }); zig.set(10, { x: 0, y: 10, origin: 'measured' });
+    const out = applyCleaning(zig, [{ start: 1, end: 9 }, { start: 4, end: 6, via: [{ x: 4, y: 5 }] }]);
+    expect(out.get(5).x).toBeCloseTo(4, 1);
+    expect(out.get(3).x).toBeCloseTo(0, 5);
+    expect(out.get(7).x).toBeCloseTo(0, 5);
+});

@@ -459,6 +459,8 @@
       for (const b of state.bends.get(start) || []) {
         L.marker([b.lat, b.lon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="bend-handle"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
           .bindTooltip('Drag to bend · double-click to remove', { direction: 'top', offset: [0, -8] })
+          // A line still being worked out for the old position must not land mid-drag and redraw the map.
+          .on('dragstart', () => { previewAsk += 1; })
           .on('drag', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; redraw(); })
           .on('dragend', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; preview(); })
           .on('dblclick', (e) => { L.DomEvent.stop(e); state.bends.set(start, (state.bends.get(start) || []).filter((x) => x !== b)); preview(); })

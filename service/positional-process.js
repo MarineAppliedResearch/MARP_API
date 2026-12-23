@@ -441,7 +441,8 @@ function applyCleaning(track, removals) {
     }
     for (const rm of removals) {
         if (!rm.via?.length) continue;
-        const from = kept.get(rm.start - 1); const to = kept.get(rm.end + 1);
+        // Joined to the track as it now stands: inside an earlier removal that is that removal's fill.
+        const from = out.get(rm.start - 1); const to = out.get(rm.end + 1);
         // With nothing to join at either end, the bends cannot be drawn: the plain fill stands.
         if (!from || !to || from.x === null || to.x === null || from.x === undefined || to.x === undefined) continue;
         const steps = rm.end - rm.start + 2;
