@@ -1997,13 +1997,13 @@ async function videoOf(projectId) {
  * and how many lines wait -- in all, for this cruise, and asked for by someone.
  */
 async function videoReader(projectId) {
-    const [now] = await q(`SELECT r.line_label AS line, r.progress, r.started_at AS "startedAt", d.dive_number AS dive, d.project_id AS "projectId", p.name AS project
+    const [now] = await q(`SELECT r.line_label AS line, r.progress, r.started_at AS "startedAt", d.id AS "diveId", d.dive_number AS dive, d.project_id AS "projectId", p.name AS project
                              FROM positional_video_reads r JOIN dives d ON d.id = r.dive_id JOIN projects p ON p.project_id = d.project_id
                             WHERE r.status = 'reading' AND r.line_label IS NOT NULL ORDER BY r.started_at DESC LIMIT 1`);
     const [w] = await q(`SELECT COUNT(*)::int AS waiting, COUNT(*) FILTER (WHERE d.project_id = :projectId)::int AS here, COUNT(*) FILTER (WHERE r.asked_at IS NOT NULL)::int AS asked
                            FROM positional_video_reads r JOIN dives d ON d.id = r.dive_id WHERE r.status = 'queued' AND r.line_label IS NOT NULL`, { projectId });
     const pct = now?.progress?.totalS ? Math.round((100 * (now.progress.doneS || 0)) / now.progress.totalS) : null;
-    return { on: videoReadingOn(), now: now ? { project: now.project, here: now.projectId === projectId, dive: now.dive, line: now.line, pct, startedAt: now.startedAt } : null, ...w };
+    return { on: videoReadingOn(), now: now ? { project: now.project, here: now.projectId === projectId, diveId: now.diveId, dive: now.dive, line: now.line, pct, startedAt: now.startedAt } : null, ...w };
 }
 
 /** Where the dive's video reading stands, for the cleaning map. */

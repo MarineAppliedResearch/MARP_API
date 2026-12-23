@@ -1715,6 +1715,16 @@
     });
     $('runNeeded').addEventListener('click', () => runDives(needing.map((d) => d.id)));
     $('runPicked').addEventListener('click', () => runDives([...state.procSel]));
+    // The dive being read, opened at its lines from the reader's status.
+    $('videoReader').addEventListener('click', (e) => {
+      const a = e.target.closest('[data-vid-open]'); if (!a) return;
+      e.preventDefault();
+      state.procPick = { dive: Number(a.dataset.vidOpen), stage: 'marks' };
+      $('stagePanel').classList.add('open');
+      body.querySelectorAll('.pcell.picked').forEach((x) => x.classList.remove('picked'));
+      body.querySelector(`.pcell[data-dive="${a.dataset.vidOpen}"][data-stage="marks"]`)?.classList.add('picked');
+      stagePanel();
+    });
     $('readPicked').addEventListener('click', act(async () => {
       const r = await api(`projects/${state.projectId}/video`, { json: { diveIds: [...state.procSel] } });
       $('runStatus').textContent = videoQueued(r, 'of the ticked dives');
@@ -1738,14 +1748,14 @@
   // ---- reading the video, line by line, with a bar for every line and dive (2026-12-22)
   const pctOf = (done, total) => (total ? Math.min(100, Math.round((100 * done) / total)) : 0);
   const barHtml = (pct, statusWord, cls = '') => `<span class="bar ${cls}"><span style="width:${pct}%"></span></span><span class="small muted">${statusWord}</span>`;
-  const lineWord = (l) => ({ 'not read': 'not read', queued: 'waiting', reading: `${pctOf(l.doneS, l.totalS)}%`, done: 'read', none: 'no video', failed: 'failed' }[l.status] || l.status);
+  const lineWord = (l) => ({ 'not read': 'not read', queued: 'waiting', reading: `reading now · ${pctOf(l.doneS, l.totalS)}%`, done: 'read', none: 'no video', failed: 'failed' }[l.status] || l.status);
   /** Draw every bar from state.vid: the cruise's, each dive's in the table, and the open dive's lines. */
   function drawVideoBars() {
     // The reader itself: what it is reading now, and what waits.
     const rd = state.vid?.reader; const rbox = $('videoReader');
     if (rbox && rd) {
       rbox.innerHTML = !rd.on ? '<i class="bi bi-pause-circle"></i> Video reader is off on this server'
-        : `<i class="bi bi-camera-video"></i> Video reader: ${rd.now ? `reading ${rd.now.here ? '' : `${esc(rd.now.project)} `}dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}${rd.now.pct !== null ? ` (${rd.now.pct}%)` : ''}` : 'idle'}`
+        : `<i class="bi bi-camera-video"></i> Video reader: ${rd.now ? `reading ${rd.now.here ? `<a href="#" data-vid-open="${rd.now.diveId ?? state.vid.dives.find((x) => String(x.dive) === String(rd.now.dive))?.diveId}" title="Show this dive's lines: which are read, which is being read, which wait">dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}</a>` : `${esc(rd.now.project)} dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}`}${rd.now.pct !== null ? ` (${rd.now.pct}%)` : ''}` : 'idle'}`
           + `${rd.waiting ? ` · ${rd.here} line${rd.here === 1 ? '' : 's'} of this cruise waiting${rd.waiting > rd.here ? `, ${rd.waiting - rd.here} of others` : ''}` : ''}`;
     }
     const vid = state.vid; if (!vid) return;

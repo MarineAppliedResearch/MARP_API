@@ -98,6 +98,10 @@
     .topstatus .status-row { display: flex; align-items: center; gap: 8px; margin: 0; }
     .topstatus p { margin: 0 !important; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .topstatus .row-btns { margin-top: 0; flex-wrap: nowrap; }
+    .vline { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+    .vline .vbar { height: 6px; border-radius: 3px; background: var(--sunk, rgba(255,255,255,.08)); overflow: hidden; }
+    .vline .vbar > span { display: block; height: 100%; background: var(--cyan-400); }
+    .vline.now { font-weight: 600; }
     .topstatus #markNote, .topstatus #unmarkWhy { width: 220px; }
   </style>
 </head>
@@ -132,6 +136,7 @@
         <div class="tut-guide" id="guide" hidden></div>
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card" id="placesCard" hidden></div>
+        <div class="card" id="videoCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
         <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
         <details class="card" id="keyCard"><summary style="cursor:pointer"><h5 style="display:inline">Key</h5></summary><div class="legend" id="legend" style="margin-top:8px"></div></details>
@@ -769,7 +774,7 @@
     const card = $('placesCard');
     const bottom = all.length - look.length;
     const v = state.view.video;
-    const vWords = !v ? 'The video is read when the dive is processed.' : v.status === 'reading' ? `Reading the video: ${v.done} of ${v.lines} lines so far; their places appear as each is done.`
+    const vWords = !v ? '' : v.status === 'reading' ? ''
       : v.status === 'done' ? '' : v.status === 'failed' ? `Reading the video failed on some lines (${v.done} of ${v.lines} read): see the Process page.` : '';
     card.hidden = !all.length && !vWords;
     if (!all.length && !vWords) return;
@@ -1079,6 +1084,34 @@
       rawLayer.bringToBack();
   }
 
+  // ------------------------------------------------------------------ the video, line by line
+  /**
+   * The dive's lines and how far the video reader has got with each: read, being read now, waiting
+   * or not read. Asked again every few seconds while any is being read; when one finishes, the
+   * places to look are fetched again, since that line's video is now in them.
+   */
+  let videoTimer = null; let videoDone = null;
+  async function loadVideoLines() {
+    clearTimeout(videoTimer);
+    const all = await api(`projects/${state.view.projectId}/video`).catch(() => null);
+    const d = all?.dives.find((x) => x.diveId === diveId);
+    const card = $('videoCard');
+    if (!d) { card.hidden = true; return; }
+    const pct = (a, b) => (b ? Math.min(100, Math.round((100 * a) / b)) : 0);
+    const word = (l) => ({ 'not read': 'not read', queued: 'waiting', reading: `reading now · ${pct(l.doneS, l.totalS)}%`, done: 'read', none: 'no video', failed: 'failed' }[l.status] || l.status);
+    const read = d.lines.filter((l) => ['done', 'none'].includes(l.status)).length;
+    const rd = all.reader;
+    card.hidden = false;
+    card.innerHTML = `<h5 title="The forward camera, read line by line when someone asks on the Process page. A line's places to look appear when it is done.">Video <span class="muted">· ${read} of ${d.lines.length} lines read</span></h5>
+      ${d.lines.map((l) => `<div class="vline${l.status === 'reading' ? ' now' : ''}" title="${esc(l.error || '')}"><span>Line ${esc(l.label)}</span>
+        <span class="vbar"><span style="width:${pct(l.doneS, l.totalS)}%"></span></span><span class="muted">${esc(word(l))}</span></div>`).join('')}
+      ${rd?.now && !(rd.now.here && String(rd.now.dive) === String(d.dive)) && d.reading ? `<p class="small muted" style="margin:6px 0 0">The reader is on ${rd.now.here ? '' : `${esc(rd.now.project)} `}dive ${esc(String(rd.now.dive))} first.</p>` : ''}`;
+    // A line finished since last time: its video is in the places to look now.
+    if (videoDone !== null && read > videoDone) await load({ keepView: true });
+    videoDone = read;
+    if (d.reading) videoTimer = setTimeout(() => loadVideoLines().catch(() => {}), 8000);
+  }
+
   async function load({ keepView = false } = {}) {
     const v = await api(`dives/${diveId}/cleaning`);
     state.view = v;
@@ -1099,6 +1132,7 @@
     $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${v.source === 'hypack' ? 'Hypack raw' : 'SM and OSD'}`
       + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
     $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
+    if (videoDone === null) loadVideoLines().catch(() => {});
     drawTrack(); drawSegments(); drawPlaces(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
     if (map.hasLayer(depthLayer)) drawDepth();
     state.shipLoaded = false; if (map.hasLayer(shipLayer)) loadShip();
