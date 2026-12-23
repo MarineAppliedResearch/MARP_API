@@ -775,6 +775,25 @@ absolute frame number from media time. Two different quantities sharing a name;
 conflating them nearly rewrote the wrong column. Frame rate is assumed to be 25
 throughout — see `VIDEO_PROCESSING_GUI#221`.
 
+## Videos are found by name, never by a Jellyfin item id
+
+**Never depend on a Jellyfin item id.** Ids change when Jellyfin rescans or rebuilds its
+library; a recording's file name does not. Agents keep getting this wrong, so it is written
+out.
+
+- A video is named by its file name: `videos.video_source`, `observations.video_source`.
+  The recording's start is in the name (`20300102_160000_Fwd`), which is the naming
+  convention the lookup relies on.
+- To reach it on Jellyfin, resolve the name: `resolveVideo` in
+  `service/mosaic-video-context.service.js`, which wraps `jellyfinRepository.resolveVideoSource`
+  and refuses anything below `MIN_MATCH_SCORE`. Mosaic, the thumbnails and positional
+  processing all go through it.
+- `videos.jellyfin_item_id` and any id in a job spec are provenance at most. Never filter
+  on them (`WHERE jellyfin_item_id IS NOT NULL` hid half a cruise's video), never fetch
+  with a stored one, never treat a NULL one as "no video".
+- An id is fine for the moment between resolving a name and streaming it -- the same
+  request, never stored and reused later.
+
 ## Data migrations
 
 The production database is a scientific record; the umbrella `CLAUDE.md` says what
