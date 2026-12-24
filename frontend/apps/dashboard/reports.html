@@ -18,6 +18,7 @@
   <script src="/shared/vendor/chart.js/chart.umd.js"></script>
   <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
   <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <script src="/apps/dashboard/report-layouts.js"></script>
   <style>
     @media (max-width: 759px) {
       .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -77,6 +78,12 @@
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
     .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
     .tabulator .linkcell { color: var(--cyan-300); cursor: pointer; }
+    /* The report's own look: a white page, black ink, as it would be pasted into Word. */
+    .paper-wrap { margin-bottom: 18px; }
+    .paper-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .paper { background: #fff; color: #000; padding: 28px 32px; border-radius: 4px; max-width: 960px; overflow-x: auto; }
+    .paper [contenteditable] { outline: none; }
+    .paper [contenteditable]:focus { background: #fff8d6; }
   </style>
 </head>
 <body>
@@ -136,6 +143,7 @@
                  <button class="btn sm" type="button" id="linkBtn" title="Copy a link that runs this query again"><i class="bi bi-link-45deg"></i> Link</button></div>
           </div>
           <div id="notes"></div>
+          <div id="paper"></div>
           <div id="visual"></div>
           <div id="table"></div>
         </section>
@@ -148,7 +156,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, last: null, charts: [], grid: null, map: null, opts: {} };
+  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, layout: null, last: null, charts: [], grid: null, map: null, opts: {} };
   const DEFAULTS = { sites: '', pool: 'false', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
 
   async function api(path, json, method) {
@@ -241,7 +249,7 @@
   const groupBy = () => ['g0', 'g1', 'g2'].map((id) => $(id).value).filter(Boolean);
 
   function pickReport(key) {
-    state.report = key; state.preset = null; state.last = null;
+    state.report = key; state.preset = null; state.layout = null; state.last = null;
     drawRail(); drawPresets(); drawOpts(); $('result').hidden = true;
     const r = report(); if (r.presets[0] && !state.picked.size) usePreset(r.presets[0]);
   }
@@ -250,7 +258,7 @@
     const missing = p.projects.filter((n) => !byName.has(n));
     state.picked = new Set(p.projects.map((n) => byName.get(n)).filter(Boolean));
     state.opts = { ...DEFAULTS, ...Object.fromEntries(Object.keys(DEFAULTS).filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) };
-    state.preset = p.name; state.last = null;
+    state.preset = p.name; state.layout = p.layout || null; state.last = null;
     $('cruiseFilter').value = '';
     drawGroups(p.groupBy); drawCruises(); drawPresets(); drawOpts();
     if (!state.picked.size) { showError(new Error(`Not in this database: ${missing.join(', ')}.`)); return; }
@@ -270,6 +278,7 @@
     const u = new URLSearchParams({ report: state.report, projects: b.projects.join(','), groupBy: b.groupBy.join(',') });
     for (const [k, v] of Object.entries(b)) if (!['projects', 'groupBy'].includes(k)) u.set(k, v);
     if (state.preset) u.set('preset', state.preset);
+    if (state.layout) u.set('layout', JSON.stringify(state.layout));
     history.replaceState(null, '', `?${u}`);
     $('runBtn').disabled = true; $('runNote').textContent = 'Running…';
     // Only the latest query is drawn: an older one answering late is dropped.
@@ -281,6 +290,7 @@
       if (out.taxon && !state.opts.taxon) state.opts.taxon = '';
       if (out.line) state.opts.line = String(out.line);
       draw(out); drawOpts();
+      drawPaper(out, b, seq);
       $('runNote').textContent = '';
     } catch (e) { if (seq === state.seq) { showError(e); $('runNote').textContent = ''; } } finally { if (seq === state.seq) $('runBtn').disabled = false; }
   }
@@ -315,6 +325,16 @@
           cellClick: c.link ? (e, cell) => openLink(c.link, cell.getValue()) : undefined })),
       });
     }
+  }
+  // The published report's look, when the preset came from one: it stays while cruises change.
+  async function drawPaper(out, b, seq) {
+    $('paper').innerHTML = '';
+    const L = state.layout; const make = L && window.REPORT_LAYOUTS[L.kind];
+    if (!make) return;
+    try {
+      const el = await make(out, { run: (key, extra) => api(`/${key}`, { ...b, ...extra }) }, L);
+      if (seq === state.seq && el) $('paper').replaceChildren(el);
+    } catch (e) { if (seq === state.seq) showError(e); }
   }
   function openLink(kind, v) {
     if (kind === 'video') window.open('/apps/marp-mosaic-review/inspect.html#' + encodeURIComponent(JSON.stringify({ type: 'show', observationId: v, filters: {} })), 'marp-mosaic-video');
@@ -564,6 +584,7 @@
       state.opts = { ...DEFAULTS };
       for (const k of Object.keys(DEFAULTS)) if (u.has(k)) state.opts[k] = u.get(k);
       state.preset = u.get('preset');
+      try { state.layout = u.get('layout') ? JSON.parse(u.get('layout')) : null; } catch { state.layout = null; }
       drawRail(); drawPresets(); drawGroups((u.get('groupBy') || '').split(',').filter(Boolean)); drawCruises(); drawOpts();
       if (state.picked.size) run(); else if (report().presets[0]) usePreset(report().presets[0]);
     } catch (e) { showError(e); }

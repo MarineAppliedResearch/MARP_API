@@ -94,6 +94,13 @@ const NORTH_COAST_LATER = [...NORTH_COAST, 'CAMPA 2025'];
 const NORTH_COAST_SITES = 'PSG1, PSG2, RR1, RR2, MC1, MC2, SL2, TM1, TM2';
 const CI_SIX = 'Blacksmith, Lingcod, Senorita, Kelp Bass, Pile Perch, California Sheephead';
 
+// How a published table or figure looked, so the page can draw MARP's numbers the same way
+// (frontend/apps/dashboard/report-layouts.js). {first}, {last} and {areas} come from the data.
+const NC_TABLE1 = { kind: 'studyAreas', label: 'Table 1',
+    caption: 'Survey totals for ROV dives at {areas} MPAs and paired reference areas for the {years} sampling {yearsWord}.' };
+const CI_FIGURE25 = { kind: 'yearPanels', label: 'Figure 25', mpa: 'State Marine Reserves', ref: 'Fished Areas',
+    caption: 'Average density of six finfish by year from {first} through {last} for combined sites. State Marine Reserves are {red} and fished areas in {blue}. Anacapa Island sites are not included.' };
+
 /**
  * The reports. `params` are the extra choices each takes; `presets` rerun a published table.
  * `section` places it in the rail.
@@ -109,7 +116,8 @@ const REPORTS = {
         about: 'Sites, lines, km, area, hours, transects and depth of the survey lines.',
         presets: [
             { name: 'Statewide 2014–16 · Table 1', projects: STATEWIDE, groupBy: ['cruise'] },
-            { name: 'North Coast 2017 · Table 1', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], sideBy: 'track' },
+            { name: 'North Coast 2017 · Table 1', projects: NORTH_COAST, groupBy: ['sitegroup', 'side', 'mpa'], sideBy: 'track', layout: NC_TABLE1 },
+            { name: 'North Coast 2025 · Table 1', projects: ['CAMPA 2025'], groupBy: ['sitegroup', 'side', 'mpa'], sites: NORTH_COAST_SITES, sideBy: 'track', layout: NC_TABLE1 },
             { name: 'North Coast: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year', 'sitegroup', 'side'], sites: NORTH_COAST_SITES, sideBy: 'track' },
             { name: 'Channel Islands 2008 · Table 4', projects: ['CIMPA 2008'], groupBy: ['site'] },
             { name: 'North Central Coast 2011 · effort', projects: NCC, groupBy: ['site'] },
@@ -189,8 +197,8 @@ const REPORTS = {
     trend: { section: 'MPA effects', title: 'Trends', icon: 'bi-graph-up', params: ['type', 'level', 'unit', 'source', 'sideBy', 'taxon'],
         about: 'Density by year, MPA and reference shown apart, for one taxon at a time.',
         presets: [
-            { name: 'Channel Islands 2008 · Figure 25 (six finfish)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people' },
-            { name: 'Figure 25 with 2009, 2014 and 2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people' },
+            { name: 'Channel Islands 2008 · Figure 25 (six finfish)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people', layout: CI_FIGURE25 },
+            { name: 'Figure 25 with 2009, 2014 and 2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people', layout: CI_FIGURE25 },
             { name: 'Channel Islands · density by site and year (Figs 12–24)', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009'], groupBy: ['site'], type: 'Fish', sideBy: 'track', source: 'people' },
         ] },
     depthDist: { section: 'Species', title: 'Density by depth', icon: 'bi-water', params: ['type', 'level', 'bin', 'source', 'sideBy'],
@@ -522,7 +530,9 @@ async function effort(p) {
         'sum(extract(epoch FROM l.end_utc - l.start_utc)) / 3600 AS hours',
         'sum(per.m) / nullif(sum(extract(epoch FROM l.end_utc - l.start_utc)), 0) AS speed',
         'sum(per.ft)::int AS fish_transects', 'sum(per.it)::int AS invert_transects',
-        'min(per.dmin) AS depth_min', 'sum(per.dsum) / nullif(sum(per.dn), 0) AS depth_mean', 'max(per.dmax) AS depth_max']).join(', ')}
+        'min(per.dmin) AS depth_min', 'sum(per.dsum) / nullif(sum(per.dn), 0) AS depth_mean', 'max(per.dmax) AS depth_max',
+        // Not shown: it lets a report layout list areas north to south, as the reports do.
+        'avg(l.lat) AS lat']).join(', ')}
           FROM lines l LEFT JOIN per ON per.line_id = l.id ${gby(p.groupBy)} ${oby(p.groupBy)}`, p);
     for (const r of rows) {
         for (const k of ['km', 'usable_km', 'hours', 'depth_min', 'depth_mean', 'depth_max']) r[k] = r1(r[k]);
