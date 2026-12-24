@@ -1655,6 +1655,7 @@
         <button class="btn sm" id="readPicked" ${state.procSel.size ? '' : 'disabled'} title="Read the video of the ticked dives: every line not read yet, one at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: ticked (${state.procSel.size})</button>
         <button class="btn sm" id="readAll" title="Read every line of every dive that has not been read yet; one line at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: whole cruise</button>
         <span class="vidbar" id="cruiseVid" title="Video read, the whole cruise"></span>
+        <button class="btn sm" id="stopVideo" hidden title="Take this cruise's waiting lines off the video reader and stop the line it is reading"><i class="bi bi-stop-circle"></i> Stop reading this cruise</button>
         <span class="small muted" id="videoReader" title="The video reader reads one line at a time, for every cruise: lines asked for with a button first, then those processing queued"></span>
         <span class="muted small" id="runStatus"></span>
         <span class="settings-chips">${v.settings.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key].replace(/ \(.*\)/, ''))} ${x.value}${x.scope?.diveIds?.length ? ` · dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : ' · cruise'}${x.scope?.from ? ' · stretch' : ''}</span>`).join('')}</span>
@@ -1733,6 +1734,12 @@
       body.querySelector(`.pcell[data-dive="${a.dataset.vidOpen}"][data-stage="marks"]`)?.classList.add('picked');
       stagePanel();
     });
+    $('stopVideo').addEventListener('click', act(async () => {
+      if (!confirm("Stop reading this cruise's video? Its waiting lines come off the queue and the line being read stops.")) return;
+      const r = await api(`projects/${state.projectId}/video/stop`, { method: 'POST', json: {} });
+      $('runStatus').textContent = `Stopped: ${r.removed} waiting line${r.removed === 1 ? '' : 's'} taken off${r.stopped ? `, ${r.stopped} stopped` : ''}.`;
+      await refreshVideo();
+    }));
     $('readPicked').addEventListener('click', act(async () => {
       const r = await api(`projects/${state.projectId}/video`, { json: { diveIds: [...state.procSel] } });
       $('runStatus').textContent = videoQueued(r, 'of the ticked dives');
@@ -1761,6 +1768,7 @@
   function drawVideoBars() {
     // The reader itself: what it is reading now, and what waits.
     const rd = state.vid?.reader; const rbox = $('videoReader');
+    if ($('stopVideo')) $('stopVideo').hidden = !(rd && (rd.here || rd.now?.here));
     if (rbox && rd) {
       rbox.innerHTML = !rd.on ? '<i class="bi bi-pause-circle"></i> Video reader is off on this server'
         : `<i class="bi bi-camera-video"></i> Video reader: ${rd.now ? `reading ${rd.now.here ? `<a href="#" data-vid-open="${rd.now.diveId ?? state.vid.dives.find((x) => String(x.dive) === String(rd.now.dive))?.diveId}" title="Show this dive's lines: which are read, which is being read, which wait">dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}</a>` : `${esc(rd.now.project)} dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}`}${rd.now.pct !== null ? ` (${rd.now.pct}%)` : ''}` : 'idle'}`

@@ -304,6 +304,10 @@ module.exports = function registerPositionalRoutes(app) {
         "Every line of every dive with its latest reading: not read, queued, reading, done, none (no forward video) or failed, with how many of its seconds are read. Processing a dive reads its unread lines in the background (R19).",
         step((req) => service.videoOf(id(req.params.projectId, 'projectId'))));
 
+    route('post', 'projects:write', '/api/positional/projects/:projectId/video/stop', "Stop reading a cruise's video",
+        "Its waiting lines are taken off the queue, and its line being read is stopped and kept as stopped (`failed`, 'Stopped before it finished.'). Returns `removed` and `stopped` (the line, or null).",
+        step((req) => service.stopVideoReads(id(req.params.projectId, 'projectId'))));
+
     route('post', 'projects:write', '/api/positional/projects/:projectId/video', 'Read the video for lines, dives or the whole cruise',
         "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background, ahead of lines queued by processing. Returns `queued` (new), `moved` (already waiting, moved to the front) and `reading` (being read now).",
         step(async (req) => {

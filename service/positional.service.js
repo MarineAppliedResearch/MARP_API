@@ -1850,6 +1850,8 @@ const VIDEO_READ = { fps: 10, camera: /fwd/i, size: { maxWidth: 640, maxHeight: 
 // The queue is the table itself: a line waiting to be read is a 'queued' row, so a restart loses
 // nothing but the line being read, which starts again (resumeVideoReads).
 let pumping = false;
+// The line being read now: its row and its worker, so a person can stop it (2026-12-23).
+let reading = { readId: null, worker: null, stopped: false };
 
 /** The dive's forward-camera recordings overlapping a stretch, with the part of each to read. */
 async function recordingsOf(from, to) {
@@ -1873,14 +1875,40 @@ async function recordingsOf(from, to) {
 /** One stretch of a recording read in a worker thread: its frames, on the file-name clock. */
 function readStretch({ url, seekS, durationS, startT }, onProgress) {
     return new Promise((resolve, reject) => {
+        let settled = false;
         const worker = new Worker(path.join(__dirname, 'positional-video-worker.js'),
             { workerData: { url, seekS, durationS, startT, fps: VIDEO_READ.fps, ffmpeg: FFMPEG_PATH } });
+        reading.worker = worker;
         worker.on('message', (m) => {
             if (m.type === 'progress') onProgress?.(m.doneS);
-            else if (m.type === 'done') { resolve(m.frames); worker.terminate(); } else if (m.type === 'error') { reject(new Error(m.message)); worker.terminate(); }
+            else if (m.type === 'done') { settled = true; resolve(m.frames); worker.terminate(); } else if (m.type === 'error') { settled = true; reject(new Error(m.message)); worker.terminate(); }
         });
-        worker.on('error', reject);
+        worker.on('error', (e) => { settled = true; reject(e); });
+        // Ended from outside -- someone stopped the reading -- before it had finished.
+        worker.on('exit', () => { if (!settled) reject(new Error('Stopped before it finished.')); });
     });
+}
+
+/**
+ * Stop reading a cruise's video: its waiting lines are taken off the queue, and the line being
+ * read, if it is the cruise's, is stopped where it is and kept as stopped. Nothing read is stored
+ * from a stopped line; it is read again from its start when asked for again.
+ *
+ * @returns {Promise<{removed: number, stopped: (string|null)}>}
+ */
+async function stopVideoReads(projectId) {
+    await project(projectId);
+    const removed = await q(`DELETE FROM positional_video_reads r USING dives d WHERE d.id = r.dive_id AND d.project_id = :projectId AND r.status = 'queued' RETURNING r.id`, { projectId });
+    const [now] = await q(`SELECT r.id, d.dive_number AS dive, r.line_label AS line FROM positional_video_reads r JOIN dives d ON d.id = r.dive_id
+                            WHERE r.status = 'reading' AND d.project_id = :projectId`, { projectId });
+    if (now && reading.readId === now.id) {
+        reading.stopped = true;
+        await reading.worker?.terminate();
+    } else if (now) {
+        // Being read by another server on this database: marked stopped; that server's read fails.
+        await q(`UPDATE positional_video_reads SET status = 'failed', error = 'Stopped before it finished.', finished_at = NOW() WHERE id = :id RETURNING id`, { id: now.id });
+    }
+    return { removed: removed.length, stopped: now ? `dive ${now.dive} line ${now.line}` : null };
 }
 
 /**
@@ -1904,6 +1932,7 @@ async function readLine(readId) {
     const [row] = await q('SELECT * FROM positional_video_reads WHERE id = :readId', { readId });
     if (!row || row.status !== 'queued') return;
     const did = row.dive_id; const from = secondOf(row.from_utc); const to = secondOf(row.to_utc);
+    reading = { readId, worker: null, stopped: false };
     try {
         await set({ status: 'reading', started_at: new Date(), progress: { doneS: 0, totalS: to - from + 1 } });
         const recs = await recordingsOf(from, to);
@@ -1916,6 +1945,7 @@ async function readLine(readId) {
         const info = [];
         for (const r of recs) {
             const url = await jellyfinRepository.buildTranscodeStreamUrl(r.itemId, VIDEO_READ.size, VIDEO_READ.identity);
+            if (reading.stopped) throw new Error('Stopped before it finished.');
             const frames = await readStretch({ url, seekS: r.from - r.start, durationS: r.to - r.from, startT: r.from }, (doneS) => {
                 set({ progress: { doneS: Math.round(done + doneS), totalS: Math.round(total) } }).catch(() => {});
             });
@@ -1928,6 +1958,7 @@ async function readLine(readId) {
             info.push({ name: r.name, itemId: r.itemId, offsetS, clock: match ? 'matched to the compass' : offsetS ? 'matched on another line' : 'file name', match });
             done += r.to - r.from;
         }
+        if (reading.stopped) throw new Error('Stopped before it finished.');
         await sequelize.transaction(async (t) => {
             await run('DELETE FROM positional_video_motion WHERE dive_id = :did AND second BETWEEN :from AND :to', { did, from, to }, t);
             const rows = [...seconds].map(([second, v]) => ({ second, ...v }));
@@ -2180,6 +2211,7 @@ async function qaProject(projectId) {
 }
 
 module.exports = {
+    stopVideoReads,
     runProgress,
     qaProject,
     StepError, overview, vehicles, saveSetup, importTable, saveRow, deleteRow, addFile, sample, defaultLayout,
