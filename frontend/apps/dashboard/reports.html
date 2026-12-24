@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Test reports</title>
+  <!-- #408: the tables MARE and CDFW's MPA reports print, regenerated from MARP's records.
+       Every query is in the address, so a report can be run again or sent to someone. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link href="/shared/vendor/tabulator/tabulator_midnight.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
+  <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
+  <script src="/shared/vendor/chart.js/chart.umd.js"></script>
+  <style>
+    @media (max-width: 759px) {
+      .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+    }
+    .pad { padding: 16px; }
+    .mb-3 { margin-bottom: 14px; }
+    .lab { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+    .lab i { color: var(--faint); cursor: help; }
+    .msg { padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); margin-bottom: 14px; }
+    .muted { color: var(--muted); }
+    .rail-nav a { grid-template-columns: 24px 1fr; align-items: start; }
+    .rail-nav .hint { display: block; font-size: 11px; color: var(--faint); }
+    /* The query: cruises on the left, grouping and filters beside them. */
+    .query { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 3fr); gap: 16px; }
+    @media (max-width: 900px) { .query { grid-template-columns: 1fr; } }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .presets .btn.on { border-color: var(--cyan-400); color: var(--cyan-300); }
+    .cruises { border: 1px solid var(--hairline-2); border-radius: var(--r-sm); max-height: 230px; overflow: auto; padding: 4px 0; }
+    .cruises label { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; align-items: center; padding: 3px 10px; font-size: 12.5px; cursor: pointer; }
+    .cruises label:hover { background: var(--card-flat); }
+    .cruises .yr { color: var(--faint); font-size: 11px; }
+    .cruise-hd { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+    .cruise-hd .inp { flex: 1; }
+    .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
+    .stack > * + * { margin-top: 10px; }
+    .sel, .inp { width: 100%; }
+    .run { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+    .result-hd { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+    .result-hd .facts { color: var(--muted); font-size: 12px; }
+    .chartbox { position: relative; height: 280px; margin-bottom: 14px; }
+    .chartbox.tall { height: 520px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
+      <div class="rail-sec">Test reports</div>
+      <nav class="rail-nav" id="reports" aria-label="Reports"></nav>
+      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading"><h1 id="pageTitle">Test reports</h1><div class="sub" id="pageSub"></div></div>
+        <div class="tools">
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="content">
+        <div class="msg err" id="error" hidden></div>
+        <section class="panel pad mb-3">
+          <div class="presets" id="presets"></div>
+          <div class="query">
+            <div>
+              <div class="cruise-hd">
+                <input class="inp" id="cruiseFilter" placeholder="Find a cruise" aria-label="Find a cruise">
+                <span class="muted small" id="pickedCount"></span>
+                <button class="linkbtn" type="button" id="clearCruises">Clear</button>
+              </div>
+              <div class="cruises" id="cruises"></div>
+            </div>
+            <div class="stack">
+              <div><label class="lab" for="g0">Group by</label><select class="sel" id="g0"></select></div>
+              <div><label class="lab" for="g1">Then by</label><select class="sel" id="g1"></select></div>
+              <div><label class="lab" for="g2">Then by</label><select class="sel" id="g2"></select></div>
+            </div>
+            <div class="stack">
+              <div><span class="lab">Sites <i class="bi bi-info-circle" title="MPA or reference, from each line's site. Lines with no site are left out when one is picked."></i></span>
+                <div class="seg" id="status"><button type="button" data-v="all" class="on">All</button><button type="button" data-v="MPA">MPA</button><button type="button" data-v="Reference">Reference</button></div></div>
+              <div id="typeBox"><span class="lab">Records</span>
+                <div class="seg" id="type"><button type="button" data-v="Fish" class="on">Fish</button><button type="button" data-v="Invert">Invertebrates</button></div></div>
+              <div><span class="lab">Source <i class="bi bi-info-circle" title="People's records only: observations a model made are left out."></i></span><span class="small">People's records</span></div>
+            </div>
+          </div>
+          <div class="run"><button class="btn primary" type="button" id="runBtn"><i class="bi bi-play-fill"></i> Run</button><span class="muted small" id="runNote"></span></div>
+        </section>
+        <section class="panel pad" id="result" hidden>
+          <div class="result-hd mb-3">
+            <div><h2 id="resultTitle" style="font-size:14.5px;margin:0"></h2><div class="facts" id="resultFacts"></div></div>
+            <div><button class="btn sm" type="button" id="csvBtn"><i class="bi bi-download"></i> CSV</button>
+                 <button class="btn sm" type="button" id="linkBtn" title="Copy a link that runs this query again"><i class="bi bi-link-45deg"></i> Link</button></div>
+          </div>
+          <div class="chartbox" id="chartBox"><canvas id="chart"></canvas></div>
+          <div id="table"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const state = { cat: null, report: 'effort', picked: new Set(), status: 'all', type: 'Fish', preset: null, last: null, chart: null, grid: null };
+
+  async function api(path, json) {
+    const init = { credentials: 'same-origin' };
+    if (json !== undefined) Object.assign(init, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
+    const r = await fetch(`/api/v2/reports${path}`, init);
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  function showError(e) { $('error').textContent = e ? (e.message || String(e)) : ''; $('error').hidden = !e; }
+  const report = () => state.cat.reports.find((r) => r.key === state.report);
+  const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  // ---------------------------------------------------------------- the query, as chosen
+  function drawRail() {
+    $('reports').innerHTML = state.cat.reports.map((r) => `<a href="#" data-r="${r.key}" ${r.key === state.report ? 'aria-current="page"' : ''}>
+        <span class="num"><i class="bi ${r.icon}"></i></span><span>${esc(r.title)}<span class="hint">${r.presets.length} from the reports</span></span></a>`).join('');
+    $('reports').querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); pickReport(a.dataset.r); }));
+  }
+  function drawPresets() {
+    const r = report();
+    $('pageTitle').textContent = r.title;
+    $('pageSub').textContent = r.about;
+    $('presets').innerHTML = r.presets.map((p, i) => `<button type="button" class="btn sm ${state.preset === p.name ? 'on' : ''}" data-i="${i}"><i class="bi bi-file-earmark-text"></i> ${esc(p.name)}</button>`).join('');
+    $('presets').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => usePreset(r.presets[Number(b.dataset.i)])));
+    $('typeBox').hidden = state.report !== 'species';
+  }
+  function drawCruises() {
+    const f = $('cruiseFilter').value.trim().toLowerCase();
+    // Picked cruises first, so a preset's cruises are in sight.
+    const list = state.cat.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || state.picked.has(p.id))
+      .sort((a, b) => Number(state.picked.has(b.id)) - Number(state.picked.has(a.id)));
+    $('cruises').innerHTML = list.map((p) => `<label><input type="checkbox" value="${p.id}" ${state.picked.has(p.id) ? 'checked' : ''}>
+        <span>${esc(p.name)}</span><span class="yr">${esc(String(p.first).slice(0, 4))} · ${p.lines} lines</span></label>`).join('') || '<div class="muted small pad">No cruise matches.</div>';
+    $('cruises').querySelectorAll('input').forEach((c) => c.addEventListener('change', () => {
+      const id = Number(c.value); if (c.checked) state.picked.add(id); else state.picked.delete(id);
+      state.preset = null; drawPresets(); $('pickedCount').textContent = `${state.picked.size} picked`;
+    }));
+    $('pickedCount').textContent = `${state.picked.size} picked`;
+  }
+  function drawGroups(groupBy = []) {
+    const opts = (v) => `<option value="">—</option>${state.cat.groups.map((g) => `<option value="${g.key}" ${g.key === v ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}`;
+    ['g0', 'g1', 'g2'].forEach((id, i) => { $(id).innerHTML = opts(groupBy[i]); });
+  }
+  function setSeg(id, v) { $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); }
+  const groupBy = () => ['g0', 'g1', 'g2'].map((id) => $(id).value).filter(Boolean);
+
+  function pickReport(key) {
+    state.report = key; state.preset = null;
+    drawRail(); drawPresets(); $('result').hidden = true;
+  }
+  function usePreset(p) {
+    const byName = new Map(state.cat.projects.map((x) => [x.name, x.id]));
+    const missing = p.projects.filter((n) => !byName.has(n));
+    state.picked = new Set(p.projects.map((n) => byName.get(n)).filter(Boolean));
+    state.status = p.status || 'all'; setSeg('status', state.status);
+    state.type = p.type || 'Fish'; setSeg('type', state.type);
+    state.preset = p.name;
+    $('cruiseFilter').value = '';
+    drawGroups(p.groupBy); drawCruises(); drawPresets();
+    if (missing.length) { showError(new Error(`Not in this database: ${missing.join(', ')}.`)); return; }
+    run();
+  }
+
+  // ---------------------------------------------------------------- running it
+  async function run() {
+    showError(null);
+    const body = { projects: [...state.picked], groupBy: groupBy(), status: state.status, type: state.type };
+    const p = new URLSearchParams({ report: state.report, projects: body.projects.join(','), groupBy: body.groupBy.join(','), status: body.status, type: body.type });
+    if (state.preset) p.set('preset', state.preset);
+    history.replaceState(null, '', `?${p}`);
+    $('runBtn').disabled = true; $('runNote').textContent = 'Running…';
+    try {
+      const out = await api(`/${state.report}`, body);
+      state.last = out; draw(out);
+      $('runNote').textContent = '';
+    } catch (e) { showError(e); $('runNote').textContent = ''; } finally { $('runBtn').disabled = false; }
+  }
+  const fmt = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : v);
+  const rowLabel = (out, r) => (out.chart.label ? r[out.chart.label]
+    : out.columns.filter((c) => /^g\d$/.test(c.key)).map((c) => r[c.key]).join(' · ') || 'All');
+
+  function draw(out) {
+    $('result').hidden = false;
+    const names = new Map(state.cat.projects.map((x) => [x.id, x.name]));
+    const cruises = out.query.projects.map((id) => names.get(id)).filter(Boolean);
+    $('resultTitle').textContent = state.preset || `${report().title}: ${cruises.length > 3 ? `${cruises.length} cruises` : cruises.join(', ')}`;
+    $('resultFacts').textContent = [`${out.rows.length} rows`, `${out.seconds} s`, out.query.status !== 'all' ? `${out.query.status} sites only` : null,
+      state.report === 'species' ? (out.query.type === 'Fish' ? 'fish' : 'invertebrates') : null, "people's records"].filter(Boolean).join(' · ');
+    if (state.grid) state.grid.destroy();
+    state.grid = new Tabulator($('table'), {
+      data: out.rows, layout: 'fitDataStretch', maxHeight: '62vh', placeholder: 'Nothing matches.',
+      columns: out.columns.map((c) => ({ title: c.label, field: c.key, headerTooltip: c.tip || c.label,
+        hozAlign: c.num ? 'right' : 'left', sorter: c.num ? 'number' : 'string', formatter: (cell) => esc(fmt(cell.getValue())) })),
+    });
+    drawChart(out);
+  }
+  function drawChart(out) {
+    if (state.chart) state.chart.destroy();
+    const ch = out.chart; const box = $('chartBox');
+    const rows = ch.top ? out.rows.slice(0, ch.top) : out.rows;
+    box.hidden = !rows.length || rows.length > 60;
+    box.classList.toggle('tall', ch.type === 'hbar');
+    if (box.hidden) return;
+    const colours = [tok('--cyan-400'), tok('--violet-400'), tok('--amber-300'), tok('--green-400')];
+    const grid = tok('--hairline-2') || 'rgba(255,255,255,.08)';
+    const text = tok('--muted') || '#9ab';
+    state.chart = new Chart($('chart'), {
+      type: 'bar',
+      data: { labels: rows.map((r) => rowLabel(out, r)),
+        datasets: ch.series.map((s, i) => ({ label: s.label, data: rows.map((r) => r[s.key]), backgroundColor: colours[i % colours.length], borderRadius: 3 })) },
+      options: { responsive: true, maintainAspectRatio: false, indexAxis: ch.type === 'hbar' ? 'y' : 'x',
+        plugins: { legend: { display: ch.series.length > 1, labels: { color: text } } },
+        scales: { x: { stacked: ch.type === 'stacked', ticks: { color: text }, grid: { color: grid } },
+                  y: { stacked: ch.type === 'stacked', ticks: { color: text }, grid: { color: grid }, max: ch.type === 'stacked' ? 100 : undefined } } },
+    });
+  }
+
+  // ---------------------------------------------------------------- out of the page
+  $('csvBtn').addEventListener('click', () => {
+    const out = state.last; if (!out) return;
+    const cell = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const csv = [out.columns.map((c) => cell(c.label)).join(','), ...out.rows.map((r) => out.columns.map((c) => cell(r[c.key])).join(','))].join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `${(state.preset || report().title).replace(/[^\w]+/g, '-').toLowerCase()}.csv`;
+    a.click(); URL.revokeObjectURL(a.href);
+  });
+  $('linkBtn').addEventListener('click', async () => { await navigator.clipboard.writeText(location.href); $('linkBtn').innerHTML = '<i class="bi bi-check2"></i> Copied'; setTimeout(() => { $('linkBtn').innerHTML = '<i class="bi bi-link-45deg"></i> Link'; }, 1500); });
+  $('runBtn').addEventListener('click', run);
+  $('cruiseFilter').addEventListener('input', drawCruises);
+  $('clearCruises').addEventListener('click', () => { state.picked.clear(); state.preset = null; drawCruises(); drawPresets(); });
+  ['g0', 'g1', 'g2'].forEach((id) => $(id).addEventListener('change', () => { state.preset = null; drawPresets(); }));
+  $('status').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.status = b.dataset.v; setSeg('status', state.status); state.preset = null; drawPresets(); });
+  $('type').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.type = b.dataset.v; setSeg('type', state.type); state.preset = null; drawPresets(); });
+
+  (async () => {
+    try {
+      state.cat = await api('');
+      const u = new URLSearchParams(location.search);
+      if (u.get('report') && state.cat.reports.some((r) => r.key === u.get('report'))) state.report = u.get('report');
+      state.picked = new Set((u.get('projects') || '').split(',').map(Number).filter(Boolean));
+      state.status = u.get('status') || 'all'; setSeg('status', state.status);
+      state.type = u.get('type') || 'Fish'; setSeg('type', state.type);
+      state.preset = u.get('preset');
+      drawRail(); drawPresets(); drawGroups((u.get('groupBy') || 'cruise').split(',').filter(Boolean)); drawCruises();
+      if (state.picked.size) run();
+    } catch (e) { showError(e); }
+  })();
+  </script>
+</body>
+</html>
