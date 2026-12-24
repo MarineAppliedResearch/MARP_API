@@ -125,7 +125,7 @@ async function saveSetup(projectId, { vehicleId, utmZone }, userId) {
 
 const vehicles = () => q(`SELECT v.id, v.name,
     COALESCE((SELECT json_agg(json_build_object('id', vv.id, 'name', vv.name, 'from', vv.effective_from,
-        'mid', vv.width_midscreen, 'bottom', vv.width_bottomscreen) ORDER BY vv.effective_from NULLS FIRST)
+        'mid', vv.width_midscreen, 'bottom', vv.width_bottomscreen, 'lasers', vv.laser_spacing_m) ORDER BY vv.effective_from NULLS FIRST)
       FROM vehicle_versions vv WHERE vv.vehicle_id = v.id), '[]') AS versions
     FROM vehicles v ORDER BY v.name`);
 
