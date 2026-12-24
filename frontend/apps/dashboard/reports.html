@@ -149,7 +149,7 @@
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const state = { cat: null, report: 'headline', picked: new Set(), preset: null, last: null, charts: [], grid: null, map: null, opts: {} };
-  const DEFAULTS = { sites: '', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
+  const DEFAULTS = { sites: '', pool: 'false', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
 
   async function api(path, json, method) {
     const init = { credentials: 'same-origin' };
@@ -186,6 +186,7 @@
     minDensity: () => inp('minDensity', 'Minimum density (per 100 m²)', 'number', '0.01', 'The Channel Islands reports listed taxa at 0.05 or more.'),
     c: () => inp('c', 'Constant c in ln((MPA+c)/(ref+c))', 'number', '0.001', 'Keeps a zero from making the ratio infinite.'),
     bin: () => inp('bin', 'Bin size (m or cm)', 'number', '1'),
+    pool: () => seg('pool', 'MPA and reference', [['false', 'Apart'], ['true', 'Together']], 'Together, as the North Coast report\'s size figures show them.'),
     l50: () => inp('l50', 'Length at 50% maturity (cm)', 'number', '0.1', 'Leave empty to use the North Coast 2017 report\'s value for the taxon, where it gives one.'),
     a: () => inp('a', 'a (W = a·L^b)', 'number', 'any', 'Grams and centimetres; FishBase lists a and b per species.'),
     b: () => inp('b', 'b', 'number', 'any'),
@@ -284,6 +285,7 @@
     } catch (e) { if (seq === state.seq) { showError(e); $('runNote').textContent = ''; } } finally { if (seq === state.seq) $('runBtn').disabled = false; }
   }
   const fmt = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 3 }) : v);
+  // pool comes back from the address as text; the server takes true or false.
   const groupLabel = (out, r) => out.columns.filter((c) => /^g\d$/.test(c.key)).map((c) => r[c.key]).join(' · ');
 
   function draw(out) {
@@ -309,7 +311,7 @@
         data: out.rows, layout: 'fitDataStretch', maxHeight: '62vh', placeholder: 'Nothing matches.',
         columns: out.columns.map((c) => ({ title: c.label, field: c.key, headerTooltip: c.tip || c.label, hozAlign: c.num ? 'right' : 'left',
           sorter: c.num ? 'number' : 'string',
-          formatter: c.link ? (cell) => `<span class="linkcell">${c.link === 'video' ? '<i class="bi bi-play-btn"></i> Video' : '<i class="bi bi-activity"></i> Profile'}</span>` : (cell) => esc(fmt(cell.getValue())),
+          formatter: c.link ? (cell) => `<span class="linkcell">${c.link === 'video' ? '<i class="bi bi-play-btn"></i> Video' : '<i class="bi bi-activity"></i> Profile'}</span>` : (cell) => esc(c.plain ? String(cell.getValue() ?? '') : fmt(cell.getValue())),
           cellClick: c.link ? (e, cell) => openLink(c.link, cell.getValue()) : undefined })),
       });
     }

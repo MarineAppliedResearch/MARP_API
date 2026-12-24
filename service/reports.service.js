@@ -211,12 +211,12 @@ const REPORTS = {
             { name: 'Copper Rockfish · statewide 2014–16 by cruise', projects: STATEWIDE, groupBy: ['cruise', 'side'], type: 'Fish', taxon: 'Copper Rockfish', source: 'people' },
             { name: 'Lingcod · North Coast by site', projects: NORTH_COAST, groupBy: ['sitegroup', 'side', 'year'], type: 'Fish', taxon: 'Lingcod', sideBy: 'track', source: 'people' },
         ] },
-    sizeFreq: { section: 'Size', title: 'Size frequency', icon: 'bi-bar-chart', params: ['taxon', 'bin', 'l50', 'source', 'sideBy'],
+    sizeFreq: { section: 'Size', title: 'Size frequency', icon: 'bi-bar-chart', params: ['taxon', 'bin', 'l50', 'pool', 'source', 'sideBy'],
         about: 'Percent of fish in each size bin, MPA and reference, with the length at 50% maturity.',
         presets: [
-            { name: 'North Coast 2017 · Figure 36 (Copper)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Copper Rockfish', bin: 5, sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 36 (Copper)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Copper Rockfish', bin: 5, pool: true, sideBy: 'track', source: 'people' },
             { name: 'Copper: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], taxon: 'Copper Rockfish', bin: 5, sites: NORTH_COAST_SITES, sideBy: 'track', source: 'people' },
-            { name: 'North Coast 2017 · Figure 41 (Lingcod)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Lingcod', bin: 5, sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 41 (Lingcod)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Lingcod', bin: 5, pool: true, sideBy: 'track', source: 'people' },
             { name: 'Lingcod: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], taxon: 'Lingcod', bin: 5, sites: NORTH_COAST_SITES, sideBy: 'track', source: 'people' },
             { name: 'North Coast 2017 · Figure 35 (Canary)', projects: NORTH_COAST, groupBy: [], taxon: 'Canary Rockfish', bin: 5, sideBy: 'track', source: 'people' },
         ] },
@@ -298,6 +298,7 @@ const PARAMS = {
     line: (v) => (v === undefined || v === null || v === '' ? null : Number(v)),
     // Site codes to keep ("PSG1, PSG2") or, with a minus, to leave out ("-AI1, -AI3").
     sites: (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean),
+    pool: (v) => v === true || v === 'true',
 };
 function bad(message) { throw new ReportError(message); }
 function num(v, dflt, lo, hi, name) {
@@ -863,7 +864,7 @@ async function trend(p) {
         .map((r) => ({ ...r, mean: r3(r.mean), se: r3(r.se), fo: r1(r.fo) }))
         .sort((a, b) => picked.indexOf(a.taxon) - picked.indexOf(b.taxon) || a.year - b.year || String(a.side).localeCompare(String(b.side)));
     return {
-        columns: [...groupColumns(p.groupBy), ncol('year', 'Year'), col('side', 'MPA or reference'), col('taxon', 'Taxon'), ncol('units', 'Units'),
+        columns: [...groupColumns(p.groupBy), ncol('year', 'Year', { plain: true }), col('side', 'MPA or reference'), col('taxon', 'Taxon'), ncol('units', 'Units'),
             ncol('mean', 'Mean per 100 m²'), ncol('se', 'SE'), ncol('fo', '% present')],
         rows: out, taxa, taxon,
         chart: { type: 'trend', x: 'year', series: 'side', value: 'mean', error: 'se' },
@@ -970,9 +971,11 @@ async function sizeFreq(p) {
     const taxaRows = await q(`WITH ${linesSql(P)}, ${obsSql(P)} SELECT taxon, count(size)::int AS n FROM obs0 WHERE size IS NOT NULL GROUP BY 1 ORDER BY 2 DESC`, P);
     const taxa = taxaRows.map((r) => r.taxon);
     const taxon = p.taxon || taxa[0];
+    // MPA and reference apart, or pooled as the North Coast report's size figures pool them.
+    const side = p.pool ? "'MPA and reference'" : 'l.side';
     const rows = await q(`WITH ${linesSql(P)}, ${obsSql(P)}
-        SELECT ${gsel(P.groupBy).concat(['l.side', 'floor(l.size / :bin) * :bin AS bin', 'sum(l.n)::int AS n']).join(', ')}
-          FROM obs0 l WHERE l.taxon = :taxon AND l.size IS NOT NULL ${gby(P.groupBy, ['l.side', 'floor(l.size / :bin) * :bin'])}`, { ...P, taxon });
+        SELECT ${gsel(P.groupBy).concat([`${side} AS side`, 'floor(l.size / :bin) * :bin AS bin', 'sum(l.n)::int AS n']).join(', ')}
+          FROM obs0 l WHERE l.taxon = :taxon AND l.size IS NOT NULL ${gby(P.groupBy, [...(p.pool ? [] : [side]), 'floor(l.size / :bin) * :bin'])}`, { ...P, taxon });
     const trait = p.l50 ? { l50_cm: p.l50, source: 'as given' } : L50[taxon] ? { l50_cm: L50[taxon][0], source: `${L50[taxon][1]}, as cited by the North Coast 2017 report` } : null;
     const tot = new Map();
     const key = (r) => [...p.groupBy.map((_, i) => r[`g${i}`]), r.side].join('\u0001');
