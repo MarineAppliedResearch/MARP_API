@@ -144,13 +144,23 @@ async function diveId(projectId, dive, t, create = false, vehicleId = null) {
  * updates it, a new one is added. Nothing is saved when any row cannot be read.
  */
 /**
- * A site as a dive log writes it, matched to MARP's sites by code: case, spaces and hyphens do
- * not count, so "PSG-2" is PSG2. Exactly one match or none -- never a guess.
+ * A site as a dive log writes it, matched to MARP's sites by code: case, spaces, hyphens and
+ * underscores do not count, so "PSG-2" is PSG2. A code no site has is a new site, added with the
+ * code as written (Isaac, 2026-12-23); one that matches two sites is left out -- never a guess.
+ *
+ * @param {Set<string>} [created] - Collects the codes added.
+ * @returns {Promise<number|null>} null when it matches more than one site.
  */
-async function siteIdOf(text, t) {
-    if (!text) return null;
-    const found = await q(`SELECT id FROM sites WHERE upper(regexp_replace(code, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(:s, '[^A-Za-z0-9]', '', 'g')) LIMIT 2`, { s: text }, t);
-    return found.length === 1 ? found[0].id : null;
+async function siteIdOf(text, t, created = null) {
+    const code = String(text ?? '').trim();
+    if (!code) return null;
+    const found = await q(`SELECT id FROM sites WHERE upper(regexp_replace(code, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(:s, '[^A-Za-z0-9]', '', 'g')) LIMIT 2`, { s: code }, t);
+    if (found.length === 1) return found[0].id;
+    if (found.length > 1) return null;
+    const [row] = await q(`INSERT INTO sites (code, name, created_at, updated_at) VALUES (:code, :code, NOW(), NOW())
+                           ON CONFLICT (code) DO UPDATE SET updated_at = sites.updated_at RETURNING id`, { code }, t);
+    created?.add(code);
+    return row.id;
 }
 
 /** A dive's site, and its lines' that have none of their own or had the dive's old one. */
@@ -168,9 +178,10 @@ async function importTable(projectId, kind, text, options = {}) {
     const vehicleId = setup?.vehicle_id ?? null;
     const missing = [];
     const unmatched = new Set();
+    const created = new Set();
     await sequelize.transaction(async (t) => {
         for (const r of rows) {
-            const siteId = r.site ? await siteIdOf(r.site, t) : null;
+            const siteId = r.site ? await siteIdOf(r.site, t, created) : null;
             if (r.site && !siteId) unmatched.add(r.site);
             if (kind === 'dives') {
                 const id = await diveId(projectId, r.dive, t, true, vehicleId);
@@ -201,7 +212,7 @@ async function importTable(projectId, kind, text, options = {}) {
         if (missing.length) throw new StepError(`Nothing was saved: these are not in the project yet -- ${[...new Set(missing)].join(', ')}. Add the ${kind === 'stops' ? 'lines' : 'dives'} first.`);
     });
     if (kind !== 'stops') await linkSessions(projectId);
-    return { saved: rows.length, problems: [], unmatchedSites: [...unmatched] };
+    return { saved: rows.length, problems: [], unmatchedSites: [...unmatched], createdSites: [...created] };
 }
 
 /**
@@ -221,6 +232,7 @@ async function linkSessions(projectId) {
  * row is added; an existing one (by id) is changed in place, so a dive keeps its positions.
  */
 async function saveRow(projectId, kind, row, id = null) {
+    let createdSites = [];
     const header = { dives: 'Dive,Site,BDate,BTC,EDate,ETC,Notes', lines: 'Dive,Line,Site,BDate,BTC,EDate,ETC,Do Not Process,Notes', stops: 'Dive,Line,Type,BDate,BTC,EDate,ETC,Notes' }[kind];
     if (!header) throw new StepError('A row is a dive, a line or a stop.');
     const cells = { dives: [row.dive, row.site, row.startDate, row.startTime, row.endDate, row.endTime, row.notes],
@@ -237,8 +249,10 @@ async function saveRow(projectId, kind, row, id = null) {
                                 WHERE id = :id AND project_id = :projectId RETURNING id`, { id, projectId, ...r });
         if (!hit) throw new StepError('There is no such dive in this project.', 404);
         if (r.site) {
-            const siteId = await siteIdOf(r.site);
+            const created = new Set();
+            const siteId = await siteIdOf(r.site, undefined, created);
             if (!siteId) return { saved: 1, problems: [], unmatchedSites: [r.site] };
+            if (created.size) createdSites = [...created];
             await sequelize.transaction((t) => setDiveSite(id, siteId, t));
         }
     } else if (kind === 'lines') {
@@ -249,8 +263,10 @@ async function saveRow(projectId, kind, row, id = null) {
         { id, projectId, did, line: r.line, start: r.start, end: r.end, dnp: r.doNotProcess, notes: r.notes });
         if (!hit) throw new StepError('There is no such line in this project.', 404);
         if (r.site) {
-            const siteId = await siteIdOf(r.site);
+            const created = new Set();
+            const siteId = await siteIdOf(r.site, undefined, created);
             if (!siteId) return { saved: 1, problems: [], unmatchedSites: [r.site] };
+            if (created.size) createdSites = [...created];
             await run('UPDATE transects SET site_id = :siteId WHERE id = :id', { id, siteId });
         }
     } else {
@@ -265,7 +281,7 @@ async function saveRow(projectId, kind, row, id = null) {
         if (!hit) throw new StepError('There is no such stop in this project.', 404);
     }
     if (kind !== 'stops') await linkSessions(projectId);
-    return { saved: 1, problems: [] };
+    return { saved: 1, problems: [], createdSites };
 }
 const csvCell = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 

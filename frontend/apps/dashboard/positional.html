@@ -838,7 +838,8 @@
         return;
       }
       // Site codes no site has are told, after the table is shown again.
-      state.siteNote = r.unmatchedSites?.length ? `Saved. No site has the code ${r.unmatchedSites.map((s) => `"${s}"`).join(', ')}, so ${r.unmatchedSites.length === 1 ? 'that one is' : 'those are'} left without a site.` : null;
+      state.siteNote = [r.createdSites?.length ? `Saved. New sites added: ${r.createdSites.join(', ')}.` : '',
+        r.unmatchedSites?.length ? `${r.unmatchedSites.map((s) => `"${s}"`).join(', ')} matches more than one site, so ${r.unmatchedSites.length === 1 ? 'it is' : 'they are'} left without a site.` : ''].filter(Boolean).join(' ') || null;
       // The next dropped table, if any, follows on its own tab.
       if (state.tableQueue?.[0]?.kind === state.table) state.tableQueue.shift();
       if (state.tableQueue?.length) state.table = state.tableQueue[0].kind;
@@ -882,7 +883,8 @@
           r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: { ...asRow(d), pastMidnight: true } });
         }
         if (r.problems?.length) { cell.restoreOldValue(); $('rowResult').innerHTML = `Not saved:${problemsList(r.problems)}`; return; }
-        $('rowResult').innerHTML = r.unmatchedSites?.length ? `Saved, but no site has the code ${r.unmatchedSites.map((s) => `"${esc(s)}"`).join(', ')}: its site is left as it was.` : 'Saved.';
+        $('rowResult').innerHTML = r.createdSites?.length ? `Saved. New site added: ${r.createdSites.map(esc).join(', ')}.`
+          : r.unmatchedSites?.length ? `Saved, but ${r.unmatchedSites.map((s) => `"${esc(s)}"`).join(', ')} matches more than one site: its site is left as it was.` : 'Saved.';
         await refresh();
       } catch (e) { cell.restoreOldValue(); $('rowResult').textContent = ''; throw e; }
     }));
