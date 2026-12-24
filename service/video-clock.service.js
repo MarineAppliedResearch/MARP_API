@@ -9,6 +9,9 @@
  *   clock burnt into a frame, or by typing it. The time in the file name
  *   (`20210614_164041_Fwd.mp4` -> 2021-06-14 16:40:41 UTC) is *offered* as the suggestion,
  *   never applied on its own. A video with no clock keeps video-position times, and says so.
+ *   One exception, approved for #405: finding a dive's recordings applies the name's time to a
+ *   camera recording that has no clock, as set by whoever processed the dive or pressed Find.
+ *   It never replaces a clock.
  * - **Setting it corrects every observation in that video**, in every session: `observed_at`
  *   becomes start + position, and the clock time (`actualPosition`, and `tc`, `frame`,
  *   `etc` where they still follow from it) becomes the time of day of that moment. Positions

@@ -1,226 +1,361 @@
 ---
-task: MarineAppliedResearch/MARP_API#393
+task: MarineAppliedResearch/MARP_API#405
 repos: [MARP_API]
-status: implementing
+status: design
 needs: []
 ---
 
 ## Goal
 
-MARP holds the ROV's position and sensor record for every dive, one reading per second,
-beside the annotations made from that dive's video. CAMPA and the Gulf projects (SALT,
-MERCI) use the same tables. The position data already processed for CAMPA 2024, CAMPA 2025
-and SALT/MERCI loads through a checked-in loader, so the same steps run on the testing
-database now and on production later.
+A biologist can do positional processing inside MARP. On a positional processing dashboard
+they upload a cruise's raw ROV files and are guided through the steps that today are done
+with the standalone Python scripts (`PositionalProcessingScript` 5.8), ArcMap and Access:
+reading the files, fixing what was recorded wrong, processing, cleaning tracking errors on
+MARP's own dive map, and checking the result. Every step is recorded (what ran, with which
+settings, which corrections and cleaning decisions, who and why), so when a step later turns
+out to be wrong it can be fixed and everything after it is recalculated, and the
+observations placed on the track move with it.
 
-The findings behind the structure, tested against the data, are in #393.
+Beagle is the only vehicle built now. The client deliverable (positions with habitat per
+second, usable area, subunits and site details) comes later and is not part of this task.
 
 ## Requirements
 
-- **R1** — Sites, and the areas they belong to (region, locality, location, MPA group,
-  implementation region, long-term region), are tables. A site can belong to more than one
-  area; implementation year is stored on the implementation region.
-- **R2** — Vehicles, dives and transects are tables. A transect belongs to one dive and one
-  site; a dive has a site only when it has no transects.
-- **R3** — Stops, pulls, offs and samples are rows in `transect_segments`, one row per
-  type; a combined type in the source (`Pull/Off`) becomes one row per type.
-- **R4** — `position_samples` holds one row per dive per second (UTC), with every
-  navigation and sensor reading the sources carry, stored as recorded, plus a marker for a
-  bad reading.
-- **R5** — Every loaded row records the import it came from (file, checksum) and, where the
-  source has one, the source row's id.
-- **R6** — Sessions link to their transect: by project + dive + line first, then by the
-  time of their observations for those that do not match. What still does not match is
-  reported, not guessed.
-- **R7** — The duplicate projects are merged: `CAMPA-2025`, `CAMPA 2025` and `2025 CAMPA`
-  become one project named `CAMPA 2025`; `Salt 4` merges into `SALT 4`. The old names stay
-  on record, and the merge reverses.
-- **R8** — The loader is dry by default, writes only with `--apply`, and can run twice
-  without duplicating anything.
-- **R9** — The loaded counts match the source files.
-- **R10** — *Experimental (asked for 2026-12-15).* A **Dive map** page in the dashboard app
-  draws a project's dives and transects on a Leaflet map: pick a project, see every dive's
-  track; pick a dive, see its track with each transect drawn over it and its sites.
-- **R11** — Read-only API routes serve it: projects that have dives, a project's dives with
-  their transects, a dive's or a project's track as GeoJSON, thinned to one point every
-  *n* seconds so a whole cruise draws in one request, and a dive's observations placed on its track.
-- **R12** — The routes read only; they change nothing.
-- **R13** — Three more files load through the same loader: `MBNMS2013.mdb`, `NOAA_EXPRESS_2018_Submit.mdb`,
-  `OCNMS_2019_submit.mdb`. A project the file names that MARP does not have is created by the loader.
-- **R14** — A transect can sit inside a *line*: a longer pass on the same dive (NOAA Express, OCNMS). A line
-  that runs across dives is one line pass per dive, sharing its name. Sessions link to transects, never to a
-  line.
-- **R15** — CTD readings are their own table, one row per dive per second, with the CTD's own depth and
-  temperature beside the ROV's.
-- **R16** — Wrong positions are corrected: OCNMS 2019's latitude and longitude are recalculated from its UTM
-  coordinates in zone 10. The file's values stay recoverable from the stored easting and northing, and the
-  correction is written on the import.
-
-- **R17** — *Asked for 2026-12-15.* Every Access file in the biologists' folder imports through one
-  command, driven by a checked-in manifest that names each file's layout and project(s), or why it is
-  skipped. A file the manifest does not know is reported, never guessed at; a file whose checksum has
-  changed since it was imported is reported.
-- **R18** — The archived surveys load their positions, CTD, lines, stops and pulls and sites into the same
-  tables: CCMPA 2007, 2008, 2009; CIAP 2014A, 2014B, 2014C, 2015D, 2016E; NCMPA 2014 and 2015 (one file,
-  split by its `Project` column).
-- **R19** — *Asked for 2026-12-15: "import all observations as well! that is kinda the point".* Their
-  observations load as MARP sessions and observations: fish, invertebrates, habitat, and invertebrate
-  patches. One session per project, dive, line, kind and processor, linked to its transect. Also CIMPA
-  2005 and 2006 invertebrates, the CIMPA gorgonian video (2005-2014), SALT 2 and SALT 3's fish and
-  invertebrates and SALT 2's substrate, from the Gulf file; nothing MARP already has.
-- **R20** — An observation's species is matched by its code in its kind's MARP species list, then by
-  common name in that list (codes renumbered since); one still unmatched keeps the file's code and name
-  with no species link. The file's own code is kept either way.
-- **R21** — Each observation's real time is stored (`observed_at`, UTC) from the file's seconds.
-- **R22** — Each observation records the file and source row it came from, and a second run adds nothing.
-- **R23** — The import data is never published: no data in a commit or a GitHub release. Production gets
-  the export copied to the server privately and runs the same command.
+- **R1** — A positional processing dashboard, per project, takes a biologist through the
+  steps in order: upload, map columns, corrections, check the dive/line/stop tables,
+  process, clean on the map, QA/QC checks, done. Each step shows what it needs and whether
+  it is complete.
+- **R1a** — The dashboard explains itself. A tutorial mode gives interactive instructions: it shows a
+  biologist what to do next on each step and where on the page to do it, for someone with no AI and
+  no manual to hand.
+- **R2** — Upload accepts a cruise's Beagle files: OSD (one per day, so a dive can span two),
+  SM (one per dive) and Hypack raw. Each file's name and SHA-256 are recorded.
+- **R3** — Uploaded files are kept in rotating storage holding the last few cruises (a
+  setting on the admin dashboard) and backed up to Cloudfish, through one storage interface that can later point at
+  a MARP file server. If a redo needs files that have rotated out, MARP asks for them.
+- **R4** — Reading the files is a step of its own: the readings are stored in the database
+  exactly as recorded, each pointing at its file. Redoing any later step works from the
+  stored readings and never needs the files; only redoing the read itself does.
+- **R5** — Inputs are set up per vehicle, so another ROV can be added later without changing
+  the processing. Screen-width constants belong to a vehicle version with the date it took
+  effect (Beagle: 0.85 / 0.51 until July 2024, 1.18 / 0.71 since).
+- **R6** — A person maps the columns of each file layout (which field is time, X, Y, depth,
+  heading, temperature...), and the mapping is recorded. Layouts differ between cruises and
+  even between dives. CTD fields (conductivity, TDS, salinity, specific gravity, DO, O2
+  saturation) are optional; the mapping says which field is temperature.
+  The starting mapping is the cruise's 5.8 header config file (`OSD_HEADER_CONFIG.txt`,
+  `SM_HEADER_CONFIG.txt`) when there is one, otherwise 5.8's own; the biologist changes it from there.
+- **R7** — Each dive's position and sensor readings come from SM and OSD. When either was not
+  recorded, or is broken, they are rebuilt from the Hypack raw files (ROV fixes, `POS 1`, and the
+  OSD sentences, `MSG 2 $PDOEC`). The source is chosen per dive, per stretch of a dive and per
+  file, and per reading as well as for the position (heading from the SM log's compass while
+  depth stays from OSD, for example); sources can be combined within one dive. Where the source
+  changes partway through a dive, any jump at the seam is left as it is and shown, and the
+  biologist decides (2026-12-22). The source used for every second is recorded.
+- **R8** — Fixing the data is general, not a list of named corrections (2026-12-22). Data
+  arrives broken in ways nobody can list in advance, and a biologist who cannot fix something
+  in MARP takes the data out, it never comes back, and the provenance is lost. So anything a
+  biologist would leave MARP to do, they can do inside MARP, recorded. Fixes are steps on a
+  dive, each with who, when and why, applied in order every time the dive is processed; the
+  stored readings are never altered. A fix works on any source (SM, OSD, Hypack raw, the
+  processed result) and any column, and is one of:
+  - **find rows** by a rule on any column, including comparisons with neighbouring readings
+    (moved more than N m in a second, unchanged for N seconds, outside a range);
+  - **change columns** with a formula that can use other columns, the readings either side, or
+    another source at the same second (a clock shift, heading + 30 wrapping at 360);
+  - **mark rows bad and fill** them by interpolation, holding the last good value, or smoothing;
+  - **choose the source** for a stretch (R7);
+  - **edit cells** by hand;
+  - **add or delete rows**, including cropping the start or end of a dive;
+  - **replace a stretch from a file**, so a stretch rebuilt outside MARP comes back as one step,
+    shown against what it replaces.
+  A fix that selects rows by a rule finds them again on every run; each run records what every
+  fix changed, and warns when a fix catches a different number of rows than the run before
+  (2026-12-22). Editing a fix keeps the old version; a run records the versions it used.
+  Today's clock correction (a file or dive's time offset) becomes one of these.
+- **R8a** — Saved queries for a project, built in a designer like Access's rather than typed
+  as SQL (2026-12-22). They are stored as definitions that MARP turns into SQL itself, limited
+  to the one project and to a fixed list of functions, so they are safe to run again on every
+  reprocess. Three kinds: look-up queries (tables, columns, conditions, sorting, totals per
+  line or dive, joins between the project's tables; they change nothing); fix queries (a
+  look-up plus one of R8's actions, saved as a step); and checks (a look-up with an
+  expectation, such as "no rows", run after every reprocess and reported with R15's).
+- **R8b** — A column mapping (R6) can be set for a single file as well as for a cruise, for a
+  file whose columns are out of place (a 2014 dive's SM had Y and heading swapped).
+- **R9** — The dive, line and stop/pull/off tables are MARP's own dives, transects and
+  transect segments. Processing reads its crop windows and labels from them.
+- **R9b** — Every row of the dive, line and stop/pull/off tables can carry a reason, and every
+  edit to a row keeps who, when and why (2026-12-22). The old Line TCs tables hold many such
+  notes: an end time taken from the video, a logbook time judged a mis-writing, a line cut short
+  and why.
+- **R9a** — The dashboard takes a new cruise's dive, line and stop/pull/off tables both ways:
+  pasted or uploaded as CSV (columns matched loosely, so the biologists' existing CSVs and exports
+  of the old Line TCs tables go in as they are; times as date and time, or as 5.8's Sec), and
+  typed or edited row by row on the page. CSV is expected during the move to MARP, typing after.
+- **R10** — Processing follows the 5.8 main run, per dive: seconds since 2000-01-01; repeated
+  seconds dropped, first kept; cropped to the dive's window; missing seconds filled by linear
+  interpolation (heading across the 0/360 wrap), whatever the gap's length; distance moved
+  per second; seconds that jump more than 3 m, or do not move, removed (a dive's first second
+  kept); cropped and filled again; X/Y smoothed with a 21-point centred running average using
+  5.8's edge handling; lines and stops/pulls labelled; OSD readings joined by second; UTM
+  converted to latitude/longitude in the cruise's zone. It does not reproduce 5.8's
+  whole-cruise outlier defect (index labels repeat across dives).
+  **Changed 2026-12-22:** readings keep their full timestamp, and each second's value is
+  interpolated from the readings either side of that exact second, instead of 5.8's cutting the
+  fraction off and keeping the first reading in each second. 5.8's way stays available only for
+  R17's comparison with 5.8.
+  Off-transect periods, stops and pulls are processed the same way as the rest of the dive
+  (2026-12-22): older finished data sometimes has straight lines drawn through them, which was a
+  shortcut when processing by hand, not the method.
+- **R10a** — Where the SM log records the ship's position, heading, satellites and GPS mode, MARP
+  keeps them beside the ROV's (2026-12-22, when the ability is there). Every SM log from the
+  2008-2016 cruises carries them; the reader drops them today.
+- **R11** — Cleaning happens on its own dive map: the processed track as per-second points
+  pointing in the ROV's heading, coloured by line, with stops, pulls and off-transect
+  stretches shown, the raw tracking fixes as a layer that can be switched on, and the video
+  reachable at that moment. A person selects seconds as tracking errors -- a box, several boxes,
+  single points, or first-to-last -- sees a preview of the straight line that will replace it (its
+  length and how far it moves from the original track), and confirms. The decision is
+  recorded (who, when, which seconds, optional reason); a line's first and last points cannot
+  be removed. Removed seconds are filled with a straight line between the good points on
+  either side.
+- **R11a** — Cleaning uses two windows that stay in step, so a biologist can put one on each screen,
+  as they work now with a database on one and the map on the other: the map, and a table of the
+  dive's seconds. A stretch selected in either is highlighted in both.
+- **R12** — Changing any step, setting, correction or cleaning decision redoes processing from
+  that step on. Only the current output is kept, plus a change record saying what changed,
+  who changed it, when and why. Cleaning decisions are replayed on a redo, and a line is
+  flagged for another look when an earlier step changed after it was cleaned.
+- **R13** — Observations follow the positions automatically: they are linked by project and
+  timecode, so a redo moves them without copying positions into observations.
+- **R14** — Distance moved, screen widths, screen areas and backsides (forward range under
+  0.5 m or over 4 m for more than 6 seconds, with gaps of up to 5 seconds between backsides
+  filled) are worked out from the current positions, forward range and the vehicle version's
+  constants when asked for, never stored, so they cannot go stale.
+- **R15** — The QA/QC checks run automatically and report per line and dive: line and dive
+  start/end against their tables; seconds per line against the expected duration; no
+  duplicate seconds; no duplicate positions; distance moved under about 2 m per second; no
+  zero distance except at the start of a dive or line; bottom-screen width and area below
+  mid-screen; depth under 700 m; forward range mostly 1-10 m; dates in range; line lengths.
+- **R15a** — Outliers are found automatically and shown to the processor, who corrects them
+  (2026-12-22): position jumps over a limit in one second, heading outside 0-360, heading
+  jumping or stuck for several seconds, long filled gaps. They are marked on the cleaning map and
+  in the seconds table and listed per line, so the processor goes to the worst lines first and
+  corrects them with cleaning (R11) or a fix (R8). Every past cruise compared has hundreds to
+  thousands of one-second position jumps over 10 m in its raw readings, concentrated on a few
+  noisy acoustic lines.
+- **R16** — The result is the dive's per-second positions in `position_samples`, which the
+  dive map and observations already use, each row pointing at the run that produced it.
+- **R17** — Checked against PositionalProcessingScript 5.8 on the test survey (CAMPA 2025), by a
+  check script that is checked in and reads the private data from paths it is given: (a) given
+  5.8's original outlier rule, MARP's track matches 5.8's own output on the same raw files on at
+  least 99.9% of seconds to the millimetre; (b) with the agreed rule, its per-line distance from
+  the delivered positions is no worse than 5.8's own, from the same source, both with 5.8's timing
+  (the fraction of a second cut off), as the delivered positions were made. MARP's own track, with
+  every reading interpolated to the exact second, is reported beside it, as it is and looked at the
+  delivered data's sub-second lag later; it is not held to (b), because the delivered positions
+  carry that lag (decided 2026-12-22).
+- **R18** — The survey data never reaches GitHub: no raw files, exports or cuts of them in a
+  commit, fixture, release or issue. Tests use made-up data. Nothing reports to an outside
+  server (5.8 posts the computer name, username and folder on every run).
+- **R19** — Places to look (2026-12-22): MARP marks seconds where independent evidence
+  disagrees with the processed track, for a biologist to check on the cleaning map. A mark never
+  changes the data; it is worked out again on every processing, like R15's checks. Kinds:
+  - **compass and speed against track** (no video): the track's direction of travel more than
+    60° off the compass, or the track slower than 0.15 m/s, for 10 s or more, outside stops,
+    pulls and offs. Scored against CAMPA 2025's hand cleaning: it catches most of the large
+    cleaned stretches, with some flags on stretches nobody cleaned;
+  - **video motion**, read automatically line by line (a line, a dive or the cruise can also be
+    read on request): where the video and the track disagree by more than 6 m over 10 s, for 5 s.
+    On one whole dive that gave a few marks, all on stretches the biologists cleaned, one of them
+    missed by the track rule; 4 m gave many marks on stretches nobody cleaned. Tuned on one
+    dive: to be checked on another;
+  - **lost bottom**: the altimeter reading 0 is shown as information, not as a place to clean;
+    it did not predict cleaning (no better than chance on either dive).
+  Shown as a layer and a list on the cleaning map, counted on the Process page and the Check
+  page, and tuned against cruises already cleaned by hand (CAMPA 2025's finished track, project
+  72, against its uncleaned processing). Feasibility study: video-flow-feasibility/report.md in the
+  local positional processing folder (private: CAMPA video and values).
 
 ## Open assumptions
 
-- [x] **A1 · database/schema · blocking** — One structure for both programs — answered
-  2026-12-15: yes; the biologists' tables are not normalized and both programs go into the
-  same tables (#393).
-- [x] **A2 · data-meaning · blocking** — Labels written under another site — answered
-  2026-12-15: they are sites of their own. All other site-review proposals accepted; where
-  CAMPA years disagree, the latest year is used.
-- [x] **A3 · data-meaning · blocking** — Duplicate projects — answered 2026-12-15: they are
-  the same project entered twice by accident; merge them.
-- [x] **A4 · data-meaning · blocking** — CAMPA's vehicle — answered 2026-12-15: the ROV
-  Beagle.
-- [x] **A5 · data-meaning · blocking** — `lineId` — answered 2026-12-15: it is dive_line put
-  together, not needed when dive and line are stored; where it disagrees, dive and line are
-  right.
-- [x] **A6 · data-meaning · blocking** — `Down_Range` and `Height Off Bottom` — answered
-  2026-12-15: both are the altitude sensor.
-- [x] **A7 · environment · blocking** — Where to build — answered 2026-12-15: this
-  workspace's own database; the shared development database is in use for model training.
-  Both reach production later.
-- [ ] **A8 · data-meaning · non-blocking** — Whether the ten cruise-ID projects
-  (`PS2523` … `MT2201`, holding Substrate60Second sessions) merge into their SALT/MERCI
-  project. Not merged here; the loader records each cruise's ID on its SALT/MERCI project.
-- [ ] **A9 · data-meaning · non-blocking** — What counts as a bad reading. The marker
-  exists and is left unset.
-- [ ] **A10 · security/permissions · non-blocking** — The map routes ask for `projects:read`,
-  the permission that already reads survey data. No new permission key.
-- [ ] **A11 · environment · non-blocking** — The map draws OpenStreetMap, Esri, GEBCO and NOAA
-  tiles and CDFW's MPA boundaries fetched from the internet, as the dashboard's mockup map already
-  fetches its tiles, and Leaflet from a CDN as that page already loads it. No offline basemap.
+- [x] **A1 · destructive · blocking** — answered 2026-12-21: projects already processed
+  (with imported positions, such as CAMPA 2025) are not processed again. The test survey is
+  only there to compare before and after, so the R17 check never writes over its imported
+  positions; it runs on this machine against a disposable copy.
+- [x] **A2 · security/permissions · blocking** — answered 2026-12-21: any signed-in biologist
+  may run positional processing and clean. Permissions by project come from a separate issue.
+- [x] **A3 · scientific or data-meaning · blocking** — answered 2026-12-21: Beagle's timecode is
+  UTC; no per-cruise time base setting.
+- [x] **A4 · architectural · blocking** — answered 2026-12-21: the processing runs in MARP_API;
+  the GPU worker has nothing to do with it.
+- [x] **A5 · behavioural · blocking** — answered 2026-12-21: where the manual and 5.8 disagree,
+  5.8 is what is used; the manual is out of date. ArcMap and Access are not used.
+- [x] **A6 · behavioural · blocking** — answered 2026-12-21: on a redo, only the current output
+  is kept, plus a record of what changed and why.
+- [x] **A7 · behavioural · blocking** — answered 2026-12-21: cleaning decisions are replayed on a
+  redo and lines whose earlier steps changed after cleaning are flagged.
+- [x] **A8 · database/schema · blocking** — answered 2026-12-21: readings are stored as recorded
+  beside the positions table; each processed second points at its readings' run.
+- [x] **A9 · environment · blocking** — answered 2026-12-21: raw files kept in rotating storage
+  (last few cruises), backed up to Cloudfish; a MARP file server comes later.
+- [x] **A10 · scientific or data-meaning · blocking** — answered 2026-12-21: not to the millimetre
+  against the delivered data; revised the same day to matching 5.8 itself (R17), after the first
+  check showed 5.8's own output meets a 0.5 m per-line median on only about half the lines.
+- [x] **A11 · product/UI · blocking** — answered 2026-12-21: the dashboard steps in R1.
+- [x] **A12 · product/UI · non-blocking** — answered 2026-12-21: how many cruises the rotating
+  storage keeps is a setting on the admin dashboard (3 to start).
+
+- [x] **A13 · scientific or data-meaning · blocking** — answered 2026-12-21: each second is
+  measured from the last second kept, and dropped when it is more than 3 m per second elapsed
+  since then (or did not move at all); a dive's first second is always kept.
+
+- [x] **A14 · behavioural · blocking** — answered 2026-12-22: R8's seven kinds of fix and R8a's
+  three kinds of saved query are the design.
+- [x] **A15 · scientific or data-meaning · blocking** — answered 2026-12-22: R10's sub-second
+  interpolation applies to every reading, the OSD readings as well as the position (heading
+  interpolated across north).
+- [ ] **A16 · database/schema · non-blocking** — a cruise with two ROVs (one 2009 cruise keeps
+  separate DFG and MARE readings) does not fit one vehicle per project. Not needed for Beagle now.
+- [ ] **A17 · product/UI · non-blocking** — R15a's limits (how far a jump, how long a stuck
+  heading). Proposed: R10's 3 m per second and 10 seconds to start, changeable per project.
+- [x] **A18 · architectural · blocking** — answered 2026-12-22: not the GPU worker, which is for
+  machine learning only. The video is read by MARP_API itself, as background work alongside
+  processing (it already runs ffmpeg for thumbnails).
+- [x] **A19 · product/UI · blocking** — answered 2026-12-22: as automatic as possible, part of
+  processing a dive; nobody should need to know about it or how to run it. The marks (video,
+  compass and speed, lost bottom) appear on the cleaning map and are counted on the Process and
+  Check pages. Proposed detail, under A24: processing a dive reads its video the first time, in
+  the background, and every later processing reuses what was read.
+- [x] **A20 · database/schema · blocking** — answered 2026-12-22: as proposed. Per second, the
+  video's turning rate, forward and sideways speed over height, the height used, how many points
+  it followed and how well they fitted, and whether the second is usable; the marks are worked out
+  on every processing, not stored.
+- [x] **A21 · scientific or data-meaning · blocking** — answered 2026-12-22: as proposed. An
+  altimeter reading of 0 is kept as recorded and read as "lost the bottom"; it is marked for a look,
+  and screen widths and areas skip it.
+- [x] **A22 · behavioural · blocking** — answered 2026-12-22: only what can be done
+  automatically. Reading the burned-in clock is not relied on. Proposed under A24: each
+  recording's offset found automatically by matching the video's turning to the compass (the
+  study found 0.7-1.2 s this way), and the file name's time used when that cannot be found.
+- [x] **A24 · architectural · blocking** — answered 2026-12-22: OpenCV, fully installed with MARP
+  and never fetched from the internet when it runs; ffmpeg decodes, OpenCV follows the points, in a
+  background thread.
+- [x] **A25 · performance/concurrency · blocking** — answered 2026-12-22: stream from Jellyfin as
+  it is meant to be used -- that is what the video server is for -- asking for the size the
+  reading needs, as the player's lower qualities do.
+- [ ] **A23 · product/UI · non-blocking** — R19's thresholds. Proposed: set from the scoring
+  against CAMPA 2025's hand cleaning, changeable per cruise like the check numbers.
 
 ## Decisions
 
-- **2026-12-15** — Merged project keeps the name `CAMPA 2025` (the CAMPA files' own
-  spelling, and CAMPA 2024's pattern).
-- **2026-12-15** — `lineId` is not removed in this change: the report views and the
-  annotation GUI read it. Removing it, with a calculated replacement, is its own step.
-- **2026-12-15** — Observation UTC time is #76 and not part of this change.
-- **2026-12-15** — The pre-production check (`scripts/verify-migrations-on-copy.js`) accepts a
-  drop in `projects` only as a proven merge: recorded aliases, every reference moved to its
-  survivor, nothing else touched, and the undo restoring every project's id and name.
-- **2026-12-15** — MBNMS 2013 and OCNMS 2019 become MARP projects, created by the loader; their annotations
-  were never in MARP, so they hold position data only. Wrong locations are fixed (R16).
-- **2026-12-15** — Lines over transects (R14) and a CTD table (R15), as proposed in the conversation and
-  accepted. Whether CAMPA 2025's water-quality columns move to the CTD table is still open; they stay put.
-- **2026-12-15** — SALT 7's transit sessions (dive `trans`), lines 1–6, are `Transit_1`–`Transit_6`.
-  Recorded in `seed-data/position-data/session-links.json`, which the loader applies on every
-  run. 1,993 of their 1,997 observations fall inside the transit's window; the other 4 sit
-  seconds outside its edges.
-- **2026-12-15** — Processors who are not MARP users become MARP users, disabled, with no password and no
-  login, so who recorded what stays queryable. A name differing only in case or spacing is the same
-  person; a misspelling of a MARP user is merged by a list that travels with the private export
-  (`processors.json`), so no one's name is written into this repository.
-- **2026-12-15** — Habitat recorded in a different scheme is not imported: CIAP and NCMPA's primary,
-  secondary and rugosity tables. Habitat in MARP's own substrate classes is.
-- **2026-12-15** — CIMPA's invertebrate and gorgonian records go into one project per year, `CIMPA <year>`.
-- **2026-12-15** — The derived tables are not imported: `*1sec`, `Data_ROVanalysis*`, summaries and map
-  tables, and the roll-up files (`CIAP_PositionCTD_Data_All`, `CIAP_Ana_Hab_Bio_with_cruise_info`,
-  `CIAP_Video_Data_All`) and the duplicate `NCMPA2014_15_Archived`.
-
-- **2026-12-16** — A species the files record and MARP lacks is added to MARP, not left unmatched.
-  Added retired (`is_active = false`) by `migrations/20261216160000-species-from-the-archived-surveys.js`,
-  so the old observations have a species and nothing new is offered for annotation. Where MARP has
-  the species under another name, the loader's `SPECIES_ALIASES` names it, and an alias wins over the
-  file's code: rock scallop is the giant rock scallop, and NCMPA's market squid codes are swapped
-  (106 adults, 82371 eggs, the other way round from MARP).
-- **2026-12-16** — CCMPA 2007's surname-only processor is the earlier of the two people with that
-  surname; recorded in the private `processors.json`.
-- **2026-12-16** — A line number is a transect. Where the observations name a dive and line the file
-  has no record of (all of CIMPA 2006, part of 2005), the `cimpa` loader builds the transect, and the
-  dive if MARP has none, running from the line's first observation to its last; its note says so. A
-  recorded line always replaces one built this way.
-- **2026-12-16** — Only CAMPA's files record a site's MPA/reference designation. On the Dive map a site
-  with none is coloured MPA, with a white ring, when it sits inside a CDFW MPA boundary; nothing is
-  stored. A boundary is today's, and cannot identify a reference site, so the record stays empty.
-- **2026-12-16** — CIMPA is not imported: its files have no position data (106 dives, 79,869
-  observations, 2005-2014). Both files are `skip` in the manifest and were removed from this workspace's
-  database. The `cimpa` layout stays, for when the CIMPA Nav Processing databases are found.
-- **2026-12-16** — The biologists' second delivery (42 more files) includes CIMPA 2005-2015 archives with
-  positions. Those seven, NCCMPA 2011 and PGE 2012 load through the `archive` layout. `CIMPAold_Invert`
-  is an earlier copy of 2005/2006's invertebrates and stays skipped; `CIMPA_GORGvideo` (a gorgonian-only
-  second pass over the same lines) is not imported: the archives' gorgonians are the record. UI carpet
-  worm joins the Habitat list (patches), by migration.
-- **2026-12-16** — The 20 position-only surveys load through a new `tracks` layout: one header-driven
-  reader for their dives, lines, transects, stops, positions and CTD. Time is a file's seconds since
-  2000 where it has them (OSUWE 2011 and SCMPA 2011 count from midnight instead); otherwise date and time
-  of day, a dive running past midnight rolling to the next day, and a line or stop given only a time of
-  day placed on the day its dive's positions were recorded. SCMPA 2011 has X/Y only, converted in zone
-  11. A file with no line times builds each line from the positions that name it. Labels ending in t are
-  transits. Site spellings reviewed by position into `sites.json` (see its notes for the renamed
-  clashes: CI-AN1, CA-RB, CA-CB, OR-SC). Project Recover 2022's times are UTC (decided), though it is in the Mariana Islands. A dive takes its site only where no transect says where it was.
-- **2026-12-16** — A position's `utm_zone` is the zone its easting and northing are in, checked against
-  its own latitude and longitude: CIMPA and CINMS keep zone 11 west of 120 W, NOAA 2018 zone 10 east of
-  it. The CIMPA, CIAP 2014A and NOAA 2018 positions were reloaded with the corrected zone.
-- **2026-12-16** — Six of the nine surveys with observations in their own layouts load through `tracks`
-  with its observation tables: Dudek 2022, DSC A 2018, NOAA SK 2014, WSCA 2018, PRNS 2009, OCEANA 2016.
-  X/Y-only files are converted in the zone that puts them at their named sites (WSCA 11, NOAA SK and
-  PRNS 10). A session naming a line with transects inside it, and nothing finer, links to the line. 18
-  species added retired (migration 20261216180000). All nine now load (see below).
-- **2026-12-16** — Hawaii 2021 and BVI 2021 number their species with codes of their own, so each region
-  has lists of its own, as the Gulf does: HAWAII_Fish, HAWAII_Inverts, HAWAII_Habitat, BVI_Inverts,
-  BVI_Habitat (migration 20261216190000), built from what the files record, active. Their sessions are
-  typed by those names, which resolve to the lists with no code change (#223).
-- **2026-12-16** — Church Rock 2011's TC is UTC; its TC_GPS, an hour later, is not used. Its lines are
-  its LineID without the dive, in lower case (its observations write 11A and 11a). A blank position date
-  continues the dive's last one. A processor with no letters ("1", a timecode) is not a person: no user,
-  and the row keeps the value as `extra.file_processor`.
-- **2026-12-16** — A processor written as two people ("Centoni/Nativo") is the first-named person's; the row
-  keeps the pair as `extra.file_processor`. Surname-only first names are matched in the private processors.json.
-- **2026-12-16** — The last three tables. NOAA SK 2014's VideoHabitatPrimary: a stretch's primary substrate
-  is a Habitat observation (secondary, other feature and code kept in `extra`); its rugosity stretches read
-  against a new Rugosity list (None, Low, Medium, High). Dudek 2022's debris rows are MarineDebris
-  observations, mapped to the debris list by note (the note kept), their dive from site and line. Its still
-  photos go to a new `still_photos` table: size and area as columns, the survey's counts as jsonb
-  (migration 20261216200000).
-- **2026-12-16** — The Dive map opens a site or a project as it opens a dive: every transect, from its own
-  dive's track, listed by project and dive, with observations when zoomed in. GET
-  /api/v2/position/transects/track (projects, optional site) and /transects/observations (the same, in a
-  box of at most a degree: only what is placed inside it). Depth colours follow what is in view.
+- **2026-12-21** — Beagle only now; inputs set up per vehicle so other ROVs can be added.
+- **2026-12-21** — Hypack raw is used only when SM or OSD is missing, not as a routine choice.
+  Widened 2026-12-22: also where SM or OSD is broken, per stretch, file or reading (R7).
+- **2026-12-21** — Every project uses the same basic steps.
+- **2026-12-21** — Gap filling fills whatever gap it is asked to, as 5.8 does.
+- **2026-12-21** — Widths, areas, backsides and distance moved are worked out on request.
+- **2026-12-21** — Positional and observation processing stay parallel, linked by project and
+  timecode.
+- **2026-12-21** — Running 5.8 privately on the test survey: built from SM, median 0.57 m from
+  the delivered positions on the dive examined; rebuilt from Hypack raw with 5.8's extractor,
+  0.33 m. No second matched exactly and the source and settings used are not known, so the
+  tolerance in R17 was chosen over an exact match.
+- **2026-12-21** — Three places where 5.8's code does not do what was designed, decided with its
+  author: OSD gap filling interpolates heading the long way round across north (the unwrapped
+  heading is computed and discarded) -- MARP fills across the wrap; OSD gap filling drops each
+  dive's last second (`range(first, last)`) -- MARP keeps it; the outlier step drops the good
+  second after a spike, because distance is measured from the spike -- MARP fixes it (how: A13).
+  5.8's edge smoothing (3-point average for about the first and last 20 seconds of a dive, the
+  first and last seconds unsmoothed) is as designed and is copied.
+- **2026-12-21** — First check on the test survey: MARP with 5.8's outlier rule matched 5.8's
+  output on 99.9% of 259,647 seconds; with the agreed rule it is closer to the delivered positions
+  than 5.8 (SM: 47 of 124 lines within a 0.5 m median against 29 of 126; Hypack raw: 61 of 123
+  either way). The 0.5 m median was replaced by R17's match-5.8 check.
+- **2026-12-21** — The agreed outlier rule left an aborted, badly tracked test dive with one
+  position out of 1,718: its first second was off and nothing later came within the limit of it.
+  Re-anchoring added, decided with 5.8's author: five fresh fixes in a row that are rejected against
+  the last kept second but agree with each other restart the track.
+- **2026-12-21** — MARP must work offline. Every library and reference data a page uses is served
+  by MARP (`frontend/shared/vendor`, `frontend/shared/data`), checked by `tests/offline-assets.test.js`.
+  Two internet uses are accepted: base-map tiles, which MARP keeps once fetched so a viewed area
+  works offline afterwards (that is why the tile cache exists), and the one-time downloads at
+  install (base model weights, the GPU worker installer).
+- **2026-12-21** — Cleaning, decided with 5.8's author: it is its own map page, opened from the
+  Cleaning step, not a mode of the Dive map. The raw tracking fixes (as measured, before jumps
+  are removed and before smoothing) are a layer that can be switched on and off under the
+  track. A stretch is chosen by drawing a box (Ctrl adds another box), by clicking points (Ctrl
+  adds one), or by clicking the first and shift-clicking the last -- a box can catch seconds
+  from more than one pass, which is wanted when a tangle has no clear first and last. One
+  confirmation is one decision, however many stretches it covers. Confirming processes the dive
+  again straight away; undo withdraws the decision and processes it again.
+- **2026-12-21** — The video at a moment (R11): nothing links a video to a dive, so the video
+  is found by time -- a video whose recorded start plus its length in the video server covers
+  the second. It opens in a third window beside the map and the seconds table, follows what is
+  selected in either (it can be switched off), and can send the second on screen back to them.
+- **2026-12-21** — MARP holds the video server's password. Anyone MARP lets read observations
+  may watch the video, so nobody signs in to Jellyfin in a browser: the page asks MARP for a
+  session and MARP's proxy signs the requests with the login in `.env`. The real token never
+  reaches a browser. This reverses #181's "the reviewer signs in with their own account".
+- **2026-12-22** — The fixes step was too narrow: one clock shift per file or dive, plus
+  cleaning. Biologists have fixed data in Access because it lets them change anything, and data
+  taken out of MARP does not come back. Fixing becomes general (R8, R8a).
+- **2026-12-22** — No list of fixes exists to build from. Of 64 past Access databases, 6 had
+  saved queries (18 in all, mostly unnamed summaries; two checks: duplicate positions and CTD
+  coverage per line) and none fixed positions.
+- **2026-12-22** — MARP's processing compared offline with 15 past MPA cruises (2009-2016),
+  raw tables against finished positions, on local copies of the Cloudfish completed projects.
+  Heading and depth match on every second for nearly every cruise; positions are typically
+  0-0.7 m from the finished track, 83-98% of seconds within 3 m; no change of smoothing window
+  or outlier rule closes the rest. The rest is hand work, and each kind became a requirement:
+  whole dives and stretches from another source (R7), heading from the other compass (R7),
+  swapped columns in one file (R8b), the start of a dive deleted (R8), noisy lines cleaned by
+  hand (R15a), straight lines through off-transect periods (R10), reasons on line times (R9b).
+  The raw tables in the old processing databases were almost never edited in place; the
+  changes happened between raw and finished, where nothing recorded them. Details are on #405.
+- **2026-12-22** — A fix that selects rows by a rule looks again on every run, and the run warns
+  when it catches a different number of rows than before.
+- **2026-12-22** — Where the source changes partway through a dive, a jump at the seam is left
+  and shown; MARP does not line the sources up.
+- **2026-12-22** — Sub-second times are interpolated to each exact second, not truncated or
+  rounded (R10).
+- **2026-12-22** — Fix steps (R8), decided with 5.8's author: one ordered list per cruise, each
+  step saying what it applies to (the whole cruise, some dives, one file, later a time range). A
+  run records the version of every step it used, how many readings each caught and when; the full
+  before and after of a step is worked out again when somebody asks, which is exact because the
+  stored readings never change. The clock corrections already recorded become the first steps,
+  with their reasons, people and times; the corrections table is no longer read.
+- **2026-12-22** — On the test survey, interpolation moved MARP's SM track from 0.610 m to 0.736 m
+  (median of line medians) from the delivered positions; looked at each dive's typical fraction of
+  a second later, it is 0.586 m. The delivered positions carry the lag of the truncated fraction,
+  so R17(b) compares the outlier rules with 5.8's timing and reports MARP's interpolated track.
 
 ## Plan
 
-1. Migration: the new tables, `sessions.transect_id`, `projects.cruise_id` / `vessel`.
-2. Migration: merge the duplicate projects, keeping old names in `project_aliases`.
-3. `seed-data/position-data/sites.json`: the reviewed site list and every source spelling.
-4. `scripts/export-access-tables.ps1`: Access → CSV at full precision (a plain export
-   rounds to the display format).
-5. `scripts/load-position-data.js`: CSV → the tables, dry by default.
-6. Load all three files into this workspace's database; compare counts.
-7. *(R17-R23)* `seed-data/position-data/import-manifest.json`: every file in the folder, its layout and
-   project, or why it is skipped. `export-access-tables.ps1 -Folder` exports what the manifest imports;
-   `load-position-data.js --package <dir>` imports it, one transaction per file.
-8. Migration: `observation_imports` (file, table and row of each imported observation, and what the
-   file records that MARP has no column for); `snag` as a segment type.
-9. Layouts `archive` and `cimpa`; the Gulf file's SALT 2/3 observations. Load into this workspace's
-   database; compare counts table by table.
-10. Production: run the folder export on a machine with Access, copy the package to the server
-    privately, and run `--package` there after the migrations. No data in git; no release.
+1. Schema: uploaded files, stored readings, vehicle versions and constants, column mappings,
+   corrections, processing runs and their change record, cleaning decisions; `position_samples`
+   rows point at their run.
+2. Read-in for Beagle's SM, OSD and Hypack raw, with the column mapping.
+3. The processing engine (R10) and the cleaning fill (R11), as plain functions with fast tests
+   on made-up data.
+4. Derived values on request (R14) and the QA/QC checks (R15).
+5. The private tolerance check against the test survey (R17), run on this machine only.
+6. API for the dashboard: upload, mapping, corrections, tables, run, cleaning, checks.
+7. The dashboard's guided steps (R1).
+8. Cleaning mode on the dive map (R11).
+9. Rotating storage and the Cloudfish backup (R3).
 
 ## Acceptance criteria
 
-- Counts match the files: 111,602 + 179,284 CAMPA seconds and 1,600,791 Gulf seconds
-  (less exact duplicate seconds, reported); 90 + 132 + 315 transects; 261 Gulf dives.
-- A second `--apply` adds nothing.
-- Every migration runs up and down on an empty database and on a copy of the corpus.
+- A biologist takes a Beagle cruise from upload to checked positions on the dashboard without
+  leaving MARP.
+- The test survey processed by MARP meets R17.
+- For past cruises with known hand rebuilds (a dive rebuilt from Hypack raw, heading taken from
+  the other compass, swapped columns, a trimmed dive start), a biologist can get from the raw
+  files to the finished data inside MARP using only R7 and R8, with every change recorded.
+- Changing a correction, a setting or a cleaning decision redoes the later steps, records the
+  change, and moves that dive's observations.
+- No survey data is in the repository.
 
 ## Test plan
 
@@ -228,53 +363,6 @@ Written at G3.
 
 ## Status
 
-- **Species, 2026-12-16:** 10 species added retired (7 Habitat, 2 Inverts, 1 GULF_Inverts) and
-  `--rematch` run: 3,869 of the 3,872 unmatched observations now have a species, and NCMPA's 35 adult
-  market squid moved off the eggs. Left: 3 fish rows with no name and a code that is not a fish.
-- **Sessions without a transect, 2026-12-16:** 250 imported sessions, now 6. CIMPA lines built from
-  the observations: 31 in 2005, 158 in 2006 (28 dives added), 1 in 2009 (a single observation); every
-  CIMPA session is linked, and a second run adds nothing. Verified on this database only: the loader
-  has no database-tier test. Left: 6 sessions (80 observations) in CCMPA 2008, CIAP 2015D and 2016E
-  naming a line their dive's record does not have, and SALT 2's 2 rows with no line.
-- **Whole folder with observations (R17-R23), 2026-12-16:** loaded into this workspace's database with
-  `--package`. 16 files imported, 4 skipped as the manifest says. 526,570 observations in 16 projects
-  (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014 and 2015, CIMPA 2005, 2006, 2009 and 2014, and SALT 2
-  and 3's observations); 4,316 sessions, all but 254 on a transect of their own dive; 20 processors added
-  as disabled users. 1,373,085 more position seconds and 1,677,602 CTD seconds. Not imported, reported instead: 3,872
-  observations whose species MARP's lists lack, kept with the file's code and name.
-- **Gate:** implementing R10–R16 (the experimental map, and three more files). R1–R9 verified — results in `.marp/verification.md`.
-- **Three more files (R13–R16), 2026-12-15:** loaded into this workspace's database. MBNMS 2013: 12 dives, 14
-  transects, 100,211 positions, 122,654 CTD. NOAA Express 2018: 37 dives, 35 lines, 150 transects (all inside
-  their line), 390,144 positions, 463,777 CTD; all 157 of its MARP sessions linked. OCNMS 2019: 5 dives, 20
-  lines, 19 transects (17 inside a line), 82,252 positions recalculated from UTM zone 10 (now 48.10-48.17 N,
-  125.03-125.18 W), 87,339 CTD. The UTM conversion reproduces MBNMS's stored lat/lon and OCNMS's wrong ones
-  (zone 11) to under a centimetre. Reported, not loaded: two NOAA lines with no name (dives 9, 26), one OCNMS
-  stop and one sample outside any transect. MBNMS site codes AA, DV, PL, PP, PS have no names yet.
-- **Map (R10–R12), 2026-12-15:** `frontend/apps/dashboard/dive-map.html`, linked from the
-  dashboard; routes in `routes/position.routes.js` over `repository/position.repository.js`.
-  Checked by hand in a browser on this workspace's server: CAMPA 2024 and SALT 7 draw, a dive
-  opens with its transects, transits draw dashed, and a click on a transect reads the ROV's time,
-  position, depth and altitude at that second. Added the same day: GEBCO bathymetry as a base map,
-  NOAA NCEI's DEM hillshade as a relief overlay, and CDFW's California MPA boundaries (ds582, as of
-  2019-01-01) as an overlay coloured by type, fetched from those services in the browser. Then: a
-  depth layer colouring tracks by the ROV's own depth (viridis, 2nd–98th percentile scale);
-  observations drawn on an open dive once zoomed in (zoom 16+), placed by a new
-  `GET /api/v2/position/dives/:diveId/observations` (`observations:read`) at the transect's date +
-  `tc`, nearest position within 5 s; and several projects shown at once (all 12: 321 dives,
-  1,891,677 seconds, drawn together). Each observation's popup links to the Mosaic's video page
-  (`marp-mosaic-review/inspect.html`, the same window the Mosaic uses) opened at that observation;
-  checked to resolve the right dive, line and session, not watched playing — that needs a Jellyfin
-  sign-in. Habitat is drawn as a range, not a point (decided 2026-12-15): from `tc` to `etc` along the
-  ROV's track, coloured by substrate; `D.HH:MM:SS` past midnight is read as the next day. Habitat
-  with no `etc` (537 of 28,069 linked) and Substrate60Second stay points. Not yet: an automated test of the routes, and
-  `npm run docs:build` for the new routes.
-- **Notes:** Built and loaded into this workspace's database: 120 sites, 83 areas, 321
-  dives, 537 transects, 471 segments, 1,891,677 position seconds; 2,222 sessions linked.
-  Still to decide:
-  - SALT 7's transit sessions, lines 7–11 (21 sessions, 1,107 observations): numbered
-    differently from the file. Lines 8–10 fall inside `Transit_6`'s window, line 11 matches
-    `Transit_7`. Lines 1–6 are linked (decided 2026-12-15).
-  - Session 3828 (dive 50, line 1990, 155 fish) was filed under CAMPA 2025; its video is
-    2026-06-27 and CAMPA 2026 has the same dive and line.
-  - Stop 58 in CAMPA 2025 names line `37_940`, which the line table records as `37_780`
-    ("Title slide says 37_940"). Not loaded.
+- **Gate:** design
+- **Notes:** back in design on 2026-12-22 for general fixing (R7, R8, R8a, R8b, R9b, R10
+  interpolation, R10a, R15a). A14 and A15 answered the same day; nothing blocking is open.

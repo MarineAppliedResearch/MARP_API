@@ -1,0 +1,2110 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Positional processing</title>
+  <!-- #405: positional processing in MARP, a step at a time. Each step says what it needs and
+       whether it is done; every action goes through /api/v2/positional and is recorded there. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <!-- MARP's own look: the palette (tokens.css) and the operational apps' shell and components,
+       which the ML dashboard's screens.css defines for the whole family. Nothing here restates a
+       colour: every one is a token. -->
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <!-- Tabulator: MARP_API#70's candidate table library, used directly here until its MARP package
+       exists, and drawn to the data-table mockup (docs/design/data-table). Every library is served
+       by MARP itself, from /shared/vendor: nothing loads from the internet. -->
+  <link href="/shared/vendor/tabulator/tabulator_midnight.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
+  <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
+  <style>
+    /* screens.css lays out the ML dashboard's own top bar by position on a narrow screen and hides its
+       first tool (that page's "Project" label). This page's tools are its own: keep them all. */
+    @media (max-width: 759px) {
+      .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+    }
+    /* ---- layout helpers: spacing and grids only, never a colour ---------------------------- */
+    .row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; }
+    .row.g-3 { gap: 14px; }
+    .col-12 { grid-column: span 12; } .col-6 { grid-column: span 6; } .col-3 { grid-column: span 3; }
+    .col-md-2 { grid-column: span 2; } .col-md-3 { grid-column: span 3; } .col-md-4 { grid-column: span 4; }
+    .col-md-5 { grid-column: span 5; } .col-md-6 { grid-column: span 6; }
+    .col-md-1 { grid-column: span 1; } .col-md-8 { grid-column: span 8; } .col-md-9 { grid-column: span 9; }
+    /* A table cell holding a sentence wraps rather than cutting it off. */
+    .tabulator-cell.wrap { white-space: normal; line-height: 1.4; }
+    @media (max-width: 760px) { .row > * { grid-column: span 12 !important; } }
+    .d-flex { display: flex; } .gap-2 { gap: 8px; } .align-items-center { align-items: center; } .align-items-end { align-items: end; }
+    .justify-content-between { justify-content: space-between; } .flex-wrap { flex-wrap: wrap; }
+    .w-100 { width: 100%; } .w-auto { width: auto; } .d-inline-block { display: inline-block; }
+    .mt-1 { margin-top: 4px; } .mt-2 { margin-top: 8px; } .mt-3 { margin-top: 14px; }
+    .mb-0 { margin-bottom: 0; } .mb-1 { margin-bottom: 4px; } .mb-2 { margin-bottom: 8px; } .mb-3 { margin-bottom: 14px; }
+    .me-2 { margin-right: 8px; } .me-3 { margin-right: 14px; }
+    .small { font-size: 12px; } .fw-semibold { font-weight: 600; color: var(--white); } .text-nowrap { white-space: nowrap; }
+    .fs-3 { font-size: 26px; }
+    h4 { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--white); }
+    h5 { margin: 14px 0 8px; font-size: 13.5px; font-weight: 600; color: var(--white); }
+    p { margin: 0 0 8px; }
+
+    /* ---- controls, on the family's components ----------------------------------------------- */
+    .pad { padding: 16px; }
+    .lab { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+    .inp, .sel { width: 100%; }
+    textarea.inp { font-family: inherit; resize: vertical; }
+    .inp[type="file"] { padding: 5px 8px; }
+    .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
+    .linkbtn:hover { text-decoration: underline; }
+    .linkbtn.danger { color: var(--red-400); }
+    .warn-text { color: var(--amber-300); }
+    .msg { padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; }
+    .msg.warn { border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); color: var(--amber-300); }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
+    .tabstrip { margin-bottom: 14px; }
+    .tabstrip .tag { margin-left: 4px; }
+
+    /* ---- the steps, in the rail ------------------------------------------------------------- */
+    /* Each step says what it is and where it stands (2026-12-22): its icon, its name, a short status.
+       The rail stays wide enough for that on a laptop screen rather than shrinking to bare icons. */
+    .rail-nav a { grid-template-columns: 24px 1fr; align-items: start; }
+    .rail-nav .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+                     font-size: 11px; border: 1px solid var(--hairline-2); color: var(--muted); margin-top: 1px; }
+    .rail-nav a.done .num { border-color: color-mix(in srgb, var(--green-400) 60%, transparent); color: var(--green-400); }
+    .rail-nav a.attn .num { border-color: color-mix(in srgb, var(--amber-300) 60%, transparent); color: var(--amber-300); }
+    .rail-nav .num i { font-size: 11px; }
+    .rail-nav .hint.attn { color: var(--amber-300); }
+    @media (max-width: 1140px) and (min-width: 760px) {
+      .app { grid-template-columns: 196px minmax(0, 1fr); }
+      .rail-logo { padding: 18px 14px 14px; display: block; }
+      .rail-logo .wordmark { display: block; height: 26px; }
+      .rail-sec { display: block; }
+      .rail-nav { padding: 0 8px; }
+      .rail-nav a { grid-template-columns: 24px 1fr; justify-content: start; padding: 8px 9px; }
+      .rail-nav a span { display: initial; }
+      .rail-foot { display: block; padding: 14px 16px; }
+      .rail-foot .ver { display: block; }
+    }
+    a.cell { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--border-strong); }
+    a.cell:hover { color: var(--cyan-300); border-bottom-color: var(--cyan-300); }
+    .tbl tr:hover td { background: color-mix(in srgb, var(--cyan-300) 4%, transparent); }
+    .viewer td.f { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
+    .rail-nav .hint { display: block; font-size: 11px; color: var(--faint); font-weight: 400; margin-top: 2px; line-height: 1.35; }
+    .rail-nav a[aria-current="page"] .hint { color: var(--muted); }
+    .topbar h1 { font-size: 17px; }
+    .content { max-width: 1280px; }
+    /* The Process step is a wide table: it takes the whole screen. */
+    .content.wide { max-width: none; }
+    .matrix th .sn { display: block; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: normal; max-width: 92px; margin: 2px auto 0; text-transform: none; letter-spacing: 0; }
+    .proc-key { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px; border-bottom: 1px solid var(--hairline); }
+    .proc-key span { display: inline-flex; gap: 5px; align-items: center; }
+
+    /* ---- page pieces -------------------------------------------------------------------------- */
+    .field-chip { display: inline-block; padding: 2px 6px; margin: 2px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline);
+                  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
+    .field-chip b { color: var(--cyan-300); margin-right: 4px; }
+    pre.sample { background: var(--sunk); border: 1px solid var(--hairline); padding: 8px; border-radius: var(--r-sm); font-size: 11.5px; white-space: pre; overflow-x: auto; margin: 0 0 8px; }
+    /* ---- Read: files grouped by shape, the sample's headings as pickers (mockup 2026-12-22) ---- */
+    .shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .shape { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 11px 12px; border: 1px solid var(--hairline-2); border-radius: var(--r); background: var(--card-flat); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
+    .shape.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .shape .t { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .shape b { color: var(--white); font-size: 13.5px; }
+    .shape .files { color: var(--muted); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .startfrom { display: flex; gap: 8px; align-items: center; font-size: 12.5px; flex-wrap: wrap; }
+    .pick th { padding: 6px 4px; vertical-align: bottom; }
+    .pick th .sel { font-size: 11.5px; padding: 3px 18px 3px 6px; min-width: 96px; }
+    .pick th .fn { display: block; color: var(--faint); font-size: 10.5px; font-weight: 500; text-align: center; margin-bottom: 3px; }
+    .pick td { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: nowrap; text-align: right; cursor: pointer; }
+    .pick .time { background: color-mix(in srgb, var(--cyan-400) 10%, transparent); }
+    .pick .pos { background: color-mix(in srgb, var(--blue-500) 14%, transparent); }
+    .pick .ship { background: color-mix(in srgb, var(--violet-400) 12%, transparent); }
+    .pick .sens { background: color-mix(in srgb, var(--green-400) 9%, transparent); }
+    .pick td.unused { color: var(--faint); }
+    .pick th.time .sel { border-color: var(--cyan-400); } .pick th.pos .sel { border-color: var(--blue-500); } .pick th.ship .sel { border-color: var(--violet-400); } .pick th.sens .sel { border-color: var(--green-400); }
+    .pick tr.on td { box-shadow: inset 0 1px 0 var(--cyan-300), inset 0 -1px 0 var(--cyan-300); }
+    .two { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; margin-top: 14px; }
+    @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; margin: 0; }
+    .kv dt { color: var(--muted); font-weight: 400; } .kv dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
+    .figs { font-size: 12px; } .figs .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .fhelp { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; width: 100%; margin-top: 4px; }
+    .fchip { font: 11.5px ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 2px 7px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--sunk); color: var(--text); cursor: pointer; }
+    .fchip:hover { border-color: var(--cyan-400); color: var(--white); }
+    .fchip.fn { color: var(--cyan-300); }
+    .fchip-ops { color: var(--faint); font-size: 12px; padding: 0 4px; cursor: help; }
+    .fsep { width: 1px; height: 16px; background: var(--hairline-2); margin: 0 4px; }
+    .inp.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+    .ranges td, .ranges th { padding: 4px 10px; font-size: 12.5px; } .ranges .num { text-align: right; white-space: nowrap; }
+    .ranges .inp.num { width: 96px; text-align: right; font-variant-numeric: tabular-nums; padding: 3px 6px; }
+    .zonemap { height: 300px; margin-top: 10px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); }
+    .zonemap .leaflet-tooltip { font-size: 12px; }
+    .zonelabel { color: var(--white); font: 700 12px/16px var(--body-font, sans-serif); text-align: center; text-shadow: 0 0 3px #000, 0 0 6px #000; }
+    .problems { margin: 6px 0 0; padding-left: 18px; }
+    .problems li { color: var(--amber-300); }
+    .drop { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 24px; text-align: center; background: var(--sunk); }
+    .drop.over { border-color: var(--cyan-300); }
+    /* One colour per meaning, as the family decided (#318): done green, warning amber, information grey. */
+    .finding-ok { color: var(--green-400); } .finding-warning { color: var(--amber-300); } .finding-info { color: var(--muted); }
+
+    /* ---- tutorial mode (#405, R1a): guidance in the accent the family uses for focus ------------ */
+    .tut-guide { border: 1px solid var(--hairline-2); border-left: 3px solid var(--cyan-400); background: var(--card-flat);
+                 padding: 10px 14px; border-radius: var(--r-sm); margin-bottom: 14px; box-shadow: var(--lift); }
+    .tut-guide .tut-title { font-weight: 600; color: var(--white); margin-bottom: 4px; }
+    .tut-target { outline: 2px solid var(--cyan-300) !important; outline-offset: 3px; border-radius: 4px; }
+    .tut-note { position: relative; display: block; max-width: 440px; margin: 10px 0 6px; padding: 8px 11px; border-radius: var(--r-sm);
+                background: var(--navy-800); border: 1px solid var(--border-strong); color: var(--white); font-size: 12px; white-space: normal; box-shadow: var(--lift); }
+    .tut-note::before { content: ''; position: absolute; top: -6px; left: 16px; width: 10px; height: 10px; background: var(--navy-800);
+                        border-left: 1px solid var(--border-strong); border-top: 1px solid var(--border-strong); transform: rotate(45deg); }
+    .tut-help { color: var(--cyan-300); font-size: 12px; margin-top: 2px; }
+    /* ---- the cruise overview (usability rethink, 2026-12-22): what to do now, the stages, the dives */
+    .facts { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
+    .facts b { color: var(--white); font-weight: 600; }
+    .next { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; padding: 16px 20px; margin-bottom: 16px;
+            border: 1px solid var(--hairline-2); border-left: 3px solid var(--blue-500); border-radius: var(--r); background: var(--card-flat); }
+    .next .big { font-size: 28px; color: var(--blue-400); }
+    .next h2 { margin: 0; font-size: 17px; color: var(--white); }
+    .next p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+    .next .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    @media (max-width: 760px) { .next { grid-template-columns: 1fr; } .next .big { display: none; } .next .acts { justify-content: flex-start; } }
+    /* Compact stage cards (Isaac, 2026-12-22): seven in a row on a normal screen, wrapping when narrow. */
+    .stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; margin-bottom: 16px; }
+    .stages .stat { cursor: pointer; min-width: 0; padding: 9px 11px; column-gap: 9px; }
+    .stages .stat-ico { width: 30px; height: 30px; align-self: start; margin-top: 2px; }
+    .stages .stat-ico i { font-size: 14px; }
+    .stages .stat-num { font-size: 21px; margin: 0; }
+    .stages .stat-lab { font-size: 11.5px; }
+    .stages .stat-sub { font-size: 10.5px; line-height: 1.3; }
+    .stages .stat.now { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .stage-n { color: var(--faint); margin-right: 4px; }
+    /* A form is as wide as its fields need, not as wide as the screen. */
+    .narrow { max-width: 760px; }
+    .stages .stat-sub { overflow-wrap: anywhere; }
+    .next > div { min-width: 0; }
+    .next p { overflow-wrap: anywhere; }
+    /* The step's body never grows past the content column: a wide table scrolls in its own panel. */
+    #stepBody { min-width: 0; max-width: 100%; }
+    .dives-wrap { max-height: 56vh; overflow: auto; }
+    .tbl td .st { white-space: nowrap; }
+    .needs { color: var(--muted); font-size: 12.5px; }
+    /* ---- Process as stages (2026-12-22): the pipeline, dives by stages, one stage's panel. */
+    .pipe { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+    .pstage { display: block; padding: 7px 8px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--card-flat); font-size: 11.5px; color: var(--muted); text-decoration: none; min-width: 0; }
+    .pstage:hover { border-color: var(--border-strong); text-decoration: none; }
+    .pstage b { display: block; color: var(--white); font-size: 12px; font-weight: 600; line-height: 1.25; }
+    .pstage .script { display: block; color: var(--faint); font-size: 10px; font-family: ui-monospace, Consolas, monospace; margin: 2px 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pstage .st { font-size: 10.5px; }
+    .pstage.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .pstage .pn { color: var(--faint); margin-right: 3px; }
+    @media (max-width: 1100px) { .pipe { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+    .runbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+    .settings-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+    .procgrid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+    /* On a narrower screen the table keeps the width and the stage panel slides in over it. */
+    .drawer-close { display: none; }
+    @media (max-width: 1100px) {
+      .procgrid { grid-template-columns: 1fr; }
+      #stagePanel { position: fixed; top: 0; right: 0; bottom: 0; width: min(360px, 92vw); z-index: 60; overflow-y: auto; border-radius: 0; background: var(--navy-900); box-shadow: -16px 0 40px rgba(1, 5, 13, .6); }
+      #stagePanel:not(.open) { display: none; }
+      .drawer-close { display: inline-flex; }
+    }
+    .proc-wrap { max-height: 64vh; overflow: auto; }
+    .matrix td, .matrix th { text-align: center; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+    .matrix td:nth-child(-n+3), .matrix th:nth-child(-n+3) { text-align: left; }
+    .matrix td[colspan] { text-align: left; }
+    .pcell { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 2px 5px; border-radius: 6px; color: inherit; text-decoration: none; }
+    .pcell:hover { background: color-mix(in srgb, var(--cyan-300) 8%, transparent); text-decoration: none; }
+    .pcell.picked { outline: 2px solid var(--blue-500); }
+    .pcell small { color: var(--muted); font-size: 10.5px; }
+    .sel.mini { padding: 2px 18px 2px 6px; font-size: 11.5px; width: auto; }
+    .stage-bd { display: grid; gap: 10px; align-content: start; }
+    .stage-bd .btn { align-self: start; }
+    .bigval { font-size: 22px; color: var(--white); font-weight: 600; }
+    .check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; font-size: 12.5px; margin-bottom: 3px; }
+    .timeline { position: relative; height: 16px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline); overflow: hidden; }
+    .timeline span { position: absolute; top: 0; bottom: 0; background: var(--amber-300); opacity: .8; }
+    .ticks { display: flex; justify-content: space-between; color: var(--faint); font-size: 10.5px; margin-top: 2px; }
+    .setting { padding: 9px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); }
+    .w { color: var(--white); }
+    /* ---- Queries and fixes (R8a, 2026-12-22): the list, and a designer like Access's. */
+    .qlayout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 12px; align-items: start; }
+    @media (max-width: 1000px) { .qlayout { grid-template-columns: 1fr; } }
+    .qlist h3 { margin: 12px 0 5px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+    .qlist h3:first-child { margin-top: 0; }
+    .qitem { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 8px; border-radius: var(--r-sm); color: var(--text); text-decoration: none; font-size: 12.5px; }
+    .qitem:hover { background: color-mix(in srgb, var(--cyan-300) 6%, transparent); text-decoration: none; }
+    .qitem.on { background: linear-gradient(90deg, rgba(20,126,232,.28), rgba(20,126,232,.04)); outline: 1px solid rgba(45,156,255,.32); }
+    .qitem.old { opacity: .5; }
+    .qitem .qlab { color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qitem .qsub { grid-column: 1; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qitem .qmove { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 2px; align-items: center; }
+    .qstep { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+    .qstep .stepn { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--hairline-2); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+    .qstep h4 { margin: 2px 0 8px; }
+    .qname { font-weight: 600; max-width: 360px; }
+    .qstep .sel.w-auto { width: auto; max-width: 260px; }
+    .qbe-wrap { overflow-x: auto; }
+    .qbe { border-collapse: collapse; font-size: 12px; }
+    .qbe th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 8px; width: 80px; background: var(--sunk); border: 1px solid var(--hairline); white-space: nowrap; }
+    .qbe td { padding: 3px 5px; border: 1px solid var(--hairline); min-width: 150px; }
+    .qbe td .sel, .qbe td .inp { width: 100%; font-size: 12px; padding: 3px 6px; }
+    .qbe td.add { min-width: 34px; text-align: center; vertical-align: middle; }
+    .qacts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+    .qact { text-align: left; padding: 8px 10px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--card-flat); color: var(--white); font: inherit; font-size: 12.5px; cursor: pointer; }
+    .qact.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .qact:disabled { opacity: .35; cursor: default; }
+    .qdetail { padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); font-size: 12.5px; }
+    .qdetail .sel { width: auto; }
+    .qstrips { display: grid; gap: 4px; margin-top: 8px; }
+    .qstrip-row { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; }
+    .qstrip-row .timeline { display: block; }
+    .qfoot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+    .qfoot .inp { flex: 1; min-width: 220px; }
+    .ms-auto { margin-left: auto; }
+    /* ---- the video's progress: a bar for the cruise, each dive and each line */
+    .bar { display: inline-block; position: relative; width: 120px; height: 7px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline); overflow: hidden; vertical-align: middle; margin-right: 6px; }
+    .bar > span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--cyan-400); }
+    .bar.bad > span { background: var(--amber-300); }
+    .vidbar { display: inline-flex; align-items: center; }
+    .vidbar.mini .bar { width: 54px; height: 5px; margin: 3px 0 0; }
+    .vidlines { border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); padding: 8px; display: grid; gap: 6px; }
+    .vidline { display: grid; grid-template-columns: 74px auto 1fr auto; gap: 6px; align-items: center; font-size: 12px; }
+    .vidline .bar { width: 100%; min-width: 80px; }
+    .vidline.total { grid-template-columns: 74px auto 1fr auto; }
+    #vidLines { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+    /* ---- the dive's recordings, found on the video server by name: the list, line cover, and adding by hand */
+    .recs { display: grid; gap: 3px; max-height: 200px; overflow: auto; font-size: 12px; }
+    .rec { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center; }
+    .rec .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); }
+    .rec .muted { white-space: nowrap; }
+    .rec .inp { width: 150px; font-size: 11.5px; padding: 2px 6px; }
+    .cover { display: flex; flex-wrap: wrap; gap: 4px; }
+    .cover .tag.none { color: var(--amber-300); border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); }
+    details.more { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+    details.more summary { cursor: pointer; color: var(--cyan-300); }
+
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
+      <div class="rail-sec">Positional processing</div>
+      <nav class="rail-nav" id="steps" aria-label="Steps"></nav>
+      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading"><h1 id="pageTitle">Positional processing</h1><div class="sub" id="pageSub"></div></div>
+        <div class="tools">
+          <button class="btn sm" type="button" id="changeCruise"><i class="bi bi-arrow-left-right"></i> Change cruise</button>
+          <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-question-circle"></i> <span>Help</span></button>
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="content">
+        <div class="msg err" id="error" hidden></div>
+        <div id="stepBody"><p class="muted">Loading…</p></div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+  'use strict';
+  const API = '/api/v2/positional';
+  const state = { projects: [], projectId: null, o: null, vehicles: [], step: 'cruise', mapKind: 'sm', layout: null, qaDive: null };
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 19) : '');
+
+  /** Every call to the API; an error comes back as its plain message. */
+  async function api(path, options = {}) {
+    const init = { credentials: 'same-origin', ...options };
+    if (options.json !== undefined) { init.method = init.method || 'POST'; init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(options.json); }
+    const r = await fetch(path.startsWith('/') ? path : `${API}/${path}`, init);
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  function showError(e) {
+    const el = $('error'); const msg = e ? (e.message || String(e)) : '';
+    const help = msg && tutorial.on ? explain(msg) : null;
+    el.innerHTML = msg ? `${esc(msg)}${help ? `<div class="mt-2 small"><i class="bi bi-mortarboard"></i> ${esc(help)}</div>` : ''}` : '';
+    el.hidden = !e; if (e) window.scrollTo(0, 0);
+  }
+  const act = (fn) => async (...a) => { showError(null); try { await fn(...a); } catch (e) { showError(e); } };
+  const problemsList = (ps) => (ps?.length ? `<ul class="problems small mt-2">${ps.map((p) => {
+    const help = tutorial.on ? explain(p) : null;
+    return `<li>${esc(p)}${help ? `<div class="tut-help"><i class="bi bi-mortarboard"></i> ${esc(help)}</div>` : ''}</li>`;
+  }).join('')}</ul>` : '');
+
+  // ------------------------------------------------------------------ tutorial mode
+  /** What a message means and what to do about it, in plain words. */
+  const EXPLAIN = [
+    [/(\d+) fields; this mapping expects (\d+)|expects (\d+) fields on every line/, 'The lines in this file have a different number of fields than the mapping says. In Column mapping, change "Fields on every line" to match the sample, and check each reading still points at the right field. If only some files are like this, read them with their own mapping.'],
+    [/no longer in rotating storage/, 'This server only keeps the files of the most recent cruises. Upload the file again from the backup copy, then read it.'],
+    [/no (SM|Hypack raw) positions inside dive/, 'Check that the SM (or Hypack raw) files have been read in Column mapping, that the dive\'s start and end times are right, and that any clock correction is entered.'],
+    [/already has positions from an import/, 'This cruise was processed before MARP, and its positions came in from the finished database. There is nothing to process.'],
+    [/start or end time cannot be read/, 'Times need a date and a time, like 10/7/2025 and 16:47:15, in their own columns (BDate and BTC, EDate and ETC), or seconds since 2000 in Bsec and Esec.'],
+    [/needs start and end times/, 'Give the table its time columns: BDate, BTC, EDate and ETC (or Bsec and Esec). The column names must be in the first row.'],
+    [/not in the project yet|is not in the project/, 'Add the dives first (Dives tab), then the lines, then the stops. Stops belong to a line, and lines to a dive.'],
+    [/needs a "Dive"|needs a "Line"|needs a "Type"/, 'The first row of the table must name the columns. Dive, Line and Type are needed (Type only for stops).'],
+    [/Say which field is the/, 'Pick the field number for each reading marked with *, by matching it to the numbered sample above.'],
+    [/is used for both/, 'Two readings point at the same field. Change one of them.'],
+    [/UTM zone/, 'Northern California is zone 10 and southern California zone 11. The Hypack raw file header (the PRO line) says which: central meridian -123 is zone 10, -117 is zone 11.'],
+    [/Choose the ROV|Set the (cruise|project) up first/, 'Go to step 1, Cruise and ROV, choose the ROV and the UTM zone, and press Save.'],
+    [/Say why/, 'The reason is kept with the correction so anyone looking at the data later knows why it was changed.'],
+    [/Sign in first/, 'Use the round button at the top right to sign in with your MARP account.'],
+  ];
+  const explain = (msg) => (EXPLAIN.find(([re]) => re.test(msg)) || [])[1] || null;
+
+  /** Each step: what it is for, and the next thing to do on it (a CSS selector and a note). */
+  const GUIDE = {
+    overview: {
+      about: 'Where this cruise stands. The box at the top is the one thing to do next. The cards are the stages, in order: click one to open it. The table shows where each dive is; click a dive to open it on its map.',
+      next: () => ['#nextGo', 'Start here: this is the next thing to do on this cruise.'],
+    },
+    cruise: {
+      about: 'Each cruise is a project. Choose the cruise you are processing, or start a new one. Then say which ROV recorded it and which UTM zone its positions are in.',
+      next: (o) => (!state.projectId ? ['#projectPick', 'Choose the cruise here, or type a new cruise name below and press Start.']
+        : !o.setup ? ['#saveSetup', 'Check the ROV and the UTM zone, then press Save.']
+          : ['[data-step="files"]', 'This step is done. Go on to the raw files.']),
+    },
+    tables: {
+      about: 'Processing needs to know when each dive started and ended, and when each line ran. Stops, pulls and off-transect times are optional. Paste the rows from your spreadsheet, upload the CSV, or type them one at a time. All times are UTC.',
+      next: (o) => (!o.dives.some((d) => d.start) ? (state.table === 'dives' ? ['#paste', 'Paste the dive table here (or choose its CSV file), then press Save. Use the example in the box for the column names.'] : ['[data-table="dives"]', 'Start with the dives: open this tab.'])
+        : !o.lines.length ? (state.table === 'lines' ? ['#paste', 'Paste the line table here (or choose its CSV file), then press Save.'] : ['[data-table="lines"]', 'Now the lines: open this tab.'])
+          : !o.stops.length && state.table !== 'stops' ? ['[data-table="stops"]', 'Add stops, pulls and off-transect times here if the cruise log has them. They are optional.']
+            : ['[data-step="fixes"]', 'The tables are in. You can still fix any row by clicking it. Go on to Queries and fixes.']),
+    },
+    files: {
+      about: 'Upload every SM file (one per dive, ending .out) and every OSD file (one per day, ending .txt). Only add the Hypack raw files (.RAW) if a dive\'s SM or OSD was not recorded. MARP keeps a copy of each file.',
+      next: (o) => (!o.files.length ? ['#drop', 'Drag the files here from Windows Explorer, or click "choose them". You can upload many at once.']
+        : !o.files.some((f) => f.kind === 'sm') ? ['#drop', 'There are no SM files yet. Add them here.']
+          : ['[data-step="mapping"]', 'Files are uploaded. Go on to Column mapping to read them.']),
+    },
+    mapping: {
+      about: 'Files are grouped by the shape of their lines, and each group is read with its own mapping. Say what each column is with the picker over it, check the figures, then read the files. It starts from what the files were read with before, or your positional processing header files.',
+      next: (o) => {
+        const unread = o.files.filter((f) => !f.readAt);
+        if (!unread.length) return ['[data-step="tables"]', 'Every file is read. Go on to the dives, lines and stops.'];
+        if (!document.querySelector('.shape.on .st[data-state="queued"]')) return ['.shape .st[data-state="queued"]', 'These files still need reading: open this group.'];
+        return ['#readBtn', 'Check the heading over each column and the figures under Before reading. Then press this to read the files.'];
+      },
+    },
+    fixes: {
+      about: 'Queries look through the readings, the processed seconds, the lines and the stops, as Access queries do. Choose the table in Look in, the fields and criteria in the grid, then what to do: just look, expect no rows (a check on every dive), or fix the rows. A fix never changes the files; it runs every time a dive is processed, in the order of the list, and keeps who made it and why.',
+      next: () => ['#qRun', 'Fill in the grid, then press this to see the rows before saving anything.'],
+    },
+    process: {
+      about: 'This turns each dive\'s raw readings into a clean track: one position per second, with gaps filled in, jumps removed and the track smoothed, the same way the positional processing scripts did. Processing a dive again replaces its track, and MARP keeps a record of every run.',
+      next: (o) => (o.dives.some((d) => !d.importedSeconds && d.lastRun?.status !== 'succeeded') ? ['#runNeeded', 'Press this to run every dive that needs it. Pick Hypack in the From column only for a dive whose SM or OSD is missing.']
+        : ['[data-step="qa"]', 'Every dive is processed. Go on to the QA/QC checks.']),
+    },
+    cleaning: {
+      about: 'Tracking errors are removed on a map of each dive: you select the bad points, see the straight line that will replace them, and confirm. The dive is processed again straight away, and every removal can be undone. If you use two screens, open the seconds table too and put it on the other one.',
+      next: () => (document.querySelector('[data-flagged]') ? ['[data-flagged]', 'This dive has cleaning made before an earlier step changed. Open it and check each one: undo it, or mark it still right.']
+        : document.querySelector('[data-open]') ? ['[data-open]', 'Open a dive on the cleaning map. Work through the dives one at a time; the ones you have cleaned show how many removals they have.']
+          : ['[data-step="process"]', 'No dive has been processed yet. Process the dives first.']),
+    },
+    qa: {
+      about: 'The checks from the positional processing manual, run on every dive at once. Anything that needs a look is listed first. Line lengths and forward range are shown for you to judge against what the cruise should look like.',
+      next: () => ['#qaWarnings', 'Everything that needs a look, for every dive, is in this list. Fix each at its step (tables, fixes, cleaning) and process the dive again. Then look down the line lengths below.'],
+    },
+  };
+
+  const tutorial = {
+    // Help is shown only when somebody asks for it (2026-12-22): the page itself carries no help text.
+    on: localStorage.getItem('positionalTutorial') === 'on',
+    note: null,
+    toggle() { this.on = !this.on; localStorage.setItem('positionalTutorial', this.on ? 'on' : 'off'); this.button(); go(state.step); },
+    button() {
+      const b = $('tutorialButton'); if (!b) return;
+      b.setAttribute('aria-pressed', String(this.on));
+      b.querySelector('span').textContent = this.on ? 'Hide help' : 'Help';
+    },
+    clear() {
+      document.querySelectorAll('.tut-target').forEach((el) => el.classList.remove('tut-target'));
+      this.note?.remove(); this.note = null;
+    },
+    /** After a step is drawn: its guide box, and the next thing to do outlined with a note. */
+    apply(body) {
+      this.clear();
+      if (!this.on) return;
+      const g = GUIDE[state.step]; if (!g) return;
+      const box = document.createElement('div');
+      box.className = 'tut-guide';
+      box.innerHTML = `<div class="tut-title"><i class="bi bi-mortarboard"></i> What this step is for</div><div class="small">${esc(g.about)}</div>`;
+      body.prepend(box);
+      let next = null;
+      try { next = g.next(state.o || { dives: [], lines: [], stops: [], files: [] }); } catch { next = null; }
+      const target = next && document.querySelector(next[0]);
+      if (!target) return;
+      target.classList.add('tut-target');
+      const note = document.createElement('div');
+      note.className = 'tut-note'; note.setAttribute('role', 'note'); note.textContent = next[1];
+      // Inside a table cell it goes in the cell; in a row of controls, under the whole row.
+      if (target.tagName === 'TD' || target.tagName === 'TH') target.appendChild(note);
+      else (target.parentElement?.closest('.d-flex') || target).insertAdjacentElement('afterend', note);
+      this.note = note;
+      note.scrollIntoView({ block: 'nearest' });
+    },
+  };
+
+  // ------------------------------------------------------------------ tables (Tabulator)
+  const grids = [];
+  /** A Tabulator table in an element; destroyed when the step changes. */
+  function grid(el, columns, data, options = {}) {
+    const t = new Tabulator(el, { data, columns, layout: 'fitColumns', placeholder: 'None yet.', maxHeight: '60vh', ...options });
+    grids.push(t);
+    return t;
+  }
+  const isoText = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 19) : '');
+  /** "2025-10-07 16:47:15" (or with a T, or slashes) to a date and a time for the API. */
+  function splitMoment(text) {
+    const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}:\d{2}:\d{2})$/.exec(String(text ?? '').trim());
+    return m ? { date: `${m[1]}/${m[2]}/${m[3]}`, time: m[4] } : null;
+  }
+
+  // ------------------------------------------------------------------ the steps
+  const STEPS = [
+    ['overview', 'Cruise overview', 'bi-grid'],
+    ['files', 'Files', 'bi-upload'],
+    ['mapping', 'Read', 'bi-columns-gap'],
+    ['tables', 'Tables', 'bi-table'],
+    ['fixes', 'Queries', 'bi-funnel'],
+    ['process', 'Process', 'bi-gear'],
+    ['cleaning', 'Clean', 'bi-brush'],
+    ['qa', 'Check', 'bi-check2-square'],
+  ];
+  // The cruise's setup (ROV, UTM zone) and choosing a cruise: reached from the top bar.
+  const TITLES = { cruise: 'Choose or set up a cruise' };
+  function done(step) {
+    const o = state.o;
+    if (!o) return false;
+    switch (step) {
+      case 'cruise': return !!o.setup;
+      case 'tables': return o.dives.some((d) => d.start) && o.lines.length > 0;
+      case 'files': return o.files.length > 0;
+      case 'mapping': return o.files.length > 0 && o.files.every((f) => f.readAt);
+      case 'fixes': return false;
+      case 'process': return o.dives.length > 0 && o.dives.every((d) => d.lastRun?.status === 'succeeded');
+      case 'cleaning': return o.dives.some((d) => !d.importedSeconds) && o.dives.filter((d) => !d.importedSeconds).every((d) => d.cleaned && !d.cleaned.changed.length);
+      case 'qa': return state.qaCount === 0;
+      default: return false;
+    }
+  }
+  /** A step's short status for the rail, and whether it needs attention. */
+  function stepStatus(key) {
+    const o = state.o; if (!o) return ['', false];
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    const procd = o.dives.filter((d) => !d.importedSeconds);
+    switch (key) {
+      case 'overview': return ['Where the cruise stands', false];
+      case 'tables': return [`${n(o.dives.length, 'dive')} · ${n(o.lines.length, 'line')} · ${n(o.stops.length, 'stop')}`, false];
+      case 'files': return [o.files.length ? n(o.files.length, 'raw file') : 'none yet', false];
+      case 'mapping': { const r = o.files.filter((f) => f.readAt).length; return [o.files.length ? `${r} of ${o.files.length} read` : 'nothing to read', r < o.files.length]; }
+      case 'fixes': { const k = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt).length; return [k ? `${k} fix${k === 1 ? '' : 'es'} in force` : 'no fixes', false]; }
+      case 'process': { const k = procd.filter((d) => d.lastRun?.status === 'succeeded').length; const f = procd.filter((d) => d.lastRun?.status === 'failed').length;
+        return [`${k} of ${procd.length} dives${f ? ` · ${f} failed` : ''}`, f > 0]; }
+      case 'cleaning': { const k = o.dives.filter((d) => d.cleaned && !d.cleaned.changed.length).length; const a = o.dives.filter((d) => d.cleaned?.changed.length).length;
+        return [`${k} of ${procd.length} cleaned${a ? ` · ${a} look again` : ''}`, a > 0]; }
+      case 'qa': return [state.qaCount === undefined ? 'checks on every dive' : state.qaCount ? `${n(state.qaCount, 'thing')} to look at` : 'nothing to look at', state.qaCount > 0];
+      default: return ['', false];
+    }
+  }
+  function renderSteps() {
+    const has = !!state.projectId;
+    $('steps').innerHTML = STEPS.map(([key, title, icon]) => {
+      const [sub, attn] = stepStatus(key);
+      const isDone = done(key);
+      return `<a href="#" class="${isDone ? 'done' : attn ? 'attn' : ''}" data-step="${key}" title="${esc(`${title}: ${sub}`)}" ${state.step === key ? 'aria-current="page"' : ''} ${has ? '' : 'aria-disabled="true"'}>
+        <span class="num"><i class="bi ${icon}"></i></span>
+        <span>${title}${sub ? `<span class="hint${attn ? ' attn' : ''}">${esc(sub)}</span>` : ''}</span>
+      </a>`;
+    }).join('');
+    $('steps').querySelectorAll('[data-step]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); go(el.dataset.step); }));
+    const o = state.o;
+    const step = STEPS.find(([k]) => k === state.step);
+    if (state.step === 'overview' && o) {
+      $('pageTitle').textContent = o.project.name;
+      $('pageSub').innerHTML = `<span class="facts"><span>ROV <b>${esc(o.setup?.vehicle ?? 'not set')}</b></span>`
+        + `<span>UTM zone <b>${esc(o.setup?.utmZone ?? '—')}</b></span><span><b>${o.dives.length}</b> dives</span><span><b>${o.files.length}</b> raw files</span></span>`;
+    } else {
+      $('pageTitle').textContent = step ? step[1] : TITLES[state.step] || 'Positional processing';
+      $('pageSub').textContent = o ? o.project.name : 'Positional processing';
+    }
+  }
+  async function refresh() {
+    if (state.projectId) {
+      state.o = await api(`projects/${state.projectId}`);
+    }
+    renderSteps();
+  }
+  async function go(step) {
+    if (step !== 'cruise' && !state.projectId) { showError(new Error('Choose a cruise first.')); step = 'cruise'; }
+    else showError(null);
+    state.step = step; renderSteps();
+    document.querySelector('main.content')?.classList.toggle('wide', step === 'process');
+    // Tables go before their elements do: Tabulator cannot tidy up a table already taken off the page.
+    while (grids.length) { try { grids.pop().destroy(); } catch { /* already gone */ } }
+    const body = $('stepBody');
+    body.innerHTML = '<p class="muted">Loading…</p>';
+    tutorial.clear();
+    try { await VIEWS[step](body); } catch (e) { showError(e); }
+    tutorial.apply(body);
+  }
+
+  // ------------------------------------------------------------------ the cruise overview
+  // What to do now, where each stage stands, and where each dive stands (usability rethink, 2026-12-22).
+  async function viewOverview(body) {
+    const o = state.o;
+    const [qa, cleaning] = await Promise.all([
+      api(`projects/${state.projectId}/qa`).catch(() => []),
+      api(`projects/${state.projectId}/cleaning`).catch(() => []),
+    ]);
+    const qaBy = new Map(qa.map((d) => [d.diveId, d]));
+    const flaggedBy = new Map(cleaning.map((c) => [c.diveId, c.flagged || 0]));
+    const linesBy = new Map();
+    for (const l of o.lines) linesBy.set(String(l.dive), (linesBy.get(String(l.dive)) || 0) + 1);
+
+    // ---- each dive
+    const dives = o.dives.map((d) => {
+      const warns = (qaBy.get(d.id)?.findings || []).filter((f) => f.status === 'warning');
+      const flagged = flaggedBy.get(d.id) || 0;
+      const imported = d.importedSeconds > 0;
+      const run = d.lastRun;
+      const processed = imported ? 'imported' : run?.status === 'succeeded' ? 'done' : run?.status === 'failed' ? 'failed' : 'not yet';
+      let needs = '';
+      if (processed === 'failed') needs = run.error || 'Processing failed.';
+      else if (processed === 'not yet') needs = d.start ? 'Process it.' : 'Give it start and end times in the dive table.';
+      else if (flagged) needs = `${flagged} cleaning decision${flagged === 1 ? '' : 's'} to look at again`;
+      else if (d.cleaned?.changed.length) needs = `Marked cleaned, but ${d.cleaned.changed[0]} since`;
+      else if (warns.length) needs = `${warns[0].scope ? `${warns[0].scope}: ` : ''}${warns[0].message}${warns.length > 1 ? ` (+${warns.length - 1} more)` : ''}`;
+      else if (run?.status === 'succeeded' && !d.cleaned) needs = 'Clean it, then mark it cleaned.';
+      return { ...d, imported, processed, warns, flagged, needs, lines: linesBy.get(String(d.dive)) || 0 };
+    });
+    const processable = dives.filter((d) => !d.imported);
+    const processedN = processable.filter((d) => d.processed === 'done').length;
+    const failed = processable.filter((d) => d.processed === 'failed');
+    const notYet = processable.filter((d) => d.processed === 'not yet');
+    const warnTotal = dives.reduce((t, d) => t + d.warns.length, 0);
+    const flaggedTotal = dives.reduce((t, d) => t + d.flagged, 0);
+    const cleanedN = dives.filter((d) => d.cleaned && !d.cleaned.changed.length).length;
+    const staleN = dives.filter((d) => d.cleaned?.changed.length).length;
+    const uncleaned = dives.filter((d) => d.processed === 'done' && (!d.cleaned || d.cleaned.changed.length));
+    if (state.qaCount !== warnTotal) { state.qaCount = warnTotal; renderSteps(); }
+    const unread = o.files.filter((f) => !f.readAt);
+    const fixes = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt);
+    const kinds = ['sm', 'osd', 'hypack'].map((k) => [k, o.files.filter((f) => f.kind === k).length]).filter(([, n]) => n);
+
+    // ---- the one thing to do now
+    const firstOpen = (list) => list.find((d) => d.processed === 'done');
+    const worst = [...dives].filter((d) => d.processed === 'done' && (d.flagged || d.warns.length)).sort((a, b) => (b.flagged - a.flagged) || (b.warns.length - a.warns.length))[0];
+    let next;
+    if (!o.setup) next = { icon: 'bi-gear-wide', title: 'Set the cruise up', text: 'Say which ROV recorded it and its UTM zone.', go: 'cruise', label: 'Set it up' };
+    else if (!o.files.length) next = { icon: 'bi-upload', title: 'Upload the raw files', text: 'The SM and OSD files, and Hypack raw for any dive missing them.', go: 'files', label: 'Open Files' };
+    else if (unread.length) next = { icon: 'bi-columns-gap', title: `Read ${unread.length} file${unread.length === 1 ? '' : 's'}`, text: 'Check which field is which, then read them.', go: 'mapping', label: 'Open Read' };
+    else if (!o.dives.length || !o.lines.length) next = { icon: 'bi-table', title: 'Add the dive and line tables', text: 'Type them from the dive log, paste them, or upload a CSV.', go: 'tables', label: 'Open Tables' };
+    else if (notYet.length) next = { icon: 'bi-gear', title: `Process ${notYet.length} dive${notYet.length === 1 ? '' : 's'}`, text: `${processedN} of ${processable.length} are processed.`, go: 'process', label: 'Open Process' };
+    else if (failed.length) next = { icon: 'bi-exclamation-triangle', title: `${failed.length} dive${failed.length === 1 ? '' : 's'} did not process`, text: `Dive ${esc(failed[0].dive)}: ${esc(failed[0].needs)}`, go: 'process', label: 'Open Process' };
+    else if (worst) next = { stage: worst.flagged ? 'cleaning' : 'qa', icon: 'bi-cursor', title: `${warnTotal + flaggedTotal} thing${warnTotal + flaggedTotal === 1 ? '' : 's'} to look at`, text: `Start with dive ${esc(worst.dive)}: ${esc(worst.needs)}`, open: worst.id, label: `Open dive ${esc(worst.dive)} on the map`, also: 'qa' };
+    else if (uncleaned.length) next = { icon: 'bi-brush', title: `Clean ${uncleaned.length} dive${uncleaned.length === 1 ? '' : 's'}`, text: `${cleanedN} of ${processable.length} are marked cleaned. Next: dive ${esc(uncleaned[0].dive)}.`, open: uncleaned[0].id, label: `Open dive ${esc(uncleaned[0].dive)} on the map` };
+    else if (processable.length) next = { icon: 'bi-check2-circle', title: 'Every dive is processed, checked and cleaned', text: 'Nothing is waiting on this cruise.', open: firstOpen(dives)?.id, label: 'Open the first dive on the map' };
+    else next = { icon: 'bi-info-circle', title: 'This cruise was imported', text: 'Its positions came from an import, so MARP does not process them.', go: 'qa', label: 'Open Check' };
+
+    // ---- the stages
+    const card = (key, n, icon, state_, num, sub) => `<a class="stat stat-link${(next.stage || next.go || (next.open ? 'cleaning' : '')) === key ? ' now' : ''}" data-state="${state_}" data-go="${key}" href="#">
+      <span class="stat-ico"><i class="bi ${icon}"></i></span><span class="stat-lab"><span class="stage-n">${n}</span>${esc(STEPS.find(([k]) => k === key)[1])}</span>
+      <b class="stat-num">${num}</b><span class="stat-sub">${sub}</span></a>`;
+    const stages = [
+      card('files', 1, 'bi-upload', o.files.length ? 'done' : 'queued', o.files.length, kinds.length ? kinds.map(([k, n]) => `${n} ${k.toUpperCase()}`).join(' · ') : 'none yet'),
+      card('mapping', 2, 'bi-columns-gap', !o.files.length ? 'queued' : unread.length ? 'running' : 'done', o.files.length - unread.length, unread.length ? `of ${o.files.length} · ${unread.length} to read` : 'all read'),
+      card('tables', 3, 'bi-table', o.dives.length && o.lines.length ? 'done' : 'queued', o.dives.length, `dives · ${o.lines.length} lines · ${o.stops.length} stops`),
+      card('fixes', 4, 'bi-funnel', 'idle', fixes.length, fixes.length ? `fix${fixes.length === 1 ? '' : 'es'} in force` : 'no fixes'),
+      card('process', 5, 'bi-gear', failed.length ? 'failed' : !processable.length ? 'idle' : processedN === processable.length ? 'done' : processedN ? 'running' : 'queued', processedN, `of ${processable.length} dives${failed.length ? ` · ${failed.length} failed` : ''}`),
+      card('cleaning', 6, 'bi-brush', flaggedTotal || staleN ? 'issues' : !processable.length ? 'idle' : cleanedN === processable.length ? 'done' : cleanedN ? 'running' : 'queued', cleanedN,
+        `of ${processable.length} cleaned${staleN ? ` · ${staleN} look again` : ''}${flaggedTotal ? ` · ${flaggedTotal} removal${flaggedTotal === 1 ? '' : 's'} to recheck` : ''}`),
+      card('qa', 7, 'bi-check2-square', !processedN ? 'queued' : warnTotal ? 'issues' : 'done', warnTotal, warnTotal ? 'things to look at' : 'nothing to look at'),
+    ].join('');
+
+    // ---- the dives
+    const st = (state_, label) => `<span class="st" data-state="${state_}"><span class="dot"></span>${esc(label)}</span>`;
+    const rows = dives.map((d) => {
+      const proc = d.processed === 'done' ? st('done', 'done') : d.processed === 'failed' ? st('failed', 'failed') : d.processed === 'imported' ? st('idle', 'imported') : st('queued', 'not yet');
+      const removals = d.cleanings ? ` · ${d.cleanings} removal${d.cleanings === 1 ? '' : 's'}` : '';
+      const clean = d.processed !== 'done' ? '<span class="needs">—</span>' : d.flagged || d.cleaned?.changed.length ? st('issues', `look again${removals}`)
+        : d.cleaned ? st('done', `cleaned${removals}`) : st('queued', `not yet${removals}`);
+      const check = d.processed !== 'done' && d.processed !== 'imported' ? '<span class="needs">—</span>' : d.warns.length ? st('issues', `${d.warns.length} to look at`) : st('done', 'ok');
+      const action = d.processed === 'done' ? `<button class="btn sm" data-open="${d.id}"><i class="bi bi-map"></i> Map</button>`
+        : d.processed === 'imported' ? '' : '<button class="btn sm" data-go="process">Process</button>';
+      // Every cell goes to where that thing is seen or fixed (2026-12-22).
+      const onMap = d.processed === 'done';
+      const link = (html, attrs, title) => `<a href="#" class="cell" ${attrs} title="${esc(title)}">${html}</a>`;
+      const toMap = `data-open="${d.id}"`;
+      const needsGo = d.processed === 'failed' || d.processed === 'not yet' ? (d.start ? `data-go="process" data-dive="${d.id}"` : 'data-go="tables" data-table-go="dives"')
+        : d.flagged || d.cleaned?.changed.length || !d.warns.length ? toMap : `data-go="qa" data-dive="${d.id}"`;
+      return `<tr class="${d.processed === 'failed' || d.flagged ? 'attn' : ''}">
+        <td>${onMap ? link(esc(d.dive), toMap, 'Open this dive on its map') : esc(d.dive)}</td>
+        <td class="text-nowrap">${link(d.start ? esc(isoText(d.start).slice(0, 10)) : '—', 'data-go="tables" data-table-go="dives"', 'The dive table: its start and end times')}</td>
+        <td class="num">${link(String(d.lines), 'data-go="tables" data-table-go="lines"', 'The line table')}</td>
+        <td>${d.processed === 'imported' ? proc : link(proc, `data-go="process" data-dive="${d.id}"`, 'This dive on the Process step')}</td>
+        <td>${onMap ? link(clean, toMap, 'Clean this dive on its map') : clean}</td>
+        <td>${d.processed === 'done' || d.processed === 'imported' ? link(check, `data-go="qa" data-dive="${d.id}"`, "Every check on this dive") : check}</td>
+        <td class="needs">${d.needs ? link(esc(d.needs), needsGo, 'Go to where this is fixed') : ''}</td><td>${action}</td></tr>`;
+    }).join('');
+
+    body.innerHTML = `
+      <section class="next">
+        <i class="bi ${next.icon} big"></i>
+        <div><h2>${esc(next.title)}</h2><p>${next.text}</p></div>
+        <div class="acts">${next.also ? `<button class="btn" data-go="${next.also}">See every check</button>` : ''}
+          <button class="btn primary" id="nextGo" ${next.open ? `data-open="${next.open}"` : `data-go="${next.go}"`}>${next.label}</button></div>
+      </section>
+      <nav class="stages" aria-label="Stages">${stages}</nav>
+      <section class="panel">
+        <header class="panel-hd"><h2>Dives <span class="count">(${dives.length})</span></h2></header>
+        <div class="panel-bd flush"><div class="tblwrap dives-wrap">
+          <table class="tbl"><thead><tr><th>Dive</th><th>Date</th><th class="num">Lines</th><th>Processed</th><th>Cleaning</th><th>Checks</th><th>Needs</th><th></th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="8" class="needs">No dives yet: add the dive table.</td></tr>'}</tbody></table>
+        </div></div>
+      </section>`;
+    body.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (el.dataset.tableGo) state.table = el.dataset.tableGo;
+      if (el.dataset.dive) { if (el.dataset.go === 'qa') state.qaDive = Number(el.dataset.dive); else state.processDive = Number(el.dataset.dive); }
+      go(el.dataset.go);
+    }));
+    body.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', (e) => {
+      e.preventDefault(); window.open(`/apps/dashboard/positional-clean.html?dive=${el.dataset.open}`, 'marp-cleaning-map');
+    }));
+  }
+
+  // ------------------------------------------------------------------ 1. cruise and ROV
+  async function viewCruise(body) {
+    state.projects = await api('projects');
+    state.vehicles = await api('vehicles');
+    const o = state.o;
+    body.innerHTML = `
+      <div class="panel pad mb-3 narrow">
+        <label class="lab" for="projectPick">Cruise</label>
+        <div class="d-flex gap-2">
+          <select id="projectPick" class="sel"><option value="">Choose a cruise…</option>
+            ${state.projects.map((p) => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)}${p.imported ? ' (positions imported)' : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="d-flex gap-2 mt-2"><input id="newName" class="inp" placeholder="Or a new cruise: its name"><button class="btn" id="newBtn">Start</button></div>
+      </div>
+      ${state.projectId ? `
+      <div class="panel pad narrow">
+        ${o.imported ? '<div class="msg warn">This cruise already has positions from an import. MARP will not process those dives again.</div>' : ''}
+        <div class="row g-2">
+          <div class="col-md-5"><label class="lab" for="vehiclePick">ROV</label>
+            <select id="vehiclePick" class="sel">${state.vehicles.map((v) => `<option value="${v.id}" ${o.setup?.vehicleId === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+          <div class="col-md-3"><label class="lab" for="utmZone" title="${esc(UTM_TIP)}">UTM zone <i class="bi bi-info-circle"></i></label>
+            <div class="d-flex gap-2"><input id="utmZone" type="number" min="1" max="60" class="inp" value="${o.setup?.utmZone ?? 10}">
+              <button type="button" class="btn sm" id="zoneMapBtn" title="Pick the zone on a map"><i class="bi bi-globe-americas"></i></button></div>
+            <div class="small" id="zoneHint"></div></div>
+          <div class="col-md-4 d-flex align-items-end"><button class="btn primary" id="saveSetup" style="margin-bottom:22px">Save</button></div>
+        </div>
+        <div id="zoneMap" class="zonemap" hidden></div>
+        <details class="more"><summary>Screen widths</summary><div id="versions" class="mt-1"></div></details>
+      </div>` : ''}`;
+    $('projectPick').addEventListener('change', act(async (e) => {
+      state.projectId = Number(e.target.value) || null; state.o = null; await refresh();
+      history.replaceState(null, '', state.projectId ? `?project=${state.projectId}` : location.pathname);
+      await go(state.projectId && state.o?.setup ? 'overview' : 'cruise');
+    }));
+    $('newBtn').addEventListener('click', act(async () => { const r = await api('projects', { json: { name: $('newName').value } }); state.projectId = r.id; await refresh(); await go('cruise'); }));
+    if (state.projectId) {
+      const showVersions = () => {
+        const v = state.vehicles.find((x) => x.id === Number($('vehiclePick').value));
+        $('versions').innerHTML = v ? (v.versions.length
+          ? `Forward range times: ${v.versions.map((x, i) => `${x.from ? `from ${esc(x.from)}` : v.versions[i + 1] ? `before ${esc(v.versions[i + 1].from)}` : 'always'}, mid-screen ${x.mid}, bottom ${x.bottom}`).join('; ')}. Each dive uses the numbers for its date.`
+          : `No screen widths are recorded for ${esc(v.name)} yet; ask the MARP administrator to add them.`) : '';
+      };
+      $('vehiclePick').addEventListener('change', showVersions); showVersions();
+      $('saveSetup').addEventListener('click', act(async () => { state.o = await api(`projects/${state.projectId}/setup`, { method: 'PUT', json: { vehicleId: Number($('vehiclePick').value), utmZone: Number($('utmZone').value) } }); await refresh(); await go('overview'); }));
+      zonePicker();
+    }
+  }
+
+  // The UTM zone (2026-12-23): what it is in a hover, the zones on a map to click, and what the
+  // cruise's own Hypack files say it is.
+  const UTM_TIP = 'UTM splits the world into 60 bands, each 6° of longitude wide, numbered east from 180° W. '
+    + 'Inside a band, positions are metres east and north. California is zone 10 west of 120° W, and zone 11 east of it.';
+  const zoneSpan = (z) => [-180 + (z - 1) * 6, -174 + (z - 1) * 6];
+  function zonePicker() {
+    const input = $('zoneMapBtn') && $('utmZone'); if (!input) return;
+    let map = null; const bands = new Map(); const labels = [];
+    const current = () => Number(input.value);
+    const restyle = () => bands.forEach((r, z) => r.setStyle({ fillOpacity: z === current() ? 0.35 : 0.03, weight: z === current() ? 2.5 : 0.6, color: z === current() ? '#ffd166' : '#2ad6dc', fillColor: z === current() ? '#ffd166' : '#2ad6dc' }));
+    let hints = null;
+    const hint = () => {
+      if (!hints?.files.length) { $('zoneHint').innerHTML = ''; return; }
+      const names = hints.files.map((h) => `${h.file}: zone ${h.zone}${h.south ? ' south' : ''}`).join('\n');
+      $('zoneHint').innerHTML = hints.zone === null
+        ? `<span class="warn-text" title="${esc(names)}"><i class="bi bi-exclamation-triangle"></i> Hypack files disagree: ${hints.zones.join(', ')}</span>`
+        : hints.zone === current()
+          ? `<span class="finding-ok" title="${esc(names)}"><i class="bi bi-check-circle"></i> Hypack: zone ${hints.zone}</span>`
+          : `<span class="warn-text" title="${esc(names)}"><i class="bi bi-exclamation-triangle"></i> Hypack says ${hints.zone}</span> <button type="button" class="linkbtn" id="useZone">use ${hints.zone}</button>`;
+      $('useZone')?.addEventListener('click', () => { input.value = hints.zone; restyle(); hint(); });
+    };
+    api(`projects/${state.projectId}/zone-hints`).then((h) => { hints = h; hint(); }).catch(() => {});
+    input.addEventListener('input', () => { restyle(); hint(); });
+    $('zoneMapBtn').addEventListener('click', () => {
+      const box = $('zoneMap'); box.hidden = !box.hidden;
+      if (box.hidden || map) { map?.invalidateSize(); return; }
+      map = L.map(box, { worldCopyJump: false, minZoom: 2 });
+      L.tileLayer('/api/v2/position/tiles/ocean/{z}/{x}/{y}', { maxNativeZoom: 13, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' }).addTo(map);
+      for (let z = 1; z <= 60; z++) {
+        const [w, e] = zoneSpan(z);
+        const r = L.rectangle([[-80, w], [84, e]], { color: '#2ad6dc', weight: 0.6, fillColor: '#2ad6dc', fillOpacity: 0.03 })
+          .bindTooltip(`Zone ${z} · ${Math.abs(w)}°${w < 0 ? 'W' : 'E'} to ${Math.abs(e)}°${e <= 0 ? 'W' : 'E'}`, { sticky: true })
+          .on('click', () => { input.value = z; restyle(); hint(); })
+          .addTo(map);
+        bands.set(z, r);
+        // Each band's number, kept level with the middle of the view as the map moves.
+        labels.push(L.marker([36, (w + e) / 2], { interactive: false, icon: L.divIcon({ className: 'zonelabel', html: String(z), iconSize: [28, 16] }) }).addTo(map));
+      }
+      const [w, e] = zoneSpan(current() || 10);
+      map.on('move', () => { const lat = map.getCenter().lat; labels.forEach((m) => m.setLatLng([lat, m.getLatLng().lng])); });
+      map.setView([36, (w + e) / 2], 4);
+      restyle();
+    });
+  }
+
+  // ------------------------------------------------------------------ 2. dives, lines and stops
+  const TABLES = {
+    dives: { title: 'Dives', cols: ['dive', 'site', 'start', 'end', 'notes'], example: 'Dive,Site,BDate,BTC,EDate,ETC,Notes\n1,PSG-2,10/7/2025,16:40:00,10/7/2025,21:50:00,' },
+    lines: { title: 'Lines', cols: ['dive', 'line', 'start', 'end', 'notes'], example: 'Dive,Line,BDate,BTC,EDate,ETC,Notes\n1,940,10/7/2025,16:47:15,10/7/2025,17:27:06,' },
+    stops: { title: 'Stops, pulls and offs', cols: ['dive', 'line', 'type', 'start', 'end', 'notes'], example: 'Dive,Line,Type,BDate,BTC,EDate,ETC,Notes\n1,940,Stop,10/7/2025,17:01:00,10/7/2025,17:04:50,Restart tracking' },
+  };
+  state.table = 'dives';
+  async function viewTables(body) {
+    const o = state.o; const t = TABLES[state.table]; const rows = o[state.table];
+    body.innerHTML = `
+      <p class="muted">Times are UTC. Click a cell to change it.</p>
+      <div class="tabstrip" role="tablist">${Object.entries(TABLES).map(([k, v]) => `<button type="button" role="tab" class="${k === state.table ? 'on' : ''}" data-table="${k}">${v.title} <span class="tag">${o[k].length}</span></button>`).join('')}</div>
+      <div class="row g-3">
+        <div class="col-12"><div class="panel pad">
+          <label class="lab" for="paste">Paste or upload ${t.title.toLowerCase()}</label>
+          <textarea id="paste" rows="4" class="inp" placeholder="${esc(t.example)}"></textarea>
+          <div class="d-flex gap-2 mt-2"><input type="file" id="csvFile" accept=".csv,.txt" class="inp"><button class="btn primary" id="saveTable">Save</button></div>
+          <div class="muted mt-2">Columns are matched by name, ignoring case and spaces: Dive, Line, Type, BDate, BTC, EDate, ETC (or Bsec and Esec, or Start Date, Start Time…), Notes.</div>
+          <div id="tableResult"></div>
+        </div></div>
+        <div class="col-12">
+          <div id="rowsGrid"></div>
+          <div id="rowResult" class="small mb-2"></div>
+          <div class="panel pad" id="rowForm"></div>
+        </div>
+      </div>`;
+    body.querySelectorAll('[data-table]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); state.table = a.dataset.table; go('tables'); }));
+    $('csvFile').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('paste').value = await f.text(); });
+    if (state.siteNote) { $('tableResult').innerHTML = `<p class="small mt-2 mb-0">${ICON.look} ${esc(state.siteNote)}</p>`; state.siteNote = null; }
+    // A table dropped on the page (see tableDrop): into the box, to be looked at and saved.
+    const waiting = state.tableQueue?.[0];
+    if (waiting && waiting.kind === state.table) {
+      $('paste').value = waiting.text;
+      const next = state.tableQueue.slice(1).map((x) => x.name);
+      $('tableResult').innerHTML = `<p class="small mt-2 mb-0">${ICON.ok} ${esc(waiting.name)} loaded: press Save.${next.length ? ` Then ${next.map(esc).join(', then ')}.` : ''}</p>`;
+    }
+    // A row ending before it starts on the same date is asked about: past midnight? (2026-12-22)
+    const saveTable = act(async (pastMidnight = false) => {
+      const r = await api(`projects/${state.projectId}/tables/${state.table}`, { json: { text: $('paste').value, pastMidnight } });
+      if (r.problems.length) {
+        const n = r.pastMidnight?.length || 0;
+        $('tableResult').innerHTML = `<p class="small mt-2 mb-0">Nothing was saved:</p>${problemsList(r.problems)}`
+          + (n ? `<button class="btn sm mt-2" id="nextDay" title="Their end is moved to the next day, and the move is noted on each row"><i class="bi bi-moon-stars"></i> End ${n === 1 ? 'it' : `these ${n}`} the next day and save</button>` : '');
+        $('nextDay')?.addEventListener('click', () => saveTable(true));
+        return;
+      }
+      // Site codes no site has are told, after the table is shown again.
+      state.siteNote = [r.createdSites?.length ? `Saved. New sites added: ${r.createdSites.join(', ')}.` : '',
+        r.unmatchedSites?.length ? `${r.unmatchedSites.map((s) => `"${s}"`).join(', ')} matches more than one site, so ${r.unmatchedSites.length === 1 ? 'it is' : 'they are'} left without a site.` : ''].filter(Boolean).join(' ') || null;
+      // The next dropped table, if any, follows on its own tab.
+      if (state.tableQueue?.[0]?.kind === state.table) state.tableQueue.shift();
+      if (state.tableQueue?.length) state.table = state.tableQueue[0].kind;
+      await refresh(); await go('tables');
+    });
+    $('saveTable').addEventListener('click', () => saveTable(false));
+
+    // Each row as the API row form wants it, from what the table shows.
+    const asRow = (d) => {
+      const start = splitMoment(d.startText); const end = splitMoment(d.endText);
+      return { dive: d.dive, line: d.line, type: d.type, site: d.site ?? '', startDate: start?.date ?? '', startTime: start?.time ?? '', endDate: end?.date ?? '', endTime: end?.time ?? '', notes: d.notes ?? '', doNotProcess: d.doNotProcess };
+    };
+    const text = { editor: 'input', cssClass: 'editable' };
+    const columns = [
+      { title: 'Dive', field: 'dive', ...text, sorter: 'alphanum', width: 80 },
+      ...(state.table !== 'dives' ? [{ title: 'Line', field: 'line', ...text, sorter: 'alphanum', width: 90 }] : []),
+      // The site, matched to MARP's site codes: a dive's lines take it unless they have their own.
+      ...(state.table !== 'stops' ? [{ title: 'Site', field: 'site', ...text, sorter: 'alphanum', width: 90, headerTooltip: 'A site code, as in the dive log (PSG-2 finds PSG2). A dive\'s lines take its site.' }] : []),
+      ...(state.table === 'stops' ? [{ title: 'Type', field: 'type', editor: 'list', editorParams: { values: ['stop', 'pull', 'off', 'sample', 'snag'] }, cssClass: 'editable', width: 90 }] : []),
+      { title: 'Start (UTC)', field: 'startText', ...text, sorter: 'string', width: 170 },
+      { title: 'End (UTC)', field: 'endText', ...text, sorter: 'string', width: 170 },
+      ...(state.table === 'lines' ? [{ title: 'Do not process', field: 'doNotProcess', formatter: 'tickCross', editor: true, cssClass: 'editable', hozAlign: 'center', width: 120 }] : []),
+      ...(state.table === 'dives' ? [{ title: 'Seconds with a position', field: 'seconds', width: 170 }] : []),
+      { title: 'Notes', field: 'notes', ...text, minWidth: 160, formatter: 'plaintext', tooltip: true },
+      { title: '', field: 'id', headerSort: false, width: 80, hozAlign: 'center',
+        formatter: () => '<button class="linkbtn danger">Delete</button>',
+        cellClick: act(async (e, cell) => {
+          if (!confirm('Delete this row?')) return;
+          await api(`projects/${state.projectId}/rows/${state.table}/${cell.getValue()}`, { method: 'DELETE' }); await refresh(); await go('tables');
+        }) },
+    ];
+    const g = grid($('rowsGrid'), columns, rows.map((r) => ({ ...r, startText: isoText(r.start), endText: isoText(r.end) })),
+      { initialSort: [{ column: 'startText', dir: 'asc' }] });
+    // A changed cell is saved at once; a change MARP cannot accept is put back and explained.
+    g.on('cellEdited', act(async (cell) => {
+      const d = cell.getRow().getData();
+      $('rowResult').textContent = 'Saving…';
+      try {
+        let r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: asRow(d) });
+        if (r.pastMidnight?.length && confirm('It ends before it starts on the same date. Did it run past midnight? OK moves the end to the next day.')) {
+          r = await api(`projects/${state.projectId}/rows/${state.table}/${d.id}`, { method: 'PUT', json: { ...asRow(d), pastMidnight: true } });
+        }
+        if (r.problems?.length) { cell.restoreOldValue(); $('rowResult').innerHTML = `Not saved:${problemsList(r.problems)}`; return; }
+        $('rowResult').innerHTML = r.createdSites?.length ? `Saved. New site added: ${r.createdSites.map(esc).join(', ')}.`
+          : r.unmatchedSites?.length ? `Saved, but ${r.unmatchedSites.map((s) => `"${esc(s)}"`).join(', ')} matches more than one site: its site is left as it was.` : 'Saved.';
+        await refresh();
+      } catch (e) { cell.restoreOldValue(); $('rowResult').textContent = ''; throw e; }
+    }));
+    rowForm(null);
+  }
+  function rowForm(row) {
+    const k = state.table; const iso = (v) => (v ? new Date(v).toISOString() : '');
+    const val = (v) => esc(v ?? '');
+    const date = (v) => (v ? iso(v).slice(0, 10) : ''); const time = (v) => (v ? iso(v).slice(11, 19) : '');
+    $('rowForm').innerHTML = `
+      <div class="fw-semibold mb-2">${row ? 'Change this row' : 'Add a row'}</div>
+      <div class="row g-2 small">
+        <div class="col-3"><input class="inp" id="fDive" placeholder="Dive" value="${val(row?.dive)}"></div>
+        ${k !== 'dives' ? `<div class="col-3"><input class="inp" id="fLine" placeholder="Line" value="${val(row?.line)}"></div>` : ''}
+        ${k === 'stops' ? `<div class="col-3"><select class="sel" id="fType">${['Stop', 'Pull', 'Off', 'Sample', 'Snag'].map((x) => `<option ${row?.type === x.toLowerCase() ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : ''}
+        <div class="col-6 col-md-3"><input type="date" class="inp" id="fSD" value="${date(row?.start)}" aria-label="Start date (UTC)"></div>
+        <div class="col-6 col-md-3"><input class="inp" id="fST" placeholder="Start time hh:mm:ss" value="${time(row?.start)}"></div>
+        <div class="col-6 col-md-3"><input type="date" class="inp" id="fED" value="${date(row?.end)}" aria-label="End date (UTC)"></div>
+        <div class="col-6 col-md-3"><input class="inp" id="fET" placeholder="End time hh:mm:ss" value="${time(row?.end)}"></div>
+        ${k !== 'stops' ? `<div class="col-3"><input class="inp" id="fSite" placeholder="Site (PSG-2)" value="${val(row?.site)}"></div>` : ''}
+        <div class="col-12"><input class="inp" id="fNotes" placeholder="Notes" value="${val(row?.notes)}"></div>
+      </div>
+      <div class="d-flex gap-2 mt-2"><button class="btn primary sm" id="fSave">${row ? 'Save changes' : 'Add'}</button>${row ? '<button class="btn sm" id="fCancel">Cancel</button>' : ''}</div>
+      <div id="rowResult"></div>`;
+    const ymd = (v) => v.replaceAll('-', '/');
+    $('fSave').addEventListener('click', act(async () => {
+      const r = { dive: $('fDive').value, line: $('fLine')?.value, type: $('fType')?.value, site: $('fSite')?.value, startDate: ymd($('fSD').value), startTime: $('fST').value, endDate: ymd($('fED').value), endTime: $('fET').value, notes: $('fNotes').value };
+      let res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: r });
+      if (res.pastMidnight?.length && confirm('It ends before it starts on the same date. Did it run past midnight? OK moves the end to the next day.')) {
+        res = await api(`projects/${state.projectId}/rows/${k}${row ? `/${row.id}` : ''}`, { method: row ? 'PUT' : 'POST', json: { ...r, pastMidnight: true } });
+      }
+      if (res.problems?.length) { $('rowResult').innerHTML = problemsList(res.problems); return; }
+      await refresh(); await go('tables');
+    }));
+    $('fCancel')?.addEventListener('click', () => rowForm(null));
+  }
+
+  // ------------------------------------------------------------------ 3. raw files
+  async function viewFiles(body) {
+    const o = state.o;
+    body.innerHTML = `
+      <div class="drop mb-3" id="drop" title="SM, OSD and Hypack raw files are recognised by what is in them, in any folder; anything else is left out"><i class="bi bi-cloud-upload fs-3"></i>
+        <div>Drop files or folders here, or choose <label class="linkbtn" style="cursor:pointer">files<input type="file" id="pick" multiple hidden></label> · <label class="linkbtn" style="cursor:pointer">a folder<input type="file" id="pickFolder" webkitdirectory multiple hidden></label></div>
+        <div class="small" id="uploadStatus">${state.uploadReport || ''}</div></div>
+      <div id="filesGrid"></div>
+      <div id="fileView"></div>`;
+    grid($('filesGrid'), [
+      { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
+      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', power: 'Power log', errors: 'Error log' } }, width: 120 },
+      { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
+      { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
+      { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
+      { title: 'Copy on this server', field: 'stored', formatter: (c) => (c.getValue() ? 'yes' : '<span class="warn-text">removed (older cruise): upload again to re-read</span>'), widthGrow: 1 },
+      { title: '', field: 'id', headerSort: false, width: 90, formatter: (c) => (c.getRow().getData().stored ? '<button class="btn sm"><i class="bi bi-eye"></i> Open</button>' : ''),
+        cellClick: (e, cell) => { if (cell.getRow().getData().stored) { state.viewFile = { id: cell.getValue(), from: 1 }; showFile(); } } },
+    ], o.files, { placeholder: 'No files yet.' });
+    if (state.viewFile) showFile();
+    // Files and folders alike (2026-12-23): every file is looked at before it is sent, and only SM,
+    // OSD and Hypack raw files go; the rest are named as left out. The server checks again.
+    const send = act(async (files) => {
+      const raw = []; const left = [];
+      for (const [i, file] of files.entries()) {
+        if (i % 20 === 0) $('uploadStatus').textContent = `Looking at ${i + 1} of ${files.length}…`;
+        (rawKind(file.name, await file.slice(0, 65536).text()) ? raw : left).push(file);
+      }
+      const got = { sm: 0, osd: 0, hypack: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; let backup = null;
+      for (let i = 0; i < raw.length; i += 10) {
+        $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, raw.length)} of ${raw.length}…`;
+        const form = new FormData(); raw.slice(i, i + 10).forEach((x) => form.append('files', x));
+        for (const x of await api(`projects/${state.projectId}/files`, { method: 'POST', body: form })) {
+          if (x.skipped) skipped.push(x.name); else if (x.duplicate) already.push(x.name); else if (x.kind) got[x.kind] += 1;
+          if (x.backupProblem) backup = x.backupProblem;
+        }
+      }
+      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
+      state.uploadReport = [
+        `<span class="finding-ok"><i class="bi bi-check-circle"></i> ${added ? `Added ${added}` : 'Nothing new added'}</span>`,
+        already.length ? `<span class="muted" title="${esc(already.join('\n'))}">${already.length} already here</span>` : '',
+        skipped.length ? `<span class="warn-text" title="${esc(skipped.join('\n'))}">${skipped.length} left out: not SM, OSD or Hypack</span>` : '',
+        backup ? `<span class="warn-text" title="${esc(backup)}"><i class="bi bi-exclamation-triangle"></i> not backed up</span>` : '',
+      ].filter(Boolean).join(' · ');
+      await refresh(); await go('files');
+    });
+    state.upload = send;
+    $('pick').addEventListener('change', (e) => send([...e.target.files]));
+    $('pickFolder').addEventListener('change', (e) => send([...e.target.files]));
+    const drop = $('drop');
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', act(async (e) => {
+      e.preventDefault(); drop.classList.remove('over');
+      const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+      send(entries.length ? (await Promise.all(entries.map(filesIn))).flat() : [...e.dataTransfer.files]);
+    }));
+  }
+
+  /** Every file in a dropped folder, and in the folders inside it. */
+  const filesIn = (entry) => new Promise((resolve) => {
+    if (entry.isFile) { entry.file((x) => resolve([x]), () => resolve([])); return; }
+    const reader = entry.createReader(); const all = [];
+    const more = () => reader.readEntries(async (batch) => {
+      if (!batch.length) { resolve((await Promise.all(all.map(filesIn))).flat()); return; }
+      all.push(...batch); more();
+    }, () => resolve([]));
+    more();
+  });
+  // Files or folders dropped anywhere on the page go to the Files step and are uploaded there, rather
+  // than the browser opening them (2026-12-23). The Files step's own box handles its own drops.
+  document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', async (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    if (e.target.closest?.('#drop') || !state.projectId) return;
+    // Tables (CSV), on the Tables step or anywhere when nothing else is dropped with them.
+    const dropped = [...e.dataTransfer.files];
+    const tables = dropped.filter((fl) => /\.(csv|txt)$/i.test(fl.name));
+    if (tables.length && (state.step === 'tables' || tables.length === dropped.length)) { await tableDrop(tables); return; }
+    // The dropped entries have to be taken now: the browser empties the drop once the handler waits.
+    const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
+    const loose = [...e.dataTransfer.files];
+    if (state.step !== 'files') await go('files');
+    state.upload?.(entries.length ? (await Promise.all(entries.map(filesIn))).flat() : loose);
+  });
+
+  /**
+   * Dropped tables: which is which from their columns (a Type column is stops, pulls and offs; a Line
+   * column is lines; otherwise dives), taken in that order, each into its tab's box to be saved.
+   */
+  async function tableDrop(files) {
+    const order = { dives: 0, lines: 1, stops: 2 };
+    const read = await Promise.all(files.map(async (fl) => {
+      const text = await fl.text();
+      const head = (text.split(/\r?\n/)[0] || '').toLowerCase().split(/[,\t]/).map((h) => h.replace(/[^a-z]/g, ''));
+      const kind = head.some((h) => ['type', 'stoptype', 'event'].includes(h)) ? 'stops' : head.some((h) => ['line', 'transect', 'linenumber', 'label'].includes(h)) ? 'lines' : 'dives';
+      return { name: fl.name, text, kind };
+    }));
+    state.tableQueue = read.sort((a, b) => order[a.kind] - order[b.kind]);
+    state.table = state.tableQueue[0].kind;
+    await go('tables');
+  }
+
+  /** Which kind of raw file this is, from its first part: the same rules as kindOf in service/positional-read.js. */
+  function rawKind(name, head) {
+    if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
+    if (/^\$PDOEC,/m.test(head)) return 'osd';
+    // Power and error logs: the same rules as kindOf on the server.
+    const start = head.search(/\S/);
+    if (start >= 0 && /^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}:\d{2}(\.\d+)?\s*:\s*-?\d/.test(head.slice(start))) return 'power';
+    const logLines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    if (/^error/i.test(name) && logLines.every((l) => /^\s*\d{1,2}:\d{2}:\d{2}\s+\S/.test(l))) return 'errors';
+    if (!logLines.length && /^power/i.test(name)) return 'power';
+    const lines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    const sm = lines.filter((l) => /^\s*\.?(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
+      && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
+    if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
+    if (!lines.length && /\.out$/i.test(name)) return 'sm';
+    return null;
+  }
+
+  /** One raw file as it is, a page at a time: its fields numbered, and what MARP read from each line. */
+  async function showFile() {
+    const v = state.viewFile; const box = $('fileView'); if (!box || !v) return;
+    const PAGE = 200;
+    const r = await api(`files/${v.id}/lines?from=${v.from}&count=${PAGE}${v.find ? `&find=${encodeURIComponent(v.find)}` : ''}`);
+    v.from = r.from; v.find = null;
+    // Capped, so a file with no line breaks cannot ask for a table a mile wide.
+    const width = Math.min(80, Math.max(0, ...r.lines.map((l) => l.fields.length)));
+    const read = (x) => (x ? [x.stamped_at ? isoText(x.stamped_at).slice(11) : null, x.x !== undefined ? `X ${x.x}` : null, x.y !== undefined ? `Y ${x.y}` : null,
+      x.depth_m !== undefined ? `depth ${x.depth_m}` : null, x.heading !== undefined ? `heading ${x.heading}` : null,
+      x.ship_x !== undefined ? `ship ${x.ship_x}, ${x.ship_y}` : null].filter(Boolean).join(' · ') : '');
+    box.innerHTML = `<section class="panel mt-3">
+      <header class="panel-hd"><h2>${esc(r.name)} <span class="count">lines ${r.from.toLocaleString()}–${(r.from + r.lines.length - 1).toLocaleString()} of ${r.total.toLocaleString()}</span></h2>
+        <div class="d-flex gap-2 align-items-center"><input id="fvFind" class="inp" style="width:180px" placeholder="Find text, e.g. 17:25:00">
+        <button class="btn sm" id="fvGo">Find</button><button class="btn sm" id="fvPrev" ${r.from <= 1 ? 'disabled' : ''}>Earlier</button>
+        <button class="btn sm" id="fvNext" ${r.from + r.lines.length > r.total ? 'disabled' : ''}>Later</button><button class="linkbtn" id="fvClose">Close</button></div></header>
+      <div class="panel-bd flush"><div class="tblwrap" style="max-height:60vh;overflow:auto">
+        ${r.find && !r.found ? `<p class="msg warn" style="margin:8px">"${esc(r.find)}" is not in the file after line ${r.from}.</p>` : ''}
+        <table class="tbl viewer"><thead><tr><th class="num">Line</th><th>What MARP read</th>${Array.from({ length: width }, (_, i) => `<th class="num">${i + 1}</th>`).join('')}</tr></thead>
+        <tbody>${r.lines.map((l) => `<tr><td class="num muted">${l.n}</td><td class="needs text-nowrap">${l.reading ? esc(read(l.reading)) : l.fields.length ? '<span class="muted">not read</span>' : ''}</td>
+          ${Array.from({ length: width }, (_, i) => `<td class="f">${esc(l.fields[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>
+      </div></div></section>`;
+    $('fvClose').addEventListener('click', () => { state.viewFile = null; box.innerHTML = ''; });
+    $('fvPrev').addEventListener('click', act(async () => { v.from = Math.max(1, r.from - PAGE); await showFile(); }));
+    $('fvNext').addEventListener('click', act(async () => { v.from = r.from + PAGE; await showFile(); }));
+    const find = act(async () => { const t = $('fvFind').value.trim(); if (!t) return; v.find = t; v.from = r.found ? r.from + 1 : r.from; await showFile(); });
+    $('fvGo').addEventListener('click', find);
+    $('fvFind').addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ------------------------------------------------------------------ 4. column mapping
+  const READING_NAMES = { date: 'Date', time: 'Time', dive: 'Dive', x: 'X (easting)', y: 'Y (northing)', depth_m: 'Depth', heading: 'Heading',
+    pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', forward_range_m: 'Forward range', altitude_m: 'Down range (altitude)', temperature: 'Temperature',
+    conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity', specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation' };
+  Object.assign(READING_NAMES, { ship_x: 'Ship X (easting)', ship_y: 'Ship Y (northing)', ship_heading: 'Ship heading', ship_satellites: 'Ship GPS satellites', ship_gps_mode: 'Ship GPS mode' });
+  const FOR_KIND = { sm: ['date', 'time', 'dive', 'x', 'y', 'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
+  // The Read step, as an import wizard does it (mockup 2026-12-22): the files grouped by the shape of
+  // their lines, one mapping per shape; the sample as a table whose headings say what each column
+  // is; a dry run of the whole shape before anything is stored; then one button.
+  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', power: 'Power log', errors: 'Error log' };
+  const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : n === 'dive' ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
+  const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
+  const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
+  const shapeTitle = (g) => (['hypack', 'power', 'errors'].includes(g.kind) ? KIND_NAME[g.kind] : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
+    : g.fieldCount === 0 ? `${KIND_NAME[g.kind]} · empty` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns`);
+  const fileSpan = (g) => (g.files.length === 1 ? g.files[0].name : g.files.length <= 4 ? g.files.map((f) => f.name).join(', ') : `${g.files[0].name} … ${g.files[g.files.length - 1].name}`);
+
+  async function viewMapping(body) {
+    const o = state.o;
+    if (!o.setup) { body.innerHTML = '<span class="needs">Set the cruise up first: a mapping belongs to its ROV.</span>'; return; }
+    const shapes = await api(`projects/${state.projectId}/shapes`);
+    if (!shapes.length) { body.innerHTML = '<span class="needs">No files yet.</span>'; return; }
+    const g = shapes.find((x) => x.key === state.shapeKey) || shapes.find((x) => x.stored && x.fieldCount !== 0 && x.read < x.files.length) || shapes[0];
+    state.shapeKey = g.key;
+    const saved = (await api(`vehicles/${o.setup.vehicleId}/layouts`)).filter((l) => l.kind === g.kind);
+    // Start from what these files were read with; else a saved mapping of the same width; else 5.8's own.
+    if (!state.map || state.map.key !== g.key) {
+      const usedId = g.files.map((f) => f.layoutId).filter(Boolean).sort((a, b) => b - a)[0];
+      const pick = saved.find((l) => l.id === usedId) || saved.find((l) => l.fields?.fieldCount === g.fieldCount);
+      state.map = pick ? { key: g.key, from: `saved:${pick.id}`, layout: structuredClone(pick.fields), name: pick.name }
+        : { key: g.key, from: 'default', layout: (await api('layouts/default', { json: { kind: g.kind } })).layout, name: `${o.project.name} ${KIND_NAME[g.kind]}, ${g.fieldCount ?? ''} columns`.replace(/, $/, '') };
+      state.map.sampleFile = g.files[0]?.id; state.map.line = 0; state.map.preview = null;
+    }
+    const m = state.map;
+    const core = g.kind === 'hypack' ? (m.layout.osd ||= { fields: {} }) : m.layout;
+    core.fields ||= {};
+    const readings = g.kind === 'sm' ? FOR_KIND.sm : FOR_KIND.osd;
+    const s = g.stored && m.sampleFile ? await api(`files/${m.sampleFile}/sample`).catch(() => null) : null;
+    const sep = g.kind === 'sm' ? 'spaces' : 'comma';
+    const rows = g.kind === 'hypack' ? (s?.osdFields?.length ? [s.osdFields.map((f) => f.value)] : []) : (s?.lines || []).map((l) => splitLine(l, sep));
+    const width = Math.max(g.fieldCount || 0, ...rows.map((r) => r.length), 0);
+
+    const readable = (x) => x.stored && x.fieldCount !== 0 && !['power', 'errors'].includes(x.kind);
+    const waiting = shapes.filter((x) => readable(x) && x.read < x.files.length);
+    const waitingFiles = waiting.reduce((t, x) => t + x.files.length - x.read, 0);
+    body.innerHTML = `
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
+        <button class="btn primary sm" id="readAllBtn" ${waiting.length ? '' : 'disabled'} title="Each group with the mapping it would start from here: the one it was read with, a saved one of the same width, or else 5.8's own. Click a group to check or change its mapping first."><i class="bi bi-box-arrow-in-down"></i> Read all (${waitingFiles} file${waitingFiles === 1 ? '' : 's'} not read)</button>
+        <span class="small" id="readAllResult"></span></div>
+      <div class="shapes">${shapes.map((x) => `<button type="button" class="shape${x.key === g.key ? ' on' : ''}" data-shape="${esc(x.key)}" title="${esc(x.files.map((f) => f.name).join('\n'))}">
+        <span class="t"><b>${esc(shapeTitle(x))}</b><span class="st" data-state="${!x.stored ? 'failed' : x.read === x.files.length ? 'done' : 'queued'}"><span class="dot"></span>${x.read === x.files.length ? 'read' : x.read ? `${x.read} of ${x.files.length} read` : 'not read'}</span></span>
+        <span class="files">${x.files.length} file${x.files.length === 1 ? '' : 's'}: ${esc(fileSpan(x))}</span>
+        <span class="muted">${['power', 'errors'].includes(x.kind) ? 'read as uploaded: nothing to map' : x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
+      ${['power', 'errors'].includes(g.kind) ? '<span class="needs" title="Their format is fixed, so they are read as they are uploaded: nothing to map"><i class="bi bi-check-circle finding-ok"></i> Read as uploaded</span>'
+        : g.fieldCount === 0 ? '<span class="needs" title="These files have no lines to read">Empty: nothing to read</span>'
+        : !g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
+      <section class="panel">
+        <header class="panel-hd"><h2>${esc(shapeTitle(g))} <span class="count">· first lines of</span>
+            <select class="sel mini" id="mapSample" style="width:auto">${g.files.map((f) => `<option value="${f.id}" ${f.id === m.sampleFile ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></h2>
+          <div class="startfrom"><span class="muted">Start from</span><select class="sel" id="mapFrom" style="width:auto">
+            ${saved.map((l) => `<option value="saved:${l.id}" ${m.from === `saved:${l.id}` ? 'selected' : ''}>${esc(l.name)}${l.fields?.fieldCount ? ` · ${l.fields.fieldCount} columns` : ''}</option>`).join('')}
+            <option value="default" ${m.from === 'default' ? 'selected' : ''}>5.8's own</option><option value="header">a 5.8 header file…</option><option value="nothing" ${m.from === 'nothing' ? 'selected' : ''}>nothing</option></select>
+            <input type="file" id="mapHeader" accept=".txt" hidden></div></header>
+        ${g.kind === 'hypack' ? `<div class="panel-bd small d-flex gap-3 align-items-center"><label class="d-flex gap-2 align-items-center" title="${esc((s?.devices || []).join('\n'))}">ROV tracking device <input id="rovDevice" type="number" min="0" class="inp" style="width:70px" value="${m.layout.rovDevice ?? ''}"></label><span class="muted">OSD sentences in the file</span></div>` : ''}
+        <div class="panel-bd flush"><div class="tblwrap" style="overflow:auto"><table class="tbl pick" id="mapTable"></table></div></div>
+      </section>
+      <div class="two">
+        <section class="panel"><header class="panel-hd"><h2 title="Every line of every file in this group, read with the mapping above. Nothing is stored until the button is pressed.">Before reading</h2><span class="muted small" id="pvState"></span></header>
+          <div class="panel-bd" id="pvChecks"></div></section>
+        <section class="panel"><header class="panel-hd"><h2 id="lineTitle">A line, as MARP will read it</h2></header>
+          <div class="panel-bd"><div id="pvLine"></div>
+            <div style="display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap"><input class="inp" id="layoutName" value="${esc(m.name || '')}" style="flex:1;min-width:200px" aria-label="Name for this mapping" title="Name for this mapping">
+              <button class="btn primary sm" id="readBtn" title="The files never change. Reading again with a changed mapping replaces what was read; the dives then need running again."><i class="bi bi-box-arrow-in-down"></i> Read the ${g.files.length} file${g.files.length === 1 ? '' : 's'}</button></div>
+            <div id="readResult" class="mt-2 small"></div></div></section>
+      </div>`}`;
+
+    body.querySelectorAll('[data-shape]').forEach((b) => b.addEventListener('click', () => { state.shapeKey = b.dataset.shape; go('mapping'); }));
+    // Every group not read yet, one after another, each with the mapping it would start from.
+    $('readAllBtn').addEventListener('click', act(async () => {
+      $('readAllBtn').disabled = true;
+      const layouts = await api(`vehicles/${o.setup.vehicleId}/layouts`);
+      const lines = [];
+      for (const x of waiting) {
+        $('readAllResult').textContent = `Reading ${shapeTitle(x)}…`;
+        const mine = layouts.filter((l) => l.kind === x.kind);
+        const usedId = x.files.map((fl) => fl.layoutId).filter(Boolean).sort((a, b) => b - a)[0];
+        // Hypack files have no width to match: the ROV's newest saved Hypack mapping (its tracking device).
+        let layoutId = (mine.find((l) => l.id === usedId) || (x.kind === 'hypack' ? mine.sort((a, b) => b.id - a.id)[0] : mine.find((l) => l.fields?.fieldCount === x.fieldCount)))?.id;
+        if (!layoutId) {
+          const d = (await api('layouts/default', { json: { kind: x.kind } })).layout;
+          if (x.kind === 'hypack' && !Number.isInteger(d.rovDevice)) { lines.push(`${ICON.look} ${esc(shapeTitle(x))}: choose the ROV tracking device first (click the group)`); continue; }
+          const c = x.kind === 'hypack' ? d : { separator: x.kind === 'sm' ? 'spaces' : 'comma', fieldCount: x.fieldCount || undefined, fields: { ...(d.fields || {}) }, ...(x.kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}) };
+          const s = await api('layouts', { json: { vehicleId: o.setup.vehicleId, kind: x.kind, name: `${o.project.name} ${KIND_NAME[x.kind]}, ${x.fieldCount ?? ''} columns`.replace(/, $/, ''), fields: c } });
+          if (s.problems.length) { lines.push(`${ICON.look} ${esc(shapeTitle(x))}: ${esc(s.problems.join('; '))} (click the group to map it)`); continue; }
+          layoutId = s.id;
+        }
+        const unread = x.files.filter((fl) => !fl.readAt).map((fl) => fl.id);
+        const results = await api('files/read', { json: { fileIds: unread.length ? unread : x.files.map((fl) => fl.id), layoutId } });
+        const probs = results.reduce((t, r) => t + r.problems.length, 0);
+        lines.push(`${probs ? ICON.look : ICON.ok} ${esc(shapeTitle(x))}: ${results.reduce((t, r) => t + r.stored, 0).toLocaleString()} readings${probs ? `, ${probs} problem${probs === 1 ? '' : 's'} (click the group)` : ''}`);
+      }
+      state.map = null; await refresh(); await go('mapping');
+      $('readAllResult').innerHTML = lines.join(' · ');
+    }));
+    if (!g.stored || g.fieldCount === 0 || ['power', 'errors'].includes(g.kind)) return;
+
+    /** The sample, its headings each a picker: a column's colour says what it was given. */
+    function drawTable() {
+      const at = (i) => Object.keys(core.fields).find((n) => core.fields[n] === i + 1) || '';
+      const cls = (i) => GROUP(at(i)) || 'unused';
+      $('mapTable').innerHTML = `<thead><tr>${Array.from({ length: width }, (_, i) => `<th class="${cls(i)}"><span class="fn">${i + 1}</span>
+          <select class="sel" data-col="${i + 1}"><option value="">not used</option>${readings.map((n) => `<option value="${n}" ${at(i) === n ? 'selected' : ''}>${esc(READING_NAMES[n])}</option>`).join('')}</select></th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r, k) => `<tr data-line="${k}" class="${k === m.line ? 'on' : ''}" title="Show this line as MARP will read it">${Array.from({ length: width }, (_, i) => `<td class="${cls(i)}">${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+      $('mapTable').querySelectorAll('[data-col]').forEach((sel) => sel.addEventListener('change', () => {
+        const col = Number(sel.dataset.col);
+        for (const n of Object.keys(core.fields)) if (core.fields[n] === col || n === sel.value) delete core.fields[n];
+        if (sel.value) core.fields[sel.value] = col;
+        m.from = 'edited'; drawTable(); check();
+      }));
+      $('mapTable').querySelectorAll('[data-line]').forEach((tr) => tr.addEventListener('click', () => { m.line = Number(tr.dataset.line); drawTable(); drawLine(); }));
+    }
+
+    /** The mapping as it is saved. */
+    const mapping = () => {
+      const c = { separator: sep, fieldCount: g.fieldCount || undefined, fields: { ...core.fields } };
+      if (g.kind !== 'sm') c.lineStartsWith = '$PDOEC';
+      return g.kind === 'hypack' ? { rovDevice: Number($('rovDevice').value), osd: c } : c;
+    };
+
+    function drawLine() {
+      const box = $('pvLine'); const p = m.preview?.sample?.[m.line];
+      $('lineTitle').textContent = p ? `Line ${p.line}, as MARP will read it` : 'A line, as MARP will read it';
+      if (!p) { box.innerHTML = g.kind === 'hypack' ? '' : '<span class="muted small">–</span>'; return; }
+      if (p.problem) { box.innerHTML = `<div class="check"><i class="bi bi-exclamation-triangle finding-warning"></i><span>${esc(p.problem)}</span></div>`; return; }
+      const r = p.reading;
+      const kv = [['Time', `${isoText(r.stamped_at)}.${String(new Date(r.stamped_at).getUTCMilliseconds()).padStart(3, '0')} UTC`],
+        ...readings.filter((n) => !['date', 'time'].includes(n) && n in r).map((n) => [READING_NAMES[n], r[n] ?? '–'])];
+      box.innerHTML = `<dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+    }
+
+    /** The dry run, again whenever the mapping changes: the newest answer wins. */
+    let asked = 0;
+    async function check() {
+      if (g.kind === 'hypack') { $('pvChecks').innerHTML = '<span class="muted small">–</span>'; return; }
+      const mine = ++asked;
+      $('pvState').textContent = 'checking…';
+      let p;
+      try { p = await api(`projects/${state.projectId}/files/preview`, { json: { fileIds: g.files.map((f) => f.id), kind: g.kind, fields: mapping() } }); }
+      catch (e) { if (mine === asked) { $('pvState').textContent = ''; $('pvChecks').innerHTML = `<div class="check"><i class="bi bi-exclamation-triangle finding-warning"></i><span>${esc(e.message)}</span></div>`; } return; }
+      if (mine !== asked) return;
+      m.preview = p; $('pvState').textContent = `${p.files} file${p.files === 1 ? '' : 's'}`;
+      const row = (ok, text, tip = '') => `<div class="check" title="${esc(tip)}">${ok === null ? ICON.info : ok ? ICON.ok : ICON.look}<span>${text}</span></div>`;
+      const nums = p.readings.filter((x) => x.min !== null || x.missing).sort((a, b) => readings.indexOf(a.name) - readings.indexOf(b.name));
+      const zeros = g.kind === 'sm' ? (p.readings.find((x) => x.name === 'x')?.zeros || 0) : 0;
+      $('pvChecks').innerHTML = !p.lines && p.problems.length ? problemsList(p.problems) : `
+        ${row(!p.problems.length, `${p.read.toLocaleString()} of ${p.lines.toLocaleString()} lines read`, `${p.skipped.toLocaleString()} lines are not data (blank, or not a reading)`)}
+        ${p.problems.length ? problemsList(p.problems) : ''}
+        ${row(!p.backwards, p.backwards ? `time goes back ${p.backwards === 1 ? 'once' : `${p.backwards.toLocaleString()} times`}` : `time goes forward${p.stepS ? `, a reading every ${fmt(p.stepS)} s` : ''}`, 'Within each file, line after line')}
+        ${p.from ? row(null, `${isoText(p.from)} – ${isoText(p.to)} UTC`) : ''}
+        ${p.utm ? row(!p.utm.outside, p.utm.outside ? `${p.utm.outside.toLocaleString()} X, Y outside UTM` : `${p.utm.ok.toLocaleString()} X, Y in UTM range`, 'An easting of 100,000-900,000 m and a northing of 0-9,400,000 m: anything else is not a UTM position, so a column is likely wrong') : ''}
+        ${zeros ? row(null, `${zeros.toLocaleString()} lines with X and Y of 0`, 'The tracking had no fix yet') : ''}
+        ${p.shipM !== null && p.shipM !== undefined ? row(null, `ROV ${Math.round(p.shipM).toLocaleString()} m from the ship`, 'The middle value over every line with both positions') : ''}
+        ${nums.length ? `<table class="tbl figs mt-2"><thead><tr><th>Reading</th><th class="num">Lowest</th><th class="num">Highest</th><th class="num" title="Lines where this field is empty">Empty</th></tr></thead>
+          <tbody>${nums.map((x) => `<tr><td>${esc(READING_NAMES[x.name] || x.label)}</td><td class="num">${fmt(x.min)}</td><td class="num">${fmt(x.max)}</td><td class="num">${x.missing ? x.missing.toLocaleString() : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
+      drawLine();
+    }
+
+    drawTable(); drawLine(); check();
+    $('rovDevice')?.addEventListener('change', () => { m.from = 'edited'; });
+    $('mapSample').addEventListener('change', (e) => { m.sampleFile = Number(e.target.value); m.line = 0; go('mapping'); });
+    $('mapFrom').addEventListener('change', act(async (e) => {
+      const v = e.target.value;
+      if (v === 'header') { $('mapHeader').click(); e.target.value = m.from; return; }
+      if (v === 'nothing') m.layout = g.kind === 'hypack' ? { rovDevice: m.layout.rovDevice, osd: { fields: {} } } : { fields: {} };
+      else if (v === 'default') m.layout = (await api('layouts/default', { json: { kind: g.kind } })).layout;
+      else { const l = saved.find((x) => `saved:${x.id}` === v); m.layout = structuredClone(l.fields); m.name = l.name; }
+      m.from = v; await go('mapping');
+    }));
+    $('mapHeader').addEventListener('change', act(async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const r = await api('layouts/default', { json: { kind: g.kind, headerText: await f.text() } });
+      m.layout = r.layout; m.from = 'edited'; await go('mapping');
+      if (r.notes?.length) $('readResult').innerHTML = problemsList(r.notes);
+    }));
+    $('readBtn').addEventListener('click', act(async () => {
+      const savedNow = await api('layouts', { json: { vehicleId: o.setup.vehicleId, kind: g.kind, name: $('layoutName').value, fields: mapping() } });
+      if (savedNow.problems.length) { $('readResult').innerHTML = problemsList(savedNow.problems); return; }
+      $('readBtn').disabled = true; $('readResult').textContent = `Reading ${g.files.length} file${g.files.length === 1 ? '' : 's'}…`;
+      const results = await api('files/read', { json: { fileIds: g.files.map((f) => f.id), layoutId: savedNow.id } });
+      state.map = null; await refresh(); await go('mapping');
+      const stored = results.reduce((t, r) => t + r.stored, 0);
+      const probs = results.flatMap((r) => r.problems.map((p) => `${r.name}: ${p}`));
+      $('readResult').innerHTML = `<div>${ICON.ok} ${stored.toLocaleString()} readings stored</div>${probs.length ? problemsList(probs) : ''}`;
+    }));
+  }
+
+  // ------------------------------------------------------------------ 5. queries and fixes (R8, R8a)
+  // A designer like Access's: look in a table, a grid of fields with Show, Sort, Total and criteria,
+  // then what to do with the rows. A look-up changes nothing, a check expects no rows, a fix is
+  // applied on every processing. Explanations are hover pop-ups, never paragraphs.
+  const ACTIONS = [
+    ['lookup', 'bi-search', 'Just look', 'A look-up: changes nothing'],
+    ['check', 'bi-check2-square', 'Expect no rows', 'A check: any row it finds is shown on the Check page, for every dive'],
+    ['mark_bad', 'bi-eraser', 'Mark bad and fill', 'The values become missing; processing fills them by interpolation, or they hold the last good value'],
+    ['formula', 'bi-calculator', 'Set a column', 'A column set to a formula, e.g. heading + 30 (wrapped at 360), or prev.heading'],
+    ['time_offset', 'bi-clock-history', 'Shift the time', 'Every reading in "Look in" moved by some seconds: a clock that was off'],
+    ['delete', 'bi-scissors', 'Delete rows', 'The rows are taken out; processing fills over them'],
+  ];
+  const FIX_KINDS = ['mark_bad', 'formula', 'time_offset', 'delete'];
+  const CRITERIA_TIP = 'As in Access: > 5 · <= 2 · = 940 · <> 0 · between 1 and 10 · not between 0 and 360 · is null · is not null. Comparing with the rows either side: unchanged for 10 · jumps over 3 · changes by more than 30. Every criteria in a row must hold; an "or" row is another way to match.';
+  const condText = (c) => ({ '>': `> ${c.value}`, '>=': `>= ${c.value}`, '<': `< ${c.value}`, '<=': `<= ${c.value}`, '=': `= ${c.value}`, '!=': `<> ${c.value}`,
+    outside: `not between ${c.value?.[0]} and ${c.value?.[1]}`, between: `between ${c.value?.[0]} and ${c.value?.[1]}`, is_null: 'is null', not_null: 'is not null',
+    jump_over: `jumps over ${c.value}`, unchanged_for: `unchanged for ${c.value}`, changes_by: `changes by more than ${c.value}` }[c.op] || '');
+
+  /** A blank design, or one opened from a saved fix or query. */
+  function designFrom(item, type) {
+    if (!item) return { ref: null, kind: 'lookup', name: '', scope: {}, query: { table: 'sensors', basis: 'fixed', fields: [{ column: 'heading', show: true, criteria: '' }, { column: 'depth_m', show: true }] }, action: { fill: 'interpolate' } };
+    const d = item.definition || {};
+    let query = d.query || (type === 'query' ? { table: d.table, basis: d.basis, fields: d.fields } : null);
+    if (!query) {
+      // A fix from before the designer: its conditions back into the grid.
+      const groups = Array.isArray(d.whenAny) ? d.whenAny : d.when?.length ? [d.when] : [];
+      const cols = [...new Set(groups.flat().map((c) => c.column))];
+      query = { table: d.readings === 'position' ? 'position' : 'sensors', basis: 'fixed',
+        fields: cols.map((col) => ({ column: col, show: true, criteria: condText(groups[0]?.find((c) => c.column === col) || {}), or: groups.slice(1).map((g) => condText(g.find((c) => c.column === col) || {})) })) };
+      if (item.kind === 'time_offset') query = { table: 'position', basis: 'fixed', fields: [] };
+    }
+    query = { ...query, fields: (query.fields || []).map((f) => ({ ...f, or: [...(f.or || [])] })) };
+    const action = { fill: d.fill || 'interpolate', mark: d.mark || [], column: d.column, formula: d.formula, seconds: d.seconds };
+    return { ref: { type, id: item.id }, kind: item.kind, name: item.name || (item.words || '').split(',')[0], scope: item.scope || {}, query, action, item };
+  }
+
+  async function viewFixes(body) {
+    const v = await api(`projects/${state.projectId}/queries`);
+    state.qv = v;
+    if (!state.qd) state.qd = designFrom(null);
+    const inForce = v.fixes.filter((f) => !f.supersededAt && !f.withdrawnAt);
+    const current = v.queries.filter((x) => !x.supersededAt && !x.withdrawnAt);
+    const rec = state.qRecord;
+    const ref = state.qd.ref;
+    const item = (it, type, label, sub, extra = '') => `<a href="#" class="qitem${ref && ref.type === type && ref.id === it.id ? ' on' : ''}${it.withdrawnAt || it.supersededAt ? ' old' : ''}" data-open="${type}:${it.id}"
+        title="${esc(`${it.words || it.name}${it.reason ? ` · why: ${it.reason}` : ''} · ${it.createdBy || ''} ${when(it.createdAt).slice(0, 16)}${it.withdrawnAt ? ` · withdrawn: ${it.withdrawnReason || ''}` : it.supersededAt ? ' · an earlier version' : ''}`)}">
+        <span class="qlab">${label}</span><span class="qsub">${esc(sub)}</span>${extra}</a>`;
+    const fixList = (rec ? v.fixes : inForce).map((f) => {
+      const n = inForce.findIndex((x) => x.id === f.id) + 1;
+      const moves = n ? `<span class="qmove"><button class="linkbtn" data-move="${f.id}:up" title="Run earlier" ${n === 1 ? 'disabled' : ''}><i class="bi bi-arrow-up"></i></button><button class="linkbtn" data-move="${f.id}:down" title="Run later" ${n === inForce.length ? 'disabled' : ''}><i class="bi bi-arrow-down"></i></button></span>` : '';
+      return item(f, 'fix', `${n ? `${n} · ` : ''}${esc(f.name || f.words.split(',')[0])}`, f.words.slice(0, 80), moves);
+    }).join('') || '<span class="needs">none</span>';
+    const qList = (kind) => (rec ? v.queries : current).filter((x) => x.kind === kind).map((x) => item(x, 'query', esc(x.name), v.tables[x.definition.table]?.name || '')).join('') || '<span class="needs">none</span>';
+    body.innerHTML = `
+      <div class="qlayout">
+        <section class="panel"><div class="panel-bd qlist">
+          <div class="d-flex justify-content-between align-items-center"><h3>Fixes · in order</h3><button class="btn sm primary" id="qNew" title="A new query"><i class="bi bi-plus-lg"></i> New</button></div>
+          ${fixList}
+          <h3>Look-ups</h3>${qList('lookup')}
+          <h3>Checks</h3>${qList('check')}
+          <label class="small muted mt-2 d-flex gap-2 align-items-center" title="Earlier versions and withdrawn ones, faded"><input type="checkbox" id="qRecord" ${rec ? 'checked' : ''}> Show the record</label>
+        </div></section>
+        <section class="panel" id="designer"></section>
+      </div>`;
+    body.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (e) => {
+      if (e.target.closest('[data-move]')) return;
+      e.preventDefault();
+      const [type, id] = a.dataset.open.split(':');
+      const it = (type === 'fix' ? v.fixes : v.queries).find((x) => x.id === Number(id));
+      state.qd = designFrom(it, type); state.qResult = null; go('fixes');
+    }));
+    body.querySelectorAll('[data-move]').forEach((b) => b.addEventListener('click', act(async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const [id, direction] = b.dataset.move.split(':');
+      await api(`projects/${state.projectId}/fix-steps/${id}/move`, { json: { direction } }); await refresh(); await go('fixes');
+    })));
+    $('qNew').addEventListener('click', () => { state.qd = designFrom(null); state.qResult = null; go('fixes'); });
+    $('qRecord').addEventListener('change', (e) => { state.qRecord = e.target.checked; go('fixes'); });
+    designer();
+  }
+
+  // "Set a column": the formula box, checked as it is typed, and the names and functions it may use
+  // as buttons that write them in. What each means is a hover pop-up.
+  const FN_TIPS = { abs: 'abs(x): x without its sign', round: 'round(x) or round(x, places)', floor: 'floor(x): rounded down', ceil: 'ceil(x): rounded up',
+    min: 'min(a, b, ...): the smallest', max: 'max(a, b, ...): the largest', sqrt: 'sqrt(x): square root', wrap360: 'wrap360(x): into 0-360, as a heading',
+    if: 'if(test, then, otherwise): e.g. if(temperature < -100, prev.temperature, temperature)' };
+  function formulaDetail(D, v, readingCols) {
+    const a = D.action || {};
+    const mine = v.tables[D.query.table]?.readings || 'sensors';
+    const other = mine === 'sensors' ? 'position' : 'sensors';
+    const pre = [ '', 'prev', 'next', other ].includes(state.fPrefix) ? state.fPrefix : '';
+    const cols = (pre === other ? v.formula.columns[other] : v.formula.columns[mine]) || [];
+    const otherName = other === 'position' ? 'the tracking fix' : 'the sensor reading';
+    return `<span>Set</span><select class="sel" id="aColumn">${readingCols.map(([k, n]) => `<option value="${k}" ${a.column === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span>to</span><input class="inp mono" id="aFormula" value="${esc(a.formula || '')}" placeholder="heading + 30" style="flex:1 1 280px;min-width:220px" autocomplete="off" spellcheck="false">
+        <span class="small" id="fCheck"></span>
+        <div class="fhelp"><select class="sel mini" id="fPrefix" title="Which reading a name below is taken from">
+            <option value="" ${pre === '' ? 'selected' : ''}>this reading</option><option value="prev" ${pre === 'prev' ? 'selected' : ''}>the one before</option>
+            <option value="next" ${pre === 'next' ? 'selected' : ''}>the one after</option><option value="${other}" ${pre === other ? 'selected' : ''}>${otherName} then</option></select>
+          ${cols.map((c) => { const name = `${pre ? `${pre}.` : ''}${c}`; return `<button type="button" class="fchip" data-ins="${name}" title="${esc(READING_NAMES[c] || c)}${pre === 'prev' ? ', the reading before' : pre === 'next' ? ', the reading after' : pre ? `, ${otherName} nearest in time` : ''}">${esc(name)}</button>`; }).join('')}
+          <span class="fsep"></span>
+          ${v.formula.functions.map((fn) => `<button type="button" class="fchip fn" data-fn="${fn}" title="${esc(FN_TIPS[fn] || fn)}">${fn}</button>`).join('')}
+          <span class="fchip-ops" title="+ - * / % (remainder) · < <= > >= == != give 1 or 0 · && || · ( )">+ − × ÷ &lt; &gt;</span>
+        </div>`;
+  }
+
+  /** The designer, drawn from state.qd. */
+  function designer() {
+    const v = state.qv; const D = state.qd; const o = state.o;
+    const box = $('designer');
+    const t = v.tables[D.query.table];
+    const isFix = FIX_KINDS.includes(D.kind);
+    const old = D.item && (D.item.withdrawnAt || D.item.supersededAt);
+    const sc = D.scope || {};
+    const target = sc.fileId ? `file:${sc.fileId}` : sc.diveIds?.length ? `dive:${sc.diveIds[0]}` : '';
+    const fieldOpts = (sel) => t.fields.map(([k, n]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const F = D.query.fields;
+    const orRows = Math.max(0, ...F.map((f) => (f.or || []).length));
+    const cell = (i, html) => `<td data-f="${i}">${html}</td>`;
+    const grid = `<table class="qbe">
+      <tr><th title="A column of the table">Field</th>${F.map((f, i) => cell(i, `<div class="d-flex gap-2"><select class="sel" data-k="column">${fieldOpts(f.column)}</select><button class="linkbtn danger" data-drop="${i}" title="Remove this field"><i class="bi bi-x"></i></button></div>`)).join('')}<td class="add" rowspan="${6 + orRows}"><button class="linkbtn" id="qAddField" title="Another field"><i class="bi bi-plus-lg"></i></button></td></tr>
+      <tr><th title="Shown in the answer">Show</th>${F.map((f, i) => cell(i, `<input type="checkbox" data-k="show" ${f.show !== false ? 'checked' : ''}>`)).join('')}</tr>
+      <tr><th title="Sort the answer by this field">Sort</th>${F.map((f, i) => cell(i, `<select class="sel" data-k="sort"><option value=""></option><option value="asc" ${f.sort === 'asc' ? 'selected' : ''}>first to last</option><option value="desc" ${f.sort === 'desc' ? 'selected' : ''}>last to first</option></select>`)).join('')}</tr>
+      <tr><th title="Group by, or a total per group: one row per group, as an Access totals query">Total</th>${F.map((f, i) => cell(i, `<select class="sel" data-k="total"><option value=""></option>${v.totals.map((x) => `<option value="${x}" ${f.total === x ? 'selected' : ''}>${v.totalWords[x]}</option>`).join('')}</select>`)).join('')}</tr>
+      <tr><th title="${esc(CRITERIA_TIP)}">Criteria <i class="bi bi-info-circle"></i></th>${F.map((f, i) => cell(i, `<input class="inp" data-k="criteria" value="${esc(f.criteria || '')}" title="${esc(CRITERIA_TIP)}">`)).join('')}</tr>
+      ${Array.from({ length: orRows }, (_, r) => `<tr><th title="Another way to match">or</th>${F.map((f, i) => cell(i, `<input class="inp" data-k="or" data-or="${r}" value="${esc(f.or?.[r] || '')}">`)).join('')}</tr>`).join('')}
+      <tr><th></th><td colspan="${F.length || 1}"><button class="linkbtn" id="qAddOr" title="Another row of criteria: a row matches when any row's criteria all hold">+ or</button></td></tr>
+    </table>`;
+    const a = D.action || {};
+    const readingCols = t.fields.filter(([k]) => !['time', 'dive', 'line', 'file', 'position', 'origin', 'moved'].includes(k));
+    const detail = D.kind === 'mark_bad' ? `<span>Mark</span><select class="sel" id="aMark"><option value="">the fields with criteria</option>${readingCols.map(([k, n]) => `<option value="${k}" ${a.mark?.[0] === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span>bad, then</span><select class="sel" id="aFill"><option value="interpolate" ${a.fill !== 'hold' ? 'selected' : ''}>fill by interpolation</option><option value="hold" ${a.fill === 'hold' ? 'selected' : ''}>hold the last good value</option></select>`
+      : D.kind === 'formula' ? formulaDetail(D, v, readingCols)
+        : D.kind === 'time_offset' ? `<span>Move by</span><input class="inp" id="aSeconds" type="number" step="any" value="${esc(a.seconds ?? '')}" placeholder="-3600" style="width:110px"><span class="muted">seconds</span>`
+          : '';
+    const R = state.qResult;
+    const fixable = (k) => !D.ref || (D.ref.type === 'fix' ? k === D.kind : !FIX_KINDS.includes(k));
+    box.innerHTML = `
+      <header class="panel-hd"><div class="d-flex gap-2 align-items-center w-100">
+        <input class="inp qname" id="qName" value="${esc(D.name)}" placeholder="Name" title="The query's name">
+        ${D.ref ? `<span class="tag" title="${esc(D.item?.words || '')}">${D.ref.type === 'fix' ? 'fix' : D.kind}${old ? ' · not in force' : ''}</span>` : '<span class="tag">new</span>'}</div></header>
+      <div class="qstep"><span class="stepn">1</span><div><h4>Look in</h4><div class="d-flex gap-2 align-items-center flex-wrap">
+        <select class="sel w-auto" id="qTable">${Object.entries(v.tables).filter(([k]) => D.kind !== 'time_offset' || ['position', 'sensors'].includes(k)).map(([k, x]) => `<option value="${k}" ${k === D.query.table ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+        <select class="sel w-auto" id="qTarget"><option value="">the whole cruise</option>
+          <optgroup label="One dive">${o.dives.map((d) => `<option value="dive:${d.id}" ${target === `dive:${d.id}` ? 'selected' : ''}>Dive ${esc(d.dive)}</option>`).join('')}</optgroup>
+          ${t.readings ? `<optgroup label="One file">${o.files.filter((f) => (D.query.table === 'sensors' ? f.kind === 'osd' : f.kind !== 'osd')).map((f) => `<option value="file:${f.id}" ${target === `file:${f.id}` ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</optgroup>` : ''}</select>
+        <input class="inp" id="qFrom" style="width:150px" placeholder="from hh:mm:ss" title="UTC. hh:mm:ss on the dive's day, or 2025-10-07 16:47:15" value="${esc(sc.from ? isoText(sc.from) : '')}">
+        <input class="inp" id="qTo" style="width:150px" placeholder="to hh:mm:ss" title="UTC" value="${esc(sc.to ? isoText(sc.to) : '')}">
+        ${t.readings ? `<select class="sel w-auto" id="qBasis" title="As the saved fixes leave them (what processing sees), or as stored in the files"><option value="fixed" ${D.query.basis !== 'stored' ? 'selected' : ''}>after fixes</option><option value="stored" ${D.query.basis === 'stored' ? 'selected' : ''}>as stored</option></select>` : ''}
+      </div></div></div>
+      ${D.kind === 'time_offset' ? '' : `<div class="qstep"><span class="stepn">2</span><div><h4>Which rows</h4><div class="qbe-wrap">${grid}</div></div></div>`}
+      <div class="qstep"><span class="stepn">3</span><div><h4>Then</h4>
+        <div class="qacts">${ACTIONS.map(([k, icon, label, tip]) => `<button type="button" class="qact${D.kind === k ? ' on' : ''}" data-kind="${k}" title="${esc(tip)}" ${fixable(k) ? '' : 'disabled'}><i class="bi ${icon}"></i> ${label}</button>`).join('')}</div>
+        ${detail ? `<div class="qdetail d-flex gap-2 align-items-center flex-wrap mt-2">${detail}</div>` : ''}
+      </div></div>
+      <div class="qstep"><span class="stepn">4</span><div>
+        <div class="d-flex gap-2 align-items-center flex-wrap"><button class="btn sm" id="qRun"><i class="bi bi-play"></i> ${isFix ? 'Preview' : 'Run'}</button>
+          <span class="small" id="qSummary" title="Caught: as processing counts it, with the hour either side of each dive. Inside: the ones that change the track.">${R ? esc(R.summary) : ''}</span></div>
+        <div id="qStrip"></div><div id="qGrid" class="mt-2"></div>
+      </div></div>
+      <footer class="qfoot">
+        <input class="inp" id="qWhy" placeholder="Why${D.ref ? ' it changed' : ''}" title="Kept with this version">
+        <button class="btn primary sm" id="qSave" ${old ? 'disabled' : ''}><i class="bi bi-save"></i> ${D.ref ? 'Save as a new version' : isFix ? 'Save as a fix' : 'Save'}</button>
+        ${D.ref && !old ? '<button class="btn sm" id="qWithdraw" title="Kept in the record"><i class="bi bi-archive"></i> Withdraw</button>' : ''}
+        <span class="muted small ms-auto" title="Runs inside this cruise only, from the fixed list of fields and tests. The files never change; a fix is applied again every time the dive is processed, and each run records what it changed."><i class="bi bi-shield-check"></i> this cruise only</span>
+      </footer>`;
+    if (R) drawResult(R);
+
+    // ---- reading the designer back into state
+    const sync = () => {
+      D.name = $('qName').value;
+      if ($('qTable')) D.query.table = $('qTable').value;
+      if ($('qBasis')) D.query.basis = $('qBasis').value;
+      const tg = $('qTarget').value;
+      D.scope = tg.startsWith('dive:') ? { diveIds: [Number(tg.slice(5))] } : tg.startsWith('file:') ? { fileId: Number(tg.slice(5)) } : {};
+      for (const [k, id] of [['from', 'qFrom'], ['to', 'qTo']]) {
+        const txt = $(id).value.trim(); if (!txt) continue;
+        let full = txt;
+        if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) {
+          const d = o.dives.find((x) => x.id === D.scope.diveIds?.[0]);
+          if (!d?.start) throw new Error('Give the date too (2025-10-07 16:47:15), or choose one dive.');
+          full = `${new Date(d.start).toISOString().slice(0, 10)} ${txt}`;
+        }
+        const ms = Date.parse(`${full.replace(' ', 'T')}${/Z$/.test(full) ? '' : 'Z'}`);
+        if (Number.isNaN(ms)) throw new Error(`"${txt}" is not a time (hh:mm:ss, UTC).`);
+        D.scope[k] = new Date(ms).toISOString();
+      }
+      box.querySelectorAll('[data-f]').forEach((td) => {
+        const f = D.query.fields[Number(td.dataset.f)]; if (!f) return;
+        td.querySelectorAll('[data-k]').forEach((el) => {
+          const k = el.dataset.k;
+          if (k === 'show') f.show = el.checked;
+          else if (k === 'or') { f.or = f.or || []; f.or[Number(el.dataset.or)] = el.value; }
+          else f[k] = el.value || (k === 'criteria' ? '' : null);
+        });
+      });
+      if ($('aMark')) D.action.mark = $('aMark').value ? [$('aMark').value] : [];
+      if ($('aFill')) D.action.fill = $('aFill').value;
+      if ($('aColumn')) D.action.column = $('aColumn').value;
+      if ($('aFormula')) D.action.formula = $('aFormula').value;
+      if ($('aSeconds')) D.action.seconds = Number($('aSeconds').value);
+    };
+    const redraw = act(async () => { sync(); state.qResult = null; designer(); });
+    $('qTable').addEventListener('change', act(async () => {
+      sync();
+      const fields = v.tables[D.query.table].fields.map(([k]) => k);
+      D.query.fields = D.query.fields.filter((f) => fields.includes(f.column));
+      if (!D.query.fields.length) D.query.fields = [{ column: fields.find((k) => !['time', 'dive', 'file'].includes(k)) || fields[0], show: true }];
+      state.qResult = null; designer();
+    }));
+    box.querySelectorAll('[data-k="column"]').forEach((el) => el.addEventListener('change', redraw));
+    box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', act(async () => { sync(); D.query.fields.splice(Number(b.dataset.drop), 1); designer(); })));
+    $('qAddField')?.addEventListener('click', act(async () => { sync(); D.query.fields.push({ column: t.fields.find(([k]) => !D.query.fields.some((f) => f.column === k))?.[0] || t.fields[0][0], show: true }); designer(); }));
+    $('qAddOr')?.addEventListener('click', act(async () => { sync(); D.query.fields.forEach((f) => { f.or = [...(f.or || []), '']; }); designer(); }));
+    box.querySelectorAll('.qact').forEach((b) => b.addEventListener('click', act(async () => {
+      sync(); D.kind = b.dataset.kind;
+      if (D.kind === 'time_offset' && !['position', 'sensors'].includes(D.query.table)) D.query.table = 'position';
+      state.qResult = null; designer();
+    })));
+    $('qTarget').addEventListener('change', redraw);
+    if ($('aFormula')) {
+      // Checked as typed, the newest answer winning; saving checks it again.
+      let asked = 0; let timer = null;
+      const checkF = () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const mine = ++asked; const text = $('aFormula').value;
+          if (!text.trim()) { $('fCheck').innerHTML = ''; return; }
+          const r = await api(`projects/${state.projectId}/queries/formula-check`, { json: { table: D.query.table, column: $('aColumn').value, formula: text } }).catch((e) => ({ problem: e.message }));
+          if (mine !== asked) return;
+          $('fCheck').innerHTML = r.problem ? `<span class="warn-text"><i class="bi bi-exclamation-triangle"></i> ${esc(r.problem)}</span>` : '<span class="finding-ok" title="MARP can work this out for every reading it catches"><i class="bi bi-check-circle"></i></span>';
+        }, 250);
+      };
+      const insert = (text, back = 0) => {
+        const el = $('aFormula'); const a0 = el.selectionStart ?? el.value.length; const b0 = el.selectionEnd ?? a0;
+        el.value = el.value.slice(0, a0) + text + el.value.slice(b0);
+        const at = a0 + text.length - back; el.focus(); el.setSelectionRange(at, at); checkF();
+      };
+      $('aFormula').addEventListener('input', checkF);
+      $('aColumn').addEventListener('change', checkF);
+      box.querySelectorAll('[data-ins]').forEach((b) => b.addEventListener('click', () => insert(b.dataset.ins)));
+      box.querySelectorAll('[data-fn]').forEach((b) => b.addEventListener('click', () => insert(`${b.dataset.fn}()`, 1)));
+      $('fPrefix').addEventListener('change', act(async (e) => {
+        // Redrawn with the other names; the cursor stays where it was in the formula.
+        const at = $('aFormula').selectionStart; sync(); state.fPrefix = e.target.value; designer();
+        const el = $('aFormula'); if (el) { el.focus(); el.setSelectionRange(at, at); }
+      }));
+      checkF();
+    }
+    $('qRun').addEventListener('click', act(async () => {
+      sync();
+      $('qSummary').textContent = 'Working…';
+      const n = (x) => Number(x || 0).toLocaleString('en-US');
+      try {
+        if (FIX_KINDS.includes(D.kind)) {
+          const r = await api(`projects/${state.projectId}/queries/preview`, { json: { kind: D.kind, scope: D.scope, query: D.query, action: D.action, stepId: D.ref?.type === 'fix' ? D.ref.id : null } });
+          state.qResult = { fix: true, ...r, summary: `${n(r.caught)} row${r.caught === 1 ? '' : 's'} caught · ${n(r.inside)} inside the dive${r.where.length > 1 ? 's' : ''}${r.where.length > 1 ? ` · ${r.where.length} dives` : ''}` };
+        } else {
+          const r = await api(`projects/${state.projectId}/queries/run`, { json: { scope: D.scope, query: D.query } });
+          state.qResult = { ...r, summary: `${n(r.total)} row${r.total === 1 ? '' : 's'}${r.total > r.rows.length ? ` (first ${n(r.rows.length)} shown)` : ''}${r.where.length > 1 ? ` · ${r.where.length} dives` : ''}${D.kind === 'check' ? (r.total ? ' · the check would flag these' : ' · the check passes') : ''}` };
+        }
+      } catch (e) { $('qSummary').textContent = ''; throw e; }
+      $('qSummary').textContent = state.qResult.summary;
+      drawResult(state.qResult);
+    }));
+    $('qSave').addEventListener('click', act(async () => {
+      sync();
+      const r = await api(`projects/${state.projectId}/queries`, { json: { kind: D.kind, name: D.name, scope: D.scope, query: D.query, action: D.action, reason: $('qWhy').value, replaces: D.ref ? { type: D.ref.type, id: D.ref.id } : null } });
+      await refresh();
+      const v2 = await api(`projects/${state.projectId}/queries`);
+      const type = FIX_KINDS.includes(D.kind) ? 'fix' : 'query';
+      state.qd = designFrom((type === 'fix' ? v2.fixes : v2.queries).find((x) => x.id === r.id), type);
+      await go('fixes');
+    }));
+    $('qWithdraw')?.addEventListener('click', act(async () => {
+      const reason = prompt('Why is it withdrawn? It stays in the record.'); if (!reason) return;
+      if (D.ref.type === 'fix') await api(`projects/${state.projectId}/fix-steps/${D.ref.id}/withdraw`, { json: { reason } });
+      else await api(`projects/${state.projectId}/queries/${D.ref.id}/withdraw`, { json: { reason } });
+      state.qd = designFrom(null); state.qResult = null; await refresh(); await go('fixes');
+    }));
+  }
+
+  /** The answer: a strip per dive of where the rows fall, and the rows. */
+  function drawResult(R) {
+    const strips = (R.where || []).slice(0, 6).map((w) => {
+      const d = state.o.dives.find((x) => String(x.dive) === String(w.dive));
+      if (!d?.start || !d?.end) return '';
+      const a = Math.floor(new Date(d.start).getTime() / 1000); const b = Math.floor(new Date(d.end).getTime() / 1000);
+      const pct = (s) => Math.max(0, Math.min(100, ((s - a) / (b - a || 1)) * 100));
+      return `<div class="qstrip-row" title="Dive ${esc(w.dive)}: ${w.rows} rows"><span class="muted small">Dive ${esc(w.dive)}</span>
+        <a class="timeline" href="/apps/dashboard/positional-clean.html?dive=${d.id}&second=${(w.stretches[0]?.[0] ?? 0) - 946684800}" target="marp-cleaning-map" title="Open dive ${esc(w.dive)} on the map at the first one">${w.stretches.map(([x, y]) => `<span style="left:${pct(x)}%;width:${Math.max(0.3, pct(y + 1) - pct(x))}%"></span>`).join('')}</a></div>`;
+    }).join('');
+    $('qStrip').innerHTML = strips ? `<div class="qstrips">${strips}</div>` : '';
+    while (grids.length) { try { grids.pop().destroy(); } catch { /* gone */ } }
+    const el = $('qGrid'); if (!el) return;
+    if (R.fix) {
+      grid(el, [{ title: 'Dive', field: 'dive', width: 70 }, { title: 'File', field: 'file', width: 150 }, { title: 'File line', field: 'line_number', width: 90, hozAlign: 'right' }, { title: 'Time', field: 'time', width: 170 },
+        { title: 'Column', field: 'column', width: 130 }, { title: 'Before', field: 'before' }, { title: 'After', field: 'after', formatter: (c) => (c.getValue() === null || c.getValue() === undefined ? '<span class="warn-text">filled</span>' : esc(c.getValue())) }],
+      R.changes, { maxHeight: '42vh', placeholder: 'Nothing would change.' });
+    } else {
+      grid(el, R.columns.map((c) => ({ title: c.name, field: c.key, headerTooltip: c.name })), R.rows, { maxHeight: '42vh', placeholder: 'No rows.', layout: 'fitDataStretch' });
+    }
+  }
+
+  // ------------------------------------------------------------------ 6. process, as stages (2026-12-22)
+  // The 5.8 scripts' steps, every dive against every stage. Words on the page are a few per item;
+  // every explanation is a hover pop-up (title), never a paragraph.
+  const STAGE_TIPS = {
+    fixes: 'Your saved fixes, applied to copies of the readings before anything else runs.',
+    crop: 'Keeps the readings between the dive\'s start and end times.',
+    repeats: 'Drops readings that repeat the last tracking fix, and readings stamped at the same moment.',
+    jumps: 'Drops readings that moved further than the limit in a second, measured from the last good reading.',
+    fill: 'Every second between the first and last reading gets a value, interpolated from the readings either side.',
+    smooth: 'A running average of X and Y over the smoothing window, 5.8\'s edges and all.',
+    sensors: 'The OSD readings (depth, heading, ...) joined to each second.',
+    labels: 'Each second labelled with its line, and any stop, pull or off.',
+    distance: 'Distance moved each second, and latitude and longitude from the cruise\'s UTM zone.',
+    marks: 'Where the compass, the altimeter or the dive video disagree with the track: places for a person to look. The video is read automatically the first time a dive is processed.',
+  };
+  /** How the dive's video reading stands, in a few words. */
+  const videoWords = (v) => (!v ? 'video not read yet' : v.status === 'reading' ? `reading the video${v.progress?.totalS ? ` ${Math.floor((100 * (v.progress.doneS || 0)) / v.progress.totalS)}%` : ''}`
+    : v.status === 'queued' ? 'video waiting to be read' : v.status === 'done' ? `video read (${(v.recordings || []).length} recording${(v.recordings || []).length === 1 ? '' : 's'})`
+      : v.status === 'none' ? 'no forward video' : `video reading failed: ${v.error || ''}`);
+  // ok: its check passed · look: its check failed · info: figures only, nothing graded · none: nothing to do.
+  const ICON = { ok: '<i class="bi bi-check-circle finding-ok"></i>', look: '<i class="bi bi-exclamation-triangle finding-warning"></i>',
+    info: '<i class="bi bi-circle finding-info" style="font-size:9px"></i>', none: '<i class="bi bi-dash-circle finding-info"></i>' };
+  const hms = (sec) => (sec === null || sec === undefined ? '' : new Date((sec + 946684800) * 1000).toISOString().slice(11, 19));
+
+  /** A stage still waiting for a look: its check asks, and nobody has looked since it last changed. */
+  const waiting = (d, key) => d.stages[key]?.status === 'look' && !(d.looked[key] && !d.looked[key].changed.length);
+  async function viewProcess(body) {
+    const [v, vid] = await Promise.all([api(`projects/${state.projectId}/process`), api(`projects/${state.projectId}/video`).catch(() => ({ dives: [], reading: false }))]);
+    state.proc = v; state.vid = vid;
+    const dives = v.dives;
+    if (!state.procPick || !dives.some((d) => d.id === state.procPick.dive)) {
+      const want = state.processDive && dives.find((d) => d.id === state.processDive);
+      const firstLook = dives.find((d) => Object.keys(d.stages).some((k) => waiting(d, k)));
+      const d = want || firstLook || dives[0];
+      const stage = d && (Object.keys(d.stages).find((k) => waiting(d, k)) || 'jumps');
+      state.procPick = d ? { dive: d.id, stage } : null;
+    }
+    state.processDive = null;
+    state.procSel = state.procSel || new Set();
+    const stageCount = (key) => {
+      const ran = dives.filter((d) => d.stages[key]);
+      const look = ran.filter((d) => waiting(d, key)).length;
+      return { ok: ran.length - look, look };
+    };
+    const needing = dives.filter((d) => d.needs && !d.imported && d.start);
+    const pipe = v.stages.map((s, i) => {
+      const c = stageCount(s.key);
+      return `<a class="pstage${state.procPick?.stage === s.key ? ' on' : ''}" href="#" data-stage="${s.key}" title="${esc(STAGE_TIPS[s.key])}">
+        <span class="pn">${i + 1}</span><b>${esc(s.name)}</b><span class="script">${esc(s.script)}</span>
+        <span class="st" data-state="${c.look ? 'issues' : !c.ok ? 'idle' : s.check ? 'done' : 'idle'}" title="${s.check ? 'Checked against the manual\'s numbers' : 'Figures to look at; not graded'}"><span class="dot"></span>${c.look ? `${c.look} to look at` : !c.ok ? '—' : s.check ? `${c.ok} ok` : `${c.ok} run`}</span></a>`;
+    }).join('');
+    const cell = (d, s) => {
+      const x = d.stages[s.key];
+      const picked = state.procPick?.dive === d.id && state.procPick?.stage === s.key;
+      const seen = d.looked[s.key] && !d.looked[s.key].changed.length;
+      if (!x) return '<td class="pc"><span class="needs">—</span></td>';
+      const icon = x.status === 'look' && seen ? '<i class="bi bi-check2-circle finding-ok"></i>' : ICON[x.status] || '';
+      const vbar = s.key === 'marks' ? `<span class="vidbar mini" data-vid-dive="${d.id}"></span>` : '';
+      return `<td class="pc"><a href="#" class="pcell${picked ? ' picked' : ''}" data-dive="${d.id}" data-stage="${s.key}"
+        title="${esc((x.findings || []).map((f) => f.text).join(' · '))}${seen ? ` · looked at by ${esc(d.looked[s.key].by || 'someone')}` : ''}">${icon}<small>${esc(x.value)}</small>${vbar}</a></td>`;
+    };
+    const rows = dives.map((d) => {
+      const pick = `<input type="checkbox" data-sel="${d.id}" ${state.procSel.has(d.id) ? 'checked' : ''} ${d.imported ? 'disabled' : ''}>`;
+      const src = d.imported ? '' : `<select class="sel mini" data-source="${d.id}" title="Where this dive's positions come from">
+          ${[['sm_osd', 'SM'], ['hypack', 'Hypack']].map(([k, t]) => `<option value="${k}" ${(state.procSource?.[d.id] || d.run?.source || 'sm_osd') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+      const left = `<td>${pick}</td><td class="text-nowrap"><b>${esc(d.dive)}</b></td><td>${src}</td>`;
+      if (d.imported) return `<tr>${left}<td colspan="${v.stages.length}"><span class="st" data-state="idle"><span class="dot"></span>imported</span></td></tr>`;
+      if (d.run?.status === 'failed') return `<tr class="attn">${left}<td colspan="${v.stages.length}"><span class="st" data-state="failed"><span class="dot"></span>failed</span> <span class="needs" title="${esc(d.run.error || '')}">${esc((d.run.error || '').slice(0, 90))}</span></td></tr>`;
+      if (!Object.keys(d.stages).length) return `<tr>${left}<td colspan="${v.stages.length}"><span class="st" data-state="queued"><span class="dot"></span>${esc(d.needs || 'not run yet')}</span></td></tr>`;
+      return `<tr>${left}${v.stages.map((s) => cell(d, s)).join('')}<td>${d.needs ? `<span class="st" data-state="queued" title="Run this dive again: ${esc(d.needs)}"><span class="dot"></span>${esc(d.needs)}</span>` : ''}</td></tr>`;
+    }).join('');
+
+    body.innerHTML = `
+      <nav class="pipe" aria-label="Stages">${pipe}</nav>
+      <div class="runbar">
+        <button class="btn primary sm" id="runNeeded" ${needing.length ? '' : 'disabled'} title="Runs every dive whose fixes, settings or files changed since its last run"><i class="bi bi-play-fill"></i> Run the dives that need it (${needing.length})</button>
+        <button class="btn sm" id="runPicked" ${state.procSel.size ? '' : 'disabled'}><i class="bi bi-play"></i> Run ticked (${state.procSel.size})</button>
+        <button class="btn sm" id="readPicked" ${state.procSel.size ? '' : 'disabled'} title="Read the video of the ticked dives: every line not read yet, one at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: ticked (${state.procSel.size})</button>
+        <button class="btn sm" id="readAll" title="Read every line of every dive that has not been read yet; one line at a time, in the background"><i class="bi bi-camera-video"></i> Read the video: whole cruise</button>
+        <span class="vidbar" id="cruiseVid" title="Video read, the whole cruise"></span>
+        <button class="btn sm" id="stopVideo" hidden title="Take this cruise's waiting lines off the video reader and stop the line it is reading"><i class="bi bi-stop-circle"></i> Stop reading this cruise</button>
+        <span class="small muted" id="videoReader" title="The video reader reads one line at a time, for every cruise: lines asked for with a button first, then those processing queued"></span>
+        <span class="muted small" id="runStatus"></span>
+        <span class="settings-chips">${v.settings.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key].replace(/ \(.*\)/, ''))} ${x.value}${x.scope?.diveIds?.length ? ` · dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : ' · cruise'}${x.scope?.from ? ' · stretch' : ''}</span>`).join('')}</span>
+      </div>
+      <div class="procgrid">
+        <section class="panel">
+          <header class="panel-hd"><h2>Dives <span class="count">(${dives.length})</span></h2>
+            <div class="seg" id="procFilter">${[['all', 'All'], ['look', `To look at (${dives.filter((d) => Object.keys(d.stages).some((k) => waiting(d, k))).length})`], ['needs', `Needs a run (${needing.length})`]]
+              .map(([k, t]) => `<button type="button" data-filter="${k}" class="${(state.procFilter || 'all') === k ? 'on' : ''}">${t}</button>`).join('')}</div></header>
+          <div class="proc-key small muted"><span>${ICON.ok} checked: fine</span><span>${ICON.look} to look at</span><span><i class="bi bi-check2-circle finding-ok"></i> looked at</span>
+            <span>${ICON.info} a figure: nothing to check</span><span>${ICON.none} nothing done</span><span>— not run</span><span class="ms-auto">Click a cell for what it found</span></div>
+          <div class="panel-bd flush"><div class="tblwrap proc-wrap">
+            <table class="tbl matrix"><thead><tr><th><input type="checkbox" id="selAll" title="Tick every dive"></th><th>Dive</th><th title="Where the positions come from">From</th>
+              ${v.stages.map((s, i) => `<th title="${esc(s.name)}: ${esc(STAGE_TIPS[s.key])}">${i + 1}<span class="sn">${esc(s.name)}</span></th>`).join('')}<th></th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="13" class="needs">No dives yet.</td></tr>'}</tbody></table>
+          </div></div>
+        </section>
+        <aside class="panel" id="stagePanel"></aside>
+      </div>`;
+
+    // Filter rows by what needs doing.
+    const filter = state.procFilter || 'all';
+    if (filter !== 'all') body.querySelectorAll('.matrix tbody tr').forEach((tr, i) => {
+      const d = dives[i]; if (!d) return;
+      const keep = filter === 'look' ? Object.keys(d.stages).some((k) => waiting(d, k)) : !!d.needs && !d.imported;
+      tr.hidden = !keep;
+    });
+    body.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { state.procFilter = b.dataset.filter; go('process'); }));
+    body.querySelectorAll('[data-stage]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const dive = a.dataset.dive ? Number(a.dataset.dive) : state.procPick?.dive;
+      state.procPick = { dive, stage: a.dataset.stage };
+      if (a.dataset.dive) $('stagePanel').classList.add('open');
+      body.querySelectorAll('.pcell.picked, .pstage.on').forEach((x) => x.classList.remove('picked', 'on'));
+      body.querySelector(`.pstage[data-stage="${a.dataset.stage}"]`)?.classList.add('on');
+      body.querySelector(`.pcell[data-dive="${dive}"][data-stage="${a.dataset.stage}"]`)?.classList.add('picked');
+      stagePanel();
+    }));
+    body.querySelectorAll('[data-sel]').forEach((c) => c.addEventListener('change', () => {
+      const id = Number(c.dataset.sel); if (c.checked) state.procSel.add(id); else state.procSel.delete(id);
+      $('runPicked').disabled = !state.procSel.size; $('runPicked').innerHTML = `<i class="bi bi-play"></i> Run ticked (${state.procSel.size})`;
+      $('readPicked').disabled = !state.procSel.size; $('readPicked').innerHTML = `<i class="bi bi-camera-video"></i> Read the video: ticked (${state.procSel.size})`;
+    }));
+    $('selAll').addEventListener('change', (e) => { body.querySelectorAll('[data-sel]:not(:disabled)').forEach((c) => { c.checked = e.target.checked; c.dispatchEvent(new Event('change')); }); });
+    body.querySelectorAll('[data-source]').forEach((s) => s.addEventListener('change', () => { state.procSource = { ...(state.procSource || {}), [s.dataset.source]: s.value }; }));
+    const runDives = act(async (ids) => {
+      let i = 0; let failed = 0; const began = Date.now();
+      // A bar, the dive being run, and roughly how long is left from the dives done so far.
+      const show = (d, step = '') => {
+        const left = i > 1 ? Math.round(((Date.now() - began) / (i - 1)) * (ids.length - i + 1) / 60000) : null;
+        $('runStatus').innerHTML = `${barHtml(pctOf(i - 1, ids.length), `Running dive ${esc(String(d?.dive ?? ''))} · ${i} of ${ids.length}`)}`
+          + `${left !== null ? ` · about ${left < 1 ? 'a minute' : `${left} min`} left` : ''}${failed ? ` · ${failed} failed` : ''}`
+          + (step ? `<div class="small muted" style="margin-top:2px"><i class="bi bi-gear"></i> ${esc(step)}</div>` : '');
+      };
+      for (const id of ids) {
+        i += 1; const d = dives.find((x) => x.id === id);
+        show(d);
+        // What the server is doing with this dive, asked every second until it answers.
+        const poll = setInterval(() => api(`dives/${id}/progress`).then((p) => { if (p?.step) show(d, p.step); }).catch(() => {}), 1000);
+        try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || 'sm_osd' } }); }
+        catch (e) { failed += 1; }
+        finally { clearInterval(poll); }
+      }
+      state.procSel = new Set();
+      await refresh(); await go('process');
+    });
+    $('runNeeded').addEventListener('click', () => runDives(needing.map((d) => d.id)));
+    $('runPicked').addEventListener('click', () => runDives([...state.procSel]));
+    // The dive being read, opened at its lines from the reader's status.
+    $('videoReader').addEventListener('click', (e) => {
+      const a = e.target.closest('[data-vid-open]'); if (!a) return;
+      e.preventDefault();
+      state.procPick = { dive: Number(a.dataset.vidOpen), stage: 'marks' };
+      $('stagePanel').classList.add('open');
+      body.querySelectorAll('.pcell.picked').forEach((x) => x.classList.remove('picked'));
+      body.querySelector(`.pcell[data-dive="${a.dataset.vidOpen}"][data-stage="marks"]`)?.classList.add('picked');
+      stagePanel();
+    });
+    $('stopVideo').addEventListener('click', act(async () => {
+      if (!confirm("Stop reading this cruise's video? Its waiting lines come off the queue and the line being read stops.")) return;
+      const r = await api(`projects/${state.projectId}/video/stop`, { method: 'POST', json: {} });
+      $('runStatus').textContent = `Stopped: ${r.removed} waiting line${r.removed === 1 ? '' : 's'} taken off${r.stopped ? `, ${r.stopped} stopped` : ''}.`;
+      await refreshVideo();
+    }));
+    $('readPicked').addEventListener('click', act(async () => {
+      const r = await api(`projects/${state.projectId}/video`, { json: { diveIds: [...state.procSel] } });
+      $('runStatus').textContent = videoQueued(r, 'of the ticked dives');
+      await refreshVideo();
+    }));
+    $('readAll').addEventListener('click', act(async () => { const r = await api(`projects/${state.projectId}/video`, { json: {} }); $('runStatus').textContent = videoQueued(r, 'of the cruise'); await refreshVideo(); }));
+    drawVideoBars();
+    startVideoPolling();
+    stagePanel();
+  }
+
+  /** What asking for the video did, in words: lines queued, moved to the front, or being read. */
+  function videoQueued(r, whose) {
+    const next = (r.queued || 0) + (r.moved || 0);
+    const parts = [];
+    if (next) parts.push(`${next} line${next === 1 ? '' : 's'} ${whose} ${next === 1 ? 'is' : 'are'} next in the video queue`);
+    if (r.reading) parts.push(`${r.reading} being read now`);
+    return parts.length ? parts.join(' · ') : `Every line ${whose} is read already`;
+  }
+
+  // ---- reading the video, line by line, with a bar for every line and dive (2026-12-22)
+  const pctOf = (done, total) => (total ? Math.min(100, Math.round((100 * done) / total)) : 0);
+  const barHtml = (pct, statusWord, cls = '') => `<span class="bar ${cls}"><span style="width:${pct}%"></span></span><span class="small muted">${statusWord}</span>`;
+  const lineWord = (l) => ({ 'not read': 'not read', queued: 'waiting', reading: `reading now · ${pctOf(l.doneS, l.totalS)}%`, done: 'read', none: 'no video', failed: 'failed' }[l.status] || l.status);
+  /** Draw every bar from state.vid: the cruise's, each dive's in the table, and the open dive's lines. */
+  function drawVideoBars() {
+    // The reader itself: what it is reading now, and what waits.
+    const rd = state.vid?.reader; const rbox = $('videoReader');
+    if ($('stopVideo')) $('stopVideo').hidden = !(rd && (rd.here || rd.now?.here));
+    if (rbox && rd) {
+      rbox.innerHTML = !rd.on ? '<i class="bi bi-pause-circle"></i> Video reader is off on this server'
+        : `<i class="bi bi-camera-video"></i> Video reader: ${rd.now ? `reading ${rd.now.here ? `<a href="#" data-vid-open="${rd.now.diveId ?? state.vid.dives.find((x) => String(x.dive) === String(rd.now.dive))?.diveId}" title="Show this dive's lines: which are read, which is being read, which wait">dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}</a>` : `${esc(rd.now.project)} dive ${esc(String(rd.now.dive))} line ${esc(rd.now.line)}`}${rd.now.pct !== null ? ` (${rd.now.pct}%)` : ''}` : 'idle'}`
+          + `${rd.waiting ? ` · ${rd.here} line${rd.here === 1 ? '' : 's'} of this cruise waiting${rd.waiting > rd.here ? `, ${rd.waiting - rd.here} of others` : ''}` : ''}`;
+    }
+    const vid = state.vid; if (!vid) return;
+    const all = vid.dives.reduce((t, d) => [t[0] + d.doneS, t[1] + d.totalS], [0, 0]);
+    const cruise = $('cruiseVid');
+    if (cruise) cruise.innerHTML = all[1] ? barHtml(pctOf(all[0], all[1]), `Video ${pctOf(all[0], all[1])}% read${vid.reading ? ' · reading' : ''}`) : '';
+    document.querySelectorAll('[data-vid-dive]').forEach((el) => {
+      const d = vid.dives.find((x) => x.diveId === Number(el.dataset.vidDive));
+      el.innerHTML = d && (d.doneS || d.reading) ? `<span class="bar"><span style="width:${pctOf(d.doneS, d.totalS)}%"></span></span>` : '';
+      el.title = d ? `Video: ${pctOf(d.doneS, d.totalS)}% of its lines read${d.reading ? ', reading' : ''}` : '';
+    });
+    const box = $('vidLines'); const pick = state.procPick;
+    if (!box || !pick) return;
+    const d = vid.dives.find((x) => x.diveId === pick.dive);
+    if (!d) { box.innerHTML = '<span class="needs">No lines with times.</span>'; return; }
+    box.innerHTML = `<div class="vidline total"><b>Dive ${esc(d.dive)}</b>${barHtml(pctOf(d.doneS, d.totalS), `${pctOf(d.doneS, d.totalS)}%`)}<span></span></div>`
+      + d.lines.map((l) => `<div class="vidline" title="${esc([l.error, l.clock.length ? `clock: ${l.clock.join(', ')}` : ''].filter(Boolean).join(' · '))}">
+        <span>Line ${esc(l.label)}</span>${barHtml(pctOf(l.doneS, l.totalS), lineWord(l), l.status === 'failed' ? 'bad' : '')}
+        <button class="linkbtn" data-read-line="${esc(l.label)}" title="${l.status === 'done' ? 'Read this line again' : 'Read this line'}" ${['queued', 'reading'].includes(l.status) ? 'disabled' : ''}><i class="bi bi-${l.status === 'done' ? 'arrow-repeat' : 'play'}"></i></button></div>`).join('');
+    box.querySelectorAll('[data-read-line]').forEach((b) => b.addEventListener('click', act(async () => {
+      await api(`projects/${state.projectId}/video`, { json: { lines: [{ diveId: d.diveId, label: b.dataset.readLine }], again: true } }); await refreshVideo();
+    })));
+  }
+  // ---- the dive's recordings: found on the video server by file name, or added by hand (2026-12-23)
+  const CLOCK_WORD = { 'file-name': 'name', entered: 'typed', synced: 'synced' };
+  const CLOCK_TIP = { 'file-name': 'from its file name', entered: 'typed in', synced: 'read off the picture' };
+  /** A UTC moment as the person types it: 2025-10-13 23:25:19. */
+  const utcText = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 19) : '');
+  const lengthText = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
+  /** The Video box's recordings, line cover and by-hand search, for the open dive. */
+  function wireRecordings(d) {
+    const draw = (r) => {
+      if (!$('recList') || state.procPick?.dive !== d.id) return;
+      $('recCover').innerHTML = r.lines.map((l) => {
+        const pct = Math.round(l.covered * 100);
+        return `<span class="tag ${pct ? '' : 'none'}" title="Line ${esc(l.label)}: ${pct}% under a forward recording on the video server">${pct ? '' : '<i class="bi bi-camera-video-off"></i> '}${esc(l.label)} · ${pct}%</span>`;
+      }).join('');
+      $('recList').innerHTML = r.recordings.length ? r.recordings.map((x) => `<div class="rec" title="${esc(x.name)} · clock ${esc(CLOCK_TIP[x.clockFrom] || x.clockFrom || '')}${x.setBy ? ` · ${esc(x.setBy)}` : ''}${x.setAt ? ` · ${when(x.setAt).slice(0, 16)}` : ''}${x.inServer ? '' : ' · not found on the video server'}">
+          <i class="bi bi-${x.inServer ? (x.forward ? 'camera-video' : 'camera') : 'exclamation-triangle warn-text'}"></i><span class="nm">${esc(x.name)}</span>
+          <span class="muted">${utcText(x.start).slice(11)}</span><span class="muted">${lengthText(x.lengthS)}</span><span class="tag">${esc(CLOCK_WORD[x.clockFrom] || x.clockFrom || '')}</span></div>`).join('')
+        : '<span class="needs">None</span>';
+    };
+    const load = async () => { const r = await api(`dives/${d.id}/recordings`); (state.recs ||= {})[d.id] = r; draw(r); };
+    if (state.recs?.[d.id]) draw(state.recs[d.id]);
+    load().catch((e) => { if ($('recList')) $('recList').innerHTML = `<span class="warn-text" title="${esc(e.message)}"><i class="bi bi-exclamation-triangle"></i></span>`; });
+    $('findRecs').addEventListener('click', act(async () => {
+      $('findRecs').disabled = true;
+      try {
+        const r = await api(`dives/${d.id}/recordings/find`, { json: {} });
+        $('runStatus').textContent = `Dive ${d.dive}: ${r.found} found, ${r.added.length} added${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}${r.failed.length ? `, ${r.failed.length} not added` : ''}`;
+        await load(); await refreshVideo();
+      } finally { if ($('findRecs')) $('findRecs').disabled = false; }
+    }));
+    $('addRecOpen').addEventListener('click', () => { $('recAdd').hidden = !$('recAdd').hidden; if (!$('recAdd').hidden) $('recQ').focus(); });
+    const search = act(async () => {
+      const found = await api(`recordings/search?q=${encodeURIComponent($('recQ').value.trim())}`);
+      $('recFound').innerHTML = found.length ? found.map((x, i) => {
+        // The clock MARP has, else the one the name gives; changing it sends a typed start.
+        const shown = utcText(x.start || x.suggestedStart);
+        return `<div class="rec" title="${esc(x.name)}${x.recording ? '' : ' · not named as a camera recording: check the start'}${x.clockFrom ? ` · clock ${esc(CLOCK_TIP[x.clockFrom] || x.clockFrom)}` : ''}">
+          <i class="bi bi-${x.recording ? 'camera-video' : 'scissors'}"></i><span class="nm">${esc(x.name)}</span><span class="muted">${lengthText(x.lengthS)}</span>
+          <input class="inp" data-rec-start="${i}" value="${esc(shown)}" data-shown="${esc(shown)}" placeholder="start, UTC" title="When it started, UTC: 2025-10-13 23:25:19">
+          <button class="btn sm" data-rec-add="${i}" title="Add to dive ${esc(d.dive)}"><i class="bi bi-plus-lg"></i></button></div>`;
+      }).join('') : '<span class="needs">None</span>';
+      $('recFound').querySelectorAll('[data-rec-add]').forEach((b) => b.addEventListener('click', act(async () => {
+        const x = found[Number(b.dataset.recAdd)]; const inp = $('recFound').querySelector(`[data-rec-start="${b.dataset.recAdd}"]`);
+        const typed = inp.value.trim();
+        const body = { videoSource: x.name };
+        // Only a changed start is sent: unchanged, the server keeps MARP's clock or uses the name's.
+        if (typed && typed !== inp.dataset.shown) body.start = typed;
+        const r = await api(`dives/${d.id}/recordings`, { json: body });
+        $('runStatus').textContent = r.kept ? `${r.added}: clock kept` : `${r.added} added${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}`;
+        await load(); await refreshVideo(); await search();
+      })));
+    });
+    $('recSearch').addEventListener('click', search);
+    $('recQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+  }
+
+  async function refreshVideo() {
+    state.vid = await api(`projects/${state.projectId}/video`).catch(() => state.vid);
+    drawVideoBars();
+    startVideoPolling();
+  }
+  /** While anything is being read, the bars move by themselves; the places count follows when a line is done. */
+  function startVideoPolling() {
+    clearInterval(state.vidTimer);
+    if (!state.vid?.reading) return;
+    let doneBefore = state.vid.dives.reduce((t, d) => t + d.lines.filter((l) => l.status === 'done').length, 0);
+    state.vidTimer = setInterval(async () => {
+      if (state.step !== 'process') { clearInterval(state.vidTimer); return; }
+      state.vid = await api(`projects/${state.projectId}/video`).catch(() => state.vid);
+      drawVideoBars();
+      const doneNow = state.vid.dives.reduce((t, d) => t + d.lines.filter((l) => l.status === 'done').length, 0);
+      if (doneNow !== doneBefore || !state.vid.reading) {
+        doneBefore = doneNow;
+        // A line finished: its places to look are in; bring the counts up to date.
+        const v = await api(`projects/${state.projectId}/process`).catch(() => null);
+        if (v) { state.proc = v; stagePanel(); document.querySelectorAll('.pcell[data-stage="marks"] small').forEach((el) => { const dv = v.dives.find((x) => x.id === Number(el.closest('.pcell').dataset.dive)); if (dv?.stages.marks) el.textContent = dv.stages.marks.value; }); }
+        if (!state.vid.reading) clearInterval(state.vidTimer);
+      }
+    }, 3000);
+  }
+
+  /** One stage on one dive: its findings, where in the dive, its setting, and saying it is right. */
+  function stagePanel() {
+    const v = state.proc; const box = $('stagePanel'); if (!box) return;
+    const pick = state.procPick;
+    const d = pick && v.dives.find((x) => x.id === pick.dive);
+    const s = pick && v.stages.find((x) => x.key === pick.stage);
+    if (!d || !s) { box.innerHTML = '<div class="panel-bd needs">Click a cell.</div>'; return; }
+    const x = d.stages[s.key];
+    const seen = d.looked[s.key];
+    const mapAt = (sec) => `/apps/dashboard/positional-clean.html?dive=${d.id}${sec ? `&second=${sec}` : ''}`;
+    const span = d.start && d.end ? [Math.floor((new Date(d.start).getTime() - 946684800000) / 1000), Math.floor((new Date(d.end).getTime() - 946684800000) / 1000)] : null;
+    const pct = (sec) => (span ? Math.max(0, Math.min(100, ((sec - span[0]) / (span[1] - span[0] || 1)) * 100)) : 0);
+    const marks = [...(x?.where || []).map(([a, b]) => [a, b]), ...(x?.findings || []).filter((f) => f.at && f.status === 'look').map((f) => [f.at, f.at + 1])];
+    const timeline = span && marks.length ? `<div class="timeline" title="Where in the dive">${marks.map(([a, b]) => `<span style="left:${pct(a)}%;width:${Math.max(0.4, pct(b) - pct(a))}%"></span>`).join('')}</div>
+      <div class="ticks"><span>${hms(span[0]).slice(0, 5)}</span><span>${hms(Math.round((span[0] + span[1]) / 2)).slice(0, 5)}</span><span>${hms(span[1]).slice(0, 5)}</span></div>` : '';
+    const setting = s.setting ? (() => {
+      const inForce = v.settings.filter((y) => y.key === s.setting && (!y.scope?.diveIds?.length || y.scope.diveIds.includes(d.id)));
+      const current = inForce.length ? inForce[inForce.length - 1].value : v.defaults[s.setting];
+      const processing = v.processingKeys.includes(s.setting);
+      const reference = { outlierLimitM: '5.8', smoothWindow: '5.8', maxDistanceM: 'manual', maxDepthM: 'manual' }[s.setting];
+      return `<div class="setting">
+        <label class="lab" title="${esc(v.settingNames[s.setting])} · ${reference}: ${v.defaults[s.setting]}">${esc(v.settingNames[s.setting].replace(/ \((.*)\)/, ''))} <span class="muted">(${reference} ${v.defaults[s.setting]})</span></label>
+        <div class="d-flex gap-2 align-items-center"><input class="inp" id="setVal" type="number" step="any" value="${current}" style="width:80px"><span class="muted small">${s.setting === 'smoothWindow' ? 's' : 'm'}</span>
+          <select class="sel" id="setScope" style="width:auto"><option value="cruise">cruise</option><option value="dive" selected>dive ${esc(d.dive)}</option>${processing ? '<option value="stretch">a stretch</option>' : ''}</select></div>
+        <div class="d-flex gap-2 mt-1" id="setStretch" hidden><input class="inp" id="setFrom" placeholder="from 16:10:00"><input class="inp" id="setTo" placeholder="to 16:20:00"></div>
+        <div class="d-flex gap-2 mt-1"><input class="inp" id="setWhy" placeholder="Why"><button class="btn sm" id="setSave">Save</button></div>
+        ${inForce.map((y) => `<div class="small mt-1" title="${esc(y.reason)} · ${esc(y.createdBy || '')}"><span class="tag">${y.value} · ${y.scope?.from ? 'stretch' : y.scope?.diveIds?.length ? 'this dive' : 'cruise'}</span> <button class="linkbtn danger" data-unset="${y.id}">withdraw</button></div>`).join('')}
+      </div>`;
+    })() : '';
+    box.innerHTML = `
+      <header class="panel-hd"><h2 title="${esc(STAGE_TIPS[s.key])}">Dive ${esc(d.dive)} · <span class="w">${esc(s.name)}</span></h2>
+        <button class="linkbtn drawer-close" id="closePanel" title="Close"><i class="bi bi-x-lg"></i></button>
+        ${x ? `<span class="st" data-state="${x.status === 'look' ? (seen && !seen.changed.length ? 'done' : 'issues') : x.status === 'ok' ? 'done' : 'idle'}"><span class="dot"></span>${x.status === 'look' ? (seen && !seen.changed.length ? 'looked at' : 'to look at') : x.status === 'none' ? 'nothing to do' : x.status === 'info' ? 'figures' : 'ok'}</span>` : ''}</header>
+      <div class="panel-bd stage-bd">
+        ${!x ? `<span class="needs">${esc(d.needs || 'Not run')}</span>` : `
+        <div class="bigval">${esc(x.value)}</div>
+        ${timeline}
+        ${s.key === 'marks' ? `<div class="vidlines"><div class="d-flex justify-content-between align-items-center"><span class="small" title="The forward camera, read line by line; its places appear as each line is done"><i class="bi bi-camera-video"></i> Video</span>
+          <button class="btn sm" id="readDive" title="Read every line of this dive that has not been read"><i class="bi bi-play"></i> Read this dive</button></div>
+          <div id="vidLines"></div>
+          <div class="d-flex justify-content-between align-items-center"><span class="small" title="Recordings MARP has a clock for inside this dive. Found on the video server by file name, on every processing, with the clock the name gives"><i class="bi bi-film"></i> Recordings</span>
+            <span class="d-flex gap-2"><button class="btn sm" id="findRecs" title="Search the video server for this dive's recordings and add the missing ones, with the clock in their names. Lines they cover are read again"><i class="bi bi-search"></i> Find on the video server</button>
+            <button class="btn sm icon" id="addRecOpen" title="Add a recording by hand"><i class="bi bi-plus-lg"></i></button></span></div>
+          <div id="recCover" class="cover"></div>
+          <div id="recList" class="recs"></div>
+          <div id="recAdd" hidden><div class="d-flex gap-2"><input class="inp" id="recQ" placeholder="File name" title="At least three letters of the file name"><button class="btn sm" id="recSearch"><i class="bi bi-search"></i></button></div>
+            <div id="recFound" class="recs mt-1"></div></div></div>` : ''}
+        <div>${(x.findings || []).map((f) => `<div class="check">${ICON[f.status] || ''}<span>${esc(f.text)}${f.at ? ` <a href="${mapAt(f.at)}" target="marp-cleaning-map" title="Open the map at ${hms(f.at)}"><i class="bi bi-geo-alt"></i></a>` : ''}</span></div>`).join('')}</div>
+        ${setting}
+
+        <div class="d-flex gap-2 flex-wrap">
+          ${waiting(d, s.key) ? `<button class="btn primary sm" id="looked" title="Recorded against this run, with your name"><i class="bi bi-check2"></i> Looked at: right</button>` : ''}
+          <button class="btn sm" id="runOne"><i class="bi bi-arrow-repeat"></i> Run again</button>
+          <a class="btn sm" href="${mapAt(x.findings?.find((f) => f.at)?.at)}" target="marp-cleaning-map"><i class="bi bi-map"></i> Map</a>
+        </div>
+        ${seen ? `<div class="small muted" title="${esc(seen.note || '')}">${seen.changed.length ? `<span class="warn-text"><i class="bi bi-exclamation-triangle"></i> looked at before: ${esc(seen.changed[0])}</span>` : `<i class="bi bi-check2-circle finding-ok"></i> ${esc(seen.by || 'someone')} · ${when(seen.at).slice(0, 16)}`}</div>` : ''}`}
+      </div>`;
+    $('closePanel')?.addEventListener('click', () => box.classList.remove('open'));
+    $('readDive')?.addEventListener('click', act(async () => { await api(`projects/${state.projectId}/video`, { json: { diveIds: [d.id] } }); await refreshVideo(); }));
+    drawVideoBars();
+    if ($('recList')) wireRecordings(d);
+    $('looked')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/stages/${s.key}/review`, { json: {} }); await go('process'); }));
+    $('runOne')?.addEventListener('click', act(async () => {
+      $('runOne').disabled = true; $('runOne').textContent = 'Running…';
+      await api(`dives/${d.id}/process`, { json: { source: state.procSource?.[d.id] || d.run?.source || 'sm_osd' } }); await refresh(); await go('process');
+    }));
+    if ($('setScope')) {
+      $('setScope').addEventListener('change', () => { $('setStretch').hidden = $('setScope').value !== 'stretch'; });
+      $('setSave').addEventListener('click', act(async () => {
+        const where = $('setScope').value; const scope = {};
+        if (where !== 'cruise') scope.diveIds = [d.id];
+        if (where === 'stretch') {
+          const day = new Date(d.start).toISOString().slice(0, 10);
+          for (const [k, id] of [['from', 'setFrom'], ['to', 'setTo']]) {
+            const t = $(id).value.trim(); if (!t) continue;
+            const full = /^\d{4}-/.test(t) ? t : `${day} ${t}`;
+            const ms = Date.parse(`${full.replace(' ', 'T')}Z`);
+            if (Number.isNaN(ms)) throw new Error(`"${t}" is not a time (hh:mm:ss, UTC).`);
+            scope[k] = new Date(ms).toISOString();
+          }
+        }
+        await api(`projects/${state.projectId}/settings`, { json: { key: s.setting, value: Number($('setVal').value), scope, reason: $('setWhy').value } });
+        await go('process');
+      }));
+      box.querySelectorAll('[data-unset]').forEach((b) => b.addEventListener('click', act(async () => {
+        const reason = prompt('Why is it withdrawn? It stays in the record.'); if (reason === null) return;
+        await api(`projects/${state.projectId}/settings/${b.dataset.unset}/withdraw`, { json: { reason } }); await go('process');
+      })));
+    }
+  }
+
+  // ------------------------------------------------------------------ 7. cleaning, 8. QA/QC
+  async function viewCleaning(body) {
+    const flags = await api(`projects/${state.projectId}/cleaning`);
+    const byDive = new Map(flags.map((f) => [f.diveId, f]));
+    body.innerHTML = `<p class="muted">Each dive opens on its own map, in a new window.</p><div id="cleanGrid"></div>`;
+    const open = (id) => window.open(`/apps/dashboard/positional-clean.html?dive=${id}`, 'marp-cleaning-map');
+    grid($('cleanGrid'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 80 },
+      { title: 'Seconds', field: 'seconds', sorter: 'number', hozAlign: 'right', width: 110, formatter: (c) => (c.getValue() ? c.getValue().toLocaleString() : '') },
+      { title: 'Removals', field: 'cleanings', sorter: 'number', hozAlign: 'right', width: 110, formatter: (c) => c.getValue() || '' },
+      // Marked cleaned on its map: who and when, with the note it was marked with.
+      { title: 'Cleaned', field: 'cleanedSort', sorter: 'number', widthGrow: 3, tooltip: (e, c) => c.getRow().getData().cleaned?.note || '',
+        formatter: (c) => { const m = c.getRow().getData().cleaned; if (!m) return '<span class="muted">not marked</span>';
+          const who = `${esc(m.markedBy || 'someone')}, ${esc(when(m.markedAt))}`;
+          return (m.changed?.length ? `<span class="finding-warning" title="${esc(m.changed.join(', and '))} since it was marked"><i class="bi bi-exclamation-triangle"></i> look again</span>`
+            : '<span class="finding-ok"><i class="bi bi-check-circle"></i> cleaned</span>') + ` <span class="muted small">${who}</span>${m.note ? ` · ${esc(m.note)}` : ''}`; } },
+      { title: 'To look at again', field: 'flagged', sorter: 'number', widthGrow: 2,
+        formatter: (c) => (c.getValue() ? `<span class="finding-warning" data-flagged><i class="bi bi-exclamation-triangle"></i> ${c.getValue()} made before an earlier step changed</span>` : '') },
+      { title: '', field: 'id', headerSort: false, width: 150,
+        formatter: (c) => { const d = c.getRow().getData(); return d.importedSeconds ? '<span class="muted small">imported</span>' : d.lastRun?.status === 'succeeded' ? '<button class="btn sm" data-open><i class="bi bi-map"></i> Open the map</button>' : '<span class="muted small">process it first</span>'; },
+        cellClick: (e, cell) => { const d = cell.getRow().getData(); if (!d.importedSeconds && d.lastRun?.status === 'succeeded') open(d.id); } },
+    ], state.o.dives.map((d) => ({ ...d, flagged: byDive.get(d.id)?.flagged || 0, cleaned: byDive.get(d.id)?.cleaned || null,
+      cleanedSort: byDive.get(d.id)?.cleaned ? (byDive.get(d.id).cleaned.changed?.length ? 1 : 2) : 0 })), { placeholder: 'No dives yet.' });
+  }
+  /**
+   * Each sensor's range, low and high, as the Check page judges it: MARP's starting range, or the
+   * cruise's or a dive's own. Changing one keeps who and why; the checks above follow at once.
+   */
+  async function drawRanges() {
+    const box = $('qaRanges'); if (!box) return;
+    const v = await api(`projects/${state.projectId}/process`);
+    const sensors = Object.keys(v.defaults).filter((k) => k.endsWith('Min')).map((k) => k.slice(0, -3));
+    const dives = state.o.dives;
+    const scopeDive = state.rangeDive || '';
+    const inForce = (key, did) => {
+      const mine = v.settings.filter((x) => x.key === key && (!x.scope?.diveIds?.length || (did && x.scope.diveIds.includes(did))))
+        .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
+      return mine.length ? mine[mine.length - 1] : null;
+    };
+    const did = scopeDive ? Number(scopeDive) : null;
+    const cellOf = (key) => { const x = inForce(key, did); return { value: x ? x.value : v.defaults[key], from: x ? (x.scope?.diveIds?.length ? 'dive' : 'cruise') : 'default', row: x }; };
+    const label = (c) => v.settingNames[`${c}Min`].replace(/: lowest$/, '');
+    const others = v.settings.filter((x) => /M(in|ax)$/.test(x.key) && sensors.includes(x.key.replace(/M(in|ax)$/, '')));
+    box.innerHTML = `<header class="panel-hd"><h2 title="A sensor reading outside its range is flagged on its dive. MARP's starting ranges catch error values such as -127; change them for the cruise or a dive.">Ranges</h2>
+        <select class="sel mini" id="rgScope" style="width:auto" title="Show and change the ranges for">
+          <option value="">the cruise</option>${dives.map((d) => `<option value="${d.id}" ${String(d.id) === scopeDive ? 'selected' : ''}>dive ${esc(d.dive)}</option>`).join('')}</select></header>
+      <div class="panel-bd flush"><table class="tbl ranges"><thead><tr><th>Reading</th><th class="num">Lowest</th><th class="num">Highest</th><th></th></tr></thead><tbody>
+        ${sensors.map((c) => { const lo = cellOf(`${c}Min`); const hi = cellOf(`${c}Max`);
+          const tag = (x) => (x.from === 'default' ? '' : `<span class="tag" title="${esc(x.row.reason)} · ${esc(x.row.createdBy || '')}">${x.from}</span>`);
+          return `<tr><td>${esc(label(c))}</td>
+            <td class="num"><input class="inp num" type="number" step="any" data-rg="${c}Min" value="${lo.value}" data-was="${lo.value}"> ${tag(lo)}</td>
+            <td class="num"><input class="inp num" type="number" step="any" data-rg="${c}Max" value="${hi.value}" data-was="${hi.value}"> ${tag(hi)}</td>
+            <td class="muted small" title="MARP's starting range">${v.defaults[`${c}Min`]} to ${v.defaults[`${c}Max`]}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <footer class="qfoot"><input class="inp" id="rgWhy" placeholder="Why" title="Kept with the change"><button class="btn primary sm" id="rgSave" disabled><i class="bi bi-save"></i> Save</button>
+        ${others.length ? `<span class="small muted ms-auto">${others.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key])} ${x.value} · ${x.scope?.diveIds?.length ? `dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : 'cruise'}
+          <button class="linkbtn danger" data-unset="${x.id}" title="Withdraw: kept in the record"><i class="bi bi-x"></i></button></span>`).join(' ')}</span>` : ''}</footer>`;
+    const changed = () => [...box.querySelectorAll('[data-rg]')].filter((el) => el.value !== '' && Number(el.value) !== Number(el.dataset.was));
+    box.querySelectorAll('[data-rg]').forEach((el) => el.addEventListener('input', () => { $('rgSave').disabled = !changed().length; }));
+    $('rgScope').addEventListener('change', act(async (e) => { state.rangeDive = e.target.value; await drawRanges(); }));
+    $('rgSave').addEventListener('click', act(async () => {
+      const scope = did ? { diveIds: [did] } : {};
+      for (const el of changed()) await api(`projects/${state.projectId}/settings`, { json: { key: el.dataset.rg, value: Number(el.value), scope, reason: $('rgWhy').value } });
+      await go('qa');
+    }));
+    box.querySelectorAll('[data-unset]').forEach((b) => b.addEventListener('click', act(async () => {
+      const reason = prompt('Why is it withdrawn? It stays in the record.'); if (!reason) return;
+      await api(`projects/${state.projectId}/settings/${b.dataset.unset}/withdraw`, { json: { reason } }); await go('qa');
+    })));
+  }
+
+  async function viewQa(body) {
+    body.innerHTML = '<p class="muted">Checking every dive…</p>';
+    const all = await api(`projects/${state.projectId}/qa`);
+    const warnings = all.flatMap((d) => d.findings.filter((f) => f.status === 'warning').map((f) => ({ ...f, dive: d.dive, diveId: d.diveId })));
+    const lines = new Map();
+    for (const d of all) for (const f of d.findings) {
+      if (!f.line) continue;
+      const key = `${d.dive}|${f.line}`;
+      if (!lines.has(key)) lines.set(key, { dive: d.dive, diveId: d.diveId, line: f.line, warnings: 0 });
+      const l = lines.get(key);
+      if (f.status === 'warning') l.warnings += 1;
+      Object.assign(l, f.data || {});
+    }
+    const missing = all.filter((d) => !d.findings.length);
+    const checked = all.length - missing.length;
+    body.innerHTML = `
+      <p>${checked} of ${all.length} dives checked. <b>${warnings.length ? `${warnings.length} things need a look` : 'Nothing needs a look'}</b>${missing.length ? `; ${missing.length} dive${missing.length === 1 ? ' has' : 's have'} no positions yet (${missing.map((d) => esc(d.dive)).join(', ')})` : ''}.</p>
+      <section class="panel mt-3" id="qaRanges"></section>
+      <h5 class="mt-3">Needs a look</h5>
+      <div id="qaWarnings"></div>
+      <h5 class="mt-3">Lines at a glance</h5>
+      <p class="muted">Click a line to see every check on its dive.</p>
+      <div id="qaLines"></div>
+      <div id="qaDiveDetail"></div>`;
+    const showDive = (diveId) => {
+      const d = all.find((x) => x.diveId === diveId); if (!d) return;
+      $('qaDiveDetail').innerHTML = `<div class="d-flex justify-content-between align-items-center mt-3"><h5 class="mb-0">Every check on dive ${esc(d.dive)}</h5>
+        <button class="btn sm" id="qaMap"><i class="bi bi-map"></i> Open dive ${esc(d.dive)} on the map</button></div><div id="qaDiveGrid" class="mt-2"></div>`;
+      $('qaMap').addEventListener('click', () => window.open(`/apps/dashboard/positional-clean.html?dive=${diveId}`, 'marp-cleaning-map'));
+      const icon = { ok: '<i class="bi bi-check-circle finding-ok"></i>', warning: '<i class="bi bi-exclamation-triangle finding-warning"></i>', info: '<i class="bi bi-info-circle finding-info"></i>' };
+      grid($('qaDiveGrid'), [
+        { title: '', field: 'status', formatter: (c) => icon[c.getValue()], width: 40, hozAlign: 'center', headerSort: false },
+        { title: 'On', field: 'scope', width: 110 }, { title: 'Check', field: 'check', width: 150 }, { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
+      ], d.findings);
+      $('qaDiveDetail').scrollIntoView({ behavior: 'smooth' });
+    };
+    grid($('qaWarnings'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
+      { title: 'On', field: 'scope', width: 110 },
+      { title: 'Check', field: 'check', width: 150, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } },
+      { title: 'Found', field: 'message', widthGrow: 3, formatter: 'textarea' },
+    ], warnings, { placeholder: 'Nothing needs a look.', groupBy: 'dive', groupHeader: (v, count) => `Dive ${esc(v)} <span class="muted">(${count})</span>` })
+      .on('rowClick', (e, row) => showDive(row.getData().diveId));
+    drawRanges();
+    // Opened for one dive: its checks, scrolled to once the tables above have their height.
+    if (state.qaDive) { const want = state.qaDive; state.qaDive = null; setTimeout(() => showDive(want), 400); }
+    grid($('qaLines'), [
+      { title: 'Dive', field: 'dive', sorter: 'alphanum', width: 70 },
+      { title: 'Line', field: 'line', sorter: 'alphanum', width: 90 },
+      { title: 'Length (m)', field: 'lengthM', sorter: 'number', hozAlign: 'right', width: 110 },
+      { title: 'Seconds', field: 'seconds', sorter: 'number', hozAlign: 'right', width: 100 },
+      { title: 'Forward range outside 1-10 m', field: 'outsidePct', sorter: 'number', hozAlign: 'right', width: 220, formatter: (c) => (c.getValue() == null ? '' : `${c.getValue()}%`) },
+      { title: 'Forward range 0', field: 'zeroPct', sorter: 'number', hozAlign: 'right', width: 140, formatter: (c) => (c.getValue() == null ? '' : `${c.getValue()}%`) },
+      { title: 'Checks', field: 'warnings', sorter: 'number', width: 140, formatter: (c) => (c.getValue() ? `<span class="finding-warning"><i class="bi bi-exclamation-triangle"></i> ${c.getValue()} to look at</span>` : '<span class="finding-ok"><i class="bi bi-check-circle"></i> passed</span>') },
+    ], [...lines.values()], { placeholder: 'No lines with positions yet.' })
+      .on('rowClick', (e, row) => showDive(row.getData().diveId));
+  }
+
+  const VIEWS = { overview: viewOverview, cruise: viewCruise, tables: viewTables, files: viewFiles, mapping: viewMapping, fixes: viewFixes, process: viewProcess, cleaning: viewCleaning, qa: viewQa };
+  $('tutorialButton').addEventListener('click', () => tutorial.toggle());
+  $('changeCruise').addEventListener('click', () => go('cruise'));
+  tutorial.button();
+  const fromUrl = Number(new URLSearchParams(location.search).get('project'));
+  if (fromUrl) state.projectId = fromUrl;
+  // ?step= lets the cleaning map send a person back to the step they came from.
+  const stepFromUrl = ({ corrections: 'fixes' })[new URLSearchParams(location.search).get('step')] || new URLSearchParams(location.search).get('step');
+  (async () => { try { await refresh(); } catch (e) { showError(e); } await go(!fromUrl || !state.o ? 'cruise' : VIEWS[stepFromUrl] ? stepFromUrl : state.o.setup ? 'overview' : 'cruise'); })();
+  </script>
+</body>
+</html>

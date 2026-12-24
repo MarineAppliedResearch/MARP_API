@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mockup · Positional processing · Read</title>
+  <!-- A design mockup for #405 (usability review, 2026-12-22). Static: made-up numbers, no data.
+       Reading files as an import wizard does it: files grouped by their shape, and the sample shown
+       as a table whose column headings are where you say what each column is. -->
+  <link rel="stylesheet" href="../../../frontend/shared/assets/css/tokens.css">
+  <link rel="stylesheet" href="../../../frontend/apps/ml-dashboard/screens.css">
+  <link rel="stylesheet" href="../../../frontend/shared/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <style>
+    .content { max-width: 1440px; }
+    .muted { color: var(--muted); } .small { font-size: 12px; } .w { color: var(--white); }
+    /* The files, grouped by shape: one card per kind of line, each read with its own mapping. */
+    .shapes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .shape { padding: 11px 12px; border: 1px solid var(--hairline-2); border-radius: var(--r); background: var(--card-flat); cursor: pointer; font-size: 12px; }
+    .shape.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .shape .t { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .shape b { color: var(--white); font-size: 13.5px; }
+    .shape .files { color: var(--muted); margin: 4px 0 6px; line-height: 1.35; }
+    /* The sample as a table. Each heading is a picker; a column's colour says what it was given. */
+    .pick th { padding: 6px 4px; vertical-align: bottom; }
+    .pick th .sel { font-size: 11.5px; padding: 3px 18px 3px 6px; min-width: 92px; }
+    .pick th .fn { display: block; color: var(--faint); font-size: 10.5px; font-weight: 500; text-align: center; margin-bottom: 3px; }
+    .pick td { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: nowrap; text-align: right; }
+    .pick .time { background: color-mix(in srgb, var(--cyan-400) 10%, transparent); }
+    .pick .pos { background: color-mix(in srgb, var(--blue-500) 14%, transparent); }
+    .pick .ship { background: color-mix(in srgb, var(--violet-400) 12%, transparent); }
+    .pick .unused td, .pick td.unused { color: var(--faint); }
+    .pick th.time .sel { border-color: var(--cyan-400); } .pick th.pos .sel { border-color: var(--blue-500); } .pick th.ship .sel { border-color: var(--violet-400); }
+    .two { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; margin-top: 14px; }
+    .check { display: grid; grid-template-columns: 18px 1fr; gap: 6px; font-size: 12.5px; margin-bottom: 6px; }
+    .ok { color: var(--green-400); } .look { color: var(--amber-300); }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; }
+    .kv dt { color: var(--muted); } .kv dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
+    .startfrom { display: flex; gap: 8px; align-items: center; font-size: 12.5px; flex-wrap: wrap; }
+    .startfrom .sel { width: auto; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><img class="wordmark" src="../../../frontend/shared/assets/images/marp-logo-compact.png" alt="MARP"></div>
+      <div class="rail-sec">Positional processing</div>
+      <nav class="rail-nav">
+        <a href="#"><i class="bi bi-grid"></i> Cruise overview</a>
+        <a href="#"><i class="bi bi-table"></i> Tables</a>
+        <a href="#"><i class="bi bi-upload"></i> Files</a>
+        <a href="#" aria-current="page"><i class="bi bi-columns-gap"></i> Read</a>
+        <a href="#"><i class="bi bi-funnel"></i> Queries and fixes</a>
+        <a href="#"><i class="bi bi-gear"></i> Process</a>
+        <a href="#"><i class="bi bi-brush"></i> Clean</a>
+        <a href="#"><i class="bi bi-check2-square"></i> Check</a>
+      </nav>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading"><h1>Read the files</h1><div class="sub">CAMPA 2025 · say what each column is, once for each shape of file</div></div>
+        <div class="tools"><button class="btn sm"><i class="bi bi-question-circle"></i> Help</button></div>
+      </header>
+      <main class="content">
+
+        <!-- 1. MARP sorts the files by the shape of their lines. Most cruises have one or two shapes per kind. -->
+        <div class="shapes">
+          <div class="shape"><div class="t"><b>SM · 18 columns</b><span class="st" data-state="done"><span class="dot"></span>read</span></div>
+            <div class="files">36 files: Dive5.out … Dive40.out</div><span class="muted">with "CAMPA SM, 18 columns"</span></div>
+          <div class="shape on"><div class="t"><b>SM · 17 columns</b><span class="st" data-state="queued"><span class="dot"></span>not read</span></div>
+            <div class="files">4 files: Dive1.out, Dive2.out, Dive3.out, Dive4.out</div><span class="muted">no mapping yet</span></div>
+          <div class="shape"><div class="t"><b>OSD · 14 columns</b><span class="st" data-state="done"><span class="dot"></span>read</span></div>
+            <div class="files">15 files: 06_14_2024.txt … 06_28_2024.txt</div><span class="muted">with "Beagle OSD"</span></div>
+          <div class="shape"><div class="t"><b>Hypack raw</b><span class="muted">none uploaded</span></div>
+            <div class="files">Only needed for a dive whose SM or OSD is missing.</div><span class="muted">&nbsp;</span></div>
+        </div>
+
+        <!-- 2. The sample. Click a column heading to say what it is. -->
+        <section class="panel">
+          <header class="panel-hd"><h2>SM · 17 columns <span class="count">· first lines of Dive1.out</span></h2>
+            <div class="startfrom"><span class="muted">Start from</span><select class="sel"><option>CAMPA SM, 18 columns (shifted by one)</option><option>a 5.8 header file…</option><option>nothing</option></select></div></header>
+          <div class="panel-bd flush"><div class="tblwrap" style="overflow:auto">
+            <table class="tbl pick">
+              <thead><tr>
+                <th class="time"><span class="fn">1</span><select class="sel"><option>Date</option></select></th>
+                <th><span class="fn">2</span><select class="sel"><option>Dive</option></select></th>
+                <th class="time"><span class="fn">3</span><select class="sel"><option>Time</option></select></th>
+                <th class="pos"><span class="fn">4</span><select class="sel"><option>X (easting)</option></select></th>
+                <th class="pos"><span class="fn">5</span><select class="sel"><option>Y (northing)</option></select></th>
+                <th><span class="fn">6</span><select class="sel"><option>not used</option></select></th>
+                <th><span class="fn">7</span><select class="sel"><option>not used</option></select></th>
+                <th><span class="fn">8</span><select class="sel"><option>not used</option></select></th>
+                <th><span class="fn">9</span><select class="sel"><option>not used</option></select></th>
+                <th><span class="fn">10</span><select class="sel"><option>not used</option></select></th>
+                <th><span class="fn">11</span><select class="sel"><option>not used</option></select></th>
+                <th><span class="fn">12</span><select class="sel"><option>not used</option></select></th>
+                <th class="ship"><span class="fn">13</span><select class="sel"><option>Ship X</option></select></th>
+                <th class="ship"><span class="fn">14</span><select class="sel"><option>Ship Y</option></select></th>
+                <th class="ship"><span class="fn">15</span><select class="sel"><option>Ship heading</option></select></th>
+                <th class="ship"><span class="fn">16</span><select class="sel"><option>Satellites</option></select></th>
+                <th class="ship"><span class="fn">17</span><select class="sel"><option>GPS mode</option></select></th>
+              </tr></thead>
+              <tbody>
+<tr><td class="time">06/14/2024</td><td>1</td><td class="time">09:02:11.250</td><td class="pos">0.00</td><td class="pos">0.00</td><td class="unused">212.00</td><td class="unused">-0.40</td><td class="unused">0.20</td><td class="unused">0.00</td><td class="unused">0.0349</td><td class="unused">0000.0000</td><td class="unused">00000.0000</td><td class="ship">512004.10</td><td class="ship">4021180.55</td><td class="ship">201.30</td><td class="ship">8</td><td class="ship">2</td></tr>
+<tr><td class="time">06/14/2024</td><td>1</td><td class="time">09:02:12.250</td><td class="pos">0.00</td><td class="pos">0.00</td><td class="unused">214.00</td><td class="unused">-0.40</td><td class="unused">0.20</td><td class="unused">0.00</td><td class="unused">0.0349</td><td class="unused">0000.0000</td><td class="unused">00000.0000</td><td class="ship">512004.52</td><td class="ship">4021180.21</td><td class="ship">203.70</td><td class="ship">8</td><td class="ship">2</td></tr>
+<tr><td class="time">06/14/2024</td><td>1</td><td class="time">09:41:37.610</td><td class="pos">512011.40</td><td class="pos">4021202.75</td><td class="unused">88.00</td><td class="unused">41.30</td><td class="unused">2.10</td><td class="unused">0.25</td><td class="unused">0.0175</td><td class="unused">3620.1234</td><td class="unused">12052.5678</td><td class="ship">512018.90</td><td class="ship">4021190.05</td><td class="ship">86.40</td><td class="ship">11</td><td class="ship">2</td></tr>
+<tr><td class="time">06/14/2024</td><td>1</td><td class="time">09:41:38.612</td><td class="pos">512011.40</td><td class="pos">4021202.75</td><td class="unused">86.00</td><td class="unused">41.20</td><td class="unused">3.80</td><td class="unused">0.25</td><td class="unused">0.0000</td><td class="unused">3620.1234</td><td class="unused">12052.5678</td><td class="ship">512019.31</td><td class="ship">4021190.30</td><td class="ship">85.20</td><td class="ship">11</td><td class="ship">2</td></tr>
+</tbody>
+            </table>
+          </div></div>
+        </section>
+
+        <!-- 3. What MARP makes of it, checked before anything is stored, and the button. -->
+        <div class="two">
+          <section class="panel"><header class="panel-hd"><h2>Before reading: does it make sense?</h2></header>
+            <div class="panel-bd">
+              <div class="check"><i class="bi bi-check-circle ok"></i><span>Every line has 17 columns (all 4 files, 80,000 lines).</span></div>
+              <div class="check"><i class="bi bi-check-circle ok"></i><span>Times go forward, one reading about every second.</span></div>
+              <div class="check"><i class="bi bi-check-circle ok"></i><span>X and Y are where the cruise's UTM zone puts this cruise, and within 60 m of the ship.</span></div>
+              <div class="check"><i class="bi bi-exclamation-triangle look"></i><span>2,500 lines have X and Y of 0 (the tracking had no fix yet). They will be kept as readings with no position. <a href="#">Show them</a></span></div>
+              <div class="check"><i class="bi bi-exclamation-triangle look"></i><span>The clocks in Dive1.out and Dive2.out are an hour ahead of the OSD. That is fixed on <a href="#">Queries and fixes</a>, not here.</span></div>
+            </div>
+          </section>
+          <section class="panel"><header class="panel-hd"><h2>Line 3, as MARP will read it</h2></header>
+            <div class="panel-bd">
+              <dl class="kv"><dt>Time</dt><dd>2024-06-14 09:41:37.610 UTC</dd><dt>Dive</dt><dd>1</dd><dt>ROV X, Y</dt><dd>512011.40, 4021202.75</dd><dt>Ship X, Y</dt><dd>512018.90, 4021190.05</dd><dt>Ship heading</dt><dd>86.4</dd><dt>Satellites, mode</dt><dd>11, 2</dd></dl>
+              <div style="display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap">
+                <input class="inp" value="CAMPA SM, 17 columns" style="width:200px" aria-label="Name for this mapping">
+                <button class="btn primary sm"><i class="bi bi-box-arrow-in-down"></i> Read the 4 files</button>
+              </div>
+              <div class="small muted" style="margin-top:8px">The files never change. Reading again with a changed mapping replaces what was read, and the dives are processed again.</div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

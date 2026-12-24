@@ -785,6 +785,27 @@ class JellyfinRepository {
     }
 
     /**
+     * A stream of an item at a reduced size, for MARP's own reading of the video (#405, R19): the
+     * negotiated transcode the player's lower qualities use, as an absolute URL ffmpeg can open,
+     * signed the way {@link JellyfinRepository#buildDirectStreamUrl} signs a direct stream.
+     *
+     * @async
+     * @param {string} itemId - Jellyfin item id.
+     * @param {Object} [option] - { maxWidth, maxHeight, maxStreamingBitrate }; see getTranscodePlaybackInfo.
+     * @param {Object} [clientIdentity] - Downstream client identity.
+     * @returns {Promise<string>} Absolute stream URL.
+     */
+    async buildTranscodeStreamUrl(itemId, option = {}, clientIdentity = {}) {
+        const info = await this.getTranscodePlaybackInfo(itemId, option, clientIdentity);
+        const rel = info?.mediaSources?.find((m) => m.transcodingUrl)?.transcodingUrl;
+        if (!rel) throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR, 'The video server did not offer a stream at that size.');
+        const url = this.buildAbsoluteUrl(rel);
+        if (/[?&](api_key|ApiKey)=/i.test(url)) return url;
+        const session = await this._ensureAuthenticated(clientIdentity);
+        return `${url}${url.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(session.accessToken)}`;
+    }
+
+    /**
      * Resolves a possibly-relative Jellyfin URL (PlaybackInfo can return
      * `transcodingUrl`/`directStreamUrl` as server-root-relative paths) to
      * an absolute URL -- ports `BuildAbsoluteJellyfinUrl`.

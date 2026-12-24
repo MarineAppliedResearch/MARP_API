@@ -12,11 +12,16 @@ import { test, expect } from '@playwright/test';
 import { walkthrough } from '../../tools/walkthrough/spec.mjs';
 import { scenarios } from './scenarios.mjs';
 
+// The positional walkthrough processes a real dive and plays its video: far past the config's four minutes.
+test.describe.configure({ timeout: 1_200_000 });
+
 walkthrough({
   test,
   expect,
   scenarios,
   url: '/',
+  // The cruise films go to a folder on this machine (tools/record-cruise.mjs); the timings must go with them.
+  outDir: process.env.FILM_OUT || 'demo',
   async settled({ page }) {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(300);

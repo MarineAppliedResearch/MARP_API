@@ -139,7 +139,12 @@ async function diveTrack(diveId, step) {
             siteCode: x.siteCode, siteName: x.siteName, designation: x.designation, doNotProcess: x.doNotProcess,
             startUtc: x.startUtc, endUtc: x.endUtc }));
     }
-    return { type: 'FeatureCollection', step, features: features.filter(Boolean) };
+    // Stops, pulls and offs, so the Dive map can hide what happened in them (2026-12-23).
+    const segments = await select(`
+        SELECT g.type, g.start_utc AS "startUtc", COALESCE(g.end_utc, g.start_utc) AS "endUtc", x.label AS line
+          FROM transect_segments g JOIN transects x ON x.id = g.transect_id
+         WHERE x.dive_id = :diveId AND g.start_utc IS NOT NULL ORDER BY g.start_utc`, { diveId });
+    return { type: 'FeatureCollection', step, features: features.filter(Boolean), segments };
 }
 
 /**

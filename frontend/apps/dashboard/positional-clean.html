@@ -1,0 +1,1166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Cleaning map</title>
+  <!-- #405, R11: removing tracking errors from a processed dive. One window of two: this is the
+       map; positional-seconds.html is the dive's seconds as a table, for the other screen. What is
+       selected in either shows in both (R11a). Every library is served by MARP; base-map tiles come
+       through MARP's tile cache, so a viewed area works offline. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css"/>
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <script src="/apps/dashboard/depth-range.js"></script>
+  <style>
+    /* screens.css lays out the ML dashboard's own top bar by position on a narrow screen and hides its
+       first tool (that page's "Project" label). This page's tools are its own: keep them all. */
+    @media (max-width: 759px) {
+      .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+    }
+    body { margin: 0; }
+    .shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    .topbar h1 { font-size: 17px; }
+    .topbar { padding: 10px 14px; }
+    .topbar .tools { flex-shrink: 0; }
+    .topbar .seg button, .topbar .btn { white-space: nowrap; }
+    .work { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
+    #map { min-height: 0; background: var(--navy-1000); }
+    #map.selecting { cursor: crosshair; }
+    .side { border-left: 1px solid var(--hairline); background: var(--navy-900); overflow-y: auto; padding: 14px; display: grid; gap: 12px; align-content: start; }
+    .side h5 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--white); }
+    .side p { margin: 0 0 6px; font-size: 12.5px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .card { background: var(--card-flat); border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 10px 12px; }
+    .msg { padding: 9px 12px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
+    .msg.warn { border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); color: var(--amber-300); }
+    .warn-text { color: var(--amber-300); }
+    .ok-text { color: var(--green-400); }
+    .inp { width: 100%; box-sizing: border-box; }
+    .row-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    .ctx-menu { position: absolute; z-index: 1000; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 4px 0; min-width: 210px; }
+    .ctx-menu button { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 7px 12px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; color: inherit; }
+    .ctx-menu button:hover { background: var(--hover, rgba(0,0,0,.06)); }
+    .mode-pick { display: flex; gap: 6px; margin: 4px 0 8px; }
+    .bend-handle { width: 14px; height: 14px; border-radius: 50%; background: var(--white, #fff); border: 3px solid var(--cyan-300, #4dd0e1); box-shadow: 0 0 0 2px var(--navy-1000, #000); cursor: grab; }
+    .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
+    .linkbtn:hover { text-decoration: underline; }
+    .stretch { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .stretch:first-child { border-top: 0; }
+    .decision { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+    .decision:first-child { border-top: 0; }
+    .decision .who { color: var(--muted); }
+    .decision.undone { opacity: .6; }
+    .legend { display: grid; grid-template-columns: 18px 1fr; gap: 4px 8px; align-items: center; font-size: 12px; }
+    .legend svg { display: block; }
+    kbd { font: 11px ui-monospace, Consolas, monospace; padding: 1px 5px; border: 1px solid var(--hairline-2); border-radius: 4px; background: var(--sunk); color: var(--white); }
+    .tut-guide { border: 1px solid var(--hairline-2); border-left: 3px solid var(--cyan-400); background: var(--card-flat); padding: 10px 12px; border-radius: var(--r-sm); font-size: 12.5px; }
+    .tut-guide b { color: var(--white); }
+    /* The box being drawn over the map. */
+    .pick-box { position: absolute; z-index: 650; border: 1px dashed var(--cyan-300); background: color-mix(in srgb, var(--cyan-300) 10%, transparent); pointer-events: none; }
+    /* Leaflet's controls, in the family's colours. */
+    .leaflet-container { font-family: var(--body-font); }
+    .leaflet-control-layers, .leaflet-bar a { background: var(--navy-900); color: var(--text); border-color: var(--hairline-2); }
+    .leaflet-control-layers-expanded { color: var(--text); }
+    .leaflet-bar a:hover { background: var(--navy-800); color: var(--white); }
+    .leaflet-control-attribution { background: rgba(3, 16, 31, .7) !important; color: var(--muted); }
+    .leaflet-control-attribution a { color: var(--cyan-300); }
+    .leaflet-tooltip { background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); font-size: 12px; }
+    .leaflet-tooltip-top:before { border-top-color: var(--border-strong); }
+    /* The reading under the pointer: every value MARP holds for that second. */
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .kv dt { color: var(--muted); } .kv dd { margin: 0; color: var(--white); }
+    .raw { border-top: 1px solid var(--line); padding: 6px 0; font-size: 11.5px; }
+    .raw .src { color: var(--muted); }
+    .raw .fixed { color: var(--amber-300); }
+    .raw.hit { background: color-mix(in srgb, var(--cyan-300) 8%, transparent); }
+    .status-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .seg-label { background: var(--navy-900) !important; color: var(--white) !important; border: 1px solid var(--border-strong) !important; font-size: 11px !important; padding: 1px 5px !important; box-shadow: none !important; }
+    .seg-label:before { display: none; }
+    .place { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 5px 6px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    .place:hover, .place.on { background: color-mix(in srgb, var(--amber-300) 12%, transparent); }
+    .place .muted { font-size: 11px; }
+    .depth-legend { background: var(--navy-900); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); padding: 6px 8px; color: var(--text); font-size: 11.5px; }
+    .depth-legend .bar { height: 9px; width: 170px; margin: 3px 0; }
+    .depth-legend .ends { display: flex; justify-content: space-between; }
+    @media (max-width: 900px) { .work { grid-template-columns: 1fr; grid-template-rows: 60vh auto; } .side { border-left: 0; border-top: 1px solid var(--hairline); } }
+    /* "This dive is cleaned" sits in the top bar, in one row. */
+    .topstatus { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+    .topstatus .status-row { display: flex; align-items: center; gap: 8px; margin: 0; }
+    .topstatus p { margin: 0 !important; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topstatus .row-btns { margin-top: 0; flex-wrap: nowrap; }
+    .vline { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+    .vline .vbar { height: 6px; border-radius: 3px; background: var(--sunk, rgba(255,255,255,.08)); overflow: hidden; }
+    .vline .vbar > span { display: block; height: 100%; background: var(--cyan-400); }
+    .vline.now { font-weight: 600; }
+    .topstatus #markNote, .topstatus #unmarkWhy { width: 220px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="heading"><h1 id="pageTitle">Cleaning map</h1><div class="sub" id="pageSub"></div></div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="What dragging on the map does">
+          <button type="button" id="toolMove" class="on" title="Drag to move the map. Click points to select them."><i class="bi bi-arrows-move"></i> Move</button>
+          <button type="button" id="toolBox" title="Drag a box to select every point in it. Ctrl adds another box."><i class="bi bi-bounding-box"></i> Select with a box</button>
+        </div>
+        <div class="topstatus" id="statusCard"></div>
+        <button class="btn sm" type="button" id="openTable"><i class="bi bi-table"></i> Open the seconds table</button>
+        <button class="btn sm" type="button" id="openVideo" title="The dive's video at the first selected second, or at the start of the dive"><i class="bi bi-play-circle"></i> Watch the video</button>
+        <button class="btn sm" type="button" id="tutorialButton" aria-pressed="false"><i class="bi bi-question-circle"></i> <span>Help</span></button>
+        <a class="btn sm" id="backLink" href="/apps/dashboard/positional.html"><i class="bi bi-arrow-left"></i> Positional processing</a>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes" aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="work">
+      <div id="map"></div>
+      <aside class="side">
+        <div class="msg err" id="error" hidden></div>
+        <div class="tut-guide" id="guide" hidden></div>
+        <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
+        <div class="card" id="placesCard" hidden></div>
+        <div class="card" id="videoCard" hidden></div>
+        <div class="card" id="readingCard" hidden></div>
+        <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
+        <details class="card" id="keyCard"><summary style="cursor:pointer"><h5 style="display:inline">Key</h5></summary><div class="legend" id="legend" style="margin-top:8px"></div></details>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+  'use strict';
+  const API = '/api/v2/positional';
+  const params = new URLSearchParams(location.search);
+  const diveId = Number(params.get('dive'));
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clock = (second) => new Date((second + 946684800) * 1000).toISOString().slice(11, 19);
+  const when = (v) => (v ? new Date(v).toISOString().replace('T', ' ').slice(0, 16) : '');
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  async function api(path, options = {}) {
+    const init = { credentials: 'same-origin', ...options };
+    if (options.json !== undefined) { init.method = init.method || 'POST'; init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(options.json); }
+    const r = await fetch(`${API}/${path}`, init);
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  function showError(e) { $('error').textContent = e ? (e.message || String(e)) : ''; $('error').hidden = !e; }
+  const act = (fn) => async (...a) => { showError(null); try { await fn(...a); } catch (e) { showError(e); } };
+
+  // ------------------------------------------------------------------ colours
+  /* A line's colour is its identity: a fixed order, and never a status colour (green, amber and
+     red mean done, warning and failed across the family). Text never wears these. The base maps
+     are pale, so these are the family's mid and deep steps, with neighbours in different hues. */
+  const LINE_TOKENS = ['--blue-500', '--violet-400', '--mint-500', '--cyan-500', '--violet-500', '--blue-400', '--mint-400', '--cyan-400', '--violet-300'];
+  const C = {};
+  function readColours() {
+    C.lines = LINE_TOKENS.map(token);
+    C.between = token('--grey-400'); C.white = token('--white'); C.pick = token('--cyan-300');
+    C.raw = token('--muted'); C.ground = token('--navy-1000'); C.focus = token('--cyan-400');
+    // Stops red, pulls orange; a filled-in second keeps its line's colour with an orange ring.
+    C.stop = token('--red-500'); C.pull = token('--amber-300');
+    // The boat is not a line, a status or the selection: a dark dashed line, readable on the pale base maps.
+    C.boat = token('--navy-800');
+    // Places to look are warnings, so the family's warning amber.
+    C.place = token('--amber-300');
+  }
+
+  // ------------------------------------------------------------------ the map
+  // Close enough to pick single seconds apart on a slow line; the base maps stretch their last tiles.
+  const MAX_ZOOM = 26;
+  const map = L.map('map', { renderer: L.canvas({ tolerance: 4 }), maxZoom: MAX_ZOOM, boxZoom: false }).setView([36, -121], 6);
+  const tiles = (layer, nativeZoom, options) => L.tileLayer(`/api/v2/position/tiles/${layer}/{z}/{x}/{y}`, { maxZoom: MAX_ZOOM, maxNativeZoom: nativeZoom, ...options });
+  const BASEMAPS = {
+    'Ocean (Esri)': tiles('ocean', 13, { attribution: 'Tiles &copy; Esri, GEBCO, NOAA' }),
+    'OpenStreetMap': tiles('osm', 19, { attribution: '&copy; OpenStreetMap contributors' }),
+    'Bathymetry (GEBCO)': tiles('gebco', 12, { attribution: 'Bathymetry &copy; GEBCO Compilation Group' }),
+  };
+  // The same remembered base map as the Dive map, in this browser only.
+  const BASEMAP_KEY = 'marp.diveMap.basemap';
+  let chosen = null; try { chosen = localStorage.getItem(BASEMAP_KEY); } catch (e) { /* the default */ }
+  (BASEMAPS[chosen] || BASEMAPS['Ocean (Esri)']).addTo(map);
+  map.on('baselayerchange', (e) => { try { localStorage.setItem(BASEMAP_KEY, e.name); } catch (err) { /* not kept */ } });
+
+  /** One processed second: an arrow pointing the ROV's heading (0 is north, clockwise). */
+  const Arrow = L.CircleMarker.extend({
+    _updatePath() {
+      const r = this._renderer;
+      if (!r._drawing || this._empty()) return;
+      const ctx = r._ctx; const p = this._point; const s = this._radius;
+      const h = ((this.options.heading ?? 0) * Math.PI) / 180;
+      const at = (turn, len) => [p.x + Math.sin(h + turn) * len, p.y - Math.cos(h + turn) * len];
+      ctx.beginPath();
+      if (this.options.heading === null || this.options.heading === undefined) ctx.arc(p.x, p.y, s, 0, Math.PI * 2);
+      else { ctx.moveTo(...at(0, s * 1.7)); ctx.lineTo(...at(2.45, s)); ctx.lineTo(...at(Math.PI, s * 0.35)); ctx.lineTo(...at(-2.45, s)); ctx.closePath(); }
+      r._fillStroke(ctx, this);
+    },
+  });
+
+  const trackLayer = L.featureGroup().addTo(map);
+  const rawLayer = L.featureGroup();
+  const previewLayer = L.featureGroup().addTo(map);
+  const RAW_KEY = 'marp.cleaning.rawFixes';
+  let rawWanted = true; try { rawWanted = localStorage.getItem(RAW_KEY) !== 'off'; } catch (e) { /* default on */ }
+  // Stops, pulls and offs, labelled; the ship; the ROV's depth along the track; where the video is.
+  const segLayer = L.featureGroup().addTo(map);
+  // Draws nothing itself: turning it off hides the seconds that are on no line.
+  const betweenLayer = L.featureGroup();
+  const BETWEEN_KEY = 'marp.cleaning.between';
+  try { if (localStorage.getItem(BETWEEN_KEY) !== 'off') betweenLayer.addTo(map); } catch (e) { betweenLayer.addTo(map); }
+  const shipLayer = L.featureGroup();
+  const depthLayer = L.featureGroup();
+  const videoLayer = L.featureGroup().addTo(map);
+  const placesLayer = L.featureGroup().addTo(map);
+  // California MPAs: CDFW's boundaries, served by MARP (frontend/shared/data/README.md), coloured as
+  // the Dive map colours them. Drawn under the track, each named on the map; they take no clicks.
+  const MPA_KEY = 'marp.cleaning.mpa';
+  const MPA_COLOUR = { SMR: '#ef4444', FMR: '#b91c1c', SMCA: '#f59e0b', FMCA: '#d97706', 'SMCA (No-Take)': '#f97316',
+    SMP: '#a78bfa', SMRMA: '#22c55e', 'Special Closure': '#64748b' };
+  map.createPane('mpaPane').style.zIndex = 350;
+  const mpaLayer = L.featureGroup();
+  let mpaLoaded = false;
+  mpaLayer.on('add', async () => {
+    remember(MPA_KEY, true);
+    if (mpaLoaded) return;
+    mpaLoaded = true;
+    try {
+      const r = await fetch('/shared/data/ca-mpa-boundaries.geojson');
+      if (!r.ok) throw new Error(`MPA boundaries failed (${r.status})`);
+      L.geoJSON(await r.json(), {
+        pane: 'mpaPane', renderer: L.svg({ pane: 'mpaPane' }), interactive: false,
+        style: (ft) => ({ color: MPA_COLOUR[ft.properties.Type] || '#e2e8f0', weight: 1.5, fillOpacity: 0.12 }),
+        onEachFeature: (ft, layer) => layer.bindTooltip(`${ft.properties.FULLNAME || ft.properties.NAME}`,
+          { permanent: true, direction: 'center', className: 'seg-label', interactive: false }),
+      }).addTo(mpaLayer);
+    } catch (e) { mpaLoaded = false; showError(e); }
+  });
+  mpaLayer.on('remove', () => remember(MPA_KEY, false));
+  const SHIP_KEY = 'marp.cleaning.ship';
+  const DEPTH_KEY = 'marp.cleaning.depth';
+  const wanted = (key, dflt) => { try { const v = localStorage.getItem(key); return v === null ? dflt : v === 'on'; } catch (e) { return dflt; } };
+  const remember = (key, on) => { try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (e) { /* not kept */ } };
+  if (wanted(MPA_KEY, false)) mpaLayer.addTo(map);
+  // The key starts closed, and stays as it was last left.
+  try { $('keyCard').open = localStorage.getItem('marp.cleaning.key') === 'on'; } catch (e) { /* closed */ }
+  $('keyCard').addEventListener('toggle', () => remember('marp.cleaning.key', $('keyCard').open));
+  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'Between lines': betweenLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
+    'MPA zones': mpaLayer, 'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
+  map.on('overlayadd', (e) => {
+    if (e.layer === shipLayer) { remember(SHIP_KEY, true); loadShip(); }
+    if (e.layer === depthLayer) { remember(DEPTH_KEY, true); depthLegend.addTo(map); drawDepth(); restyle(state.bySecond.keys()); }
+  });
+  map.on('overlayremove', (e) => {
+    if (e.layer === shipLayer) remember(SHIP_KEY, false);
+    if (e.layer === depthLayer) { remember(DEPTH_KEY, false); depthLegend.remove(); restyle(state.bySecond.keys()); }
+  });
+  // Turning off stops, pulls and offs hides their seconds as well: track, raw fixes and all.
+  map.on('overlayadd overlayremove', (e) => {
+    if (e.layer === betweenLayer) remember(BETWEEN_KEY, e.type === 'overlayadd');
+    if ((e.layer === segLayer || e.layer === betweenLayer) && state.view) { drawTrack(); drawRaw(); drawShip(); }
+  });
+  const onALine = (s) => state.view.lines.some((l) => s >= l.start && s <= l.end);
+  const hiddenSecond = (s) => (!map.hasLayer(segLayer) && !!segmentAt(s)) || (!map.hasLayer(betweenLayer) && !onALine(s));
+  map.on('overlayadd', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'on'); } catch (err) { /* */ } loadRaw(); } });
+  map.on('overlayremove', (e) => { if (e.layer === rawLayer) { try { localStorage.setItem(RAW_KEY, 'off'); } catch (err) { /* */ } } });
+
+  // ------------------------------------------------------------------ state
+  const state = { view: null, bySecond: new Map(), markers: new Map(), selected: new Set(), anchor: null, preview: null, rawLoaded: false, rawFixes: [], lineColour: new Map(), mode: 'remove' };
+  const channel = new BroadcastChannel('marp-cleaning');
+  const me = Math.random().toString(36).slice(2);
+
+  function segmentAt(second) { return state.view.segments.find((g) => second >= g.start && second <= g.end) || null; }
+
+  function styleFor(row) {
+    const sel = state.selected.has(row.second);
+    const seg = segmentAt(row.second);
+    const byDepth = map.hasLayer(depthLayer);
+    const colour = byDepth ? depthColour(row.depth) : row.line ? state.lineColour.get(row.line) : C.between;
+    const off = seg && seg.type === 'off';
+    const held = seg && (seg.type === 'stop' || seg.type === 'pull');
+    // Selected: dark with the focus accent round it, which stands out on a pale map and a dark one.
+    if (sel) return { radius: 6, stroke: true, color: C.focus, weight: 2.5, fillColor: C.ground, fillOpacity: 1, opacity: 1 };
+    if (state.lineEnds?.has(row.second)) return { radius: 8, stroke: true, color: C.stop, weight: 3.5, fillColor: colour, fillOpacity: 0.95, opacity: 1 };
+    const filled = row.origin === 'filled';
+    return {
+      radius: row.line && !off ? 4.5 : 3.5,
+      // A stop or pull has a dark ring; a cleaned second is an outline only. A filled-in second only
+      // slightly differs: its own colour round a paler middle, since on a spotty track most seconds are.
+      stroke: Boolean(held || filled || row.origin === 'cleaned'),
+      color: held ? C.ground : colour,
+      weight: held ? 1.5 : filled ? 1 : 2,
+      fillColor: held ? (seg.type === 'stop' ? C.stop : C.pull) : off && !byDepth ? C.between : colour,
+      fillOpacity: row.origin === 'cleaned' ? 0 : filled ? 0.45 : 0.95,
+      opacity: 1,
+      // A second the altimeter lost the bottom: a grey ring of its own, not a dot beside the track.
+      ...(state.lostBottom?.has(row.second) && !held ? { stroke: true, color: C.between, weight: 2 } : {}),
+    };
+  }
+
+  function drawTrack() {
+    trackLayer.clearLayers(); state.markers.clear();
+    for (const row of state.view.track) {
+      if (row.lat === null || hiddenSecond(row.second)) continue;
+      const m = new Arrow([row.lat, row.lon], { ...styleFor(row), heading: row.heading });
+      m.second = row.second;
+      m.bindTooltip(() => tip(row), { direction: 'top', offset: [0, -6] });
+      m.on('click', (e) => { L.DomEvent.stopPropagation(e); clickPoint(row.second, e.originalEvent); });
+      m.addTo(trackLayer);
+      state.markers.set(row.second, m);
+    }
+    // Line ends on top, so the arrows either side do not cover their red ring.
+    for (const s of state.lineEnds || []) state.markers.get(s)?.bringToFront();
+  }
+
+  /**
+   * Speed at a second: the distance from two seconds before to two after, over those four seconds.
+   * `byS` maps seconds to {lat, lon}. Null where either end has no position.
+   */
+  function speedAt(byS, s, half = 2) {
+    const a = byS?.get(s - half); const b = byS?.get(s + half);
+    if (!a || !b || a.lat === null || b.lat === null) return null;
+    return metres(a, b) / (2 * half);
+  }
+  const speedText = (v) => (v === null ? '' : `${v.toFixed(2)} m/s (${(v * 1.943844).toFixed(1)} kn)`);
+  function tip(row) {
+    const seg = segmentAt(row.second);
+    const how = { measured: 'measured', filled: 'filled in', cleaned: 'cleaned (refilled)' }[row.origin] || row.origin;
+    const v = speedAt(state.bySecond, row.second);
+    return `<b>${clock(row.second)} UTC</b>${row.line ? ` · line ${esc(row.line)}` : ' · between lines'}${seg ? ` · ${esc(seg.type)}` : ''}<br>`
+      + `${how}${row.heading !== null ? ` · heading ${Math.round(row.heading)}°` : ''}${row.depth !== null ? ` · ${row.depth.toFixed(1)} m deep` : ''}${row.moved !== null ? ` · moved ${row.moved} m` : ''}`
+      + (v !== null ? `<br>Speed ${speedText(v)} <span style="opacity:.7">over 5 s</span>` : '')
+      + '<br><span style="opacity:.7">Click for every reading</span>';
+  }
+
+  function restyle(seconds) {
+    for (const s of seconds) { const m = state.markers.get(s); const row = state.bySecond.get(s); if (m && row) m.setStyle(styleFor(row)); }
+  }
+
+  // ------------------------------------------------------------------ selecting
+  /** Change the selection, redraw what changed, tell the table window, and ask for a preview. */
+  function setSelection(next, { tell = true } = {}) {
+    const changed = new Set([...state.selected, ...next].filter((s) => state.selected.has(s) !== next.has(s)));
+    state.selected = next;
+    // Bends belong to the stretches of one selection.
+    if (changed.size) { state.bends = new Map(); state.moveTo = null; }
+    restyle(changed);
+    if (tell) channel.postMessage({ type: 'select', diveId, seconds: [...next], from: me });
+    schedulePreview();
+  }
+
+  function clickPoint(second, ev) {
+    const next = new Set(state.selected);
+    if (ev.shiftKey && state.anchor !== null) {
+      // First to last: every second between the two clicks, in time.
+      const [a, b] = [Math.min(state.anchor, second), Math.max(state.anchor, second)];
+      for (const row of state.view.track) if (row.second >= a && row.second <= b) next.add(row.second);
+    } else if (ev.ctrlKey || ev.metaKey) {
+      if (next.has(second)) next.delete(second); else next.add(second);
+      state.anchor = second;
+    } else {
+      next.clear(); next.add(second); state.anchor = second;
+    }
+    setSelection(next);
+  }
+
+  // A box: in "Select with a box", or with Ctrl held in either tool. Ctrl adds to what is selected.
+  let tool = 'move';
+  function setTool(t) {
+    tool = t; $('toolMove').classList.toggle('on', t === 'move'); $('toolBox').classList.toggle('on', t === 'box');
+    $('map').classList.toggle('selecting', t === 'box'); renderGuide();
+  }
+  $('toolMove').onclick = () => setTool('move');
+  $('toolBox').onclick = () => setTool('box');
+
+  (function boxSelect() {
+    const el = $('map'); let start = null; let box = null; let adding = false;
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !(tool === 'box' || e.ctrlKey || e.metaKey)) return;
+      // Not on a control, nor on a bend handle: pressing one drags it rather than starting a box.
+      if (e.target.closest('.leaflet-control') || e.target.closest('.leaflet-marker-icon')) return;
+      e.preventDefault(); e.stopPropagation();
+      map.dragging.disable();
+      adding = e.ctrlKey || e.metaKey;
+      const r = el.getBoundingClientRect(); start = { x: e.clientX - r.left, y: e.clientY - r.top };
+      box = L.DomUtil.create('div', 'pick-box', el); Object.assign(box.style, { left: `${start.x}px`, top: `${start.y}px`, width: '0px', height: '0px' });
+    }, true);
+    window.addEventListener('mousemove', (e) => {
+      if (!start) return;
+      const r = el.getBoundingClientRect(); const x = e.clientX - r.left; const y = e.clientY - r.top;
+      Object.assign(box.style, { left: `${Math.min(x, start.x)}px`, top: `${Math.min(y, start.y)}px`, width: `${Math.abs(x - start.x)}px`, height: `${Math.abs(y - start.y)}px` });
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (!start) return;
+      const r = el.getBoundingClientRect(); const end = { x: e.clientX - r.left, y: e.clientY - r.top };
+      box.remove(); map.dragging.enable();
+      const small = Math.abs(end.x - start.x) < 4 && Math.abs(end.y - start.y) < 4;
+      const bounds = L.latLngBounds(map.containerPointToLatLng([start.x, start.y]), map.containerPointToLatLng([end.x, end.y]));
+      start = null;
+      if (small) return;
+      const next = adding ? new Set(state.selected) : new Set();
+      for (const row of state.view.track) if (row.lat !== null && bounds.contains([row.lat, row.lon])) next.add(row.second);
+      setSelection(next);
+    });
+  }());
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected.size) setSelection(new Set()); });
+
+  // ------------------------------------------------------------------ preview and confirm
+  let previewTimer = null; let previewAsk = 0;
+  /** The one selected second, when it is a line's first or last point: the one that can be dragged. */
+  function endPointPicked() {
+    const s = state.selected.size === 1 ? [...state.selected][0] : null;
+    return s !== null && state.lineEnds?.has(s) ? s : null;
+  }
+  function schedulePreview() {
+    clearTimeout(previewTimer); previewLayer.clearLayers(); state.preview = null; renderSelection();
+    // A line end is never removed, so there is no line to preview: it is moved instead.
+    if (!state.selected.size || endPointPicked() !== null) return;
+    previewTimer = setTimeout(preview, 250);
+  }
+  const bendsJson = () => Object.fromEntries([...(state.bends || new Map())].filter(([, v]) => v.length));
+  async function preview() {
+    const ask = ++previewAsk; const seconds = [...state.selected];
+    try {
+      const p = await api(`dives/${diveId}/cleaning/preview`, { json: { seconds, bends: bendsJson() } });
+      if (ask !== previewAsk) return;
+      state.preview = p; state.previewError = null;
+      drawFill();
+    } catch (e) {
+      if (ask !== previewAsk) return;
+      state.preview = null; state.previewError = e.message;
+    }
+    renderSelection();
+  }
+
+  /**
+   * The fill each stretch would get, with its bends: click the dashed line to add one, drag one to
+   * shape the curve, double-click one to take it out. Each change is previewed again.
+   */
+  /**
+   * A smooth curve through [lat, lon] points, the same kind the server draws (centripetal
+   * Catmull-Rom), worked in metres so it is not stretched by longitude.
+   */
+  function curveThrough(lls, perSegment = 16) {
+    const k = Math.cos((lls[0][0] * Math.PI) / 180);
+    const P0 = lls.map(([lat, lon]) => ({ x: lon * 111320 * k, y: lat * 110946 }));
+    const P = [P0[0], ...P0, P0[P0.length - 1]];
+    const out = [lls[0]];
+    const knot = (a, b) => Math.max(Math.hypot(b.x - a.x, b.y - a.y) ** 0.5, 1e-6);
+    const lerp = (a, b, ta, tb, t) => ({ x: ((tb - t) * a.x + (t - ta) * b.x) / (tb - ta), y: ((tb - t) * a.y + (t - ta) * b.y) / (tb - ta) });
+    for (let i = 1; i < P.length - 2; i += 1) {
+      const [p0, p1, p2, p3] = [P[i - 1], P[i], P[i + 1], P[i + 2]];
+      const t1 = knot(p0, p1); const t2 = t1 + knot(p1, p2); const t3 = t2 + knot(p2, p3);
+      for (let s = 1; s <= perSegment; s += 1) {
+        const t = t1 + ((t2 - t1) * s) / perSegment;
+        const a1 = lerp(p0, p1, 0, t1, t); const a2 = lerp(p1, p2, t1, t2, t); const a3 = lerp(p2, p3, t2, t3, t);
+        const q = lerp(lerp(a1, a2, 0, t2, t), lerp(a2, a3, t1, t3, t), t1, t2, t);
+        out.push([q.y / 110946, q.x / (111320 * k)]);
+      }
+    }
+    return out;
+  }
+  // Above the track's arrows, so a click on the fill reaches it rather than the point underneath.
+  map.createPane('bendPane').style.zIndex = 450;
+  const bendRenderer = L.svg({ pane: 'bendPane' });
+  function drawFill() {
+    previewLayer.clearLayers();
+    if (state.mode === 'compass_to_track' || !state.preview) return;
+    if (!state.bends) state.bends = new Map();
+    state.preview.paths.forEach((path, i) => {
+      const start = state.preview.stretches[i]?.start;
+      if (path.length < 2 || start === undefined) return;
+      // A dark casing under the dashes, so the line reads on any base map.
+      const casing = L.polyline(path, { color: C.ground, weight: 5, opacity: 0.85, interactive: false }).addTo(previewLayer);
+      const dashes = L.polyline(path, { color: C.pick, weight: 2.5, dashArray: '6 5', opacity: 1, interactive: false }).addTo(previewLayer);
+      // While a bend is dragged the curve is drawn here; the server's, with the seconds on it, follows on letting go.
+      const redraw = () => { const ll = curveThrough([path[0], ...(state.bends.get(start) || []).map((b) => [b.lat, b.lon]), path[path.length - 1]]); casing.setLatLngs(ll); dashes.setLatLngs(ll); };
+      // A wide invisible line over it, easy to click.
+      L.polyline(path, { color: C.pick, weight: 14, opacity: 0, pane: 'bendPane', renderer: bendRenderer })
+        .bindTooltip('Click to bend the line here', { sticky: true })
+        .on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          const list = state.bends.get(start) || [];
+          // In order along the line: where on it each bend sits.
+          const along = (ll) => path.reduce((best, p, k) => (map.distance(ll, p) < map.distance(ll, path[best]) ? k : best), 0);
+          list.push({ lat: e.latlng.lat, lon: e.latlng.lng });
+          list.sort((a, b) => along([a.lat, a.lon]) - along([b.lat, b.lon]));
+          state.bends.set(start, list); preview();
+        }).addTo(previewLayer);
+      for (const b of state.bends.get(start) || []) {
+        L.marker([b.lat, b.lon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="bend-handle"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
+          .bindTooltip('Drag to bend · double-click to remove', { direction: 'top', offset: [0, -8] })
+          // A line still being worked out for the old position must not land mid-drag and redraw the map.
+          .on('dragstart', () => { previewAsk += 1; })
+          .on('drag', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; redraw(); })
+          .on('dragend', (e) => { const ll = e.target.getLatLng(); b.lat = ll.lat; b.lon = ll.lng; preview(); })
+          .on('dblclick', (e) => { L.DomEvent.stop(e); state.bends.set(start, (state.bends.get(start) || []).filter((x) => x !== b)); preview(); })
+          .on('click', (e) => L.DomEvent.stopPropagation(e))
+          .addTo(previewLayer);
+      }
+    });
+  }
+  // The handle a line end is dragged by.
+  const moveLayer = L.featureGroup().addTo(map);
+  function renderMove(card, s) {
+    const row = state.bySecond.get(s);
+    const onLine = state.view.track.filter((r) => r.line === row.line && r.lat !== null);
+    const which = onLine[0]?.second === s ? 'first' : 'last';
+    const at = state.moveTo || { lat: row.lat, lon: row.lon };
+    const moved = state.moveTo ? metres({ lat: row.lat, lon: row.lon }, state.moveTo) : 0;
+    card.innerHTML = `<h5>Line ${esc(row.line)}'s ${which} point · ${clock(s)} UTC</h5>
+      <p class="small muted" style="margin:0 0 8px">A line's first and last points are never removed. <i class="bi bi-arrows-move"></i> Drag the white handle to where it should be.</p>
+      ${state.moveTo ? `<p class="small" style="margin:0 0 8px">Moves it ${moved.toFixed(1)} m.</p>` : ''}
+      <label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: tracking jumped at the start of the line">
+      <div class="row-btns"><button class="btn primary" type="button" id="moveBtn" ${state.moveTo ? '' : 'disabled'}><i class="bi bi-check2"></i> Move this point here</button>
+        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
+    moveLayer.clearLayers();
+    L.marker([at.lat, at.lon], { draggable: true, zIndexOffset: 1000, icon: L.divIcon({ className: '', html: '<div class="bend-handle"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
+      .bindTooltip('Drag to where this point should be', { direction: 'top', offset: [0, -8] })
+      .on('drag', (e) => { const ll = e.target.getLatLng(); state.moveTo = { lat: ll.lat, lon: ll.lng }; dragLine.setLatLngs([[row.lat, row.lon], ll]); })
+      .on('dragend', () => renderSelection())
+      .on('click', (e) => L.DomEvent.stopPropagation(e))
+      .addTo(moveLayer);
+    const dragLine = L.polyline(state.moveTo ? [[row.lat, row.lon], [at.lat, at.lon]] : [], { color: C.pick, weight: 2, dashArray: '4 4', interactive: false }).addTo(moveLayer);
+    $('clearSel').onclick = () => setSelection(new Set());
+    $('moveBtn').onclick = act(async () => {
+      $('moveBtn').disabled = true; $('moveBtn').textContent = 'Moving and processing again…';
+      try { await api(`dives/${diveId}/cleaning`, { json: { seconds: [s], reason: $('reason').value, kind: 'move_point', to: state.moveTo } }); }
+      finally { if ($('moveBtn')) $('moveBtn').disabled = false; }
+      state.selected = new Set(); state.moveTo = null; moveLayer.clearLayers();
+      channel.postMessage({ type: 'changed', diveId, from: me });
+      channel.postMessage({ type: 'select', diveId, seconds: [], from: me });
+      await load({ keepView: true });
+    });
+    renderReading();
+  }
+
+  function renderSelection() {
+    const card = $('selectionCard');
+    const endPoint = endPointPicked();
+    if (endPoint !== null) { renderMove(card, endPoint); return; }
+    moveLayer.clearLayers();
+    if (!state.selected.size) {
+      card.innerHTML = `<p class="muted small" style="margin:0">Click a point to see its readings. To remove a tracking error, select it: drag a box, or click the first point and <kbd>Shift</kbd>-click the last.</p>`;
+      renderReading();
+      return;
+    }
+    const p = state.preview;
+    const n = state.selected.size;
+    let body = `<h5>${n} second${n === 1 ? '' : 's'} selected</h5>`;
+    // The video at the first of them, whatever the preview says (R11).
+    body += `<p class="small"><button class="linkbtn" type="button" id="selVideo"><i class="bi bi-play-circle"></i> Watch the video at ${clock(Math.min(...state.selected))} UTC</button></p>`;
+    let removing = 0;
+    if (state.previewError) body += `<div class="msg warn">${esc(state.previewError)}</div>`;
+    else if (!p) body += '<p class="muted">Working out the straight line…</p>';
+    else {
+      removing = p.stretches.reduce((t, s) => t + s.seconds, 0);
+      const bent = [...(state.bends || new Map()).values()].some((v) => v.length);
+      body += `<p class="muted small" title="Click the dashed line to add a bend; drag a bend to shape it; double-click a bend to remove it">The dashed line is what will replace ${removing === n ? 'them' : `the ${removing} that will be removed`}: ${bent ? 'a curve through your bends' : 'a straight line'} between the good points either side. <i class="bi bi-bezier2"></i> Click the line to bend it.</p>`;
+      body += p.stretches.map((s) => `<div class="stretch"><span>${clock(s.start)}${s.seconds > 1 ? `–${clock(s.end)}` : ''} UTC${s.line ? ` · line ${esc(s.line)}` : ''}</span><span>${s.seconds} s</span>
+        <span class="muted">${s.drawn ? `line ${s.lengthM} m · moves the track up to ${s.maxShiftM} m` : `<span class="warn-text" title="The line runs from the last good second before to the first good one after">No good point ${s.missing === 'both' ? 'on either side' : s.missing === 'after' ? 'after it' : 'before it'} to draw from: replacing would leave ${s.seconds === 1 ? 'this second' : 'these seconds'} with no position</span>`}</span><span></span></div>`).join('');
+      if (p.protected.length) body += `<p class="small mt-2">Kept, because a line's first and last points are never removed: ${p.protected.map((x) => `the ${x.which} point of line ${esc(x.line)} (${clock(x.second)})`).join('; ')}.</p>`;
+    }
+    // Three things to do with the selection: replace it with the line, fix its compass, or let it go.
+    body += `<label class="small muted" for="reason">Why (optional, kept with the record)</label><input class="inp" id="reason" placeholder="For example: tracking jumped to the ship">
+      <div class="row-btns">
+        <button class="btn primary" type="button" id="confirm" ${removing ? '' : 'disabled'} title="Their positions are tracking errors: replace them with the dashed line"><i class="bi bi-bezier2"></i> Replace ${removing || n} second${(removing || n) === 1 ? '' : 's'} with the line</button>
+        <button class="btn" type="button" id="compassBtn" title="Keep the positions; set the ROV's heading to the direction the track is moving"><i class="bi bi-compass"></i> Fix compass to track</button>
+        <button class="btn" type="button" id="clearSel">Clear the selection</button></div>`;
+    card.innerHTML = body;
+    renderReading();
+    if ($('clearSel')) $('clearSel').onclick = () => setSelection(new Set());
+    if ($('confirm')) $('confirm').onclick = act(() => confirm('remove'));
+    if ($('compassBtn')) $('compassBtn').onclick = act(() => confirm('compass_to_track'));
+    if ($('selVideo')) $('selVideo').onclick = () => openVideo(Math.min(...state.selected));
+    renderGuide();
+  }
+
+  // Right-click a selection: remove it, or set the compass to the track.
+  let ctxMenu = null;
+  const closeMenu = () => { if (ctxMenu) { ctxMenu.remove(); ctxMenu = null; } };
+  map.on('contextmenu', (e) => {
+    closeMenu();
+    if (!state.selected.size) return;
+    const n = state.selected.size;
+    ctxMenu = document.createElement('div');
+    ctxMenu.className = 'ctx-menu';
+    ctxMenu.style.left = `${e.containerPoint.x}px`; ctxMenu.style.top = `${e.containerPoint.y}px`;
+    ctxMenu.innerHTML = `<button type="button" data-mode="compass_to_track"><i class="bi bi-compass"></i> Fix compass to track (${n} s)</button>
+      <button type="button" data-mode="remove"><i class="bi bi-bezier2"></i> Redraw the track</button>`;
+    // Fixing the compass needs nothing more; redrawing points to the line and its button.
+    ctxMenu.querySelectorAll('button').forEach((b) => { b.onclick = act(async () => { closeMenu(); if (b.dataset.mode === 'compass_to_track') await confirm('compass_to_track'); else $('confirm')?.focus(); }); });
+    L.DomEvent.disableClickPropagation(ctxMenu);
+    map.getContainer().appendChild(ctxMenu);
+  });
+  map.on('click movestart zoomstart', closeMenu);
+
+  async function confirm(kind) {
+    const buttons = ['confirm', 'compassBtn', 'clearSel'].map($).filter(Boolean);
+    buttons.forEach((b) => { b.disabled = true; });
+    $(kind === 'compass_to_track' ? 'compassBtn' : 'confirm').textContent = kind === 'compass_to_track' ? 'Setting the compass and processing again…' : 'Redrawing and processing again…';
+    try {
+      await api(`dives/${diveId}/cleaning`, { json: { seconds: [...state.selected], reason: $('reason')?.value || '', kind, bends: kind === 'remove' ? bendsJson() : undefined } });
+    } finally { buttons.forEach((b) => { b.disabled = false; }); }
+    state.selected = new Set(); previewLayer.clearLayers(); state.preview = null;
+    channel.postMessage({ type: 'changed', diveId, from: me });
+    channel.postMessage({ type: 'select', diveId, seconds: [], from: me });
+    await load({ keepView: true });
+  }
+
+  // ------------------------------------------------------------------ decisions
+  function renderDecisions() {
+    const ds = state.view.decisions;
+    const active = ds.filter((d) => !d.withdrawnAt); const undone = ds.filter((d) => d.withdrawnAt);
+    const one = (d) => `<div class="decision${d.withdrawnAt ? ' undone' : ''}" data-id="${d.id}">
+        <div>${d.kind === 'move_point' ? '<i class="bi bi-arrows-move"></i> Moved a point · ' : d.kind === 'compass_to_track' ? '<i class="bi bi-compass"></i> Compass set to track · ' : '<i class="bi bi-eraser"></i> Removed · '}<b>${d.seconds} second${d.seconds === 1 ? '' : 's'}</b> in ${d.stretches.length} stretch${d.stretches.length === 1 ? '' : 'es'}${d.lines.length ? ` · line${d.lines.length === 1 ? '' : 's'} ${d.lines.map(esc).join(', ')}` : ''}</div>
+        <div class="who">${esc(d.createdBy || 'unknown')} · ${when(d.createdAt)}${d.reason ? ` · ${esc(d.reason)}` : ''}</div>
+        ${d.withdrawnAt ? `<div class="who">Undone by ${esc(d.withdrawnBy || 'unknown')} · ${when(d.withdrawnAt)}${d.withdrawnReason && d.withdrawnReason !== 'Undone' ? ` · ${esc(d.withdrawnReason)}` : ''}</div>` : ''}
+        ${d.changed.length ? `<div class="warn-text mt-1"><i class="bi bi-exclamation-triangle"></i> Needs another look: ${esc(d.changed.join(', and '))} after this was made.</div>` : ''}
+        ${!d.withdrawnAt && d.checkedAt && !d.changed.length ? `<div class="who"><i class="bi bi-check-circle ok-text"></i> Looked at again by ${esc(d.checkedBy || 'unknown')} · ${when(d.checkedAt)}</div>` : ''}
+        <div class="row-btns"><button class="linkbtn" data-show="${d.id}">Show on the map</button>
+        ${d.withdrawnAt ? '' : `<button class="linkbtn" data-undo="${d.id}">Undo</button>${d.changed.length ? `<button class="linkbtn" data-check="${d.id}">Still right</button>` : ''}`}</div></div>`;
+    $('decisions').innerHTML = (active.length ? active.map(one).join('') : '<p class="muted">Nothing cleaned yet.</p>')
+      + (undone.length ? `<details class="mt-2"><summary class="small muted">Undone (${undone.length})</summary>${undone.map(one).join('')}</details>` : '');
+    $('decisions').querySelectorAll('[data-show]').forEach((b) => { b.onclick = () => showDecision(Number(b.dataset.show)); });
+    $('decisions').querySelectorAll('[data-undo]').forEach((b) => { b.onclick = () => undo(Number(b.dataset.undo)); });
+    $('decisions').querySelectorAll('[data-check]').forEach((b) => { b.onclick = act(() => check(Number(b.dataset.check))); });
+  }
+  function showDecision(id) {
+    const d = state.view.decisions.find((x) => x.id === id); if (!d) return;
+    const pts = d.stretches.flatMap((s) => state.view.track.filter((r) => r.second >= s.start - 1 && r.second <= s.end + 1 && r.lat !== null).map((r) => [r.lat, r.lon]));
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 21 });
+  }
+  /** Undo asks for an optional reason in place, then withdraws the decision and processes the dive again. */
+  function undo(id) {
+    const box = $('decisions').querySelector(`.decision[data-id="${id}"] .row-btns`);
+    box.innerHTML = `<input class="inp" placeholder="Why (optional, kept with the record)" data-why>
+      <button class="btn sm primary" type="button" data-go>Undo it</button><button class="btn sm" type="button" data-cancel>Keep it</button>`;
+    box.querySelector('[data-why]').focus();
+    box.querySelector('[data-cancel]').onclick = renderDecisions;
+    box.querySelector('[data-go]').onclick = act(async () => {
+      box.querySelector('[data-go]').disabled = true; box.querySelector('[data-go]').textContent = 'Undoing and processing again…';
+      await withdraw(id, box.querySelector('[data-why]').value);
+    });
+  }
+  async function withdraw(id, reason) {
+    await api(`dives/${diveId}/cleaning/${id}/withdraw`, { json: { reason } });
+    channel.postMessage({ type: 'changed', diveId, from: me });
+    await load({ keepView: true });
+  }
+  async function check(id) {
+    await api(`dives/${diveId}/cleaning/${id}/check`, { json: {} });
+    channel.postMessage({ type: 'changed', diveId, from: me });
+    await load({ keepView: true });
+  }
+
+  // ------------------------------------------------------------------ key
+  function renderLegend() {
+    const arrow = (fill, stroke = 'none', sw = 0, op = 1) => `<svg width="16" height="16" viewBox="-8 -8 16 16"><path d="M0,-7 L5,5 L0,2 L-5,5 Z" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="${sw}"/></svg>`;
+    const lines = state.view.lines.map((l) => `${arrow(state.lineColour.get(l.label))}<span>Line ${esc(l.label)}</span>`).join('');
+    $('legend').innerHTML = `${lines}${arrow(C.between)}<span>Between lines, or off transect</span>
+      ${arrow(C.stop, C.ground, 1.5)}<span>A stop</span>
+      ${arrow(C.pull, C.ground, 1.5)}<span>A pull</span>
+      ${arrow(C.lines[0], C.stop, 2)}<span>A line's first or last second</span>
+      ${arrow(C.lines[0], C.lines[0], 1, 0.45)}<span>Filled in (no fix that second)</span>
+      ${arrow('none', C.lines[0], 1.5)}<span>Cleaned: refilled by you</span>
+      ${arrow(C.ground, C.focus, 1.5)}<span>Selected</span>
+      <svg width="16" height="16"><circle cx="8" cy="8" r="2.2" fill="${C.raw}" fill-opacity=".7"/></svg><span>Raw tracking fix, as measured</span>
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.ground}" stroke-width="5"/><line x1="1" y1="8" x2="15" y2="8" stroke="${C.pick}" stroke-width="2.5" stroke-dasharray="4 3"/></svg><span>What would replace the selection</span>
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.white}" stroke-width="8" stroke-opacity=".25"/><circle cx="4" cy="8" r="3" fill="${C.white}" stroke="${C.ground}" stroke-width="1.5"/></svg><span>Stop, pull or off transect (labelled)</span>
+      <svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="${C.place}" stroke-width="2.5"/></svg><span>A place to look</span>
+      ${arrow(C.lines[0], C.between, 2)}<span>Altimeter lost the bottom</span>
+      <svg width="16" height="16"><line x1="1" y1="8" x2="15" y2="8" stroke="${C.boat}" stroke-width="1.5" stroke-dasharray="4 3"/></svg><span>Boat (ship GPS)</span>
+      ${arrow(C.boat, C.ground, 1)}<span>Boat heading (every 30 s)</span>
+      <svg width="16" height="16"><rect x="2" y="3" width="12" height="10" fill="#ef4444" fill-opacity=".15" stroke="#ef4444" stroke-width="1.5"/></svg><span>MPA zone (SMR red, SMCA amber, SMP violet)</span>
+      <svg width="16" height="16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="${C.white}" stroke-width="2"/></svg><span>Where the video is now</span>
+      <span></span><span class="muted small">Each arrow is one second, pointing the way the ROV was heading. Turn on <b>ROV depth</b> in the layers to colour them by depth.</span>`;
+  }
+
+  // ------------------------------------------------------------------ tutorial
+  // Help only when asked for, as on the dashboard (2026-12-22).
+  const tutorial = { on: localStorage.getItem('positionalTutorial') === 'on' };
+  function renderGuide() {
+    const g = $('guide'); g.hidden = !tutorial.on;
+    $('tutorialButton').setAttribute('aria-pressed', String(tutorial.on));
+    $('tutorialButton').querySelector('span').textContent = tutorial.on ? 'Hide help' : 'Help';
+    if (!tutorial.on || !state.view) return;
+    const step = !state.selected.size
+      ? (tool === 'box'
+        ? 'Drag a box over the points that are tracking errors. Hold <kbd>Ctrl</kbd> and drag again to add another box. Switch back to <b>Move</b> to pan the map.'
+        : 'Look along the track for points that jump away from where the ROV went. Click one to select it, or use <b>Select with a box</b> above to drag over a tangle. Turn <b>Raw tracking fixes</b> on in the layers button (top right of the map) to see what the tracking recorded.')
+      : !state.preview
+        ? 'Working out the straight line that would replace what you selected…'
+        : 'The dashed line is what the selection will become. If it follows where the ROV really went, press <b>Remove</b>; it can be undone from the list below.';
+    g.innerHTML = `${step}<div class="small muted mt-1">Two screens: <b>Open the seconds table</b> and put it on the other one; selecting in either selects in both. <kbd>Ctrl</kbd>-click adds a point, <kbd>Ctrl</kbd>-drag adds a box, <kbd>Esc</kbd> clears. When the dive is done, press <b>Mark this dive cleaned</b>.</div>`;
+  }
+  $('tutorialButton').onclick = () => { tutorial.on = !tutorial.on; localStorage.setItem('positionalTutorial', tutorial.on ? 'on' : 'off'); renderGuide(); };
+
+  // ------------------------------------------------------------------ the other window
+  /**
+   * The video window, reused: one already showing the video is told the moment, so the loaded
+   * player seeks rather than starting cold; otherwise it is sent to the page.
+   */
+  function openVideo(second) {
+    const name = `marp-video-${diveId}`;
+    let win = null;
+    try { win = window.open('', name, 'popup,width=1100,height=720'); } catch (e) { win = null; }
+    if (!win) { showError(new Error('The browser blocked the video window. Allow pop-ups for MARP, then press the button again.')); return; }
+    let showing = false;
+    try { showing = win.location.pathname.endsWith('/positional-video.html'); } catch (e) { showing = false; }
+    if (showing) channel.postMessage({ type: 'video', diveId, second, from: me });
+    else win.location.href = `/apps/dashboard/positional-video.html?dive=${diveId}&second=${second}`;
+    win.focus();
+  }
+  $('openVideo').onclick = () => {
+    const second = state.selected.size ? Math.min(...state.selected) : state.view?.track[0]?.second;
+    if (second !== undefined) openVideo(second);
+  };
+  $('openTable').onclick = () => window.open(`/apps/dashboard/positional-seconds.html?dive=${diveId}`, `marp-seconds-${diveId}`, 'popup,width=980,height=900');
+  channel.onmessage = (e) => {
+    const m = e.data; if (!m || m.from === me || m.diveId !== diveId) return;
+    if (m.type === 'select') setSelection(new Set(m.seconds.filter((s) => state.bySecond.has(s))), { tell: false });
+    if (m.type === 'changed') load({ keepView: true }).catch(showError);
+    if (m.type === 'hello') channel.postMessage({ type: 'select', diveId, seconds: [...state.selected], from: me });
+    if (m.type === 'playhead') showVideoAt(m.second);
+    if (m.type === 'focus') {
+      const row = state.bySecond.get(m.second);
+      if (row && row.lat !== null) map.panTo([row.lat, row.lon]);
+    }
+  };
+
+  // ------------------------------------------------------------------ places to look (R19)
+  // Where the compass, the altimeter or the video disagree with the track: worked out by MARP on
+  // every processing, for a person to look at. Nothing here changes the data.
+  const PLACE_TIPS = { 'track off the compass': 'The track heads well away from the compass for 10 s or more: often a tracking error',
+    'track barely moving': 'The track barely moves for 10 s or more on a line: often tracking stuck or wandering',
+    'video and track disagree': 'Where the video says the ROV went and the track differ by more than 6 m over 10 s',
+    'altimeter lost the bottom': 'The altimeter read 0: the ROV lost the bottom (for information)' };
+  let placeAt = -1;
+  function drawPlaces() {
+    placesLayer.clearLayers();
+    const all = state.view.places?.list || [];
+    const look = all.filter((p) => p.kind !== 'bottom');
+    for (const p of all) {
+      const pts = state.view.track.filter((r) => r.second >= p.start && r.second <= p.end && r.lat !== null).map((r) => [r.lat, r.lon]);
+      if (!pts.length) continue;
+      if (p.kind === 'bottom') continue; // ringed on the track itself
+      const tip = `${p.from}–${p.to} · ${p.words} · ${p.seconds} s`;
+      L.polyline(pts.length > 1 ? pts : [pts[0], pts[0]], { color: C.place, weight: 16, opacity: 0.35, lineCap: 'round' })
+        .bindTooltip(tip, { sticky: true }).on('click', () => goPlace(look.indexOf(p))).addTo(placesLayer);
+      // A ring at its middle as well: a place where the track barely moved covers almost no ground.
+      L.circleMarker(pts[Math.floor(pts.length / 2)], { radius: 13, color: C.place, weight: 3, opacity: 0.95, fill: false })
+        .bindTooltip(tip).on('click', () => goPlace(look.indexOf(p))).addTo(placesLayer);
+    }
+    placesLayer.bringToBack();
+    const card = $('placesCard');
+    const bottom = all.length - look.length;
+    const v = state.view.video;
+    const vWords = !v ? '' : v.status === 'reading' ? ''
+      : v.status === 'done' ? '' : v.status === 'failed' ? `Reading the video failed on some lines (${v.done} of ${v.lines} read): see the Process page.` : '';
+    card.hidden = !all.length && !vWords;
+    if (!all.length && !vWords) return;
+    card.innerHTML = `<div class="status-row"><h5 style="margin:0" title="Where the compass, the altimeter or the video disagree with the track. Worked out on every processing; nothing changes the data.">Places to look <span class="muted">(${look.length})</span></h5>
+        <span><button class="btn sm" id="plPrev" title="Previous" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-left"></i></button> <button class="btn sm" id="plNext" title="Next" ${look.length ? '' : 'disabled'}><i class="bi bi-chevron-right"></i></button></span></div>
+      <div style="max-height:220px;overflow:auto;margin-top:6px">${look.map((p, i) => `<div class="place${i === placeAt ? ' on' : ''}" data-place="${i}" title="${esc(PLACE_TIPS[p.words] || '')}"><span>${p.from} ${p.line ? `· line ${esc(p.line)}` : ''}</span><span class="muted">${p.seconds} s</span><span class="muted">${esc(p.words)}</span></div>`).join('')}</div>
+      ${bottom ? `<p class="small muted" style="margin:6px 0 0" title="${esc(PLACE_TIPS['altimeter lost the bottom'])}">Altimeter lost the bottom ${bottom} time${bottom === 1 ? '' : 's'} (grey rings on the track)</p>` : ''}
+      ${vWords ? `<p class="small muted" style="margin:6px 0 0"><i class="bi bi-camera-video"></i> ${esc(vWords)}</p>` : ''}`;
+    card.querySelectorAll('[data-place]').forEach((el) => { el.onclick = () => goPlace(Number(el.dataset.place)); });
+    if ($('plPrev')) $('plPrev').onclick = () => goPlace(placeAt <= 0 ? look.length - 1 : placeAt - 1);
+    if ($('plNext')) $('plNext').onclick = () => goPlace(placeAt >= look.length - 1 ? 0 : placeAt + 1);
+  }
+  /** Go to one place: the map on it, a little either side. */
+  function goPlace(i) {
+    const look = (state.view.places?.list || []).filter((p) => p.kind !== 'bottom');
+    const p = look[i]; if (!p) return;
+    placeAt = i;
+    const pts = state.view.track.filter((r) => r.second >= p.start - 15 && r.second <= p.end + 15 && r.lat !== null).map((r) => [r.lat, r.lon]);
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 21 });
+    $('placesCard').querySelectorAll('[data-place]').forEach((el) => el.classList.toggle('on', Number(el.dataset.place) === i));
+    $('placesCard').querySelector('.place.on')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  // ------------------------------------------------------------------ "this dive is cleaned"
+  function renderStatus() {
+    const c = state.view.cleaned;
+    const card = $('statusCard');
+    if (!c) {
+      card.innerHTML = `<div class="status-row"><span><span class="st" data-state="queued"><span class="dot"></span>Not marked cleaned</span></span>
+        <button class="btn sm primary" type="button" id="markClean"><i class="bi bi-check2-circle"></i> Mark this dive cleaned</button></div>`;
+    } else if (c.changed.length) {
+      card.innerHTML = `<div class="status-row"><span class="st" data-state="issues"><span class="dot"></span>Look again</span>
+        <button class="btn sm primary" type="button" id="markClean">Still cleaned</button></div>
+        <p class="small warn-text" style="margin:6px 0 0">Marked cleaned by ${esc(c.markedBy || 'someone')}, ${when(c.markedAt)}, but ${esc(c.changed.join(', and '))} since.</p>
+        <button class="btn sm" type="button" id="unmarkClean" title="The mark is kept in the record, with who took it back and why"><i class="bi bi-arrow-counterclockwise"></i> Mark not cleaned</button>`;
+    } else {
+      card.innerHTML = `<div class="status-row"><span class="st" data-state="done"><span class="dot"></span>Cleaned</span>
+        <button class="btn sm" type="button" id="unmarkClean" title="The mark is kept in the record, with who took it back and why"><i class="bi bi-arrow-counterclockwise"></i> Mark not cleaned</button></div>
+        <p class="small muted" style="margin:6px 0 0">By ${esc(c.markedBy || 'someone')}, ${when(c.markedAt)}${c.note ? ` · ${esc(c.note)}` : ''}</p>`;
+    }
+    if ($('markClean')) $('markClean').onclick = () => {
+      $('markClean').closest('.status-row').insertAdjacentHTML('afterend', `<div class="row-btns" id="markForm"><input class="inp" id="markNote" placeholder="Note (optional, kept with the mark)">
+        <button class="btn sm primary" type="button" id="markGo">Mark cleaned</button><button class="btn sm" type="button" id="markCancel">Cancel</button></div>`);
+      $('markClean').disabled = true; $('markNote').focus();
+      $('markCancel').onclick = renderStatus;
+      $('markGo').onclick = act(async () => {
+        state.view.cleaned = await api(`dives/${diveId}/cleaned`, { json: { note: $('markNote').value } });
+        channel.postMessage({ type: 'changed', diveId, from: me });
+        renderStatus();
+      });
+    };
+    // Taking the mark back, when the dive turns out not to be clean: asked why, in the bar.
+    if ($('unmarkClean')) $('unmarkClean').onclick = () => {
+      $('unmarkClean').insertAdjacentHTML('afterend', `<div class="row-btns" id="unmarkForm"><input class="inp" id="unmarkWhy" placeholder="Why it is not cleaned (kept with the record)">
+        <button class="btn sm primary" type="button" id="unmarkGo">Mark not cleaned</button><button class="btn sm" type="button" id="unmarkCancel">Cancel</button></div>`);
+      $('unmarkClean').disabled = true; $('unmarkWhy').focus();
+      $('unmarkCancel').onclick = renderStatus;
+      $('unmarkGo').onclick = act(async () => {
+        await api(`dives/${diveId}/cleaned/withdraw`, { json: { reason: $('unmarkWhy').value } });
+        state.view.cleaned = null; channel.postMessage({ type: 'changed', diveId, from: me }); renderStatus();
+      });
+    };
+  }
+
+  // ------------------------------------------------------------------ every reading at one second
+  let readingAsk = 0;
+  async function showReading(second) {
+    const ask = ++readingAsk;
+    const card = $('readingCard');
+    card.hidden = false;
+    card.innerHTML = `<h5>${clock(second)} UTC</h5><p class="muted small">Fetching every reading…</p>`;
+    try {
+      // The boat at this second, for the tether, whether or not its layer is showing.
+      if (!state.shipPts) state.shipPts = await api(`dives/${diveId}/ship`).catch(() => []);
+      if (!state.ship) state.ship = new Map(state.shipPts.map((p) => [p.second, p]));
+      const r = await api(`dives/${diveId}/seconds/${second}`);
+      if (ask !== readingAsk) return;
+      card.innerHTML = readingHtml(r);
+      pinned = state.ship.get(second) || null; pairWith(null);
+      $('closeReading').onclick = () => { card.hidden = true; state.readingSecond = null; pinned = null; pairWith(null); };
+    } catch (e) { if (ask === readingAsk) card.innerHTML = `<h5>${clock(second)} UTC</h5><div class="msg warn">${esc(e.message)}</div>`; }
+  }
+  /** One selected second shows its readings; anything else closes them. */
+  function renderReading() {
+    const one = state.selected.size === 1 ? [...state.selected][0] : null;
+    if (one === null || state.readingSecond === one) return;
+    state.readingSecond = one;
+    showReading(one);
+  }
+  const NAMES = { easting: 'X (easting)', northing: 'Y (northing)', easting_raw: 'X before smoothing', northing_raw: 'Y before smoothing', latitude: 'Latitude', longitude: 'Longitude',
+    utm_zone: 'UTM zone', depth_m: 'Depth (m)', heading: 'Heading', pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', altitude_m: 'Down range (m)',
+    forward_range_m: 'Forward range (m)', temperature: 'Temperature', conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity',
+    specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation', suspect: 'Suspect', origin: 'How it was made',
+    x: 'X', y: 'Y', ship_x: 'Ship X', ship_y: 'Ship Y', ship_heading: 'Ship heading', ship_satellites: 'Ship satellites', ship_gps_mode: 'Ship GPS mode', stamped_at: 'time', power_v: 'Power (V)', message: 'ROV error' };
+  const num = (v) => (typeof v === 'number' ? (Math.abs(v) >= 1000 ? v.toFixed(2) : String(Math.round(v * 10000) / 10000)) : String(v));
+  /** The boat at this second, if its track is loaded: how far, and the least tether out. */
+  function boatLine(second) {
+    const p = state.ship?.get(second);
+    if (!p) return '';
+    const { r, across, straight } = boatAndRov(p);
+    if (!r) return '';
+    return `<p class="small" style="margin:0 0 8px" title="Straight line from the boat's GPS to the ROV: the tether is at least this long, more with any slack">
+      <i class="bi bi-life-preserver"></i> Boat ${across.toFixed(0)} m away${p.heading !== null ? `, heading ${Math.round(p.heading)}°` : ''}${straight !== null ? ` · tether at least <b>${straight.toFixed(0)} m</b>` : ''}</p>`;
+  }
+  function readingHtml(r) {
+    const p = r.processed || {};
+    const how = { measured: 'measured (a reading within half a second)', filled: 'filled in between readings', cleaned: 'cleaned: a straight line' }[p.origin] || p.origin;
+    const rows = Object.entries(p).filter(([k]) => !['recorded_at', 'origin'].includes(k)).map(([k, v]) => `<dt>${esc(NAMES[k] || k)}</dt><dd>${esc(num(v))}</dd>`).join('');
+    const rawCount = r.positions.length + r.sensors.length + (r.power || []).length + (r.errors || []).length;
+    const raw = (list, title) => (list.length ? `<h5 class="mt-2" style="margin-top:10px">${title}</h5>${list.map((x) => `<div class="raw${Math.abs(x.offsetS) < 0.5 ? ' hit' : ''}">
+        <div class="src">${esc(x.file)} · line ${x.line} · ${x.offsetS >= 0 ? '+' : ''}${x.offsetS.toFixed(3)} s</div>
+        <div>${Object.entries(x.values).map(([k, v]) => `${esc(NAMES[k] || k)} <b>${esc(num(v))}</b>`).join(' · ')}</div>
+        ${x.fixed.length ? `<div class="fixed"><i class="bi bi-wrench"></i> changed by a fix: ${x.fixed.map((k) => esc(NAMES[k] || k)).join(', ')}</div>` : ''}</div>`).join('')}` : '');
+    return `<div class="status-row"><h5 style="margin:0">${clock(r.second)} UTC</h5><button class="linkbtn" type="button" id="closeReading">Close</button></div>
+      <p class="small" style="margin:4px 0 8px">${r.line ? `Line ${esc(r.line)}` : 'Between lines'}${r.segment ? ` · <b>${esc(r.segment.type)}</b> ${clock(secondOfIso(r.segment.start))}–${clock(secondOfIso(r.segment.end || r.segment.start))}` : ''}
+        · ${esc(how || 'no position')}${r.cleaning ? ` · ${r.cleaning.kind === 'move_point' ? 'moved' : r.cleaning.kind === 'compass_to_track' ? 'compass set to track' : 'removed'} by ${esc(r.cleaning.createdBy || 'someone')}${r.cleaning.reason ? ` (${esc(r.cleaning.reason)})` : ''}` : ''}</p>
+      ${r.segment?.notes ? `<p class="small" style="margin:0 0 4px"><i class="bi bi-sticky"></i> <b>${esc(({ stop: 'Stop', pull: 'Pull', off: 'Off transect', sample: 'Sample', snag: 'Snag' })[r.segment.type] || r.segment.type)} note:</b> ${esc(r.segment.notes)}</p>` : ''}
+      ${r.lineNote ? `<p class="small" style="margin:0 0 4px"><i class="bi bi-sticky"></i> <b>Line ${esc(r.line)} note:</b> ${esc(r.lineNote)}</p>` : ''}
+      ${speedAt(state.bySecond, r.second) !== null ? `<p class="small" style="margin:0 0 4px" title="From two seconds before to two after"><i class="bi bi-speedometer2"></i> ROV ${speedText(speedAt(state.bySecond, r.second))}${speedAt(state.ship, r.second) !== null ? ` · boat ${speedText(speedAt(state.ship, r.second))}` : ''}</p>` : ''}
+      ${boatLine(r.second)}
+      ${r.processed ? `<dl class="kv">${rows}</dl>` : '<p class="muted small">No processed row at this second.</p>'}
+      ${(r.errors || []).length ? `<p class="small" style="margin:6px 0"><i class="bi bi-exclamation-triangle"></i> ROV error: ${r.errors.map((x) => esc(x.values.message)).join('; ')}</p>` : ''}
+      ${rawCount ? `<details style="margin-top:8px"><summary class="small" title="The lines in the raw files, two seconds either side, that this second was made from">Raw lines behind this second (${rawCount})</summary>
+        ${raw(r.positions, 'Tracking fixes')}${raw(r.sensors, 'Sensor readings')}${raw(r.power || [], 'Power')}${raw(r.errors || [], 'ROV errors')}</details>`
+        : '<p class="muted small">No raw lines within two seconds: this second was filled in.</p>'}`;
+  }
+  const secondOfIso = (v) => Math.floor((new Date(v).getTime() - 946684800000) / 1000);
+
+  // ------------------------------------------------------------------ stops, pulls and offs on the map
+  function drawSegments() {
+    segLayer.clearLayers();
+    const NAME = { stop: 'Stop', pull: 'Pull', off: 'Off transect', sample: 'Sample', snag: 'Snag' };
+    for (const g of state.view.segments) {
+      const pts = state.view.track.filter((r) => r.second >= g.start && r.second <= g.end && r.lat !== null).map((r) => [r.lat, r.lon]);
+      if (!pts.length) continue;
+      const label = `${NAME[g.type] || g.type}${g.line ? ` · line ${esc(g.line)}` : ''} · ${clock(g.start)}–${clock(g.end)}${g.notes ? ` · ${esc(g.notes)}` : ''}`;
+      // A wide pale band under the arrows marks the stretch; the label sits at its start.
+      if (pts.length > 1) L.polyline(pts, { color: C.white, weight: 14, opacity: 0.18, interactive: false }).addTo(segLayer);
+      L.circleMarker(pts[0], { radius: 5, color: C.ground, weight: 2, fillColor: C.white, fillOpacity: 1 })
+        .bindTooltip(label, { permanent: true, direction: 'right', offset: [6, 0], className: 'seg-label' }).addTo(segLayer);
+    }
+    segLayer.bringToBack();
+  }
+
+  // ------------------------------------------------------------------ ROV depth, as on the Dive map
+  // Viridis, the Dive map's own ramp: shallow yellow, deep purple; the range is what is in view.
+  const VIRIDIS = ['#fde725', '#b5de2b', '#6ece58', '#35b779', '#1f9e89', '#26828e', '#31688e', '#3e4989', '#482878', '#440154'];
+  let depthRange = { min: 0, max: 100 };
+  const depthColour = (d) => (d === null || d === undefined ? C.between
+    : VIRIDIS[Math.max(0, Math.min(VIRIDIS.length - 1, Math.floor((d - depthRange.min) / ((depthRange.max - depthRange.min) || 1) * VIRIDIS.length)))]);
+  const depthLegend = L.control({ position: 'bottomleft' });
+  depthLegend.onAdd = () => { const d = L.DomUtil.create('div', 'depth-legend'); d.id = 'depthLegend'; return d; };
+  function drawDepth() {
+    const t = state.view.track.filter((r) => r.lat !== null);
+    const feature = { geometry: { coordinates: t.map((r) => [r.lon, r.lat]) }, properties: { depths: t.map((r) => r.depth) } };
+    const bounds = map.getBounds();
+    const r = depthRangeOf([feature], (lat, lon) => bounds.contains([lat, lon]));
+    if (r) depthRange = { min: r.min, max: r.max };
+    depthLayer.clearLayers();
+    // The line itself, in runs of one colour, under the arrows.
+    let run = []; let band = null;
+    const flush = () => { if (run.length > 1) L.polyline(run, { color: band, weight: 4, opacity: 0.9, interactive: false }).addTo(depthLayer); };
+    for (const p of t) { const c = depthColour(p.depth); run.push([p.lat, p.lon]); if (c !== band) { flush(); run = [[p.lat, p.lon]]; band = c; } }
+    flush();
+    depthLayer.bringToBack();
+    const el = $('depthLegend');
+    if (el) el.innerHTML = `<b>ROV depth</b> <span class="muted">${r && r.inView ? 'in view' : 'this dive'}</span><div class="bar" style="background:linear-gradient(90deg,${VIRIDIS.join(',')})"></div>`
+      + `<div class="ends"><span>${depthRange.min.toFixed(0)} m</span><span>${depthRange.max.toFixed(0)} m</span></div>`;
+  }
+  let depthTimer = null;
+  map.on('moveend', () => {
+    if (!map.hasLayer(depthLayer) || !state.view) return;
+    clearTimeout(depthTimer);
+    depthTimer = setTimeout(() => { const before = JSON.stringify(depthRange); drawDepth(); if (JSON.stringify(depthRange) !== before) restyle(state.bySecond.keys()); }, 150);
+  });
+
+  // ------------------------------------------------------------------ the boat
+  async function loadShip() {
+    if (state.shipLoaded || !map.hasLayer(shipLayer)) return;
+    state.shipLoaded = true;
+    try {
+      state.shipPts = await api(`dives/${diveId}/ship`);
+      state.ship = new Map(state.shipPts.map((p) => [p.second, p]));
+      if (!state.shipPts.length) { showError(new Error("No boat positions for this dive: the SM files were read without the ship's columns. Map them on the Read step (Ship X, Ship Y) and read the files again.")); return; }
+      drawShip();
+    } catch (e) { state.shipLoaded = false; showError(e); }
+  }
+
+  /** The boat's track, leaving out the seconds hidden with the ROV's (between lines; stops, pulls and offs). */
+  function drawShip() {
+      shipLayer.clearLayers(); boatMarker = null;
+      const pts = (state.shipPts || []).filter((p) => !hiddenSecond(p.second));
+      if (!pts.length) return;
+      // Broken where seconds are hidden, so no line is drawn across them.
+      const runs = [];
+      pts.forEach((p, i) => { if (!i || p.second - pts[i - 1].second > 5) runs.push([]); runs.at(-1).push([p.lat, p.lon]); });
+      // A thin dashed line: it sits close to the ROV's track and must not read as part of it.
+      // Hovering it finds the nearest boat second and shows it with the ROV at that second.
+      const line = L.polyline(runs, { color: C.boat, weight: 1.5, opacity: 0.9, dashArray: '5 5' })
+        .bindTooltip('Boat (ship GPS)', { sticky: true }).addTo(shipLayer);
+      const nearest = (ll) => pts.reduce((best, p) => (metres(ll, p) < metres(ll, best) ? p : best), pts[0]);
+      line.on('mousemove', (e) => { const p = nearest({ lat: e.latlng.lat, lon: e.latlng.lng }); line.setTooltipContent(boatTip(p)); pairWith(p); });
+      line.on('mouseout', () => pairWith(null));
+      line.on('click', (e) => { L.DomEvent.stopPropagation(e); pickBoat(nearest({ lat: e.latlng.lat, lon: e.latlng.lng })); });
+      // The boat's heading: an arrow every 30 seconds along its track.
+      let lastArrow = -Infinity;
+      for (const p of pts) {
+        if (p.heading === null || p.second - lastArrow < 30) continue;
+        lastArrow = p.second;
+        new Arrow([p.lat, p.lon], { radius: 4, heading: p.heading, color: C.ground, weight: 1, fillColor: C.boat, fillOpacity: 0.9 })
+          .bindTooltip(() => boatTip(p), { direction: 'top' })
+          .on('mouseover', () => pairWith(p)).on('mouseout', () => pairWith(null))
+          .on('click', (e) => { L.DomEvent.stopPropagation(e); pickBoat(p); })
+          .addTo(shipLayer);
+      }
+      shipLayer.bringToBack();
+  }
+
+  // ------------------------------------------------------------------ the boat and the ROV together
+  /** Metres between two {lat, lon}: flat-earth, plenty for a few hundred metres. */
+  function metres(a, b) {
+    const k = Math.PI / 180;
+    return 6371000 * Math.hypot((b.lon - a.lon) * k * Math.cos(((a.lat + b.lat) / 2) * k), (b.lat - a.lat) * k);
+  }
+  /** The boat at a second, the ROV at that second, and how far apart they are. */
+  function boatAndRov(p) {
+    const r = state.bySecond.get(p.second);
+    if (!r || r.lat === null) return { r: null };
+    const across = metres(p, r);
+    return { r, across, straight: r.depth !== null ? Math.hypot(across, r.depth) : null };
+  }
+  function boatTip(p) {
+    const { r, across, straight } = boatAndRov(p);
+    const gps = [p.heading !== null ? `heading ${Math.round(p.heading)}°` : null, p.satellites !== null ? `${p.satellites} satellites` : null,
+      p.gpsMode !== null ? `GPS mode ${p.gpsMode}` : null].filter(Boolean).join(' · ');
+    const v = speedAt(state.ship, p.second);
+    return `<b>Boat · ${clock(p.second)} UTC</b>${gps ? `<br>${gps}` : ''}${v !== null ? `<br>Speed ${speedText(v)} <span style="opacity:.7">over 5 s</span>` : ''}
+      ${r ? `<br>ROV ${across.toFixed(0)} m away${r.depth !== null ? `, ${r.depth.toFixed(1)} m deep` : ''}${r.heading !== null ? `, heading ${Math.round(r.heading)}°` : ''}
+        ${straight !== null ? `<br>Tether out: at least ${straight.toFixed(0)} m <span style="opacity:.7">(straight line, boat to ROV)</span>` : ''}`
+        : '<br><span style="opacity:.7">No ROV position at this second</span>'}`;
+  }
+  // The pairing: a ring on the ROV at the boat's second, and a line between them.
+  const pairLayer = L.featureGroup().addTo(map);
+  let pinned = null;
+  function pairWith(p) {
+    const show = p || pinned;
+    pairLayer.clearLayers();
+    if (!show) return;
+    const { r } = boatAndRov(show);
+    if (!r) return;
+    L.polyline([[show.lat, show.lon], [r.lat, r.lon]], { color: C.focus, weight: 2, dashArray: '2 4', interactive: false }).addTo(pairLayer);
+    L.circleMarker([r.lat, r.lon], { radius: 10, color: C.ground, weight: 5, fill: false, interactive: false }).addTo(pairLayer);
+    L.circleMarker([r.lat, r.lon], { radius: 10, color: C.focus, weight: 2.5, fill: false, interactive: false }).addTo(pairLayer);
+    L.circleMarker([show.lat, show.lon], { radius: 5, color: C.ground, weight: 2, fillColor: C.boat, fillOpacity: 1, interactive: false }).addTo(pairLayer);
+  }
+  /** A click on the boat: keep the pairing on the map and open that second's readings. */
+  function pickBoat(p) {
+    pinned = p; pairWith(null);
+    state.readingSecond = p.second; showReading(p.second);
+  }
+  map.on('click', () => { if (pinned) { pinned = null; pairWith(null); } });
+  map.on('overlayremove', (e) => { if (e.layer === shipLayer) { pinned = null; pairWith(null); } });
+
+  // ------------------------------------------------------------------ where the video is, live
+  let videoMarker = null; let boatMarker = null;
+  function showVideoAt(second) {
+    const row = state.bySecond.get(second);
+    if (!row || row.lat === null) return;
+    if (!videoMarker) {
+      videoMarker = L.circleMarker([row.lat, row.lon], { radius: 9, color: C.ground, weight: 5, fill: false, interactive: false });
+      const ring = L.circleMarker([row.lat, row.lon], { radius: 9, color: C.white, weight: 2.5, fill: false, interactive: false });
+      videoMarker.ring = ring;
+      videoMarker.addTo(videoLayer); ring.addTo(videoLayer);
+      ring.bindTooltip('', { permanent: true, direction: 'top', offset: [0, -10], className: 'seg-label' });
+    }
+    videoMarker.setLatLng([row.lat, row.lon]); videoMarker.ring.setLatLng([row.lat, row.lon]);
+    videoMarker.ring.setTooltipContent(`<i class="bi bi-camera-video"></i> Video ${clock(second)}`);
+    const ship = state.ship?.get(second);
+    if (ship && map.hasLayer(shipLayer)) {
+      if (!boatMarker) boatMarker = new Arrow([ship.lat, ship.lon], { radius: 7, heading: ship.heading, color: C.ground, weight: 2, fillColor: C.boat, fillOpacity: 1, interactive: false }).addTo(shipLayer);
+      boatMarker.options.heading = ship.heading;
+      boatMarker.setLatLng([ship.lat, ship.lon]);
+    }
+    // Keep it in view while the video plays.
+    if (map.hasLayer(videoLayer) && !map.getBounds().pad(-0.1).contains([row.lat, row.lon])) map.panTo([row.lat, row.lon], { animate: true });
+  }
+
+  // ------------------------------------------------------------------ loading
+  async function loadRaw() {
+    if (state.rawLoaded || !map.hasLayer(rawLayer)) return;
+    state.rawLoaded = true;
+    try {
+      state.rawFixes = await api(`dives/${diveId}/raw-fixes`);
+      drawRaw();
+    } catch (e) { state.rawLoaded = false; showError(e); }
+  }
+
+  function drawRaw() {
+      rawLayer.clearLayers();
+      for (const f of state.rawFixes) {
+        if (hiddenSecond(f.second)) continue;
+        L.circleMarker([f.lat, f.lon], { radius: 2.6, stroke: false, fillColor: C.raw, fillOpacity: 0.7 })
+          .bindTooltip(`Raw fix · ${clock(f.second)} UTC<br><span style="opacity:.7">Click for every reading</span>`, { direction: 'top' })
+          .on('click', (e) => { L.DomEvent.stopPropagation(e); state.readingSecond = f.second; showReading(f.second); })
+          .addTo(rawLayer);
+      }
+      rawLayer.bringToBack();
+  }
+
+  // ------------------------------------------------------------------ the video, line by line
+  /**
+   * The dive's lines and how far the video reader has got with each: read, being read now, waiting
+   * or not read. Asked again every few seconds while any is being read; when one finishes, the
+   * places to look are fetched again, since that line's video is now in them.
+   */
+  let videoTimer = null; let videoDone = null;
+  async function loadVideoLines() {
+    clearTimeout(videoTimer);
+    const all = await api(`projects/${state.view.projectId}/video`).catch(() => null);
+    const d = all?.dives.find((x) => x.diveId === diveId);
+    const card = $('videoCard');
+    if (!d) { card.hidden = true; return; }
+    const pct = (a, b) => (b ? Math.min(100, Math.round((100 * a) / b)) : 0);
+    // How many places to look this line's video added, once it is read.
+    const fromVideo = (label) => (state.view.places?.list || []).filter((p) => p.kind === 'video' && p.line === label).length;
+    const word = (l) => (l.status === 'done' ? `read · ${fromVideo(l.label) ? `${fromVideo(l.label)} place${fromVideo(l.label) === 1 ? '' : 's'} to look` : 'no places'}`
+      : ({ 'not read': 'not read', queued: 'waiting', reading: `reading now · ${pct(l.doneS, l.totalS)}%`, none: 'no video', failed: 'failed' }[l.status] || l.status));
+    const read = d.lines.filter((l) => ['done', 'none'].includes(l.status)).length;
+    const rd = all.reader;
+    card.hidden = false;
+    card.innerHTML = `<h5 title="The forward camera, read line by line when someone asks on the Process page. A line's places to look appear when it is done: where the video's motion and the track disagree.">Video <span class="muted">· ${read} of ${d.lines.length} lines read · ${(state.view.places?.list || []).filter((p) => p.kind === 'video').length} places from it</span></h5>
+      ${d.lines.map((l) => `<div class="vline${l.status === 'reading' ? ' now' : ''}" title="${esc(l.error || '')}"><span>Line ${esc(l.label)}</span>
+        <span class="vbar"><span style="width:${pct(l.doneS, l.totalS)}%"></span></span><span class="muted">${esc(word(l))}</span></div>`).join('')}
+      ${rd?.now && !(rd.now.here && String(rd.now.dive) === String(d.dive)) && d.reading ? `<p class="small muted" style="margin:6px 0 0">The reader is on ${rd.now.here ? '' : `${esc(rd.now.project)} `}dive ${esc(String(rd.now.dive))} first.</p>` : ''}`;
+    // A line finished since last time: its video is in the places to look now.
+    if (videoDone !== null && read > videoDone) await load({ keepView: true });
+    videoDone = read;
+    if (d.reading) videoTimer = setTimeout(() => loadVideoLines().catch(() => {}), 8000);
+  }
+
+  async function load({ keepView = false } = {}) {
+    const v = await api(`dives/${diveId}/cleaning`);
+    state.view = v;
+    state.bySecond = new Map(v.track.map((r) => [r.second, r]));
+    state.lineColour = new Map(v.lines.map((l, i) => [l.label, C.lines[i % C.lines.length]]));
+    // The seconds the altimeter lost the bottom, ringed grey on the track.
+    state.lostBottom = new Set((v.places?.list || []).filter((p) => p.kind === 'bottom').flatMap((p) => Array.from({ length: p.end - p.start + 1 }, (_, k) => p.start + k)));
+    // Each line's first and last second with a position: ringed in red on the map.
+    state.lineEnds = new Set();
+    for (const l of v.lines) {
+      const on = v.track.filter((r) => r.line === l.label && r.lat !== null);
+      if (on.length) { state.lineEnds.add(on[0].second); state.lineEnds.add(on[on.length - 1].second); }
+    }
+    state.selected = new Set([...state.selected].filter((s) => state.bySecond.has(s)));
+    document.title = `MARP Cleaning · dive ${v.dive}`;
+    $('pageTitle').textContent = `Cleaning dive ${v.dive}`;
+    const flagged = v.decisions.filter((d) => d.changed.length).length;
+    $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${v.source === 'hypack' ? 'Hypack raw' : 'SM and OSD'}`
+      + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
+    $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
+    if (videoDone === null) loadVideoLines().catch(() => {});
+    drawTrack(); drawSegments(); drawPlaces(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
+    if (map.hasLayer(depthLayer)) drawDepth();
+    state.shipLoaded = false; if (map.hasLayer(shipLayer)) loadShip();
+    if (!keepView) {
+      const pts = v.track.filter((r) => r.lat !== null).map((r) => [r.lat, r.lon]);
+      if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
+    }
+    if (state.selected.size) schedulePreview();
+  }
+
+  readColours();
+  renderGuide();
+  if (!Number.isInteger(diveId) || diveId < 1) showError(new Error('Open this page from the Cleaning step: it needs a dive.'));
+  else {
+    load().then(() => {
+      if (rawWanted) { rawLayer.addTo(map); loadRaw(); }
+      if (wanted(SHIP_KEY, true)) shipLayer.addTo(map);
+      if (wanted(DEPTH_KEY, false)) depthLayer.addTo(map);
+      // Opened at a second (from the Process page): that second selected, in the middle of the map.
+      const at = Number(params.get('second'));
+      const near = Number.isInteger(at) ? state.view.track.reduce((best, r) => (r.lat !== null && (!best || Math.abs(r.second - at) < Math.abs(best.second - at)) ? r : best), null) : null;
+      if (near) { map.setView([near.lat, near.lon], Math.max(map.getZoom(), 19)); setSelection(new Set([near.second])); }
+      channel.postMessage({ type: 'hello', diveId, from: me });
+    }).catch(showError);
+  }
+  </script>
+</body>
+</html>

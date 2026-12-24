@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Seconds table</title>
+  <!-- #405, R11a: a processed dive's seconds as a table, for the screen beside the cleaning map
+       (positional-clean.html). The two windows stay in step: what is selected in one is selected in
+       the other. Removing is confirmed on the map, where the replacement can be seen. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link href="/shared/vendor/tabulator/tabulator_midnight.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
+  <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
+  <style>
+    /* screens.css lays out the ML dashboard's own top bar by position on a narrow screen and hides its
+       first tool (that page's "Project" label). This page's tools are its own: keep them all. */
+    @media (max-width: 759px) {
+      .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+    }
+    body { margin: 0; }
+    .shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    .topbar h1 { font-size: 17px; }
+    .selbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 8px 18px; border-bottom: 1px solid var(--hairline); font-size: 12.5px; }
+    .muted { color: var(--muted); }
+    .warn-text { color: var(--amber-300); }
+    .msg.err { margin: 8px 18px 0; padding: 9px 12px; border-radius: var(--r-sm); border: 1px solid color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); font-size: 12.5px; }
+    #table { margin: 0 18px 12px; }
+    .tabulator { margin: 10px 0 0; }
+    kbd { font: 11px ui-monospace, Consolas, monospace; padding: 1px 5px; border: 1px solid var(--hairline-2); border-radius: 4px; background: var(--sunk); color: var(--white); }
+    .origin-filled { color: var(--muted); }
+    .origin-cleaned { color: var(--cyan-300); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="heading"><h1 id="pageTitle">Seconds table</h1><div class="sub" id="pageSub"></div></div>
+      <div class="tools"><button class="btn sm" type="button" id="toMap"><i class="bi bi-map"></i> Show the map window</button></div>
+    </header>
+    <div>
+      <div class="msg err" id="error" hidden></div>
+      <div class="selbar" id="bar"></div>
+    </div>
+    <div id="table"></div>
+  </div>
+
+  <script>
+  'use strict';
+  const API = '/api/v2/positional';
+  const diveId = Number(new URLSearchParams(location.search).get('dive'));
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clock = (second) => new Date((second + 946684800) * 1000).toISOString().replace('T', ' ').slice(0, 19);
+  const fixed = (n) => (c) => (c.getValue() === null || c.getValue() === undefined ? '' : Number(c.getValue()).toFixed(n));
+
+  async function api(path) {
+    const r = await fetch(`${API}/${path}`, { credentials: 'same-origin' });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first, in the dashboard.');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  const showError = (e) => { $('error').textContent = e ? e.message : ''; $('error').hidden = !e; };
+
+  const channel = new BroadcastChannel('marp-cleaning');
+  const me = Math.random().toString(36).slice(2);
+  let table = null; let view = null;
+  // While a selection from the map is being applied, the table's own selection events are not echoed back.
+  let applying = false;
+
+  function segmentAt(second) { return view.segments.find((g) => second >= g.start && second <= g.end) || null; }
+
+  function renderBar() {
+    const n = table ? table.getSelectedData().length : 0;
+    $('bar').innerHTML = n
+      ? `<b>${n} second${n === 1 ? '' : 's'} selected.</b> <span class="muted">Check the straight line that will replace ${n === 1 ? 'it' : 'them'} on the map, and confirm there.</span>`
+      : `<span class="muted">Click a row to select it, <kbd>Ctrl</kbd>-click to add rows, <kbd>Shift</kbd>-click for every row between. Selecting here selects on the map. Filter a column from its header.</span>`;
+  }
+
+  function rows() {
+    return view.track.map((r) => {
+      const seg = segmentAt(r.second);
+      return { ...r, at: clock(r.second), line: r.line || '', part: seg ? seg.type : '' };
+    });
+  }
+
+  function build() {
+    table = new Tabulator('#table', {
+      data: rows(), index: 'second', layout: 'fitColumns', height: '100%', selectableRows: true, selectableRowsRangeMode: 'click',
+      placeholder: 'This dive has no positions.',
+      columns: [
+        { title: 'Time (UTC)', field: 'at', width: 170, headerFilter: 'input' },
+        { title: 'Line', field: 'line', width: 90, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } },
+        { title: 'Stop, pull, off', field: 'part', width: 120, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } },
+        { title: 'How it was made', field: 'origin', width: 140, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true },
+          formatter: (c) => `<span class="origin-${esc(c.getValue())}">${esc({ measured: 'measured', filled: 'filled in', cleaned: 'cleaned' }[c.getValue()] || c.getValue())}</span>` },
+        { title: 'Moved (m)', field: 'moved', hozAlign: 'right', sorter: 'number', width: 110, formatter: fixed(2) },
+        { title: 'Heading', field: 'heading', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(0) },
+        { title: 'Depth (m)', field: 'depth', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(1) },
+        { title: 'Latitude', field: 'lat', hozAlign: 'right', sorter: 'number', formatter: fixed(6) },
+        { title: 'Longitude', field: 'lon', hozAlign: 'right', sorter: 'number', formatter: fixed(6) },
+        { title: 'Power (V)', field: 'power', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(0) },
+        { title: 'ROV error', field: 'error', headerFilter: 'input', minWidth: 160, formatter: 'plaintext', tooltip: true },
+      ],
+    });
+    table.on('rowSelectionChanged', (data) => {
+      renderBar();
+      if (applying) return;
+      channel.postMessage({ type: 'select', diveId, seconds: data.map((r) => r.second), from: me });
+    });
+    // Double-clicking a row moves the map to that second.
+    table.on('rowDblClick', (e, row) => channel.postMessage({ type: 'focus', diveId, second: row.getData().second, from: me }));
+    table.on('tableBuilt', () => { renderBar(); channel.postMessage({ type: 'hello', diveId, from: me }); });
+  }
+
+  function applySelection(seconds) {
+    if (!table) return;
+    applying = true;
+    try {
+      table.deselectRow();
+      if (seconds.length) {
+        table.selectRow(seconds.filter((s) => table.getRow(s)));
+        const first = table.getRow(Math.min(...seconds));
+        if (first) first.scrollTo('center', false).catch(() => {});
+      }
+    } finally { applying = false; }
+    renderBar();
+  }
+
+  async function load() {
+    view = await api(`dives/${diveId}/cleaning`);
+    document.title = `MARP Seconds · dive ${view.dive}`;
+    $('pageTitle').textContent = `Seconds of dive ${view.dive}`;
+    $('pageSub').textContent = `${view.project} · ${view.track.length.toLocaleString()} seconds`;
+    if (table) { await table.replaceData(rows()); renderBar(); } else build();
+  }
+
+  channel.onmessage = (e) => {
+    const m = e.data; if (!m || m.from === me || m.diveId !== diveId) return;
+    if (m.type === 'select') applySelection(m.seconds);
+    if (m.type === 'changed') load().catch(showError);
+  };
+  // The map window has the same name it was opened with from the Cleaning step.
+  $('toMap').onclick = () => { if (window.opener && !window.opener.closed) window.opener.focus(); else window.open(`/apps/dashboard/positional-clean.html?dive=${diveId}`, 'marp-cleaning-map'); };
+
+  if (!Number.isInteger(diveId) || diveId < 1) showError(new Error('Open this window from the cleaning map.'));
+  else load().catch(showError);
+  </script>
+</body>
+</html>

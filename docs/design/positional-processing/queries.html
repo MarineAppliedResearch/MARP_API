@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mockup · Positional processing · Queries and fixes</title>
+  <!-- A design mockup for #405 (usability review, 2026-12-22). Static: made-up numbers, no data.
+       R8/R8a as one page: saved queries built in a designer like Access's. A look-up changes nothing;
+       a fix is a look-up plus an action, run again on every processing; a check expects an answer. -->
+  <link rel="stylesheet" href="../../../frontend/shared/assets/css/tokens.css">
+  <link rel="stylesheet" href="../../../frontend/apps/ml-dashboard/screens.css">
+  <link rel="stylesheet" href="../../../frontend/shared/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <style>
+    .content { max-width: 1440px; }
+    .muted { color: var(--muted); } .small { font-size: 12px; } .w { color: var(--white); }
+    .layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; align-items: start; }
+    /* The saved queries: fixes in the order they run, then look-ups, then checks. */
+    .qlist h3 { margin: 12px 0 6px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+    .qlist h3:first-child { margin-top: 0; }
+    .q { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: start; padding: 7px 8px; border-radius: var(--r-sm); font-size: 12.5px; cursor: pointer; }
+    .q:hover { background: color-mix(in srgb, var(--cyan-300) 6%, transparent); }
+    .q.on { background: linear-gradient(90deg, rgba(20,126,232,.28), rgba(20,126,232,.04)); outline: 1px solid rgba(45,156,255,.32); }
+    .q .sub { display: block; color: var(--muted); font-size: 11px; }
+    .q .grip { color: var(--faint); }
+    .q .k { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+    /* The designer, top to bottom, as Access lays it out: what to look in, the grid, then what to do. */
+    .step { display: grid; grid-template-columns: 26px 1fr; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--line); }
+    .step:first-child { border-top: 0; }
+    .step .stepn { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--hairline-2); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+    .step h4 { margin: 2px 0 8px; font-size: 13px; color: var(--white); font-weight: 600; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; }
+    .row .sel, .row .inp { width: auto; }
+    /* The query grid: one column per field, rows for what Access asks of each. */
+    .qbe { border-collapse: collapse; font-size: 12px; width: 100%; }
+    .qbe th { text-align: left; color: var(--muted); font-weight: 500; padding: 5px 8px; width: 90px; background: var(--sunk); border: 1px solid var(--hairline); }
+    .qbe td { padding: 4px 6px; border: 1px solid var(--hairline); min-width: 150px; }
+    .qbe td .inp, .qbe td .sel { width: 100%; font-size: 12px; padding: 3px 6px; }
+    .qbe td.add { min-width: 60px; text-align: center; color: var(--cyan-300); }
+    .chip { display: inline-block; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--hairline-2); font-size: 11px; color: var(--muted); }
+    .actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .act { padding: 9px 10px; border: 1px solid var(--hairline-2); border-radius: var(--r-sm); font-size: 12px; cursor: pointer; background: var(--card-flat); }
+    .act b { display: block; color: var(--white); font-size: 12.5px; margin-bottom: 2px; }
+    .act.on { outline: 2px solid var(--blue-500); outline-offset: -2px; }
+    .act span { color: var(--muted); }
+    .then { margin-top: 10px; padding: 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); }
+    /* The answer: how many, where in time, and the rows themselves, before and after. */
+    .result-hd { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .strip { position: relative; height: 18px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--hairline); margin: 8px 0 2px; }
+    .strip span { position: absolute; top: 0; bottom: 0; background: var(--amber-300); opacity: .8; }
+    .ticks { display: flex; justify-content: space-between; color: var(--faint); font-size: 10.5px; }
+    .tbl .was { color: var(--muted); text-decoration: line-through; }
+    .tbl .now { color: var(--amber-300); }
+    .foot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+    .foot .inp { flex: 1; min-width: 260px; }
+    .safe { font-size: 11.5px; color: var(--faint); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><img class="wordmark" src="../../../frontend/shared/assets/images/marp-logo-compact.png" alt="MARP"></div>
+      <div class="rail-sec">Positional processing</div>
+      <nav class="rail-nav">
+        <a href="#"><i class="bi bi-grid"></i> Cruise overview</a>
+        <a href="#"><i class="bi bi-table"></i> Tables</a>
+        <a href="#"><i class="bi bi-upload"></i> Files</a>
+        <a href="#"><i class="bi bi-columns-gap"></i> Read</a>
+        <a href="#" aria-current="page"><i class="bi bi-funnel"></i> Queries and fixes</a>
+        <a href="#"><i class="bi bi-gear"></i> Process</a>
+        <a href="#"><i class="bi bi-brush"></i> Clean</a>
+        <a href="#"><i class="bi bi-check2-square"></i> Check</a>
+      </nav>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="heading"><h1>Queries and fixes</h1><div class="sub">CAMPA 2025 · saved for this cruise only</div></div>
+        <div class="tools"><button class="btn sm primary"><i class="bi bi-plus-lg"></i> New query</button><button class="btn sm"><i class="bi bi-question-circle"></i> Help</button></div>
+      </header>
+      <main class="content">
+        <div class="layout">
+
+          <!-- Saved queries. Fixes run in this order on every processing; drag to reorder. -->
+          <section class="panel"><div class="panel-bd qlist">
+            <h3>Fixes · run in this order</h3>
+            <div class="q"><i class="bi bi-grip-vertical grip"></i><span>1 · SM clock an hour ahead<span class="sub">Dive1.out · shift time −1 h</span></span><span class="k">17,000</span></div>
+            <div class="q"><i class="bi bi-grip-vertical grip"></i><span>2 · SM clock an hour ahead<span class="sub">Dive2.out · shift time −1 h</span></span><span class="k">15,000</span></div>
+            <div class="q on"><i class="bi bi-grip-vertical grip"></i><span>3 · Compass stuck after the snag<span class="sub">Dive 11 · mark bad, fill</span></span><span class="k">160</span></div>
+            <div class="q"><i class="bi bi-grip-vertical grip"></i><span>4 · Heading 30° out on dive 24<span class="sub">Dive 24 · heading + 30, wrap at 360</span></span><span class="k">9,112</span></div>
+            <h3>Look-ups · change nothing</h3>
+            <div class="q"><i class="bi bi-search"></i><span>Forward range 0, per line<span class="sub">Processed seconds · totals by line</span></span><span class="k">132 rows</span></div>
+            <div class="q"><i class="bi bi-search"></i><span>Repeated tracking fixes<span class="sub">Tracking fixes · unchanged for 5 s</span></span><span class="k">2,410</span></div>
+            <h3>Checks · after every processing</h3>
+            <div class="q"><i class="bi bi-check2-square"></i><span>No line under 300 m<span class="sub">expects no rows</span></span><span class="k" style="color:var(--green-400)">passes</span></div>
+            <div class="q"><i class="bi bi-check2-square"></i><span>No second without depth<span class="sub">expects no rows</span></span><span class="k" style="color:var(--amber-300)">14 rows</span></div>
+          </div></section>
+
+          <!-- The designer. -->
+          <section class="panel">
+            <header class="panel-hd"><h2>3 · Compass stuck after the snag</h2>
+              <span class="small muted">by Isaac Travers · 22 Dec · <a href="#">2 earlier versions</a></span></header>
+
+            <div class="step"><span class="stepn">1</span><div>
+              <h4>Look in</h4>
+              <div class="row">
+                <select class="sel"><option>Sensor readings (OSD)</option><option>Tracking fixes (SM)</option><option>Tracking fixes (Hypack raw)</option><option>Processed seconds</option><option>Lines</option><option>Stops, pulls and offs</option></select>
+                <span>on</span><select class="sel"><option>dive 11</option><option>the whole cruise</option><option>one file…</option></select>
+                <span>from</span><input class="inp" value="16:40:00" style="width:90px"><span>to</span><input class="inp" value="17:05:00" style="width:90px">
+                <span class="chip"><i class="bi bi-plus"></i> join another table</span>
+              </div>
+            </div></div>
+
+            <div class="step"><span class="stepn">2</span><div>
+              <h4>Which rows</h4>
+              <table class="qbe">
+                <tr><th>Field</th><td><select class="sel"><option>Heading</option></select></td><td><select class="sel"><option>Depth</option></select></td><td><select class="sel"><option>Time</option></select></td><td class="add"><i class="bi bi-plus-lg"></i></td></tr>
+                <tr><th>Show</th><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td><td></td></tr>
+                <tr><th>Sort</th><td></td><td></td><td><select class="sel"><option>first to last</option></select></td><td></td></tr>
+                <tr><th>Total</th><td><select class="sel"><option>—</option><option>count per line</option><option>average per dive</option></select></td><td></td><td></td><td></td></tr>
+                <tr><th>Criteria</th><td><input class="inp" value="unchanged for ≥ 10 s"></td><td><input class="inp" value="changing"></td><td></td><td></td></tr>
+                <tr><th>or</th><td><input class="inp" value="outside 0 – 360"></td><td></td><td></td><td></td></tr>
+              </table>
+              <div class="small muted" style="margin-top:6px">Criteria can compare with the readings either side: <span class="chip">changes by more than</span> <span class="chip">unchanged for</span> <span class="chip">jumps more than … per second</span> <span class="chip">differs from the SM compass by</span></div>
+            </div></div>
+
+            <div class="step"><span class="stepn">3</span><div>
+              <h4>Then</h4>
+              <div class="actions">
+                <div class="act"><b><i class="bi bi-search"></i> Just look</b><span>A look-up; changes nothing</span></div>
+                <div class="act on"><b><i class="bi bi-eraser"></i> Mark bad and fill</b><span>Interpolate, hold, or smooth</span></div>
+                <div class="act"><b><i class="bi bi-calculator"></i> Set a column</b><span>To a formula: heading + 30</span></div>
+                <div class="act"><b><i class="bi bi-clock-history"></i> Shift the time</b><span>A clock that was off</span></div>
+                <div class="act"><b><i class="bi bi-arrow-left-right"></i> Use another source</b><span>SM, OSD or Hypack here</span></div>
+                <div class="act"><b><i class="bi bi-file-earmark-arrow-up"></i> Replace from a file</b><span>A stretch rebuilt elsewhere</span></div>
+                <div class="act"><b><i class="bi bi-scissors"></i> Delete rows</b><span>Crop the start or end</span></div>
+                <div class="act"><b><i class="bi bi-check2-square"></i> Expect no rows</b><span>A check after processing</span></div>
+              </div>
+              <div class="then row"><span>Mark</span><select class="sel"><option>Heading</option></select><span>bad, and fill it with</span>
+                <select class="sel"><option>a straight line between good readings</option><option>the last good value</option><option>the SM compass at the same second</option></select></div>
+            </div></div>
+
+            <div class="step"><span class="stepn">4</span><div>
+              <div class="result-hd"><h4 style="margin:0">What it finds now <span class="muted" style="font-weight:400">· 160 readings in 4 stretches, on dive 11</span></h4>
+                <div class="seg"><button class="on">Before and after</button><button>On the map</button><button>Per line</button></div></div>
+              <div class="strip"><span style="left:18%;width:4%"></span><span style="left:27%;width:1.5%"></span><span style="left:52%;width:6%"></span><span style="left:71%;width:2%"></span></div>
+              <div class="ticks"><span>16:40</span><span>16:45</span><span>16:50</span><span>16:55</span><span>17:00</span><span>17:05</span></div>
+              <div class="tblwrap" style="margin-top:8px;max-height:200px;overflow:auto">
+                <table class="tbl"><thead><tr><th>File</th><th class="num">Line</th><th>Time</th><th class="num">Heading</th><th class="num">Depth</th></tr></thead><tbody>
+                  <tr><td>06_20_2024.txt</td><td class="num">6,101</td><td>16:43:21</td><td class="num"><span class="was">212</span> <span class="now">214.6</span></td><td class="num">48.2</td></tr>
+                  <tr><td>06_20_2024.txt</td><td class="num">6,102</td><td>16:43:22</td><td class="num"><span class="was">212</span> <span class="now">217.1</span></td><td class="num">48.4</td></tr>
+                  <tr><td>06_20_2024.txt</td><td class="num">6,103</td><td>16:43:23</td><td class="num"><span class="was">212</span> <span class="now">219.7</span></td><td class="num">48.5</td></tr>
+                  <tr><td>06_20_2024.txt</td><td class="num">6,104</td><td>16:43:24</td><td class="num"><span class="was">212</span> <span class="now">222.3</span></td><td class="num">48.5</td></tr>
+                </tbody></table>
+              </div>
+            </div></div>
+
+            <div class="foot">
+              <input class="inp" placeholder="Why this changed (kept with the version)" value="Compass froze after the snag at 16:42; heading from the video">
+              <button class="btn sm">Run it now</button>
+              <button class="btn primary sm"><i class="bi bi-save"></i> Save as a new version</button>
+              <span class="safe"><i class="bi bi-shield-check"></i> Runs inside this cruise only, from the list of fields and tests above. The files and readings never change; it is applied again every time the dive is processed, and each run records what it changed.</span>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

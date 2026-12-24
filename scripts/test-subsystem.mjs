@@ -300,6 +300,46 @@ const SUBSYSTEMS = {
             'position-query',
             'position-live',
             'map-tile-cache',
+            // #405: positional processing -- reading raw ROV files with a biologist's column
+            // mapping, and storing the readings.
+            'positional-read',
+            'positional-read-store',
+            // #405: one dive's processing -- 5.8's steps, and the three its author decided to fix.
+            'positional-process',
+            // #405: fix steps -- a cruise's recorded fixes, applied in order on every run (R8).
+            'positional-fixes',
+            // #405: distance moved, screen widths and areas, backsides -- worked out on request.
+            'positional-derived',
+            // #405: the manual's QA/QC checklist, run on a processed dive.
+            'positional-qa',
+            'positional-clean',
+            // #405: the Process page's stage checks, and the dive tables (past midnight).
+            'positional-stages',
+            'positional-tables',
+            // #405: saved queries -- criteria as in Access, totals, and the fixes built from them.
+            'positional-queries',
+            // #405: places to look -- compass, altimeter and video against the track (R19).
+            'positional-marks',
+            // #405: the ROV's motion read from its forward camera (R19).
+            'positional-motion',
+            // #405: a dive's video found on Jellyfin by its name, never a stored item id.
+            'positional-video-lookup',
+            // #405: the Read step -- files grouped by shape, and a mapping tried before anything is stored.
+            'positional-read-preview',
+            // #405: formula fixes -- the language, applying one, and the check as it is typed.
+            'positional-formula',
+            // #405: which sensor readings a dive is processed with -- Hypack fills days with no OSD file.
+            'positional-sensor-sources',
+            // #405: the UTM zone a cruise's Hypack files state.
+            'positional-utm-zone',
+            // #405: a fix for some dives only makes those dives need a run.
+            'positional-needs-a-run',
+            // #405: raw files recognised by what is in them; anything else left out.
+            'positional-file-kinds',
+            'positional-compass-to-track',
+            'positional-fill-bends',
+            // #405: a dive's recordings found on the video server by name and added with their clocks.
+            'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.
             'project-aliases',
             // #152: the public entry pages, read off disk. Here rather than in
@@ -311,6 +351,9 @@ const SUBSYSTEMS = {
             // template, read off disk. Same reasoning as `landing-copy` -- an
             // invariant about what the repository contains.
             'docs-branding',
+            // MARP works offline: no page loads a library, data or tiles from the internet;
+            // everything is in frontend/shared/vendor and /data, read off disk.
+            'offline-assets',
             // #151: the legacy dashboard's shell -- its palette, its logo and the shared
             // account menu, read off disk. Here for the same reason as the two above, and
             // deliberately small: that application is being redesigned, so it has an

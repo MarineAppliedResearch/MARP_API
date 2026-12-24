@@ -8,16 +8,16 @@
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/account-menu.css">
   <script src="/assets/js/account-menu.js" defer></script>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <link href="/shared/vendor/bootstrap/bootstrap.min.css" rel="stylesheet"/>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
   <!-- Leaflet for map -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css"/>
   <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
+  <script src="/shared/vendor/chart.js/chart.umd.js"></script>
+  <script src="/shared/vendor/chartjs-adapter-date-fns/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="/shared/vendor/chartjs-plugin-datalabels/chartjs-plugin-datalabels.min.js"></script>
   <!-- Leaflet JS -->
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
   <style>
     /* The MARP palette, through the names this page already routes every colour through
        (#151). Nothing else in this block changed and no rule below it moved: the redesign
@@ -120,6 +120,7 @@
       <a class="btn btn-outline-primary btn-sm" href="/apps/dashboard/user-activity.html">User Activity</a>
       <a class="btn btn-outline-primary btn-sm" href="/apps/dashboard/user-hours.html">User Hours</a>
       <a class="btn btn-outline-primary btn-sm" href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a>
+      <a class="btn btn-outline-primary btn-sm" href="/apps/dashboard/positional.html"><i class="bi bi-signpost-split"></i> Positional processing</a>
       <a class="btn btn-outline-primary btn-sm" href="/api-docs">API Docs</a>
       <a class="btn btn-outline-primary btn-sm" href="/developer-docs/">Developer Docs</a>
       <!-- Hidden by default; shown only if the current session has the admin permission (see script below). -->
@@ -200,7 +201,7 @@
   </main>
 
   <!-- Bootstrap JS -->
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="/shared/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 
   <script>
     Chart.register(ChartDataLabels);
@@ -295,7 +296,8 @@
 
     function buildMap(){
       const map=L.map('map',{scrollWheelZoom:false}).setView([36.6,-122],6);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap'}).addTo(map);
+      // Through MARP's tile cache, as the Dive map's tiles are: MARP fetches nothing for a page from the internet.
+      L.tileLayer('/api/v2/position/tiles/osm/{z}/{x}/{y}',{attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(map);
       [[34.01,-119.36,'Anacapa'],[38.31,-123.06,'Bodega'],[36.52,-121.94,'Carmel'],[36.51,-121.94,'Lobos'],[40.77,-124.22,'Humboldt']]
         .forEach(([lat,lon,site])=>{
           L.circleMarker([lat,lon],{radius:8,color:'#0ea5e9',fillColor:'#0ea5e9',fillOpacity:.6})

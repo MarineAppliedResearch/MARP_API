@@ -10401,6 +10401,1188 @@
         }
       }
     },
+    "/v2/positional/projects": {
+      "get": {
+        "summary": "Projects to process",
+        "description": "Every project, with whether it already has positions from an import (those are not processed again). Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Projects to process"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Start a new cruise",
+        "description": "Creates a project by name, for a cruise that has not been processed yet. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Start a new cruise"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/vehicles": {
+      "get": {
+        "summary": "ROVs and their versions",
+        "description": "Each vehicle with its versions' screen-width constants and the date each took effect. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "ROVs and their versions"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}": {
+      "get": {
+        "summary": "A project's positional processing",
+        "description": "Its setup, dives, lines, stops, uploaded files, corrections and each dive's last run: everything the dashboard's steps show. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A project's positional processing"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/setup": {
+      "put": {
+        "summary": "Set a project up",
+        "description": "The ROV and the UTM zone its positions are recorded in. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Set a project up"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/tables/{kind}": {
+      "post": {
+        "summary": "Paste or upload a dive, line or stop table",
+        "description": "Rows as CSV, or pasted from a spreadsheet (tab-separated), in `text`. Column names are matched loosely. Nothing is saved when any row cannot be read; `problems` says which and why. A row ending before it starts on the same date is listed in `pastMidnight`; sending again with `pastMidnight: true` moves those ends to the next day and notes it on the row. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paste or upload a dive, line or stop table"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/rows/{kind}": {
+      "post": {
+        "summary": "Add one dive, line or stop",
+        "description": "One row typed on the page: dive, line, type, startDate, startTime, endDate, endTime, notes. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Add one dive, line or stop"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/rows/{kind}/{rowId}": {
+      "put": {
+        "summary": "Change one dive, line or stop",
+        "description": "Changed in place, so a dive keeps its positions. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Change one dive, line or stop"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete one dive, line or stop",
+        "description": "A dive with positions, or a line with video sessions linked, is refused. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Delete one dive, line or stop"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/files": {
+      "post": {
+        "summary": "Upload raw files",
+        "description": "Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from its name unless `kind` says otherwise. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Upload raw files"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/files/{fileId}/lines": {
+      "get": {
+        "summary": "Look through a raw file",
+        "description": "`from` (first line, default 1), `count` (up to 1000, default 200) and `find` (jump to the first line from `from` containing this text). Each line as it is in the file, its fields numbered, and what MARP read from it if the file has been read. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Look through a raw file"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/files/{fileId}/sample": {
+      "get": {
+        "summary": "A file's first lines, fields numbered",
+        "description": "What the mapping screen shows: the first data lines and the first one split into numbered fields. For Hypack raw, its device list and a sample OSD sentence. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A file's first lines, fields numbered"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/layouts/default": {
+      "post": {
+        "summary": "The starting column mapping",
+        "description": "From a 5.8 header config file's text in `headerText`, or 5.8's own when there is none. `kind` is osd, sm or hypack. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "The starting column mapping"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/vehicles/{vehicleId}/layouts": {
+      "get": {
+        "summary": "A ROV's saved column mappings",
+        "description": "Newest first, to reuse on the next cruise. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A ROV's saved column mappings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/layouts": {
+      "post": {
+        "summary": "Save a column mapping",
+        "description": "vehicleId, kind, name and fields. A mapping that cannot be used is not saved; `problems` says why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Save a column mapping"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/shapes": {
+      "get": {
+        "summary": "A cruise's files grouped by the shape of their lines",
+        "description": "One group per kind of file and number of fields on its lines, each read with its own mapping: its files, how many are read, and the mappings they were read with. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's files grouped by the shape of their lines"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/files/preview": {
+      "post": {
+        "summary": "Read files with a mapping, storing nothing",
+        "description": "`fileIds`, `kind` (sm or osd) and `fields` (`{fieldCount, fields: {reading: field number}}`). Figures for each reading, the problems each kind of line has, whether time goes forward, and the first lines as MARP would read them. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read files with a mapping, storing nothing"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/files/read": {
+      "post": {
+        "summary": "Read files with a column mapping",
+        "description": "Each file in `fileIds` is read with `layoutId`, replacing its earlier readings. Each file's result: how many readings were stored, and its problems in plain words. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read files with a column mapping"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/corrections": {
+      "post": {
+        "summary": "Record a correction",
+        "description": "A clock shift for a file or a dive (fileId or diveId, timeOffsetSeconds) with the reason, recorded as a time_offset fix step. The readings stay as recorded; processing applies it. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Record a correction"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/corrections/{correctionId}/withdraw": {
+      "post": {
+        "summary": "Withdraw a correction",
+        "description": "It stops applying from the next run; the record of it stays, with who withdrew it and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdraw a correction"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/fix-steps": {
+      "get": {
+        "summary": "A cruise's fix steps",
+        "description": "In order. `all=true` adds every earlier version and withdrawn step, for the record. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's fix steps"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a fix step",
+        "description": "At the end of the cruise's list: `kind` (time_offset), `scope` ({} the whole cruise, {diveIds}, or {fileId}), `definition` (time_offset: {seconds}) and `reason`. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Add a fix step"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/fix-steps/{stepId}/edit": {
+      "post": {
+        "summary": "Edit a fix step",
+        "description": "A new version takes its place, with the `reason` for the change; the old version is kept. Give `scope` and/or `definition`. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Edit a fix step"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/fix-steps/{stepId}/withdraw": {
+      "post": {
+        "summary": "Withdraw a fix step",
+        "description": "It stops applying from the next run; the record of it stays, with who withdrew it and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdraw a fix step"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/fix-steps/{stepId}/changes": {
+      "get": {
+        "summary": "What a fix step changes on a dive",
+        "description": "Worked out again from the stored readings and the steps in force: each reading the step changed, the column, and the value before and after. Up to `limit` (500) are listed; `total` counts them all. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "What a fix step changes on a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/process": {
+      "post": {
+        "summary": "Process a dive",
+        "description": "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd (default) or hypack. A dive with imported positions is refused. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Process a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/qa": {
+      "get": {
+        "summary": "A dive's QA/QC findings",
+        "description": "The manual's checks on the dive's current positions, each a plain sentence. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A dive's QA/QC findings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/qa": {
+      "get": {
+        "summary": "A whole cruise's QA/QC findings",
+        "description": "Every dive's checks at once, so problems can be found without opening each dive. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A whole cruise's QA/QC findings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaning": {
+      "get": {
+        "summary": "A dive's track for cleaning",
+        "description": "One row per second (time, position, heading, depth, how it was made, distance from the second before, line), with the lines, stops and pulls, and the cleaning decisions -- each saying whether an earlier step changed since it was made. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A dive's track for cleaning"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Remove seconds as tracking errors",
+        "description": "`seconds` and an optional `reason`. Records one decision covering every stretch, then processes the dive again with it. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Remove seconds as tracking errors"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/seconds/{second}": {
+      "get": {
+        "summary": "Everything about one second of a dive",
+        "description": "`second`: seconds since 2000-01-01 UTC. The processed row, its line and any stop, pull or off, any cleaning covering it, and the raw readings within two seconds of it that it was made from, each with its file and line number, as the fix steps left it, naming any column a fix changed. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Everything about one second of a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/ship": {
+      "get": {
+        "summary": "The ship's track during a dive",
+        "description": "From the SM logs' ship GPS columns, where the column mapping names them, inside the dive's window and with the fix steps in force: each second's latitude, longitude, heading, satellites and GPS mode. Empty when the files were read without them. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "The ship's track during a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/cleaning": {
+      "get": {
+        "summary": "A cruise's cleaning at a glance",
+        "description": "For each dive with cleaning in force, how many decisions need another look because an earlier step changed. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's cleaning at a glance"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/raw-fixes": {
+      "get": {
+        "summary": "A dive's raw tracking fixes",
+        "description": "The positions as the tracking recorded them inside the dive's times, from the source its last run used: before jumps are removed or anything is smoothed. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A dive's raw tracking fixes"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/video": {
+      "get": {
+        "summary": "The video at one second of a dive",
+        "description": "`second`: seconds since 2000-01-01 UTC, as the track's rows give them. Returns every video recording at that moment -- found by its recorded start and its length in the video server, since nothing links a video to a dive directly -- with how far into it the second is, and the address the player reaches the video server through. `message` says why when there is none. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "The video at one second of a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaning/preview": {
+      "post": {
+        "summary": "Preview removing seconds",
+        "description": "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Returns each stretch with the straight line that would replace it, its length and the furthest it moves the track. Nothing is stored. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview removing seconds"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaning/{decisionId}/withdraw": {
+      "post": {
+        "summary": "Undo a cleaning decision",
+        "description": "The decision is kept, with who undid it and why, and the dive is processed again without it. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Undo a cleaning decision"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaning/{decisionId}/check": {
+      "post": {
+        "summary": "Mark a cleaning decision still right",
+        "description": "After an earlier step changed, somebody looked again and it stands. Clears the flag until the next change. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Mark a cleaning decision still right"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaned": {
+      "post": {
+        "summary": "Mark a dive cleaned",
+        "description": "Somebody has been through the dive and says its cleaning is finished. An optional `note`. The mark is kept against the run on screen, so a later change to an earlier step shows it as needing another look. Marking again replaces the mark in force; the old one stays in the record. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Mark a dive cleaned"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/cleaned/withdraw": {
+      "post": {
+        "summary": "Take back a dive's cleaned mark",
+        "description": "An optional `reason`. The mark is kept, with who took it back and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Take back a dive's cleaned mark"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/process": {
+      "get": {
+        "summary": "Every dive against every stage",
+        "description": "For each dive: the latest run's stages (what each did, its check, a short value), who looked at which stage and whether anything changed since, and whether the dive needs running again and why. With the stage list, the check limits and the processing settings in force. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every dive against every stage"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/stages/{stage}/review": {
+      "post": {
+        "summary": "Say a stage is right",
+        "description": "An optional `note`. Recorded against the dive's current run; a later change to what went into the dive asks for another look. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Say a stage is right"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/settings": {
+      "get": {
+        "summary": "A cruise's processing settings",
+        "description": "Settings changed for the cruise, a dive or a stretch: in force, or with `all=true` every one, withdrawn included. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's processing settings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Change a processing setting",
+        "description": "`key` (outlierLimitM or smoothWindow), `value`, `scope` ({} the cruise, {diveIds}, optionally with from/to for a stretch) and `reason`. The dives it touches need running again. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Change a processing setting"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/settings/{settingId}/withdraw": {
+      "post": {
+        "summary": "Withdraw a processing setting",
+        "description": "An optional `reason`. The setting is kept, with who withdrew it and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdraw a processing setting"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries": {
+      "get": {
+        "summary": "A cruise's saved queries",
+        "description": "The tables a query can look in and their fields, the fix steps in order (every version), and the saved look-ups and checks (every version). Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A cruise's saved queries"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Save a query or a fix",
+        "description": "`kind` lookup or check (a saved query), or a fix kind (a fix step at the end of the list); `name`, `scope`, `query`, `action`, `reason`. `replaces` ({type: 'query'|'fix', id}) saves a new version; the old one stays in the record. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Save a query or a fix"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/run": {
+      "post": {
+        "summary": "Run a query",
+        "description": "`scope` ({} the cruise, {diveIds}, {fileId}, optionally from/to) and `query` ({table, basis: fixed|stored, fields: [{column, show, sort, total, criteria, or}]}). Criteria as in Access: > 5, between 1 and 10, is null, plus unchanged for 10, jumps over 3, changes by more than 30. Changes nothing. Returns the columns, rows (up to 2000), how many in all, and where in each dive they fall. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Run a query"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/preview": {
+      "post": {
+        "summary": "What a fix would change",
+        "description": "`kind` (time_offset, mark_bad, formula, delete), `scope`, `query`, `action` ({seconds} | {fill, mark} | {column, formula}) and optionally `stepId` when editing. Nothing is stored. Each changed value, before and after, as the fixes before it leave the readings. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "What a fix would change"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/{queryId}/withdraw": {
+      "post": {
+        "summary": "Withdraw a saved look-up or check",
+        "description": "A `reason`. It is kept, with who withdrew it and why. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Withdraw a saved look-up or check"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/queries/formula-check": {
+      "post": {
+        "summary": "Check a formula as it is typed",
+        "description": "`table` (position or sensors), `column` and `formula`. What saving it would say is wrong, as `problem`, or null. Nothing is run or stored. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Check a formula as it is typed"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/fix-steps/{stepId}/move": {
+      "post": {
+        "summary": "Move a fix step earlier or later",
+        "description": "`direction`: up (earlier) or down (later). Fixes run in this order on every processing. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Move a fix step earlier or later"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/video": {
+      "get": {
+        "summary": "Where reading the video stands, line by line",
+        "description": "Every line of every dive with its latest reading: not read, queued, reading, done, none (no forward video) or failed, with how many of its seconds are read. Processing a dive reads its unread lines in the background (R19). Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Where reading the video stands, line by line"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Read the video for lines, dives or the whole cruise",
+        "description": "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the video for lines, dives or the whole cruise"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/recordings": {
+      "get": {
+        "summary": "A dive's recordings",
+        "description": "Every recording MARP has a clock for inside the dive: its name, start, where the clock came from and who set it, and whether the video server has it. Each survey line with the share of it (0-1) a forward recording covers. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A dive's recordings"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a recording to a dive by hand",
+        "description": "`videoSource`: the file name, as the search gave it. `start` (UTC): when it started, for a name with no time, or to correct a clock; without it, the name's time is used and a clock MARP already has is kept. Refused when the start puts it outside the dive. Lines it covers are queued to be read again. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Add a recording to a dive by hand"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/recordings/find": {
+      "post": {
+        "summary": "Find a dive's recordings on the video server",
+        "description": "Searches the video server by the day in recordings' names. Each camera recording (`YYYYMMDD_HHMMSS_Camera.ext`) the dive falls in, and MARP has no clock for, is added with its name's clock, set by you; lines an added forward recording covers are queued to be read again. Processing a dive does the same. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Find a dive's recordings on the video server"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/recordings/search": {
+      "get": {
+        "summary": "Search the video server for a recording",
+        "description": "`q`: at least three letters of the file name. Each match with its length, the start its name suggests, and the clock MARP has for it, if any. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Search the video server for a recording"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/admin/positional-storage": {
+      "get": {
+        "summary": "Rotating storage for raw positional files",
+        "description": "How many cruises it keeps, where it is, and where the backup goes. Requires the `admin` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Rotating storage for raw positional files"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Change how many cruises rotating storage keeps",
+        "description": "Older cruises' files are removed from rotating storage at once; the backup keeps them. Requires the `admin` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Change how many cruises rotating storage keeps"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/sessions": {
       "get": {
         "summary": "Fetch all sessions",
