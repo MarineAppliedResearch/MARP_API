@@ -95,12 +95,47 @@ const NORTH_COAST_SITES = 'PSG1, PSG2, RR1, RR2, MC1, MC2, SL2, TM1, TM2';
 const CI_SIX = 'Blacksmith, Lingcod, Senorita, Kelp Bass, Pile Perch, California Sheephead';
 
 // How a preset first shows its rows on the page's table-or-figure builder; any can be changed there.
-const hide = (...keys) => keys.map((key) => ({ key, show: false }));
-const EFFORT_TOTALS = { type: 'table', sub: 'g0', grand: true, cols: [
-    ...hide('first', 'last', 'sites', 'usable_km', 'hours', 'speed', 'invert_transects'),
-    ...['dives', 'lines', 'km', 'ha', 'fish_transects'].map((key) => ({ key, total: 'sum' })),
-    { key: 'depth_min', total: 'min' }, { key: 'depth_mean', total: 'mean' }, { key: 'depth_max', total: 'max' }] };
-const HABITAT_BARS = { type: 'bar', x: 'g0', values: ['hard', 'mixed', 'soft'], labels: true, yTitle: '% of line' };
+const HABITAT_BARS = { type: 'bar', x: 'g0', values: ['hard', 'mixed', 'soft'], labels: true, yTitle: '% of line',
+    names: { '% hard': 'Hard', '% mixed': 'Mixed', '% soft': 'Soft' } };
+/** A table that lists these columns in this order, with these headings; every other column is hidden. */
+const cols = (list) => list.map(([key, label, extra = {}]) => ({ key, label, show: true, total: '', dp: '', pm: '', as: '', only: true, ...extra }));
+const SW_TABLE1 = { type: 'table', grand: true, grandLabel: 'Totals:', dp: 0, cols: cols([['g0', 'Cruise'], ['first', 'From'], ['last', 'To'],
+    ['sites', 'Total number of survey sites', { total: 'sum' }], ['lines', 'Total no. of survey lines completed', { total: 'sum' }],
+    ['km', 'Total km surveyed', { total: 'sum' }], ['depth_min', 'Min depth (m)', { total: 'min' }], ['depth_mean', 'Avg. depth (m)', { total: 'mean' }],
+    ['depth_max', 'Max depth (m)', { total: 'max' }]]) };
+const SW_TABLE2 = { type: 'table', grand: true, grandLabel: 'Averages:', dp: 0, cols: cols([['g0', 'Cruise'],
+    ...['rock', 'boulder', 'cobble', 'sand', 'mud'].map((k) => [`s_${k}`, k[0].toUpperCase() + k.slice(1), { total: 'mean' }])]) };
+const SW_COUNTS = (what) => ({ type: 'table', grand: true, grandLabel: 'Totals:', cols: cols([['g0', 'Cruise'], ['lines', 'Total no. of survey lines completed', { total: 'sum' }],
+    [what === 'fish' ? 'fish' : 'inverts', what === 'fish' ? 'Fish counted' : 'Invertebrates counted', { total: 'sum' }],
+    [what === 'fish' ? 'fish_taxa' : 'invert_taxa', `No. of ${what === 'fish' ? 'fish' : 'invertebrate'} taxa`],
+    [what === 'fish' ? 'fish_km' : 'inverts_km', `${what === 'fish' ? 'Fish' : 'Invertebrates'} per km`],
+    [what === 'fish' ? 'fish_pct' : 'inverts_pct', `% of total ${what === 'fish' ? 'fish' : 'invertebrates'}`, { dp: 0 }]]) });
+const NC_TABLE1 = { type: 'table', sub: 'g0', grand: true, totalLabel: 'Total:', grandLabel: 'Grand Totals:', cols: cols([['g0', 'Study Area'], ['g1', ''],
+    ['dives', 'No. of Dives', { total: 'sum' }], ['lines', 'No. of Transects', { total: 'sum' }], ['km', 'Total km', { total: 'sum' }],
+    ['ha', 'Total Area (ha)', { total: 'sum', dp: 1 }], ['fish', 'Count of Fish', { total: 'sum' }], ['inverts', 'Count of Inverts', { total: 'sum' }],
+    ['depth_max', 'Depth max', { dp: 0 }], ['depth_min', 'Depth min', { dp: 0 }], ['depth_mean', 'Depth avg', { dp: 0 }]]) };
+const NC_TABLE2 = { type: 'table', dp: 0, cols: cols([['taxon', 'Common Name'], ['counted', 'Total Count'], ['size_mean', 'Size avg (cm)'], ['size_max', 'Size max'],
+    ['size_min', 'Size min'], ['depth_mean', 'Depth avg (m)'], ['depth_max', 'Depth max'], ['depth_min', 'Depth min']]) };
+const NC_TEN = 'Black Rockfish, Blue/Deacon Rockfish, Canary Rockfish, Copper Rockfish, Kelp Greenling, Lingcod, Olive/Yellowtail Rockfish complex, Quillback Rockfish, Vermilion Rockfish, Yelloweye Rockfish';
+const NC_TABLE4 = { type: 'table', onlyCol: 'taxon', only: NC_TEN, sortCol: 'taxon', cols: cols([['taxon', 'Species'], ['counted', 'Total Observations'],
+    ['mean', 'Overall Mean Density (no. 100 m-2) ±SE', { pm: 'se', dp: 2 }], ['fo', 'FO (% of transects observed)', { dp: 0 }]]) };
+const NC_TABLE6 = { type: 'pivot', rows: 'taxon', across: 'g0', values: ['m_mean', 'r_mean'], agg: 'mean', rowTotal: true, dp: 1, onlyCol: 'taxon', only: NC_TEN,
+    names: { 'MPA mean (cm)': 'MPA', 'Reference mean (cm)': 'Reference', Total: 'Average' } };
+const NC_FIG5 = { type: 'bar', x: '__cols', values: ['s_rock', 's_boulder', 's_cobble', 's_sand', 's_mud'], panels: 'g0', perRow: 1, h: 200, w: 560,
+    yTitle: '% of line', xTitle: 'Substrate type', names: { '% rock': 'Rock', '% boulder': 'Boulder', '% cobble': 'Cobble', '% sand': 'Sand', '% mud': 'Mud' } };
+// The report left out depth bins with under 200 m² surveyed: a few fish there make a huge density.
+const NC_FIG27 = { type: 'bubble', x: 'depth', y: 'taxon', size: 'density', panels: 'g0', xTitle: 'Depth (m)', minCol: 'area', min: 200, onlyCol: 'taxon',
+    only: 'Black Rockfish, Blue/Deacon Rockfish, Canary Rockfish, Copper Rockfish, Olive/Yellowtail Rockfish complex, Quillback Rockfish, UI Sebastomus rockfish, Vermilion Rockfish, Yelloweye Rockfish, Lingcod, Kelp Greenling' };
+const SIZE_FIG = { type: 'bar', x: 'size', values: ['pct'], panels: 'g0', perRow: 1, h: 170, w: 520, yTitle: '% Frequency', xTitle: 'Size (cm)' };
+const CI_TABLE2 = { type: 'table', sortCol: 'taxon', cols: cols([['taxon', 'Common Name'], ['m_mean', 'SMR (no. per 100 m²)', { dp: 3 }], ['r_mean', 'Fished (no. per 100 m²)', { dp: 3 }]]),
+    onlyCol: 'taxon', only: 'Blacksmith, Lingcod, Senorita, Kelp Bass, Pile Perch, Gopher Rockfish, Copper Rockfish, Vermilion Rockfish, Blue/Deacon Rockfish, Olive/Yellowtail Rockfish complex, Treefish, UI Sebastomus rockfish, California Sheephead' };
+const CI_TABLE6 = { type: 'table', grand: true, grandLabel: 'Average', dp: 0, cols: cols([['g0', 'Site'],
+    ...['rock', 'boulder', 'cobble', 'sand'].map((k) => [`s_${k}`, k[0].toUpperCase() + k.slice(1), { total: 'mean' }]),
+    ...['hard', 'mixed', 'soft'].map((k) => [k, k[0].toUpperCase() + k.slice(1), { total: 'mean' }])]) };
+const KARPOV_12 = 'Blacksmith, Vermilion Rockfish, Copper Rockfish, Gopher Rockfish, California Sheephead, Treefish, Pile Perch, Lingcod, Senorita, Blue/Deacon Rockfish, Olive/Yellowtail Rockfish complex, UI Sebastomus rockfish';
+const KARPOV_FIG5 = { type: 'interval', y: 'taxon', value: 'rr', lo: 'rr_lo', hi: 'rr_hi', onlyCol: 'taxon', only: KARPOV_12, sortCol: 'rr', sortDir: 'desc',
+    xTitle: 'Density response ratio ln(MPA ÷ fished)' };
+const KARPOV_FIG4 = { type: 'line', x: 'depth', values: ['density'], panels: 'taxon', perRow: 4, h: 170, yTitle: 'Density (100 m-2)', onlyCol: 'taxon', only: KARPOV_12 };
 
 /**
  * The reports. `params` are the extra choices each takes; `presets` rerun a published table.
@@ -113,12 +148,12 @@ const REPORTS = {
             { name: 'Statewide 2014–16 · summary', projects: STATEWIDE, groupBy: [] },
             { name: 'North Coast 2017 · summary', projects: NORTH_COAST, groupBy: ['year'] },
         ] },
-    effort: { section: 'Survey', title: 'Survey effort', icon: 'bi-signpost-split', params: ['sideBy'],
-        about: 'Sites, lines, km, area, hours, transects and depth of the survey lines.',
+    effort: { section: 'Survey', title: 'Survey effort', icon: 'bi-signpost-split', params: ['sideBy', 'source'],
+        about: 'Sites, lines, km, area, hours, transects and depth of the survey lines, and the fish and invertebrates counted.',
         presets: [
-            { name: 'Statewide 2014–16 · Table 1', projects: STATEWIDE, groupBy: ['cruise'] },
-            { name: 'North Coast 2017 · Table 1', projects: NORTH_COAST, groupBy: ['sitegroup', 'side', 'mpa'], sideBy: 'track', view: EFFORT_TOTALS },
-            { name: 'North Coast 2025 · Table 1', projects: ['CAMPA 2025'], groupBy: ['sitegroup', 'side', 'mpa'], sites: NORTH_COAST_SITES, sideBy: 'track', view: EFFORT_TOTALS },
+            { name: 'Statewide 2014–16 · Table 1', projects: STATEWIDE, groupBy: ['cruise'], view: SW_TABLE1 },
+            { name: 'North Coast 2017 · Table 1', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], sideBy: 'track', source: 'people', view: NC_TABLE1 },
+            { name: 'North Coast Table 1 with 2025', projects: ['CAMPA 2025'], groupBy: ['sitegroup', 'side'], sites: NORTH_COAST_SITES, sideBy: 'track', source: 'reviewed', view: NC_TABLE1 },
             { name: 'North Coast: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year', 'sitegroup', 'side'], sites: NORTH_COAST_SITES, sideBy: 'track' },
             { name: 'Channel Islands 2008 · Table 4', projects: ['CIMPA 2008'], groupBy: ['site'] },
             { name: 'North Central Coast 2011 · effort', projects: NCC, groupBy: ['site'] },
@@ -126,7 +161,11 @@ const REPORTS = {
     history: { section: 'Survey', title: 'Survey history', icon: 'bi-grid-3x3', params: ['value', 'sideBy'],
         about: 'Sites (or MPAs) down the side, years across, with lines, km or transects.',
         presets: [
-            { name: 'Channel Islands 2008 · Table 1 / Appendix 1', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009', 'CIMPA 2014', 'CIMPA 2015'], groupBy: ['site'], value: 'km' },
+            { name: 'Channel Islands 2008 · Table 1', projects: CHANNEL_ISLANDS, groupBy: ['site'], value: 'km',
+                view: { type: 'table', grand: true, grandLabel: 'Totals', totals: 'sum', dp: 0, cols: [{ key: 'years', show: false }] } },
+            { name: 'Channel Islands Table 1 with every year since', projects: [...CHANNEL_ISLANDS_LATER, 'CAMPA 2026-A'], groupBy: ['site'], value: 'km',
+                sites: 'AI1, AI3, SCI-2, SMI-1, SMI-2, SRI-2, SRI-3, SRI-6, SRI-7, SRI-8',
+                view: { type: 'table', grand: true, grandLabel: 'Totals', totals: 'sum', dp: 0, cols: [{ key: 'years', show: false }] } },
             { name: 'Channel Islands 2008 · Table 9 (transects)', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009'], groupBy: ['site'], value: 'transects' },
             { name: 'Statewide · MPAs surveyed by year', projects: [...STATEWIDE, ...NORTH_COAST, ...NCC, ...CENTRAL], groupBy: ['mpa'], value: 'lines' },
         ] },
@@ -146,6 +185,10 @@ const REPORTS = {
         about: 'Hard, mixed and soft habitat, and the share of the line each substrate covered.',
         presets: [
             { name: 'Statewide 2014–16 · Figure 1', projects: STATEWIDE, groupBy: ['cruise'], view: HABITAT_BARS },
+            { name: 'Statewide 2014–16 · Table 2', projects: STATEWIDE, groupBy: ['cruise'], view: SW_TABLE2 },
+            { name: 'North Coast 2017 · Figure 5', projects: NORTH_COAST, groupBy: ['side'], sites: 'PSG1, PSG2', sideBy: 'track', view: NC_FIG5 },
+            { name: 'Channel Islands 2008 · Table 6', projects: ['CIMPA 2008'], groupBy: ['site'], view: CI_TABLE6 },
+            { name: 'Channel Islands Table 6 with CIMPA 2015', projects: ['CIMPA 2015'], groupBy: ['site'], sites: 'AI1, AI3, SCI-2, SMI-1, SMI-2, SRI-2, SRI-3, SRI-6, SRI-7, SRI-8', view: CI_TABLE6 },
             { name: 'North Coast 2017 · Figures 5–6', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], sideBy: 'track' },
             { name: 'Channel Islands 2008 · Tables 6–7', projects: ['CIMPA 2008'], groupBy: ['site'] },
             { name: 'Channel Islands habitat by year, 2005–2026', projects: [...CHANNEL_ISLANDS_LATER, 'CAMPA 2026-A'], groupBy: ['year'], sites: 'AI1, AI3, SCI-2, SMI-1, SMI-2, SRI-2, SRI-3, SRI-6, SRI-7, SRI-8' },
@@ -169,7 +212,7 @@ const REPORTS = {
     species: { section: 'Species', title: 'Species summary', icon: 'bi-list-ul', params: ['type', 'level', 'source'],
         about: 'Each taxon: how many, on how many lines, its size and its depth.',
         presets: [
-            { name: 'North Coast 2017 · Table 2 (fish)', projects: NORTH_COAST, groupBy: [], type: 'Fish', source: 'people' },
+            { name: 'North Coast 2017 · Table 2 (fish)', projects: NORTH_COAST, groupBy: [], type: 'Fish', source: 'people', view: NC_TABLE2 },
             { name: 'North Coast fish: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], type: 'Fish', sites: NORTH_COAST_SITES, source: 'people' },
             { name: 'North Coast 2017 · Table 3 (invertebrates)', projects: NORTH_COAST, groupBy: [], type: 'Invert', source: 'people' },
             { name: 'Statewide 2014–16 · appendix species tables', projects: STATEWIDE, groupBy: ['cruise'], type: 'Fish', source: 'people' },
@@ -177,10 +220,15 @@ const REPORTS = {
         ] },
     counts: { section: 'Species', title: 'Counts', icon: 'bi-123', params: ['source'],
         about: 'Fish and invertebrates counted, the taxa, and the count per kilometre of line.',
-        presets: [{ name: 'Statewide 2014–16 · Tables 3–4', projects: STATEWIDE, groupBy: ['cruise'], source: 'people' }] },
+        presets: [
+            { name: 'Statewide 2014–16 · Table 3 (fish)', projects: STATEWIDE, groupBy: ['cruise'], source: 'people', view: SW_COUNTS('fish') },
+            { name: 'Statewide 2014–16 · Table 4 (invertebrates)', projects: STATEWIDE, groupBy: ['cruise'], source: 'people', view: SW_COUNTS('inverts') },
+        ] },
     density: { section: 'Species', title: 'Density', icon: 'bi-grid-1x2', params: ['type', 'level', 'unit', 'minDensity', 'source', 'sideBy'],
         about: 'Mean density per 100 m², with SD, SE and the share of transects it was on.',
         presets: [
+            { name: 'North Coast 2017 · Table 4', projects: NORTH_COAST, groupBy: [], type: 'Fish', sideBy: 'track', source: 'people', view: NC_TABLE4 },
+            { name: 'North Coast Table 4 with 2025', projects: ['CAMPA 2025'], groupBy: [], type: 'Fish', sites: NORTH_COAST_SITES, sideBy: 'track', source: 'reviewed', view: NC_TABLE4 },
             { name: 'Channel Islands 2008 · Table 8', projects: ['CIMPA 2008'], groupBy: ['site'], type: 'Fish', minDensity: 0.05, source: 'people' },
             { name: 'North Coast 2017 · Appendix 3 (per site)', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], type: 'Fish', sideBy: 'track', source: 'people' },
             { name: 'North Coast 2017 · Figures 7 (groups)', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], type: 'Fish', level: 'group', sideBy: 'track', source: 'people' },
@@ -189,10 +237,11 @@ const REPORTS = {
     mpaRef: { section: 'MPA effects', title: 'MPA vs reference', icon: 'bi-shield-check', params: ['type', 'level', 'unit', 'minDensity', 'source', 'sideBy', 'c'],
         about: 'Density inside and outside, the ratio, ln(MPA/reference) with its 95% interval, and higher / similar / lower.',
         presets: [
-            { name: 'Channel Islands 2008 · Table 2 / symposium verdicts', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', minDensity: 0.05, sideBy: 'track', source: 'people', view: { type: 'table' } },
-            { name: 'Karpov et al. 2012 · Figure 5 (response ratios)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', minDensity: 0.05, sideBy: 'track', source: 'people' },
-            { name: 'Karpov Figure 5 with 2009–2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', minDensity: 0.05, sideBy: 'track', source: 'people' },
-            { name: 'North Coast 2017 · Table 4', projects: NORTH_COAST, groupBy: [], type: 'Fish', sideBy: 'track', source: 'people', view: { type: 'table' } },
+            { name: 'Channel Islands 2008 · Table 2', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', sideBy: 'track', source: 'people', view: CI_TABLE2 },
+            { name: 'Channel Islands · symposium verdicts', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', minDensity: 0.05, sideBy: 'track', source: 'people', view: { type: 'table' } },
+            { name: 'Karpov et al. 2012 · Figure 5 (response ratios)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', minDensity: 0.05, sideBy: 'track', source: 'people', view: KARPOV_FIG5 },
+            { name: 'Karpov Figure 5 with 2009–2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', minDensity: 0.05, sideBy: 'track', source: 'people', view: KARPOV_FIG5 },
+            { name: 'North Coast 2017 · MPA vs reference', projects: NORTH_COAST, groupBy: [], type: 'Fish', sideBy: 'track', source: 'people', view: { type: 'table' } },
             { name: 'North Coast 2017 · per MPA pair', projects: NORTH_COAST, groupBy: ['sitegroup'], type: 'Fish', sideBy: 'track', source: 'people' },
             { name: 'North Coast: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], type: 'Fish', sites: NORTH_COAST_SITES, minDensity: 0.05, sideBy: 'track', source: 'people' },
         ] },
@@ -201,13 +250,16 @@ const REPORTS = {
         presets: [
             { name: 'Channel Islands 2008 · Figure 25 (six finfish)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people' },
             { name: 'Figure 25 with 2009, 2014 and 2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people' },
+            { name: 'Channel Islands 2008 · Figures 12–13', projects: CHANNEL_ISLANDS, groupBy: ['site'], type: 'Fish', taxon: 'Blacksmith, Lingcod', sideBy: 'track', source: 'people',
+                view: { type: 'line', x: 'year', values: ['mean'], series: 'g0', panels: 'taxon', perRow: 1, h: 260, w: 700, yTitle: 'No. per 100 m²', xTitle: 'Year' } },
             { name: 'Channel Islands · density by site and year (Figs 12–24)', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009'], groupBy: ['site'], type: 'Fish', sideBy: 'track', source: 'people' },
         ] },
     depthDist: { section: 'Species', title: 'Density by depth', icon: 'bi-water', params: ['type', 'level', 'bin', 'source', 'sideBy'],
         about: 'Density in each depth bin, per taxon (the reports draw it as bubbles).',
         presets: [
             { name: 'Karpov et al. 2012 · Figure 4', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', bin: 10, source: 'people',
-                view: { type: 'line', x: 'depth', values: ['density'], panels: 'taxon', perRow: 4, h: 170, yTitle: 'Density (per 100 m²)', top: '' } },
+                view: KARPOV_FIG4 },
+            { name: 'North Coast 2017 · Figure 27', projects: NORTH_COAST, groupBy: ['side'], sites: 'PSG1, PSG2', type: 'Fish', bin: 10, sideBy: 'track', source: 'people', view: NC_FIG27 },
             { name: 'North Coast 2017 · Figures 27–32', projects: NORTH_COAST, groupBy: ['side'], type: 'Fish', bin: 10, sideBy: 'track', source: 'people' },
         ] },
     habitatUse: { section: 'Species', title: 'Species and habitat', icon: 'bi-diagram-3', params: ['type', 'level', 'source'],
@@ -225,16 +277,18 @@ const REPORTS = {
     sizeFreq: { section: 'Size', title: 'Size frequency', icon: 'bi-bar-chart', params: ['taxon', 'bin', 'l50', 'pool', 'source', 'sideBy'],
         about: 'Percent of fish in each size bin, MPA and reference, with the length at 50% maturity.',
         presets: [
-            { name: 'North Coast 2017 · Figure 36 (Copper)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Copper Rockfish', bin: 5, pool: true, sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 36 (Copper)', projects: NORTH_COAST, groupBy: ['sitegroup'], sites: '-SL2', taxon: 'Copper Rockfish', bin: 5, pool: true, sideBy: 'track', source: 'people', view: SIZE_FIG },
+            { name: 'Figure 36 with 2025', projects: ['CAMPA 2025'], groupBy: ['sitegroup'], sites: 'PSG1, PSG2, RR1, RR2, MC1, MC2, TM1, TM2', taxon: 'Copper Rockfish', bin: 5, pool: true, sideBy: 'track', source: 'reviewed', view: SIZE_FIG },
             { name: 'Copper: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], taxon: 'Copper Rockfish', bin: 5, sites: NORTH_COAST_SITES, sideBy: 'track', source: 'people' },
-            { name: 'North Coast 2017 · Figure 41 (Lingcod)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Lingcod', bin: 5, pool: true, sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 41 (Lingcod)', projects: NORTH_COAST, groupBy: ['sitegroup'], sites: '-SL2', taxon: 'Lingcod', bin: 5, pool: true, sideBy: 'track', source: 'people', view: SIZE_FIG },
             { name: 'Lingcod: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], taxon: 'Lingcod', bin: 5, sites: NORTH_COAST_SITES, sideBy: 'track', source: 'people' },
             { name: 'North Coast 2017 · Figure 35 (Canary)', projects: NORTH_COAST, groupBy: [], taxon: 'Canary Rockfish', bin: 5, sideBy: 'track', source: 'people' },
         ] },
     meanLength: { section: 'Size', title: 'Mean length', icon: 'bi-rulers', params: ['source', 'sideBy'],
         about: 'Mean length per taxon, MPA and reference, and the share at or over the length at maturity.',
         presets: [
-            { name: 'North Coast 2017 · Table 6', projects: NORTH_COAST, groupBy: [], sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Table 6', projects: NORTH_COAST, groupBy: ['sitegroup'], sites: '-SL2', sideBy: 'track', source: 'people', view: NC_TABLE6 },
+            { name: 'North Coast Table 6 with 2025', projects: ['CAMPA 2025'], groupBy: ['sitegroup'], sites: 'PSG1, PSG2, RR1, RR2, MC1, MC2, TM1, TM2', sideBy: 'track', source: 'reviewed', view: NC_TABLE6 },
             { name: 'Channel Islands · mean length by year', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009'], groupBy: ['year'], sideBy: 'track', source: 'people' },
         ] },
     biomass: { section: 'Size', title: 'Biomass', icon: 'bi-box', params: ['taxon', 'a', 'b', 'unit', 'source', 'sideBy'],
@@ -249,7 +303,8 @@ const REPORTS = {
     cluster: { section: 'Community', title: 'Community similarity', icon: 'bi-diagram-2', params: ['type', 'unit', 'source', 'sideBy'],
         about: 'Bray–Curtis similarity of the groups\' mean densities: a dendrogram and an ordination (PCoA).',
         presets: [
-            { name: 'North Coast 2017 · Figure 25', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], type: 'Fish', sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 25', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], sites: '-SL2', type: 'Fish', sideBy: 'track', source: 'people',
+                view: { type: 'tree', xTitle: 'Bray–Curtis dissimilarity' } },
             { name: 'Statewide 2014–16 · sites', projects: STATEWIDE, groupBy: ['site'], type: 'Fish', source: 'people' },
         ] },
     map: { section: 'Maps and lines', title: 'Map', icon: 'bi-map', params: ['taxon', 'type', 'source', 'sideBy'],
@@ -522,19 +577,24 @@ async function headline(p) {
 }
 
 async function effort(p) {
-    const rows = await q(`WITH ${linesSql(p)},
+    // Fish and invertebrates counted sit beside the effort, as the reports' survey-totals tables have them.
+    const rows = await q(`WITH ${linesSql(p)}, ${obsSql(p, ['Fish', 'Invert'])},
+        o AS (SELECT ${gsel(p.groupBy).concat([`coalesce(sum(l.n) FILTER (WHERE l.rtype = 'Fish'), 0)::int AS fish`,
+                `coalesce(sum(l.n) FILTER (WHERE l.rtype = 'Invert'), 0)::int AS inverts`]).join(', ')} FROM obs l ${gby(p.groupBy)}),
         per AS (SELECT rs.line_id, sum(rs.dm) AS m, sum(rs.dm) FILTER (WHERE rs.usable) AS um, sum(rs.area_mid) AS a,
                        count(DISTINCT rs.fish100) AS ft, count(DISTINCT rs.inv30) AS it,
                        min(rs.depth) AS dmin, max(rs.depth) AS dmax, sum(rs.depth) AS dsum, count(rs.depth) AS dn
-                  FROM report_seconds rs WHERE rs.line_id IN (SELECT id FROM lines) GROUP BY 1)
-        SELECT ${gsel(p.groupBy).concat([`to_char(min(l.start_utc), 'YYYY-MM-DD') AS first`, `to_char(max(l.end_utc), 'YYYY-MM-DD') AS last`,
+                  FROM report_seconds rs WHERE rs.line_id IN (SELECT id FROM lines) GROUP BY 1),
+        e AS (SELECT ${gsel(p.groupBy).concat([`to_char(min(l.start_utc), 'YYYY-MM-DD') AS first`, `to_char(max(l.end_utc), 'YYYY-MM-DD') AS last`,
         'count(DISTINCT l.dive_id)::int AS dives', 'count(DISTINCT l.site)::int AS sites', 'count(*)::int AS lines',
         'sum(per.m) / 1000 AS km', 'sum(per.um) / 1000 AS usable_km', 'sum(per.a) / 10000 AS ha',
         'sum(extract(epoch FROM l.end_utc - l.start_utc)) / 3600 AS hours',
         'sum(per.m) / nullif(sum(extract(epoch FROM l.end_utc - l.start_utc)), 0) AS speed',
         'sum(per.ft)::int AS fish_transects', 'sum(per.it)::int AS invert_transects',
         'min(per.dmin) AS depth_min', 'sum(per.dsum) / nullif(sum(per.dn), 0) AS depth_mean', 'max(per.dmax) AS depth_max']).join(', ')}
-          FROM lines l LEFT JOIN per ON per.line_id = l.id ${gby(p.groupBy)} ${oby(p.groupBy)}`, p);
+          FROM lines l LEFT JOIN per ON per.line_id = l.id ${gby(p.groupBy)})
+        SELECT e.*, coalesce(o.fish, 0) AS fish, coalesce(o.inverts, 0) AS inverts FROM e LEFT JOIN o ON ${gjoin(p.groupBy, 'e', 'o')}
+         ${p.groupBy.length ? `ORDER BY ${p.groupBy.map((_, i) => `e.g${i}`).join(', ')}` : ''}`, p);
     for (const r of rows) {
         for (const k of ['km', 'usable_km', 'hours', 'depth_min', 'depth_mean', 'depth_max']) r[k] = r1(r[k]);
         r.ha = r2(r.ha); r.speed = r2(r.speed);
@@ -544,7 +604,8 @@ async function effort(p) {
             ncol('km', 'Km'), ncol('usable_km', 'Usable km', { tip: 'Less pulls, stops and stretches marked off the line' }),
             ncol('ha', 'Area (ha)', { tip: 'Forward range × Beagle\'s mid-screen constant for the date × distance, every second' }), ncol('hours', 'Hours'),
             ncol('speed', 'Speed (m/s)'), ncol('fish_transects', 'Fish transects'), ncol('invert_transects', 'Invert transects'),
-            ncol('depth_min', 'Depth min (m)'), ncol('depth_mean', 'Depth mean (m)'), ncol('depth_max', 'Depth max (m)')],
+            ncol('depth_min', 'Depth min (m)'), ncol('depth_mean', 'Depth mean (m)'), ncol('depth_max', 'Depth max (m)'),
+            ncol('fish', 'Fish counted'), ncol('inverts', 'Inverts counted')],
         rows,
         chart: { type: 'bar', series: [{ key: 'km', label: 'Km' }] },
     };
