@@ -4,10 +4,22 @@
  * Test reports (#408): every table and figure the MARE/CDFW MPA reports print, and the products
  * the #408 research asked for, regenerated from MARP's records.
  *
- * Each report is a query over the selected cruises' survey lines (transects of kind 'survey'),
- * grouped as the caller asks. Per-second values -- distance, swath area, habitat class, usable
- * seconds and sampling units -- come from the report cache (service/report-cache.service.js),
- * built once per cruise the way the reports describe their method.
+ * Each report is one query over the selected cruises' survey lines (transects of kind 'survey'),
+ * grouped as the caller asks, and works out what it needs as it runs -- nothing is stored. The
+ * per-second values follow the reports' method (statewide 2014-16 report, Methods):
+ *
+ * - Distance: planar, between consecutive position seconds.
+ * - Swath width: forward range x Beagle's screen-width constant for the date (mid-screen for fish,
+ *   bottom of the screen for invertebrates). Every dive is taken to be Beagle's; North Coast
+ *   2014-15 reproduces the published 19 ha that way.
+ * - Habitat: hard is rock and/or boulder (or old asphalt), soft is cobble, gravel, sand and/or
+ *   mud, mixed is both at once, from the overlapping Habitat-session stretches.
+ * - Usable: not in a pull, stop or off segment, and not marked off the line in the habitat.
+ * - Fish transects: the usable seconds joined up and cut into 25 m² subunits; subunits under 50%
+ *   hard or mixed are dropped; four in a row make a 100 m² transect, then one is a spacer. That
+ *   reproduces the statewide report's transect counts (Table 3) to within a few percent for four
+ *   of its five cruises.
+ * - Invertebrate transects: the usable seconds cut into 30 m² of bottom-screen area.
  *
  * Records counted: people's, plus model-made ones a reviewer marked reviewed or corrected (a
  * corrected one counts under the reviewer's species). `source` can narrow that to people's
@@ -17,13 +29,26 @@
  */
 
 const db = require('../model');
-const cache = require('./report-cache.service');
+const { mpaAt } = require('./report-mpa');
 
 class ReportError extends Error {
     constructor(message) { super(message); this.status = 400; }
 }
 
-const q = (sql, replacements) => db.sequelize.query(sql, { replacements, type: db.Sequelize.QueryTypes.SELECT });
+/**
+ * A query. A report's query (it starts WITH report_lines) runs with nested-loop joins off: the
+ * planner cannot size its worked-out steps and otherwise compares every row with every other
+ * (137 million comparisons for rugosity). The index lookups it does need -- positions per line,
+ * observations per session -- are written as LATERAL, which still runs as a loop.
+ */
+const q = (sql, replacements) => {
+    const run = (transaction) => db.sequelize.query(sql, { replacements, type: db.Sequelize.QueryTypes.SELECT, transaction });
+    if (!sql.trimStart().startsWith('WITH report_lines')) return run();
+    return db.sequelize.transaction(async (t) => {
+        await db.sequelize.query('SET LOCAL enable_nestloop = off; SET LOCAL enable_mergejoin = off', { transaction: t });
+        return run(t);
+    });
+};
 
 // ============================================================================ the choices
 
@@ -46,11 +71,28 @@ const HAB = { 1: 'Hard', 2: 'Mixed', 3: 'Soft' };
 const SUBSTRATES = { rock: 1, boulder: 2, cobble: 4, gravel: 8, sand: 16, mud: 32 };
 const COVER_CLASS = { 1: '<25%', 2: '25–50%', 3: '50–75%', 4: '>75%' };
 
+/**
+ * Length at 50% maturity for females, as the North Coast 2017 MPA baseline report prints it with
+ * its size-frequency figures (and the source it cites). A query can give another with `l50`.
+ */
+const L50 = {
+    'Black Rockfish': [41, 'Love et al. 2002'], 'Blue Rockfish': [29, 'CDFW 2016'], 'Blue/Deacon Rockfish': [29, 'CDFW 2016 (Blue)'],
+    'Canary Rockfish': [44.5, 'Thorson and Wetzel 2016'], 'Copper Rockfish': [31.4, 'Love et al. 2002'], 'Quillback Rockfish': [28, 'Love et al. 2002'],
+    'Vermilion Rockfish': [38.2, 'MacCall 2005'], 'Yelloweye Rockfish': [39.6, 'Stewart et al. 2009'], Lingcod: [57.1, 'Hamel et al. 2009'],
+    'Kelp Greenling': [29.5, 'CDFW 2016'],
+};
+const L50_JSON = JSON.stringify(Object.entries(L50).map(([comname, [l50]]) => ({ comname, l50_cm: l50 })));
+
 const STATEWIDE = ['CIAP 2014A', 'CIAP 2014B', 'CIAP 2014C', 'CIAP 2015D', 'CIAP 2016E'];
 const NORTH_COAST = ['NCMPA 2014', 'NCMPA 2015'];
 const CHANNEL_ISLANDS = ['CIMPA 2005', 'CIMPA 2006', 'CIMPA 2007', 'CIMPA 2008'];
 const NCC = ['NCCMPA 2011'];
 const CENTRAL = ['CCMPA 2007', 'CCMPA 2008', 'CCMPA 2009'];
+// The same Channel Islands and North Coast sites surveyed again after the reports were written.
+const CHANNEL_ISLANDS_LATER = [...CHANNEL_ISLANDS, 'CIMPA 2009', 'CIMPA 2014', 'CIMPA 2015'];
+const NORTH_COAST_LATER = [...NORTH_COAST, 'CAMPA 2025'];
+const NORTH_COAST_SITES = 'PSG1, PSG2, RR1, RR2, MC1, MC2, SL2, TM1, TM2';
+const CI_SIX = 'Blacksmith, Lingcod, Senorita, Kelp Bass, Pile Perch, California Sheephead';
 
 /**
  * The reports. `params` are the extra choices each takes; `presets` rerun a published table.
@@ -68,6 +110,7 @@ const REPORTS = {
         presets: [
             { name: 'Statewide 2014–16 · Table 1', projects: STATEWIDE, groupBy: ['cruise'] },
             { name: 'North Coast 2017 · Table 1', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], sideBy: 'track' },
+            { name: 'North Coast: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year', 'sitegroup', 'side'], sites: NORTH_COAST_SITES, sideBy: 'track' },
             { name: 'Channel Islands 2008 · Table 4', projects: ['CIMPA 2008'], groupBy: ['site'] },
             { name: 'North Central Coast 2011 · effort', projects: NCC, groupBy: ['site'] },
         ] },
@@ -96,6 +139,7 @@ const REPORTS = {
             { name: 'Statewide 2014–16 · Figure 1', projects: STATEWIDE, groupBy: ['cruise'] },
             { name: 'North Coast 2017 · Figures 5–6', projects: NORTH_COAST, groupBy: ['sitegroup', 'side'], sideBy: 'track' },
             { name: 'Channel Islands 2008 · Tables 6–7', projects: ['CIMPA 2008'], groupBy: ['site'] },
+            { name: 'Channel Islands habitat by year, 2005–2026', projects: [...CHANNEL_ISLANDS_LATER, 'CAMPA 2026-A'], groupBy: ['year'], sites: 'AI1, AI3, SCI-2, SMI-1, SMI-2, SRI-2, SRI-3, SRI-6, SRI-7, SRI-8' },
             { name: 'Channel Islands 2008 · Appendix 7', projects: ['CIMPA 2008'], groupBy: ['line'] },
         ] },
     comparability: { section: 'Habitat', title: 'Site comparability', icon: 'bi-arrow-left-right', params: ['sideBy', 'bin'],
@@ -116,6 +160,7 @@ const REPORTS = {
         about: 'Each taxon: how many, on how many lines, its size and its depth.',
         presets: [
             { name: 'North Coast 2017 · Table 2 (fish)', projects: NORTH_COAST, groupBy: [], type: 'Fish', source: 'people' },
+            { name: 'North Coast fish: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], type: 'Fish', sites: NORTH_COAST_SITES, source: 'people' },
             { name: 'North Coast 2017 · Table 3 (invertebrates)', projects: NORTH_COAST, groupBy: [], type: 'Invert', source: 'people' },
             { name: 'Statewide 2014–16 · appendix species tables', projects: STATEWIDE, groupBy: ['cruise'], type: 'Fish', source: 'people' },
             { name: 'Channel Islands 2008 · Appendix 3', projects: ['CIMPA 2008'], groupBy: ['site'], type: 'Fish', source: 'people' },
@@ -135,14 +180,17 @@ const REPORTS = {
         about: 'Density inside and outside, the ratio, ln(MPA/reference) with its 95% interval, and higher / similar / lower.',
         presets: [
             { name: 'Channel Islands 2008 · Table 2 / symposium verdicts', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', minDensity: 0.05, sideBy: 'track', source: 'people' },
-            { name: 'Karpov et al. 2012 · Figure 5 (response ratios)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', sideBy: 'track', source: 'people' },
+            { name: 'Karpov et al. 2012 · Figure 5 (response ratios)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', minDensity: 0.05, sideBy: 'track', source: 'people' },
+            { name: 'Karpov Figure 5 with 2009–2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', sites: '-AI1, -AI3', minDensity: 0.05, sideBy: 'track', source: 'people' },
             { name: 'North Coast 2017 · Table 4', projects: NORTH_COAST, groupBy: [], type: 'Fish', sideBy: 'track', source: 'people' },
             { name: 'North Coast 2017 · per MPA pair', projects: NORTH_COAST, groupBy: ['sitegroup'], type: 'Fish', sideBy: 'track', source: 'people' },
+            { name: 'North Coast: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], type: 'Fish', sites: NORTH_COAST_SITES, minDensity: 0.05, sideBy: 'track', source: 'people' },
         ] },
     trend: { section: 'MPA effects', title: 'Trends', icon: 'bi-graph-up', params: ['type', 'level', 'unit', 'source', 'sideBy', 'taxon'],
         about: 'Density by year, MPA and reference shown apart, for one taxon at a time.',
         presets: [
-            { name: 'Channel Islands 2008 · Figures 25–26', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009', 'CIMPA 2014', 'CIMPA 2015'], groupBy: [], type: 'Fish', sideBy: 'track', source: 'people' },
+            { name: 'Channel Islands 2008 · Figure 25 (six finfish)', projects: CHANNEL_ISLANDS, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people' },
+            { name: 'Figure 25 with 2009, 2014 and 2015 added', projects: CHANNEL_ISLANDS_LATER, groupBy: [], type: 'Fish', taxon: CI_SIX, sites: '-AI1, -AI3', sideBy: 'track', source: 'people' },
             { name: 'Channel Islands · density by site and year (Figs 12–24)', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009'], groupBy: ['site'], type: 'Fish', sideBy: 'track', source: 'people' },
         ] },
     depthDist: { section: 'Species', title: 'Density by depth', icon: 'bi-water', params: ['type', 'level', 'bin', 'source', 'sideBy'],
@@ -157,17 +205,19 @@ const REPORTS = {
             { name: 'North Coast 2017 · App. 4 (habitat use)', projects: NORTH_COAST, groupBy: [], type: 'Fish', source: 'people' },
             { name: 'North Coast 2017 · Figures 7 (groups by habitat)', projects: NORTH_COAST, groupBy: [], type: 'Fish', level: 'group', source: 'people' },
         ] },
-    profile: { section: 'Species', title: 'Species profile', icon: 'bi-person-vcard', params: ['type', 'level', 'unit', 'source', 'sideBy', 'taxon'],
+    profile: { section: 'Species', title: 'Species profile', icon: 'bi-person-vcard', params: ['type', 'level', 'unit', 'source', 'sideBy', 'taxon', 'l50'],
         about: 'One taxon across sites and years: count, lines seen on, density, depth and size.',
         presets: [
             { name: 'Copper Rockfish · statewide 2014–16 by cruise', projects: STATEWIDE, groupBy: ['cruise', 'side'], type: 'Fish', taxon: 'Copper Rockfish', source: 'people' },
             { name: 'Lingcod · North Coast by site', projects: NORTH_COAST, groupBy: ['sitegroup', 'side', 'year'], type: 'Fish', taxon: 'Lingcod', sideBy: 'track', source: 'people' },
         ] },
-    sizeFreq: { section: 'Size', title: 'Size frequency', icon: 'bi-bar-chart', params: ['taxon', 'bin', 'source', 'sideBy'],
+    sizeFreq: { section: 'Size', title: 'Size frequency', icon: 'bi-bar-chart', params: ['taxon', 'bin', 'l50', 'source', 'sideBy'],
         about: 'Percent of fish in each size bin, MPA and reference, with the length at 50% maturity.',
         presets: [
-            { name: 'North Coast 2017 · Figure 36 (Copper)', projects: NORTH_COAST, groupBy: [], taxon: 'Copper Rockfish', bin: 5, sideBy: 'track', source: 'people' },
-            { name: 'North Coast 2017 · Figure 41 (Lingcod)', projects: NORTH_COAST, groupBy: [], taxon: 'Lingcod', bin: 5, sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 36 (Copper)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Copper Rockfish', bin: 5, sideBy: 'track', source: 'people' },
+            { name: 'Copper: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], taxon: 'Copper Rockfish', bin: 5, sites: NORTH_COAST_SITES, sideBy: 'track', source: 'people' },
+            { name: 'North Coast 2017 · Figure 41 (Lingcod)', projects: NORTH_COAST, groupBy: ['sitegroup'], taxon: 'Lingcod', bin: 5, sideBy: 'track', source: 'people' },
+            { name: 'Lingcod: 2014–15 against 2025', projects: NORTH_COAST_LATER, groupBy: ['year'], taxon: 'Lingcod', bin: 5, sites: NORTH_COAST_SITES, sideBy: 'track', source: 'people' },
             { name: 'North Coast 2017 · Figure 35 (Canary)', projects: NORTH_COAST, groupBy: [], taxon: 'Canary Rockfish', bin: 5, sideBy: 'track', source: 'people' },
         ] },
     meanLength: { section: 'Size', title: 'Mean length', icon: 'bi-rulers', params: ['source', 'sideBy'],
@@ -176,9 +226,9 @@ const REPORTS = {
             { name: 'North Coast 2017 · Table 6', projects: NORTH_COAST, groupBy: [], sideBy: 'track', source: 'people' },
             { name: 'Channel Islands · mean length by year', projects: [...CHANNEL_ISLANDS, 'CIMPA 2009'], groupBy: ['year'], sideBy: 'track', source: 'people' },
         ] },
-    biomass: { section: 'Size', title: 'Biomass', icon: 'bi-box', params: ['unit', 'source', 'sideBy'],
-        about: 'Biomass per 100 m² from lengths and each species\' length-weight constants (W = a·L^b).',
-        presets: [{ name: 'North Coast 2017 · biomass MPA vs reference', projects: NORTH_COAST, groupBy: ['side'], sideBy: 'track', source: 'people' }] },
+    biomass: { section: 'Size', title: 'Biomass', icon: 'bi-box', params: ['taxon', 'a', 'b', 'unit', 'source', 'sideBy'],
+        about: 'Biomass per 100 m² for one taxon, from its lengths and the length-weight constants given (W = a·L^b).',
+        presets: [{ name: 'North Coast 2017 · Lingcod, MPA vs reference', projects: NORTH_COAST, groupBy: [], taxon: 'Lingcod', sideBy: 'track', source: 'people' }] },
     diversity: { section: 'Community', title: 'Diversity', icon: 'bi-tree', params: ['type', 'unit', 'source', 'sideBy'],
         about: 'Richness, Shannon, Simpson and evenness, and richness at equal effort (rarefied).',
         presets: [
@@ -242,7 +292,12 @@ const PARAMS = {
     c: (v) => num(v, 0.01, 0, 100, 'The constant added before the log'),
     bin: (v) => num(v, 10, 1, 500, 'The bin size'),
     taxon: (v) => (v === undefined || v === null || v === '' ? null : String(v)),
+    l50: (v) => (v === undefined || v === null || v === '' ? null : num(v, null, 0.1, 500, 'The length at maturity')),
+    a: (v) => (v === undefined || v === null || v === '' ? null : num(v, null, 1e-9, 100, 'a')),
+    b: (v) => (v === undefined || v === null || v === '' ? null : num(v, null, 0.5, 6, 'b')),
     line: (v) => (v === undefined || v === null || v === '' ? null : Number(v)),
+    // Site codes to keep ("PSG1, PSG2") or, with a minus, to leave out ("-AI1, -AI3").
+    sites: (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean),
 };
 function bad(message) { throw new ReportError(message); }
 function num(v, dflt, lo, hi, name) {
@@ -263,31 +318,96 @@ function checked(key, body) {
     if (groupBy.length > 3) bad('Group by three things at most.');
     const p = { key, projects, groupBy };
     for (const [k, f] of Object.entries(PARAMS)) p[k] = f(body?.[k]);
+    p.onlySites = p.sites.filter((s) => !s.startsWith('-'));
+    p.skipSites = p.sites.filter((s) => s.startsWith('-')).map((s) => s.slice(1));
     return p;
 }
 
 // ============================================================================ SQL pieces
 
-/** The selected cruises' survey lines, with site, MPA, side and the grouping columns g0..gN. */
+/**
+ * The selected cruises' survey lines, with site, MPA, side and the grouping columns g0..gN, then
+ * each line's seconds worked out (`report_seconds`). Unreferenced pieces are not computed.
+ */
 function linesSql(p) {
     const keys = p.groupBy.map((g, i) => `coalesce((${GROUPS[g].sql})::text, '(not set)') AS g${i}`);
     const side = p.sideBy === 'track'
         ? "CASE WHEN rl.mpa_name IS NOT NULL THEN 'MPA' WHEN rl.line_id IS NOT NULL THEN 'Reference' END"
         : 's.designation';
-    return `lines AS (
+    return `report_lines AS (
+        SELECT * FROM json_to_recordset(:mpaJson::json) AS x(line_id int, mpa_name text, mpa_type text, mpa_region text, mpa_year int,
+               lat float, lon float, start_lat float, start_lon float, end_lat float, end_lon float)),
+        traits AS (SELECT * FROM json_to_recordset(:l50Json::json) AS x(comname text, l50_cm float)),
+        lines AS (
         SELECT l.*${keys.length ? `, ${keys.join(', ')}` : ''} FROM (
           SELECT t.id, t.dive_id, t.start_utc, t.end_utc, p.project_id, p.name AS cruise, d.dive_number AS dive, t.label AS line,
                  extract(year FROM t.start_utc)::int AS year, s.code AS site, s.designation AS designation,
                  nullif(regexp_replace(coalesce(s.code, ''), '[-_ ]?[0-9]+[A-Za-z_]*$', ''), '') AS sitegroup,
                  s.protection_type AS protection, ${side} AS side,
-                 rl.mpa_name, rl.mpa_type, rl.mpa_region, rl.mpa_year, rl.lat, rl.lon, rl.start_lat, rl.start_lon, rl.end_lat, rl.end_lon,
-                 rl.k_mid, rl.k_bottom, rl.constants_assumed
+                 rl.mpa_name, rl.mpa_type, rl.mpa_region, rl.mpa_year, rl.lat, rl.lon, rl.start_lat, rl.start_lon, rl.end_lat, rl.end_lon
             FROM transects t JOIN dives d ON d.id = t.dive_id JOIN projects p ON p.project_id = d.project_id
             LEFT JOIN sites s ON s.id = t.site_id
             LEFT JOIN report_lines rl ON rl.line_id = t.id
-           WHERE d.project_id IN (:projects) AND t.kind = 'survey') l
-        ${p.status === 'all' ? '' : 'WHERE l.side = :status'})`;
+           WHERE d.project_id IN (:projects) AND t.kind = 'survey'${p.onlySites.length ? ' AND s.code IN (:onlySites)' : ''}${
+             p.skipSites.length ? ' AND (s.code IS NULL OR s.code NOT IN (:skipSites))' : ''}${p.onlyLine ? ' AND t.id = :onlyLine' : ''}) l
+        ${p.status === 'all' ? '' : 'WHERE l.side = :status'}),
+        ${SECONDS}`;
 }
+
+/** Each line's seconds: distance, area, habitat, usable, and the 25 m², 100 m² and 30 m² units. */
+const SECONDS = `
+    k AS (SELECT l.id AS line_id, v.width_midscreen AS kmid, v.width_bottomscreen AS kbot FROM lines l
+            CROSS JOIN LATERAL (SELECT vv.* FROM vehicle_versions vv JOIN vehicles ve ON ve.id = vv.vehicle_id
+                                 WHERE ve.name = 'Beagle' AND (vv.effective_from IS NULL OR vv.effective_from <= l.start_utc)
+                                 ORDER BY vv.effective_from DESC NULLS LAST LIMIT 1) v),
+    ps AS (SELECT l.id AS line_id, x.* FROM lines l CROSS JOIN LATERAL (
+             SELECT p.recorded_at AS t, p.depth_m AS depth, p.altitude_m AS altitude, p.forward_range_m AS fr, p.latitude AS lat, p.longitude AS lon,
+                    coalesce(sqrt((p.easting - lag(p.easting) OVER w) ^ 2 + (p.northing - lag(p.northing) OVER w) ^ 2), 0) AS dm
+               FROM position_samples p WHERE p.dive_id = l.dive_id AND p.recorded_at BETWEEN l.start_utc AND l.end_utc
+             WINDOW w AS (ORDER BY p.recorded_at)) x),
+    -- A habitat stretch runs from its time code to its end time code (rolling over midnight); its whole seconds.
+    hst AS (SELECT se.transect_id AS line_id, lower(o.comname) AS kind, o.observed_at AS s0,
+                  o.observed_at + make_interval(secs => mod((extract(epoch FROM o.etc::interval - o.tc::interval) + 86400)::numeric, 86400)::float) AS s1
+             FROM lines l JOIN sessions se ON se.transect_id = l.id AND se.type = 'Habitat'
+            CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
+            WHERE o.ml_model_id IS NULL AND o.coarsesize IS NULL
+              AND o.etc ~ '^\\d{1,2}:\\d{2}:\\d{2}$' AND o.tc ~ '^\\d{1,2}:\\d{2}:\\d{2}$'
+           -- Pulls, stops and off segments, as stretches too: one pass marks every second (a lookup per second was most of the time).
+           UNION ALL
+           SELECT g.transect_id, 'cut', g.start_utc, g.end_utc + interval '1 second' FROM transect_segments g WHERE g.transect_id IN (SELECT id FROM lines)),
+    hs AS (SELECT hst.line_id, g.t, bool_or(hst.kind = 'cut') AS cut,
+                  bool_or(hst.kind IN ('rock', 'boulder', 'old asphalt')) AS hard, bool_or(hst.kind IN ('cobble', 'gravel', 'sand', 'mud')) AS soft,
+                  bool_or(hst.kind IN ('off transect', 'off bottom', 'backside', 'stop', 'pull')) AS off,
+                  bit_or(CASE hst.kind WHEN 'rock' THEN 1 WHEN 'boulder' THEN 2 WHEN 'cobble' THEN 4 WHEN 'gravel' THEN 8 WHEN 'sand' THEN 16 WHEN 'mud' THEN 32 ELSE 0 END) AS subs
+             FROM hst CROSS JOIN LATERAL generate_series(
+                    date_trunc('second', hst.s0) + CASE WHEN hst.s0 = date_trunc('second', hst.s0) THEN interval '0' ELSE interval '1 second' END,
+                    hst.s1 - interval '1 microsecond', interval '1 second') g(t)
+            GROUP BY 1, 2),
+    s0 AS (SELECT ps.*, ps.fr * k.kmid AS width_mid, ps.dm * ps.fr * k.kmid AS area_mid, ps.dm * ps.fr * k.kbot AS area_bottom,
+                  CASE WHEN h.off THEN 4 WHEN h.hard AND h.soft THEN 2 WHEN h.hard THEN 1 WHEN h.soft THEN 3 ELSE 0 END AS hab, coalesce(h.subs, 0) AS subs,
+                  NOT coalesce(h.off, false) AND NOT coalesce(h.cut, false) AS usable
+             FROM ps JOIN k ON k.line_id = ps.line_id LEFT JOIN hs h ON h.line_id = ps.line_id AND h.t = ps.t),
+    s1 AS (SELECT s0.*, sum(dm) OVER w AS dist,
+                  sum(CASE WHEN usable THEN coalesce(area_mid, 0) ELSE 0 END) OVER w AS cum_mid,
+                  sum(CASE WHEN usable THEN coalesce(area_bottom, 0) ELSE 0 END) OVER w AS cum_bot
+             FROM s0 WINDOW w AS (PARTITION BY line_id ORDER BY t)),
+    s2 AS (SELECT s1.*, CASE WHEN usable AND cum_mid > 0 THEN floor((cum_mid - 1e-9) / 25)::int END AS sub,
+                  CASE WHEN usable AND cum_bot > 0 THEN floor((cum_bot - 1e-9) / 30)::int END AS inv FROM s1),
+    -- 25 m² subunits (the last, unfinished one dropped); runs of kept ones make transects of four then a spacer.
+    subs AS (SELECT line_id, sub, sum(area_mid) AS a, sum(area_mid) FILTER (WHERE hab IN (1, 2)) AS h,
+                    sub = max(sub) OVER (PARTITION BY line_id) AS last
+               FROM s2 WHERE sub IS NOT NULL GROUP BY 1, 2),
+    kept AS (SELECT line_id, sub, sub - row_number() OVER (PARTITION BY line_id ORDER BY sub) AS island
+               FROM subs WHERE NOT last AND coalesce(h, 0) / nullif(a, 0) >= 0.5),
+    blk AS (SELECT line_id, sub, island, p / 5 AS b
+              FROM (SELECT kept.*, row_number() OVER (PARTITION BY line_id, island ORDER BY sub) - 1 AS p FROM kept) x WHERE p % 5 < 4),
+    tr AS (SELECT line_id, sub, dense_rank() OVER (PARTITION BY line_id ORDER BY island, b) - 1 AS fish
+             FROM (SELECT blk.*, count(*) OVER (PARTITION BY line_id, island, b) AS n FROM blk) x WHERE n = 4),
+    invlast AS (SELECT line_id, max(inv) AS m FROM s2 GROUP BY 1),
+    report_seconds AS (
+           SELECT s2.line_id, s2.t, s2.dist, s2.dm, s2.depth, s2.altitude, s2.fr, s2.lat, s2.lon, s2.width_mid, s2.area_mid, s2.area_bottom, s2.hab, s2.subs, s2.usable,
+                  s2.sub AS sub25, tr.fish AS fish100, CASE WHEN s2.inv < il.m THEN s2.inv END AS inv30
+             FROM s2 LEFT JOIN tr ON tr.line_id = s2.line_id AND tr.sub = s2.sub JOIN invlast il ON il.line_id = s2.line_id)`;
 
 /** Which records count. */
 function sourceSql(p) {
@@ -314,19 +434,24 @@ function unitSql(p) {
     return { unit, area };
 }
 
-/** Records on the lines, at their second: depth, habitat, unit. */
+/** Records on the lines (`obs0`: names, counts, sizes -- cheap), then at their second (`obs`: depth, habitat, unit). */
 function obsSql(p, types = [p.type]) {
     const { unit } = unitSql(p);
-    return `obs AS (
+    // The records first, then each matched to its second on both keys: left to itself the planner
+    // paired every session with every second of its line and checked 28 million rows for 23 thousand.
+    return `obs0 AS MATERIALIZED (
         SELECT l.*, ${taxonSql(p)} AS taxon, coalesce(o.count, 1) AS n, o.coarsesize AS size, o.observation_id AS oid, se.type AS rtype, o.observed_at,
-               rs.depth, rs.hab, rs.subs, rs.usable, rs.dist, ${unit} AS unit, o.ml_model_id
-          FROM observations o JOIN sessions se ON se.session_id = o.session_id JOIN lines l ON l.id = se.transect_id
+               date_trunc('second', o.observed_at) AS sec, o.ml_model_id
+          FROM lines l JOIN sessions se ON se.transect_id = l.id
+          CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
           LEFT JOIN species sp ON sp.id = o.species_id
           LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
           LEFT JOIN observation_reviews rv ON rv.review_id = rc.review_id
           LEFT JOIN species csp ON csp.id = rv.corrected_species_id
-          LEFT JOIN report_seconds rs ON rs.line_id = l.id AND rs.t = date_trunc('second', o.observed_at)
-         WHERE se.type IN (${types.map((t) => `'${t}'`).join(', ')}) AND ${sourceSql(p)})`;
+         WHERE se.type IN (${types.map((t) => `'${t}'`).join(', ')}) AND ${sourceSql(p)}),
+        obs AS (
+        SELECT obs0.*, rs.depth, rs.hab, rs.subs, rs.usable, rs.dist, rs.lat AS at_lat, rs.lon AS at_lon, ${unit} AS unit
+          FROM obs0 LEFT JOIN report_seconds rs ON rs.line_id = obs0.id AND rs.t = obs0.sec)`;
 }
 
 /** Each sampling unit: its group, line, area and mean depth; `extra` carries more line columns. */
@@ -335,7 +460,7 @@ function unitsSql(p, extra = []) {
     const keep = [...gcols(p.groupBy), 'l.side', ...extra.map((e) => `l.${e}`)];
     return `units AS (
         SELECT ${keep.join(', ')}, l.id AS line_id, ${unit} AS unit,
-               sum(${area}) AS area, avg(rs.depth) AS depth,
+               sum(${area}) AS area, avg(rs.depth) AS depth, avg(rs.lat) AS lat, avg(rs.lon) AS lon,
                sum(${area}) FILTER (WHERE rs.hab IN (1, 2)) / nullif(sum(${area}), 0) AS hardshare
           FROM lines l JOIN report_seconds rs ON rs.line_id = l.id
          WHERE ${unit} IS NOT NULL
@@ -396,8 +521,7 @@ async function effort(p) {
         'sum(extract(epoch FROM l.end_utc - l.start_utc)) / 3600 AS hours',
         'sum(per.m) / nullif(sum(extract(epoch FROM l.end_utc - l.start_utc)), 0) AS speed',
         'sum(per.ft)::int AS fish_transects', 'sum(per.it)::int AS invert_transects',
-        'min(per.dmin) AS depth_min', 'sum(per.dsum) / nullif(sum(per.dn), 0) AS depth_mean', 'max(per.dmax) AS depth_max',
-        'bool_or(l.constants_assumed) AS assumed']).join(', ')}
+        'min(per.dmin) AS depth_min', 'sum(per.dsum) / nullif(sum(per.dn), 0) AS depth_mean', 'max(per.dmax) AS depth_max']).join(', ')}
           FROM lines l LEFT JOIN per ON per.line_id = l.id ${gby(p.groupBy)} ${oby(p.groupBy)}`, p);
     for (const r of rows) {
         for (const k of ['km', 'usable_km', 'hours', 'depth_min', 'depth_mean', 'depth_max']) r[k] = r1(r[k]);
@@ -406,11 +530,10 @@ async function effort(p) {
     return {
         columns: [...groupColumns(p.groupBy), col('first', 'From'), col('last', 'To'), ncol('dives', 'Dives'), ncol('sites', 'Sites'), ncol('lines', 'Lines'),
             ncol('km', 'Km'), ncol('usable_km', 'Usable km', { tip: 'Less pulls, stops and stretches marked off the line' }),
-            ncol('ha', 'Area (ha)', { tip: 'Forward range × the ROV\'s mid-screen constant × distance, every second' }), ncol('hours', 'Hours'),
+            ncol('ha', 'Area (ha)', { tip: 'Forward range × Beagle\'s mid-screen constant for the date × distance, every second' }), ncol('hours', 'Hours'),
             ncol('speed', 'Speed (m/s)'), ncol('fish_transects', 'Fish transects'), ncol('invert_transects', 'Invert transects'),
             ncol('depth_min', 'Depth min (m)'), ncol('depth_mean', 'Depth mean (m)'), ncol('depth_max', 'Depth max (m)')],
         rows,
-        notes: rows.some((r) => r.assumed) ? ["Some dives have no ROV recorded; Beagle's screen-width constants for their date were used."] : [],
         chart: { type: 'bar', series: [{ key: 'km', label: 'Km' }] },
     };
 }
@@ -437,7 +560,7 @@ async function history(p) {
 async function lines(p) {
     const rows = await q(`WITH ${linesSql(p)},
         per AS (SELECT rs.line_id, sum(rs.dm) AS m, sum(rs.dm) FILTER (WHERE rs.usable) AS um, sum(rs.area_mid) AS a,
-                       avg(rs.fr * l.k_mid) AS width, min(rs.depth) AS dmin, max(rs.depth) AS dmax, avg(rs.depth) AS dmean,
+                       avg(rs.width_mid) AS width, min(rs.depth) AS dmin, max(rs.depth) AS dmax, avg(rs.depth) AS dmean,
                        sum(rs.dm) FILTER (WHERE rs.hab = 1) AS hard, sum(rs.dm) FILTER (WHERE rs.hab = 2) AS mixed,
                        sum(rs.dm) FILTER (WHERE rs.hab = 3) AS soft, sum(rs.dm) FILTER (WHERE rs.hab = 4) AS off,
                        ${Object.entries(SUBSTRATES).map(([k, b]) => `sum(rs.dm) FILTER (WHERE rs.subs & ${b} > 0 AND rs.hab <> 4) AS "${k}"`).join(', ')},
@@ -510,18 +633,24 @@ async function habitat(p) {
 
 async function comparability(p) {
     const P = { ...p, type: 'Fish', unit: 'transect' };
-    const sites = await q(`WITH ${linesSql(P)}, ${unitsSql(P)}
-        SELECT ${gsel(P.groupBy, 'u').concat(['u.side', 'count(*)::int AS transects', 'avg(u.depth) AS depth', 'stddev_samp(u.depth) AS sd',
-        'avg(u.hardshare) * 100 AS hard', 'sum(u.area) AS area']).join(', ')}
-          FROM units u ${gby(P.groupBy, ['u.side'], 'u')} ${oby(P.groupBy, ['u.side'], 'u')}`, P);
-    for (const r of sites) {
-        const ci = r.transects > 1 ? 1.96 * (r.sd / Math.sqrt(r.transects)) : null;
-        Object.assign(r, { depth_mean: r1(r.depth), depth_lo: ci === null ? null : r1(r.depth - ci), depth_hi: ci === null ? null : r1(r.depth + ci),
-            hard: r1(r.hard), area: Math.round(r.area) });
+    const units = await q(`WITH ${linesSql(P)}, ${unitsSql(P)}
+        SELECT ${gsel(P.groupBy, 'u').concat(['u.side', 'u.depth', 'u.hardshare', 'u.area']).join(', ')} FROM units u`, P);
+    // Per group and side: transects, mean depth with its 95% interval, hard-bottom share, area.
+    const bySite = new Map();
+    for (const u of units) {
+        const k = [...P.groupBy.map((_, i) => u[`g${i}`]), u.side].join('\u0001');
+        if (!bySite.has(k)) bySite.set(k, { ...Object.fromEntries(P.groupBy.map((_, i) => [`g${i}`, u[`g${i}`]])), side: u.side, d: [], h: 0, a: 0 });
+        const o = bySite.get(k); if (u.depth !== null) o.d.push(u.depth); o.h += u.hardshare || 0; o.a += u.area;
     }
-    const bins = await q(`WITH ${linesSql(P)}, ${unitsSql(P)}
-        SELECT u.side, floor(u.depth / :bin) * :bin AS bin, count(*)::int AS n, floor(u.hardshare * 10) * 10 AS hb
-          FROM units u GROUP BY 1, 2, 4`, P);
+    const sites = [...bySite.values()].map((o) => {
+        const n = o.d.length; const mean = n ? o.d.reduce((a, x) => a + x, 0) / n : null;
+        const sd = n > 1 ? Math.sqrt(o.d.reduce((a, x) => a + (x - mean) ** 2, 0) / (n - 1)) : null;
+        const ci = sd === null ? null : (1.96 * sd) / Math.sqrt(n);
+        const transects = units.filter((u) => u.side === o.side && P.groupBy.every((_, i) => u[`g${i}`] === o[`g${i}`])).length;
+        return { ...o, d: undefined, transects, depth_mean: r1(mean), depth_lo: ci === null ? null : r1(mean - ci), depth_hi: ci === null ? null : r1(mean + ci),
+            hard: r1((100 * o.h) / transects), area: Math.round(o.a) };
+    }).sort((a, b) => P.groupBy.map((_, i) => String(a[`g${i}`]).localeCompare(String(b[`g${i}`]))).find((x) => x) || String(a.side).localeCompare(String(b.side)));
+    const bins = units.map((u) => ({ side: u.side, bin: Math.floor(u.depth / p.bin) * p.bin, hb: Math.floor((u.hardshare || 0) * 10) * 10, n: 1 }));
     // Transects per depth bin and per 10% hard-bottom bin, MPA beside reference.
     const depthBins = {}; const hardBins = {};
     for (const b of bins) {
@@ -548,13 +677,19 @@ async function stretches(p, where, classOf, labelOf) {
     const rows = await q(`WITH ${linesSql(p)},
         st AS (SELECT se.transect_id AS line_id, o.comname AS taxon, ${classOf} AS cls, o.observed_at AS s0,
                       o.observed_at + make_interval(secs => mod((extract(epoch FROM o.etc::interval - o.tc::interval) + 86400)::numeric, 86400)::float) AS s1
-                 FROM observations o JOIN sessions se ON se.session_id = o.session_id
-                WHERE se.transect_id IN (SELECT id FROM lines) AND ${where}
+                 FROM lines l JOIN sessions se ON se.transect_id = l.id
+                CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
+                WHERE ${where}
                   AND o.etc ~ '^\\d{1,2}:\\d{2}:\\d{2}$' AND o.tc ~ '^\\d{1,2}:\\d{2}:\\d{2}$'),
         len AS (SELECT ${gsel(p.groupBy).concat(['sum(rs.dm) AS m']).join(', ')} FROM lines l JOIN report_seconds rs ON rs.line_id = l.id
                  WHERE rs.usable ${gby(p.groupBy)}),
-        cov AS (SELECT DISTINCT ${gsel(p.groupBy).concat(['st.taxon', 'st.cls', 'rs.line_id', 'rs.t', 'rs.dm']).join(', ')}
-                  FROM lines l JOIN st ON st.line_id = l.id JOIN report_seconds rs ON rs.line_id = l.id AND rs.t >= st.s0 AND rs.t < st.s1 AND rs.usable)
+        -- Each stretch's whole seconds first, then matched to the line's seconds in bulk.
+        stsec AS MATERIALIZED (SELECT DISTINCT st.line_id, st.taxon, st.cls, g.t FROM st
+                 CROSS JOIN LATERAL generate_series(
+                       date_trunc('second', st.s0) + CASE WHEN st.s0 = date_trunc('second', st.s0) THEN interval '0' ELSE interval '1 second' END,
+                       st.s1 - interval '1 microsecond', interval '1 second') g(t)),
+        cov AS (SELECT ${gsel(p.groupBy).concat(['x.taxon', 'x.cls', 'rs.line_id', 'rs.t', 'rs.dm']).join(', ')}
+                  FROM stsec x JOIN report_seconds rs ON rs.line_id = x.line_id AND rs.t = x.t AND rs.usable JOIN lines l ON l.id = x.line_id)
         SELECT ${gsel(p.groupBy, 'cov').concat(['cov.taxon', 'cov.cls', 'sum(cov.dm) AS m', 'max(len.m) AS total']).join(', ')}
           FROM cov JOIN len ON ${gjoin(p.groupBy, 'cov', 'len')}
          ${gby(p.groupBy, ['cov.taxon', 'cov.cls'], 'cov')}`, p);
@@ -638,19 +773,23 @@ async function densityRows(p, { bySide = false, extraGroup = null } = {}) {
     const ex = [...(bySide ? ['side'] : []), ...(extraGroup ? [extraGroup] : [])];
     const exU = ex.map((e) => `u.${e}`);
     const unitsExtra = unitsSql(p, extraGroup ? [extraGroup] : []);
-    const rows = await q(`WITH ${linesSql(p)}, ${obsSql(p)}, ${unitsExtra},
+    void exU;
+    const all = await q(`WITH ${linesSql(p)}, ${obsSql(p)}, ${unitsExtra},
         nn AS (SELECT ${gsel(p.groupBy, 'u').concat(ex.map((e) => `u.${e}`), ['count(*)::int AS units', 'sum(u.area) AS area']).join(', ')}
                  FROM units u ${gby(p.groupBy, exU, 'u')}),
         c AS (SELECT ${gsel(p.groupBy, 'o').concat(ex.map((e) => `o.${e}`), ['o.id AS line_id', 'o.unit', 'o.taxon', 'sum(o.n) AS n']).join(', ')}
                 FROM obs o WHERE o.unit IS NOT NULL ${gby(p.groupBy, ex.map((e) => `o.${e}`).concat(['o.id', 'o.unit', 'o.taxon']), 'o')}),
-        d AS (SELECT c.*, 100.0 * c.n / u.area AS dens FROM c JOIN units u ON u.line_id = c.line_id AND u.unit = c.unit)
-        SELECT ${gsel(p.groupBy, 'd').concat(ex.map((e) => `d.${e}`), ['d.taxon', 'max(nn.units) AS units', 'max(nn.area) AS area',
+        d AS (SELECT c.*, 100.0 * c.n / u.area AS dens FROM c JOIN units u ON u.line_id = c.line_id AND u.unit = c.unit),
+        agg AS (SELECT ${gsel(p.groupBy, 'd').concat(ex.map((e) => `d.${e}`), ['d.taxon',
         'sum(d.n)::int AS counted', 'count(*)::int AS present', 'sum(d.dens) AS s1', 'sum(d.dens * d.dens) AS s2']).join(', ')}
-          FROM d JOIN nn ON ${[gjoin(p.groupBy, 'd', 'nn'), ...ex.map((e) => `d.${e} IS NOT DISTINCT FROM nn.${e}`)].join(' AND ')}
-         ${gby(p.groupBy, ex.map((e) => `d.${e}`).concat(['d.taxon']), 'd')}`, p);
-    const units = await q(`WITH ${linesSql(p)}, ${unitsExtra}
-        SELECT ${gsel(p.groupBy, 'u').concat(ex.map((e) => `u.${e}`), ['count(*)::int AS units', 'sum(u.area) AS area']).join(', ')}
-          FROM units u ${gby(p.groupBy, exU, 'u')}`, p);
+                  FROM d ${gby(p.groupBy, ex.map((e) => `d.${e}`).concat(['d.taxon']), 'd')})
+        -- Every group's units, with its taxa where it has any: one row per group and taxon.
+        SELECT ${gsel(p.groupBy, 'nn').concat(ex.map((e) => `nn.${e}`), ['nn.units', 'nn.area', 'agg.taxon', 'agg.counted', 'agg.present', 'agg.s1', 'agg.s2']).join(', ')}
+          FROM nn LEFT JOIN agg ON ${[gjoin(p.groupBy, 'agg', 'nn'), ...ex.map((e) => `agg.${e} IS NOT DISTINCT FROM nn.${e}`)].join(' AND ')}`, p);
+    const seen = new Set();
+    const units = all.filter((r) => { const k = [...p.groupBy.map((_, i) => r[`g${i}`]), ...ex.map((e) => r[e])].join('\u0001'); if (seen.has(k)) return false; seen.add(k); return true; })
+        .map((r) => ({ ...Object.fromEntries(p.groupBy.map((_, i) => [`g${i}`, r[`g${i}`]])), ...Object.fromEntries(ex.map((e) => [e, r[e]])), units: r.units, area: r.area }));
+    const rows = all.filter((r) => r.taxon !== null);
     for (const r of rows) {
         const N = r.units; const mean = r.s1 / N;
         const sd = N > 1 ? Math.sqrt(Math.max(0, (r.s2 - N * mean * mean) / (N - 1))) : null;
@@ -676,7 +815,7 @@ async function density(p) {
 }
 
 async function mpaRef(p) {
-    const { rows } = await densityRows({ ...p, minDensity: 0 }, { bySide: true });
+    const { rows, units } = await densityRows({ ...p, minDensity: 0 }, { bySide: true });
     const byKey = new Map();
     for (const r of rows) {
         if (r.side !== 'MPA' && r.side !== 'Reference') continue;
@@ -687,7 +826,6 @@ async function mpaRef(p) {
         Object.assign(o, { [`${s}_mean`]: r.mean, [`${s}_se`]: r.se, [`${s}_units`]: r.units, [`${s}_fo`]: r.fo });
     }
     // Units in a side where a taxon never appeared still count: fill its zeros.
-    const { units } = await densityRows({ ...p, minDensity: 0 }, { bySide: true });
     const unitsOf = (o, side) => units.filter((u) => u.side === side && p.groupBy.every((_, i) => u[`g${i}`] === o[`g${i}`])).reduce((a, u) => a + u.units, 0);
     const out = [];
     for (const o of byKey.values()) {
@@ -718,10 +856,12 @@ async function mpaRef(p) {
 async function trend(p) {
     const { rows } = await densityRows({ ...p, minDensity: 0 }, { bySide: true, extraGroup: 'year' });
     const taxa = topTaxa(rows);
-    const taxon = p.taxon || taxa[0] || null;
-    const out = rows.filter((r) => r.taxon === taxon && (r.side === 'MPA' || r.side === 'Reference'))
+    // One taxon, several ("Blacksmith, Lingcod"), or the six commonest: one panel each.
+    const picked = p.taxon ? p.taxon.split(',').map((t) => t.trim()).filter(Boolean) : taxa.slice(0, 6);
+    const taxon = picked.join(', ');
+    const out = rows.filter((r) => picked.includes(r.taxon) && (r.side === 'MPA' || r.side === 'Reference'))
         .map((r) => ({ ...r, mean: r3(r.mean), se: r3(r.se), fo: r1(r.fo) }))
-        .sort((a, b) => a.year - b.year || String(a.side).localeCompare(String(b.side)));
+        .sort((a, b) => picked.indexOf(a.taxon) - picked.indexOf(b.taxon) || a.year - b.year || String(a.side).localeCompare(String(b.side)));
     return {
         columns: [...groupColumns(p.groupBy), ncol('year', 'Year'), col('side', 'MPA or reference'), col('taxon', 'Taxon'), ncol('units', 'Units'),
             ncol('mean', 'Mean per 100 m²'), ncol('se', 'SE'), ncol('fo', '% present')],
@@ -790,20 +930,21 @@ async function habitatUse(p) {
 }
 
 async function profile(p) {
-    const taxaRows = await q(`WITH ${linesSql(p)}, ${obsSql(p)} SELECT taxon, sum(n)::int AS n FROM obs GROUP BY 1 ORDER BY 2 DESC`, p);
+    const taxaRows = await q(`WITH ${linesSql(p)}, ${obsSql(p)} SELECT taxon, sum(n)::int AS n FROM obs0 GROUP BY 1 ORDER BY 2 DESC`, p);
     const taxa = taxaRows.map((r) => r.taxon);
     const taxon = p.taxon || taxa[0];
     if (!taxon) return { columns: [], rows: [], taxa, chart: null };
     const P = { ...p, taxon };
     const { rows: dens, units } = await densityRows({ ...P, minDensity: 0 });
+    const l50v = p.l50 ?? L50[taxon]?.[0] ?? null;
     const facts = await q(`WITH ${linesSql(P)}, ${obsSql(P)},
         t AS (SELECT ${gsel(P.groupBy).concat(['count(*)::int AS all_lines']).join(', ')} FROM lines l ${gby(P.groupBy)})
         SELECT ${gsel(P.groupBy, 't').concat(['max(t.all_lines) AS all_lines', 'coalesce(sum(l.n), 0)::int AS counted', 'count(DISTINCT l.id)::int AS lines',
         'avg(l.depth) AS depth_mean', 'min(l.depth) AS depth_min', 'max(l.depth) AS depth_max', 'count(l.size)::int AS sized', 'avg(l.size) AS size_mean',
-        `count(*) FILTER (WHERE l.size >= (SELECT l50_cm FROM species_traits WHERE comname = :taxon))::int AS mature`]).join(', ')}
-          FROM t LEFT JOIN obs l ON l.taxon = :taxon AND ${gjoin(P.groupBy, 'l', 't')} ${gby(P.groupBy, [], 't')} ${oby(P.groupBy, [], 't')}`, P);
-    const sizes = await q(`WITH ${linesSql(P)}, ${obsSql(P)} SELECT floor(size / 5) * 5 AS bin, sum(n)::int AS n FROM obs WHERE taxon = :taxon AND size IS NOT NULL GROUP BY 1 ORDER BY 1`, P);
-    const [trait] = await q('SELECT l50_cm FROM species_traits WHERE comname = :taxon', P);
+        'count(*) FILTER (WHERE l.size >= :l50v)::int AS mature']).join(', ')}
+          FROM t LEFT JOIN obs l ON l.taxon = :taxon AND ${gjoin(P.groupBy, 'l', 't')} ${gby(P.groupBy, [], 't')} ${oby(P.groupBy, [], 't')}`, { ...P, l50v });
+    const sizes = await q(`WITH ${linesSql(P)}, ${obsSql(P)} SELECT floor(size / 5) * 5 AS bin, sum(n)::int AS n FROM obs0 WHERE taxon = :taxon AND size IS NOT NULL GROUP BY 1 ORDER BY 1`, P);
+    const trait = l50v ? { l50_cm: l50v } : null;
     const rows = facts.map((f) => {
         const d = dens.find((x) => x.taxon === taxon && p.groupBy.every((_, i) => x[`g${i}`] === f[`g${i}`]));
         const u = units.find((x) => p.groupBy.every((_, i) => x[`g${i}`] === f[`g${i}`]));
@@ -826,13 +967,13 @@ async function profile(p) {
 
 async function sizeFreq(p) {
     const P = { ...p, type: 'Fish' };
-    const taxaRows = await q(`WITH ${linesSql(P)}, ${obsSql(P)} SELECT taxon, count(size)::int AS n FROM obs WHERE size IS NOT NULL GROUP BY 1 ORDER BY 2 DESC`, P);
+    const taxaRows = await q(`WITH ${linesSql(P)}, ${obsSql(P)} SELECT taxon, count(size)::int AS n FROM obs0 WHERE size IS NOT NULL GROUP BY 1 ORDER BY 2 DESC`, P);
     const taxa = taxaRows.map((r) => r.taxon);
     const taxon = p.taxon || taxa[0];
     const rows = await q(`WITH ${linesSql(P)}, ${obsSql(P)}
         SELECT ${gsel(P.groupBy).concat(['l.side', 'floor(l.size / :bin) * :bin AS bin', 'sum(l.n)::int AS n']).join(', ')}
-          FROM obs l WHERE l.taxon = :taxon AND l.size IS NOT NULL ${gby(P.groupBy, ['l.side', 'floor(l.size / :bin) * :bin'])}`, { ...P, taxon });
-    const [trait] = await q('SELECT l50_cm, source FROM species_traits WHERE comname = :taxon', { taxon });
+          FROM obs0 l WHERE l.taxon = :taxon AND l.size IS NOT NULL ${gby(P.groupBy, ['l.side', 'floor(l.size / :bin) * :bin'])}`, { ...P, taxon });
+    const trait = p.l50 ? { l50_cm: p.l50, source: 'as given' } : L50[taxon] ? { l50_cm: L50[taxon][0], source: `${L50[taxon][1]}, as cited by the North Coast 2017 report` } : null;
     const tot = new Map();
     const key = (r) => [...p.groupBy.map((_, i) => r[`g${i}`]), r.side].join('\u0001');
     for (const r of rows) tot.set(key(r), (tot.get(key(r)) || 0) + r.n);
@@ -849,7 +990,7 @@ async function sizeFreq(p) {
     return {
         columns: [...groupColumns(p.groupBy), col('side', 'MPA or reference'), col('size', 'Size (cm)'), ncol('n', 'Fish'), ncol('pct', '% of fish')],
         rows: out, taxa, taxon,
-        facts: [trait?.l50_cm ? `L50 ${trait.l50_cm} cm (${trait.source})` : 'No length at maturity recorded for this taxon', ...mature],
+        facts: [trait?.l50_cm ? `L50 ${trait.l50_cm} cm (${trait.source})` : 'No length at maturity for this taxon: give one in the query', ...mature],
         chart: { type: 'grouped', x: 'size', series: 'side', value: 'pct', label: '% of fish', vline: trait?.l50_cm ? { at: trait.l50_cm, bin: p.bin } : null },
     };
 }
@@ -859,7 +1000,7 @@ async function meanLength(p) {
     const rows = await q(`WITH ${linesSql(P)}, ${obsSql(P)}
         SELECT ${gsel(P.groupBy).concat(['l.taxon', 'l.side', 'count(l.size)::int AS n', 'avg(l.size) AS mean', 'stddev_samp(l.size) AS sd',
         'count(*) FILTER (WHERE l.size >= t.l50_cm)::int AS mature', 'max(t.l50_cm) AS l50']).join(', ')}
-          FROM obs l LEFT JOIN species_traits t ON t.comname = l.taxon WHERE l.size IS NOT NULL
+          FROM obs0 l LEFT JOIN traits t ON t.comname = l.taxon WHERE l.size IS NOT NULL
          ${gby(P.groupBy, ['l.taxon', 'l.side'])} HAVING count(l.size) >= 5`, P);
     const byKey = new Map();
     for (const r of rows) {
@@ -883,31 +1024,32 @@ async function meanLength(p) {
 
 async function biomass(p) {
     const P = { ...p, type: 'Fish' };
-    const { unit, area } = unitSql(P);
-    void unit; void area;
-    const traits = await q('SELECT comname FROM species_traits WHERE lw_a IS NOT NULL AND lw_b IS NOT NULL');
-    if (!traits.length) {
-        return { columns: [], rows: [], chart: null,
-            notes: ['No length-weight constants are recorded yet. Add a and b for a taxon under Species traits (W = a·L^b, grams and cm) and this report fills in.'] };
+    const taxaRows = await q(`WITH ${linesSql(P)}, ${obsSql(P)} SELECT taxon, count(size)::int AS n FROM obs0 WHERE size IS NOT NULL GROUP BY 1 ORDER BY 2 DESC`, P);
+    const taxa = taxaRows.map((r) => r.taxon);
+    const taxon = p.taxon || taxa[0];
+    if (!taxon || p.a === null || p.b === null) {
+        return { columns: [], rows: [], chart: null, taxa, taxon,
+            notes: ['Give the taxon\'s length-weight constants a and b (W = a·L^b, grams and cm; FishBase lists them) and run.'] };
     }
     const rows = await q(`WITH ${linesSql(P)}, ${obsSql(P)}, ${unitsSql(P)},
         nn AS (SELECT ${gsel(P.groupBy, 'u').concat(['u.side', 'count(*)::int AS units']).join(', ')} FROM units u ${gby(P.groupBy, ['u.side'], 'u')}),
-        c AS (SELECT ${gsel(P.groupBy, 'o').concat(['o.side', 'o.id AS line_id', 'o.unit', 'o.taxon', 'sum(o.n * t.lw_a * power(o.size, t.lw_b)) AS g']).join(', ')}
-                FROM obs o JOIN species_traits t ON t.comname = o.taxon AND t.lw_a IS NOT NULL
-               WHERE o.unit IS NOT NULL AND o.size IS NOT NULL ${gby(P.groupBy, ['o.side', 'o.id', 'o.unit', 'o.taxon'], 'o')}),
-        d AS (SELECT c.*, 100.0 * c.g / u.area AS bd FROM c JOIN units u ON u.line_id = c.line_id AND u.unit = c.unit)
-        SELECT ${gsel(P.groupBy, 'd').concat(['d.side', 'd.taxon', 'max(nn.units) AS units', 'sum(d.bd) AS s1', 'sum(d.bd * d.bd) AS s2']).join(', ')}
-          FROM d JOIN nn ON ${gjoin(P.groupBy, 'd', 'nn')} AND d.side IS NOT DISTINCT FROM nn.side
-         ${gby(P.groupBy, ['d.side', 'd.taxon'], 'd')}`, P);
+        c AS (SELECT ${gsel(P.groupBy, 'o').concat(['o.side', 'o.id AS line_id', 'o.unit', 'sum(o.n * :a * power(o.size, :b)) AS g', 'sum(o.n)::int AS n']).join(', ')}
+                FROM obs o WHERE o.taxon = :taxon AND o.unit IS NOT NULL AND o.size IS NOT NULL ${gby(P.groupBy, ['o.side', 'o.id', 'o.unit'], 'o')}),
+        d AS (SELECT c.*, 100.0 * c.g / u.area AS bd FROM c JOIN units u ON u.line_id = c.line_id AND u.unit = c.unit),
+        agg AS (SELECT ${gsel(P.groupBy, 'd').concat(['d.side', 'sum(d.n)::int AS sized', 'sum(d.bd) AS s1', 'sum(d.bd * d.bd) AS s2']).join(', ')}
+                  FROM d ${gby(P.groupBy, ['d.side'], 'd')})
+        SELECT ${gsel(P.groupBy, 'nn').concat(['nn.side', 'nn.units', 'coalesce(agg.sized, 0) AS sized', 'coalesce(agg.s1, 0) AS s1', 'coalesce(agg.s2, 0) AS s2']).join(', ')}
+          FROM nn LEFT JOIN agg ON ${gjoin(P.groupBy, 'agg', 'nn')} AND agg.side IS NOT DISTINCT FROM nn.side
+         ${oby(P.groupBy, ['nn.side'], 'nn')}`, { ...P, taxon });
     for (const r of rows) {
         const N = r.units; const mean = r.s1 / N; const sd = N > 1 ? Math.sqrt(Math.max(0, (r.s2 - N * mean * mean) / (N - 1))) : null;
-        Object.assign(r, { mean: r1(mean), se: sd === null ? null : r1(sd / Math.sqrt(N)) });
+        Object.assign(r, { side: r.side || '(not set)', mean: r1(mean), se: sd === null ? null : r1(sd / Math.sqrt(N)) });
     }
-    rows.sort((a, b) => b.mean - a.mean);
     return {
-        columns: [...groupColumns(p.groupBy), col('side', 'MPA or reference'), col('taxon', 'Taxon'), ncol('units', 'Units'),
+        columns: [...groupColumns(p.groupBy), col('side', 'MPA or reference'), ncol('units', 'Units'), ncol('sized', 'Fish sized in units'),
             ncol('mean', 'Grams per 100 m²'), ncol('se', 'SE')],
-        rows, facts: [`${traits.length} taxa with length-weight constants`], chart: { type: 'hbar', label: 'taxon', top: 25, series: [{ key: 'mean', label: 'g per 100 m²' }] },
+        rows, taxa, taxon, facts: [`W = ${p.a} · L^${p.b}`, `per ${unitLabel(P)}`, 'fish with no size are left out'],
+        chart: { type: 'bar', series: [{ key: 'mean', label: 'g per 100 m²' }], error: 'se' },
     };
 }
 
@@ -1022,10 +1164,9 @@ async function cluster(p) {
 
 async function map(p) {
     const tracks = await q(`WITH ${linesSql(p)}
-        SELECT l.id, l.cruise, l.dive, l.line, l.site, l.side, l.mpa_name, ps.latitude AS lat, ps.longitude AS lon, rs.hab
+        SELECT l.id, l.cruise, l.dive, l.line, l.site, l.side, l.mpa_name, rs.lat, rs.lon, rs.hab
           FROM lines l JOIN report_seconds rs ON rs.line_id = l.id
-          JOIN position_samples ps ON ps.dive_id = l.dive_id AND ps.recorded_at = rs.t
-         WHERE extract(epoch FROM rs.t)::bigint % 5 = 0 AND ps.latitude IS NOT NULL
+         WHERE extract(epoch FROM rs.t)::bigint % 5 = 0 AND rs.lat IS NOT NULL
          ORDER BY l.id, rs.t`, p);
     const lineMap = new Map();
     for (const t of tracks) {
@@ -1035,13 +1176,11 @@ async function map(p) {
     let taxa = [];
     let points = [];
     const taxon = p.taxon;
-    const taxaRows = await q(`WITH ${linesSql(p)}, ${obsSql(p)} SELECT taxon, sum(n)::int AS n FROM obs GROUP BY 1 ORDER BY 2 DESC LIMIT 200`, p);
+    const taxaRows = await q(`WITH ${linesSql(p)}, ${obsSql(p)} SELECT taxon, sum(n)::int AS n FROM obs0 GROUP BY 1 ORDER BY 2 DESC LIMIT 200`, p);
     taxa = taxaRows.map((r) => r.taxon);
     if (taxon) {
         points = await q(`WITH ${linesSql(p)}, ${obsSql(p)}
-            SELECT o.oid, o.n, o.size, ps.latitude AS lat, ps.longitude AS lon FROM obs o
-              JOIN position_samples ps ON ps.dive_id = o.dive_id AND ps.recorded_at = date_trunc('second', o.observed_at)
-             WHERE o.taxon = :taxon AND ps.latitude IS NOT NULL LIMIT 20000`, p);
+            SELECT o.oid, o.n, o.size, o.at_lat AS lat, o.at_lon AS lon FROM obs o WHERE o.taxon = :taxon AND o.at_lat IS NOT NULL LIMIT 20000`, p);
     }
     return { columns: [], rows: [], map: { lines: [...lineMap.values()], points, taxon }, taxa, taxon, chart: null,
         facts: [`${lineMap.size} lines`, taxon ? `${points.length} ${taxon} records` : 'pick a taxon to show its records'] };
@@ -1051,15 +1190,14 @@ async function alongLine(p) {
     const lineList = await q(`WITH ${linesSql(p)} SELECT l.id, l.cruise || ' · dive ' || l.dive || ' · line ' || l.line AS label FROM lines l ORDER BY l.start_utc`, p);
     const lineId = p.line && lineList.some((l) => l.id === p.line) ? p.line : lineList[0]?.id;
     if (!lineId) return { columns: [], rows: [], lines: lineList, chart: null };
-    const secs = await q(`SELECT round(dist::numeric, 1)::float AS dist, depth, altitude, hab, usable, fish100, inv30,
-                                 to_char(t AT TIME ZONE 'UTC', 'HH24') || chr(58) || to_char(t AT TIME ZONE 'UTC', 'MI') || chr(58) || to_char(t AT TIME ZONE 'UTC', 'SS') AS time
-                            FROM report_seconds WHERE line_id = :lineId ORDER BY t`, { lineId });
-    const P = { ...p, type: 'Fish' };
+    const P = { ...p, type: 'Fish', onlyLine: lineId };
+    const secs = await q(`WITH ${linesSql(P)}
+        SELECT round(dist::numeric, 1)::float AS dist, depth, altitude, hab, usable, fish100, inv30 FROM report_seconds ORDER BY t`, P);
     const obs = await q(`WITH ${linesSql(P)}, ${obsSql(P, ['Fish', 'Invert'])}
         SELECT o.oid, o.rtype AS type, o.taxon, o.n, o.size, round(o.dist::numeric, 1)::float AS dist, round(o.depth::numeric, 1)::float AS depth,
                CASE o.hab WHEN 1 THEN 'Hard' WHEN 2 THEN 'Mixed' WHEN 3 THEN 'Soft' WHEN 4 THEN 'Off line' ELSE '' END AS habitat,
                o.unit IS NOT NULL AS in_unit, o.ml_model_id IS NOT NULL AS model
-          FROM obs o WHERE o.id = :lineId ORDER BY o.dist`, { ...P, lineId });
+          FROM obs o ORDER BY o.dist`, P);
     return {
         columns: [col('type', 'Records'), col('taxon', 'Taxon'), ncol('n', 'Count'), ncol('size', 'Size (cm)'), ncol('dist', 'Metres along'),
             ncol('depth', 'Depth (m)'), col('habitat', 'Habitat'), col('oid', 'Video', { link: 'video' })],
@@ -1084,9 +1222,9 @@ async function debris(p) {
 async function review(p) {
     const rows = await q(`WITH ${linesSql({ ...p, status: 'all' })},
         s AS (SELECT se.transect_id, se.type FROM sessions se WHERE se.transect_id IN (SELECT id FROM lines)),
-        o AS (SELECT se.transect_id, o.ml_model_id, rc.decision FROM observations o JOIN sessions se ON se.session_id = o.session_id
-               LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
-              WHERE se.transect_id IN (SELECT id FROM lines))
+        o AS (SELECT se.transect_id, o.ml_model_id, rc.decision FROM lines l JOIN sessions se ON se.transect_id = l.id
+               CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
+               LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific')
         SELECT ${gsel(p.groupBy).concat(['count(DISTINCT l.id)::int AS lines',
         `count(DISTINCT l.id) FILTER (WHERE EXISTS (SELECT 1 FROM s WHERE s.transect_id = l.id AND s.type = 'Fish'))::int AS fish_lines`,
         `count(DISTINCT l.id) FILTER (WHERE EXISTS (SELECT 1 FROM s WHERE s.transect_id = l.id AND s.type = 'Invert'))::int AS invert_lines`,
@@ -1116,12 +1254,7 @@ async function segments(p) {
         meta AS (SELECT l.id, l.cruise, l.dive, l.line, l.site, l.side, l.mpa_name, l.year FROM lines l)
         SELECT m.*, u.unit, round(u.area::numeric, 1)::float AS area, round(u.depth::numeric, 1)::float AS depth,
                round((100 * u.hardshare)::numeric, 1)::float AS hard_mixed,
-               (SELECT round(avg(ps.latitude)::numeric, 6)::float FROM report_seconds rs JOIN lines l2 ON l2.id = rs.line_id
-                  JOIN position_samples ps ON ps.dive_id = l2.dive_id AND ps.recorded_at = rs.t
-                 WHERE rs.line_id = u.line_id AND ${unitSql(p).unit} = u.unit) AS lat,
-               (SELECT round(avg(ps.longitude)::numeric, 6)::float FROM report_seconds rs JOIN lines l2 ON l2.id = rs.line_id
-                  JOIN position_samples ps ON ps.dive_id = l2.dive_id AND ps.recorded_at = rs.t
-                 WHERE rs.line_id = u.line_id AND ${unitSql(p).unit} = u.unit) AS lon
+               round(u.lat::numeric, 6)::float AS lat, round(u.lon::numeric, 6)::float AS lon
           FROM units u JOIN meta m ON m.id = u.line_id ORDER BY m.cruise, m.dive, m.line, u.unit`, p);
     void area;
     const counts = await q(`WITH ${linesSql(p)}, ${obsSql(p)} SELECT o.id AS line_id, o.unit, o.taxon, sum(o.n)::int AS n FROM obs o WHERE o.unit IS NOT NULL GROUP BY 1, 2, 3`, p);
@@ -1144,11 +1277,9 @@ const RUN = { headline, effort, history, lines, depthEffort, habitat, comparabil
 
 /** The reports, their presets and the choices a query can make. */
 async function catalogue() {
-    const projects = await q(`SELECT p.project_id AS id, p.name, min(t.start_utc)::date AS first, count(*)::int AS lines,
-                                     count(r.line_id)::int AS cached
+    const projects = await q(`SELECT p.project_id AS id, p.name, min(t.start_utc)::date AS first, count(*)::int AS lines
                                 FROM projects p JOIN dives d ON d.project_id = p.project_id
                                 JOIN transects t ON t.dive_id = d.id AND t.kind = 'survey'
-                                LEFT JOIN report_lines r ON r.line_id = t.id
                                GROUP BY 1, 2 ORDER BY min(t.start_utc)`);
     return {
         reports: Object.entries(REPORTS).map(([key, r]) => ({ key, ...r })),
@@ -1159,7 +1290,28 @@ async function catalogue() {
 }
 
 /**
- * Runs one report, building the per-second cache for any cruise that has none yet.
+ * Each line's middle, start and end, and the MPA its middle lies in: worked out before the
+ * report's query and handed to it as JSON, since the boundaries are a file rather than a table.
+ */
+async function linePlaces(projects) {
+    const rows = await q(`SELECT t.id AS line_id,
+            (SELECT array[p.latitude, p.longitude] FROM position_samples p WHERE p.dive_id = t.dive_id AND p.latitude IS NOT NULL
+               AND p.recorded_at >= t.start_utc + (t.end_utc - t.start_utc) / 2 ORDER BY p.recorded_at LIMIT 1) AS mid,
+            (SELECT array[p.latitude, p.longitude] FROM position_samples p WHERE p.dive_id = t.dive_id AND p.latitude IS NOT NULL
+               AND p.recorded_at >= t.start_utc ORDER BY p.recorded_at LIMIT 1) AS first,
+            (SELECT array[p.latitude, p.longitude] FROM position_samples p WHERE p.dive_id = t.dive_id AND p.latitude IS NOT NULL
+               AND p.recorded_at <= t.end_utc ORDER BY p.recorded_at DESC LIMIT 1) AS last
+          FROM transects t JOIN dives d ON d.id = t.dive_id WHERE d.project_id IN (:projects) AND t.kind = 'survey'`, { projects });
+    return JSON.stringify(rows.map((r) => {
+        const m = r.mid ? mpaAt(r.mid[0], r.mid[1]) : null;
+        return { line_id: r.line_id, mpa_name: m?.name ?? null, mpa_type: m?.type ?? null, mpa_region: m?.region ?? null, mpa_year: m?.year ?? null,
+            lat: r.mid?.[0] ?? null, lon: r.mid?.[1] ?? null, start_lat: r.first?.[0] ?? null, start_lon: r.first?.[1] ?? null,
+            end_lat: r.last?.[0] ?? null, end_lon: r.last?.[1] ?? null };
+    }));
+}
+
+/**
+ * Runs one report: a query worked out as it runs, from the records as they are now.
  *
  * @param {string} key - One of REPORTS.
  * @param {object} body - projects, groupBy and the report's params.
@@ -1168,32 +1320,12 @@ async function catalogue() {
 async function run(key, body) {
     const p = checked(key, body);
     const started = Date.now();
-    const built = await cache.ensure(p.projects);
+    p.mpaJson = await linePlaces(p.projects);
+    p.l50Json = L50_JSON;
     const out = await RUN[key](p);
-    return { ...out, query: p, built, seconds: Math.round((Date.now() - started) / 100) / 10 };
+    const { mpaJson, l50Json, ...query } = p;
+    void mpaJson; void l50Json;
+    return { ...out, query, seconds: Math.round((Date.now() - started) / 100) / 10 };
 }
 
-async function rebuild(body) {
-    const projects = [...new Set((body?.projects ?? []).map(Number))].filter((n) => Number.isInteger(n) && n > 0);
-    if (!projects.length) bad('Pick at least one cruise.');
-    const started = Date.now();
-    await cache.rebuild(projects);
-    return { rebuilt: projects, seconds: Math.round((Date.now() - started) / 100) / 10 };
-}
-
-const traits = () => q('SELECT comname, l50_cm, lw_a, lw_b, fished, source, updated_at FROM species_traits ORDER BY comname');
-
-async function saveTrait(body) {
-    const comname = String(body?.comname ?? '').trim();
-    if (!comname) bad('Name the taxon as MARP records it.');
-    const n = (v, name) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : bad(`${name} must be a positive number.`));
-    const row = { comname, l50: n(body.l50_cm, 'L50'), a: n(body.lw_a, 'a'), b: n(body.lw_b, 'b'),
-        fished: body.fished === null || body.fished === undefined || body.fished === '' ? null : Boolean(body.fished), source: body.source ? String(body.source) : null };
-    await db.sequelize.query(`INSERT INTO species_traits (comname, l50_cm, lw_a, lw_b, fished, source, updated_at)
-        VALUES (:comname, :l50, :a, :b, :fished, :source, now())
-        ON CONFLICT (comname) DO UPDATE SET l50_cm = EXCLUDED.l50_cm, lw_a = EXCLUDED.lw_a, lw_b = EXCLUDED.lw_b,
-            fished = EXCLUDED.fished, source = EXCLUDED.source, updated_at = now()`, { replacements: row });
-    return traits();
-}
-
-module.exports = { catalogue, run, rebuild, traits, saveTrait, checked, rarefy, ReportError, REPORTS, GROUPS };
+module.exports = { catalogue, run, checked, rarefy, ReportError, REPORTS, GROUPS };

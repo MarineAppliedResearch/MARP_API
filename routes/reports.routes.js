@@ -30,17 +30,7 @@ module.exports = function registerReportRoutes(app) {
         'Each report with its presets (the query that regenerates a published table or figure), what it can be grouped by, what MARP cannot make, and the cruises with survey lines.',
         step(() => service.catalogue()));
 
-    route('get', 'projects:read', '/api/reports/traits', 'Species traits',
-        'Length at 50% maturity and length-weight constants per taxon, with their sources.', step(() => service.traits()));
-
-    route('put', 'projects:write', '/api/reports/traits', 'Save a species trait',
-        'Body: comname, l50_cm, lw_a, lw_b, fished, source. Replaces that taxon\'s row.', step((req) => service.saveTrait(req.body)));
-
-    route('post', 'projects:write', '/api/reports/cache/rebuild', 'Rebuild the report cache',
-        'Body: projects. Works out the cruises\' per-second distance, area, habitat and sampling units again, after their positions or habitat changed.',
-        step((req) => service.rebuild(req.body)));
-
     route('post', 'projects:read', '/api/reports/:key', 'Run a test report',
-        'Body: projects, groupBy (up to three), and the report\'s own choices (type, level, unit, source, sideBy, status, value, minDensity, c, bin, taxon, line).',
+        'Body: projects, groupBy (up to three), and the report\'s own choices (type, level, unit, source, sideBy, status, value, minDensity, c, bin, taxon, line, l50, a, b). Worked out from the records as they are; nothing is stored.',
         step((req) => service.run(req.params.key, req.body)));
 };

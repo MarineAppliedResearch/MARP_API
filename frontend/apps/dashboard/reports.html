@@ -77,7 +77,6 @@
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
     .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
     .tabulator .linkcell { color: var(--cyan-300); cursor: pointer; }
-    #traits { margin-top: 14px; }
   </style>
 </head>
 <body>
@@ -127,11 +126,8 @@
           </div>
           <div class="run">
             <button class="btn primary" type="button" id="runBtn"><i class="bi bi-play-fill"></i> Run</button>
-            <button class="btn sm" type="button" id="rebuildBtn" title="Work out the picked cruises' distance, area, habitat and transects again, after their positions or habitat changed"><i class="bi bi-arrow-repeat"></i> Rebuild</button>
-            <button class="btn sm" type="button" id="traitsBtn" title="Length at maturity and length-weight constants per taxon"><i class="bi bi-journal-text"></i> Species traits</button>
             <span class="muted small" id="runNote"></span>
           </div>
-          <div id="traits" hidden></div>
         </section>
         <section class="panel pad" id="result" hidden>
           <div class="result-hd mb-3">
@@ -153,7 +149,7 @@
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const state = { cat: null, report: 'headline', picked: new Set(), preset: null, last: null, charts: [], grid: null, map: null, opts: {} };
-  const DEFAULTS = { type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '' };
+  const DEFAULTS = { sites: '', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
 
   async function api(path, json, method) {
     const init = { credentials: 'same-origin' };
@@ -180,6 +176,7 @@
   // ================================================================ the query
   const OPTS = {
     status: () => seg('status', 'Sites', [['all', 'All'], ['MPA', 'MPA'], ['Reference', 'Reference']], 'MPA or reference, as chosen beside it.'),
+    sites: () => inp('sites', 'Only these sites', 'text', '', 'Site codes, comma-separated (PSG1, PSG2); a minus leaves one out (-AI1, -AI3). Empty: every site.'),
     sideBy: () => seg('sideBy', 'MPA or reference from', [['recorded', 'Site table'], ['track', 'Track']], 'The site table\'s designation, or whether the line lies inside an MPA boundary. Many older sites have no designation; the track always answers.'),
     type: () => seg('type', 'Records', [['Fish', 'Fish'], ['Invert', 'Invertebrates']]),
     level: () => seg('level', 'Count by', [['taxon', 'Taxon'], ['group', 'Group']], 'Group: the species list\'s report group (Rockfish - Demersal, Sea Stars…).'),
@@ -189,8 +186,12 @@
     minDensity: () => inp('minDensity', 'Minimum density (per 100 m²)', 'number', '0.01', 'The Channel Islands reports listed taxa at 0.05 or more.'),
     c: () => inp('c', 'Constant c in ln((MPA+c)/(ref+c))', 'number', '0.001', 'Keeps a zero from making the ratio infinite.'),
     bin: () => inp('bin', 'Bin size (m or cm)', 'number', '1'),
-    taxon: () => `<div class="wide"><label class="lab" for="o_taxon">Taxon</label><select class="sel" id="o_taxon"><option value="">The commonest</option>${
-      (state.last?.taxa || (state.opts.taxon ? [state.opts.taxon] : [])).map((t) => `<option ${t === state.opts.taxon ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`,
+    l50: () => inp('l50', 'Length at 50% maturity (cm)', 'number', '0.1', 'Leave empty to use the North Coast 2017 report\'s value for the taxon, where it gives one.'),
+    a: () => inp('a', 'a (W = a·L^b)', 'number', 'any', 'Grams and centimetres; FishBase lists a and b per species.'),
+    b: () => inp('b', 'b', 'number', 'any'),
+    taxon: () => `<div class="wide"><label class="lab" for="o_taxon">Taxon${tip(state.report === 'trend' ? 'One, or several separated by commas (a panel each). Empty: the six commonest.' : 'Empty: the commonest.')}</label>
+      <input class="inp" id="o_taxon" list="taxaList" value="${esc(state.opts.taxon)}" placeholder="The commonest"><datalist id="taxaList">${
+      (state.last?.taxa || []).map((t) => `<option value="${esc(t)}">`).join('')}</datalist></div>`,
     line: () => `<div class="wide"><label class="lab" for="o_line">Line</label><select class="sel" id="o_line"><option value="">The first</option>${
       (state.last?.lines || []).map((l) => `<option value="${l.id}" ${String(l.id) === String(state.opts.line) ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}</select></div>`,
   };
@@ -201,7 +202,7 @@
 
   function drawOpts() {
     const r = report();
-    const keys = ['status', ...r.params.filter((k) => k !== 'status')];
+    const keys = ['status', 'sites', ...r.params.filter((k) => k !== 'status')];
     $('opts').innerHTML = keys.map((k) => OPTS[k]?.() || '').join('');
     $('opts').querySelectorAll('.seg').forEach((s) => s.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -225,7 +226,7 @@
     const list = state.cat.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || state.picked.has(p.id))
       .sort((a, b) => Number(state.picked.has(b.id)) - Number(state.picked.has(a.id)));
     $('cruises').innerHTML = list.map((p) => `<label><input type="checkbox" value="${p.id}" ${state.picked.has(p.id) ? 'checked' : ''}>
-        <span>${esc(p.name)}</span><span class="yr">${p.cached ? '<i class="bi bi-check2" title="Worked out already"></i> ' : ''}${esc(String(p.first).slice(0, 4))} · ${p.lines} lines</span></label>`).join('') || '<div class="muted small pad">No cruise matches.</div>';
+        <span>${esc(p.name)}</span><span class="yr">${esc(String(p.first).slice(0, 4))} · ${p.lines} lines</span></label>`).join('') || '<div class="muted small pad">No cruise matches.</div>';
     $('cruises').querySelectorAll('input').forEach((c) => c.addEventListener('change', () => {
       const id = Number(c.value); if (c.checked) state.picked.add(id); else state.picked.delete(id);
       changed(); $('pickedCount').textContent = `${state.picked.size} picked`;
@@ -258,7 +259,7 @@
   // ================================================================ running it
   function body() {
     const r = report();
-    const b = { projects: [...state.picked], groupBy: groupBy(), status: state.opts.status };
+    const b = { projects: [...state.picked], groupBy: groupBy(), status: state.opts.status, sites: state.opts.sites };
     for (const k of r.params) if (state.opts[k] !== '' && state.opts[k] !== undefined) b[k] = state.opts[k];
     return b;
   }
@@ -269,7 +270,7 @@
     for (const [k, v] of Object.entries(b)) if (!['projects', 'groupBy'].includes(k)) u.set(k, v);
     if (state.preset) u.set('preset', state.preset);
     history.replaceState(null, '', `?${u}`);
-    $('runBtn').disabled = true; $('runNote').textContent = 'Running… (a cruise run for the first time takes a few seconds more)';
+    $('runBtn').disabled = true; $('runNote').textContent = 'Running…';
     // Only the latest query is drawn: an older one answering late is dropped.
     const seq = (state.seq = (state.seq || 0) + 1);
     try {
@@ -279,7 +280,6 @@
       if (out.taxon && !state.opts.taxon) state.opts.taxon = '';
       if (out.line) state.opts.line = String(out.line);
       draw(out); drawOpts();
-      if (out.built?.length) { state.cat = await api(''); drawCruises(); }
       $('runNote').textContent = '';
     } catch (e) { if (seq === state.seq) { showError(e); $('runNote').textContent = ''; } } finally { if (seq === state.seq) $('runBtn').disabled = false; }
   }
@@ -394,22 +394,33 @@
     grouped(out) {
       const ch = out.chart;
       const series = ch.series === 'groups' ? (r) => groupLabel(out, r) || 'All' : (r) => r[ch.series];
-      const xs = [...new Set(out.rows.map((r) => r[ch.x]))];
-      const names = [...new Set(out.rows.map(series))];
+      // Grouped and split by something else (size by MPA pair, say): one panel per group, as the reports print them.
+      const panels = ch.series !== 'groups' ? [...new Set(out.rows.map((r) => groupLabel(out, r)))] : [''];
       const cs = COLOURS(); const sides = SIDE();
-      chart(box(), { type: 'bar', data: { labels: xs, datasets: names.map((n, i) => ({ label: n, backgroundColor: sides[n] || cs[i % cs.length], borderRadius: 2,
-        data: xs.map((x) => out.rows.filter((r) => r[ch.x] === x && series(r) === n).reduce((a, r) => a + (r[ch.value] || 0), 0)) })) },
-        options: { plugins: { vline: ch.vline || null }, scales: { y: { title: { display: true, text: ch.label, color: ink().text } } } } });
+      for (const g of panels) {
+        const rows = ch.series !== 'groups' ? out.rows.filter((r) => groupLabel(out, r) === g) : out.rows;
+        const xs = [...new Set(out.rows.map((r) => r[ch.x]))];
+        const names = [...new Set(out.rows.map(series))];
+        chart(box('', panels.length > 1 ? g : ''), { type: 'bar', data: { labels: xs, datasets: names.map((n, i) => ({ label: n, backgroundColor: sides[n] || cs[i % cs.length], borderRadius: 2,
+          data: xs.map((x) => rows.filter((r) => r[ch.x] === x && series(r) === n).reduce((a, r) => a + (r[ch.value] || 0), 0)) })) },
+          options: { plugins: { vline: ch.vline || null }, scales: { y: { title: { display: true, text: ch.label, color: ink().text } } } } });
+      }
     },
     trend(out) {
-      const groups = [...new Set(out.rows.map((r) => [groupLabel(out, r), r.side].filter(Boolean).join(' · ')))];
+      const taxa = [...new Set(out.rows.map((r) => r.taxon))];
       const years = [...new Set(out.rows.map((r) => r.year))].sort();
       const cs = COLOURS(); const sides = SIDE();
-      chart(box(), { type: 'line', data: { labels: years, datasets: groups.map((g, i) => {
-        const pick = (y) => out.rows.find((r) => r.year === y && [groupLabel(out, r), r.side].filter(Boolean).join(' · ') === g);
-        const colour = groups.length <= 2 ? (sides[g] || cs[i]) : cs[i % cs.length];
-        return { label: g, data: years.map((y) => pick(y)?.mean ?? null), errors: years.map((y) => pick(y)?.se ?? null), borderColor: colour, backgroundColor: colour, spanGaps: true, borderWidth: 2, pointRadius: 4 };
-      }) }, options: { scales: { y: { beginAtZero: true, title: { display: true, text: `${out.taxon || ''} per 100 m²`, color: ink().text } } } } });
+      const wrap = document.createElement('div'); wrap.className = 'charts2'; $('visual').appendChild(wrap);
+      for (const t of taxa) {
+        const rows = out.rows.filter((r) => r.taxon === t);
+        const series = [...new Set(rows.map((r) => [groupLabel(out, r), r.side].filter(Boolean).join(' · ')))];
+        const d = document.createElement('div'); d.innerHTML = `<h3>${esc(t)} per 100 m²</h3><div class="chartbox"><canvas></canvas></div>`; wrap.appendChild(d);
+        chart(d.querySelector('canvas'), { type: 'bar', data: { labels: years, datasets: series.map((g, i) => {
+          const pick = (y) => rows.find((r) => r.year === y && [groupLabel(out, r), r.side].filter(Boolean).join(' · ') === g);
+          const colour = sides[g] || cs[i % cs.length];
+          return { label: g, data: years.map((y) => pick(y)?.mean ?? null), errors: years.map((y) => pick(y)?.se ?? null), backgroundColor: colour, borderRadius: 2 };
+        }) }, options: { scales: { y: { beginAtZero: true } } } });
+      }
     },
     ratio(out) {
       const rows = out.rows.slice(0, out.chart.top || 30); if (!rows.length) return;
@@ -526,29 +537,6 @@
     }
   }
 
-  // ================================================================ species traits
-  async function showTraits() {
-    const box = $('traits');
-    if (!box.hidden) { box.hidden = true; return; }
-    box.hidden = false;
-    const rows = await api('/traits');
-    box.innerHTML = `<div class="subhead">Species traits <span class="muted small">L50 for size charts; a and b (W = a·L^b, grams and cm) for biomass</span></div>
-      <div id="traitsGrid"></div><div class="run"><input class="inp" id="newTrait" placeholder="Taxon, as MARP records it" style="max-width:260px"><button class="btn sm" type="button" id="addTrait"><i class="bi bi-plus"></i> Add</button><span class="muted small" id="traitNote"></span></div>`;
-    const save = async (row) => {
-      try { await api('/traits', row, 'PUT'); $('traitNote').textContent = `Saved ${row.comname}.`; } catch (e) { $('traitNote').textContent = e.message; }
-    };
-    const grid = new Tabulator($('traitsGrid'), { data: rows, layout: 'fitDataStretch', maxHeight: '40vh',
-      columns: [{ title: 'Taxon', field: 'comname' },
-        { title: 'L50 (cm)', field: 'l50_cm', editor: 'number', hozAlign: 'right' }, { title: 'a', field: 'lw_a', editor: 'number', hozAlign: 'right' },
-        { title: 'b', field: 'lw_b', editor: 'number', hozAlign: 'right' }, { title: 'Fished', field: 'fished', editor: 'tickCross', formatter: 'tickCross' },
-        { title: 'Source', field: 'source', editor: 'input', widthGrow: 3 }],
-      cellEdited: (cell) => save(cell.getRow().getData()) });
-    $('addTrait').addEventListener('click', async () => {
-      const name = $('newTrait').value.trim(); if (!name) return;
-      await save({ comname: name }); grid.setData(await api('/traits')); $('newTrait').value = '';
-    });
-  }
-
   // ================================================================ out of the page
   $('csvBtn').addEventListener('click', () => {
     const out = state.last; if (!out || !out.columns.length) return;
@@ -561,12 +549,6 @@
   });
   $('linkBtn').addEventListener('click', async () => { await navigator.clipboard.writeText(location.href); $('linkBtn').innerHTML = '<i class="bi bi-check2"></i> Copied'; setTimeout(() => { $('linkBtn').innerHTML = '<i class="bi bi-link-45deg"></i> Link'; }, 1500); });
   $('runBtn').addEventListener('click', run);
-  $('rebuildBtn').addEventListener('click', async () => {
-    if (!state.picked.size) return;
-    $('runNote').textContent = 'Working the picked cruises out again…';
-    try { const r = await api('/cache/rebuild', { projects: [...state.picked] }); $('runNote').textContent = `Rebuilt ${r.rebuilt.length} in ${r.seconds} s.`; run(); } catch (e) { showError(e); $('runNote').textContent = ''; }
-  });
-  $('traitsBtn').addEventListener('click', () => showTraits().catch(showError));
   $('cruiseFilter').addEventListener('input', drawCruises);
   $('clearCruises').addEventListener('click', () => { state.picked.clear(); changed(); drawCruises(); });
   ['g0', 'g1', 'g2'].forEach((id) => $(id).addEventListener('change', changed));

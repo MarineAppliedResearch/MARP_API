@@ -338,7 +338,7 @@ const SUBSYSTEMS = {
             'positional-file-kinds',
             'positional-compass-to-track',
             'positional-fill-bends',
-            // #408: test reports -- transects cut the reports' way, and rarefied richness.
+            // #408: test reports -- rarefied richness and the MPA a point lies in.
             'report-units',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
