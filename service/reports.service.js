@@ -62,6 +62,10 @@ const GROUPS = {
     region: { label: 'Study region', sql: 'l.mpa_region' },
     sitegroup: { label: 'Site pair (code)', sql: 'l.sitegroup' },
     site: { label: 'Site', sql: 'l.site' },
+    // The name the reports give the site (Harris Point SMR, Ten Mile Reference); its code when it has none.
+    sitename: { label: 'Site name', sql: 'coalesce(l.site_name, l.site)' },
+    // That name without SMR, SMCA or Reference: the reports' study areas, by name.
+    area: { label: 'Study area (name)', sql: "coalesce(nullif(regexp_replace(l.site_name, ' (SMR|SMCA|SMR/SMCA|SMCA/SMR|Reference)$', ''), ''), l.sitegroup)" },
     protection: { label: 'Protection (site table)', sql: 'l.protection' },
     dive: { label: 'Dive', sql: "l.cruise || ' · dive ' || l.dive" },
     line: { label: 'Line', sql: "l.cruise || ' · dive ' || l.dive || ' · line ' || l.line" },
@@ -408,7 +412,7 @@ function linesSql(p) {
         lines AS (
         SELECT l.*${keys.length ? `, ${keys.join(', ')}` : ''} FROM (
           SELECT t.id, t.dive_id, t.start_utc, t.end_utc, p.project_id, p.name AS cruise, d.dive_number AS dive, t.label AS line,
-                 extract(year FROM t.start_utc)::int AS year, s.code AS site, s.designation AS designation,
+                 extract(year FROM t.start_utc)::int AS year, s.code AS site, nullif(s.name, s.code) AS site_name, s.designation AS designation,
                  nullif(regexp_replace(coalesce(s.code, ''), '[-_ ]?[0-9]+[A-Za-z_]*$', ''), '') AS sitegroup,
                  s.protection_type AS protection, ${side} AS side,
                  rl.mpa_name, rl.mpa_type, rl.mpa_region, rl.mpa_year, rl.lat, rl.lon, rl.start_lat, rl.start_lon, rl.end_lat, rl.end_lon
