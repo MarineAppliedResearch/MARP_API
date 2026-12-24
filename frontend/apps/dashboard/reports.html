@@ -18,7 +18,7 @@
   <script src="/shared/vendor/chart.js/chart.umd.js"></script>
   <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
   <script src="/shared/vendor/leaflet/leaflet.js"></script>
-  <script src="/apps/dashboard/report-layouts.js"></script>
+  <script src="/apps/dashboard/report-builder.js"></script>
   <style>
     @media (max-width: 759px) {
       .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -66,24 +66,35 @@
     .result-hd .facts { color: var(--muted); font-size: 12px; }
     .chartbox { position: relative; height: 300px; margin-bottom: 14px; }
     .chartbox.tall { height: 560px; }
-    .charts2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 14px; }
-    .charts2 .chartbox { margin: 0; }
-    .charts2 h3, .subhead { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-weight: 500; }
-    @media (max-width: 900px) { .charts2 { grid-template-columns: 1fr; } }
+    .subhead { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-weight: 500; }
     #mapBox { height: 560px; border-radius: var(--r-sm); margin-bottom: 14px; }
     .habband { height: 14px; border-radius: 3px; margin: -6px 0 14px; }
-    .dendro { width: 100%; overflow-x: auto; }
-    .dendro svg text { fill: var(--muted); font-size: 11px; }
-    .dendro svg path { stroke: var(--cyan-400); fill: none; stroke-width: 1.5; }
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
     .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
     .tabulator .linkcell { color: var(--cyan-300); cursor: pointer; }
-    /* The report's own look: a white page, black ink, as it would be pasted into Word. */
-    .paper-wrap { margin-bottom: 18px; }
+    /* Table or figure for a written report: picked fields, then black ink on white to paste into Word. */
+    #paper { margin-bottom: 18px; }
+    .rb-types { margin-bottom: 12px; flex-wrap: wrap; }
+    .rb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; align-items: end; margin-bottom: 10px; }
+    .rb-f { display: block; margin: 0; }
+    .rb-f select[multiple] { height: auto; }
+    .rb-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 32px; }
+    .rb-chk { font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+    .rb-cols { margin-bottom: 10px; font-size: 12.5px; }
+    .rb-cols summary { cursor: pointer; color: var(--cyan-300); margin-bottom: 6px; }
+    .rb-cols table { border-collapse: collapse; }
+    .rb-cols td, .rb-cols th { padding: 2px 6px; text-align: left; font-weight: 500; color: var(--muted); }
+    .rb-cols .inp, .rb-cols .sel { min-width: 0; padding: 2px 6px; height: 26px; }
+    .rb-cols td:nth-child(2) .inp { width: 220px; } .rb-cols td:nth-child(3) .sel { width: 88px; } .rb-cols td:nth-child(4) .inp { width: 64px; }
+    .rb-series { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; }
+    .rb-sw { display: inline-flex; gap: 6px; align-items: center; }
+    .rb-sw input[type=color] { width: 28px; height: 26px; padding: 0; border: 1px solid var(--hairline-2); background: none; border-radius: 4px; cursor: pointer; }
+    .rb-sw .inp { width: 170px; height: 26px; padding: 2px 6px; }
     .paper-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-    .paper { background: #fff; color: #000; padding: 28px 32px; border-radius: 4px; max-width: 960px; overflow-x: auto; }
+    .paper { background: #fff; color: #000; padding: 24px 28px; border-radius: 4px; overflow-x: auto; }
     .paper [contenteditable] { outline: none; }
     .paper [contenteditable]:focus { background: #fff8d6; }
+    .rawdata > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
   </style>
 </head>
 <body>
@@ -145,7 +156,7 @@
           <div id="notes"></div>
           <div id="paper"></div>
           <div id="visual"></div>
-          <div id="table"></div>
+          <details class="rawdata" open><summary>The rows</summary><div id="table"></div></details>
         </section>
       </main>
     </div>
@@ -156,7 +167,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, layout: null, last: null, charts: [], grid: null, map: null, opts: {} };
+  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, view: null, last: null, charts: [], grid: null, map: null, opts: {} };
   const DEFAULTS = { sites: '', pool: 'false', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
 
   async function api(path, json, method) {
@@ -249,7 +260,7 @@
   const groupBy = () => ['g0', 'g1', 'g2'].map((id) => $(id).value).filter(Boolean);
 
   function pickReport(key) {
-    state.report = key; state.preset = null; state.layout = null; state.last = null;
+    state.report = key; state.preset = null; state.view = null; state.last = null;
     drawRail(); drawPresets(); drawOpts(); $('result').hidden = true;
     const r = report(); if (r.presets[0] && !state.picked.size) usePreset(r.presets[0]);
   }
@@ -258,7 +269,7 @@
     const missing = p.projects.filter((n) => !byName.has(n));
     state.picked = new Set(p.projects.map((n) => byName.get(n)).filter(Boolean));
     state.opts = { ...DEFAULTS, ...Object.fromEntries(Object.keys(DEFAULTS).filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) };
-    state.preset = p.name; state.layout = p.layout || null; state.last = null;
+    state.preset = p.name; state.view = p.view ? { ...p.view, report: state.report } : null; state.last = null;
     $('cruiseFilter').value = '';
     drawGroups(p.groupBy); drawCruises(); drawPresets(); drawOpts();
     if (!state.picked.size) { showError(new Error(`Not in this database: ${missing.join(', ')}.`)); return; }
@@ -272,14 +283,19 @@
     for (const k of r.params) if (state.opts[k] !== '' && state.opts[k] !== undefined) b[k] = state.opts[k];
     return b;
   }
-  async function run() {
-    showError(null);
+  // The query and the table or figure made from it, in the address: a link redraws both.
+  function writeUrl() {
     const b = body();
     const u = new URLSearchParams({ report: state.report, projects: b.projects.join(','), groupBy: b.groupBy.join(',') });
     for (const [k, v] of Object.entries(b)) if (!['projects', 'groupBy'].includes(k)) u.set(k, v);
     if (state.preset) u.set('preset', state.preset);
-    if (state.layout) u.set('layout', JSON.stringify(state.layout));
+    if (state.view) u.set('view', JSON.stringify(state.view));
     history.replaceState(null, '', `?${u}`);
+  }
+  async function run() {
+    showError(null);
+    const b = body();
+    writeUrl();
     $('runBtn').disabled = true; $('runNote').textContent = 'Running…';
     // Only the latest query is drawn: an older one answering late is dropped.
     const seq = (state.seq = (state.seq || 0) + 1);
@@ -290,13 +306,11 @@
       if (out.taxon && !state.opts.taxon) state.opts.taxon = '';
       if (out.line) state.opts.line = String(out.line);
       draw(out); drawOpts();
-      drawPaper(out, b, seq);
+      drawBuilder(out);
       $('runNote').textContent = '';
     } catch (e) { if (seq === state.seq) { showError(e); $('runNote').textContent = ''; } } finally { if (seq === state.seq) $('runBtn').disabled = false; }
   }
   const fmt = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 3 }) : v);
-  // pool comes back from the address as text; the server takes true or false.
-  const groupLabel = (out, r) => out.columns.filter((c) => /^g\d$/.test(c.key)).map((c) => r[c.key]).join(' · ');
 
   function draw(out) {
     $('result').hidden = false;
@@ -312,7 +326,8 @@
     state.charts = [];
     if (state.map) { state.map.remove(); state.map = null; }
     $('visual').innerHTML = '';
-    if (out.chart) VISUAL[out.chart.type]?.(out);
+    // The line profile and the map have no table or figure of the builder's kinds; they are drawn here.
+    if (out.chart?.type === 'profile') VISUAL.profile(out);
     if (out.map) drawMap(out);
     if (state.grid) { state.grid.destroy(); state.grid = null; }
     $('table').innerHTML = '';
@@ -326,15 +341,13 @@
       });
     }
   }
-  // The published report's look, when the preset came from one: it stays while cruises change.
-  async function drawPaper(out, b, seq) {
-    $('paper').innerHTML = '';
-    const L = state.layout; const make = L && window.REPORT_LAYOUTS[L.kind];
-    if (!make) return;
-    try {
-      const el = await make(out, { run: (key, extra) => api(`/${key}`, { ...b, ...extra }) }, L);
-      if (seq === state.seq && el) $('paper').replaceChildren(el);
-    } catch (e) { if (seq === state.seq) showError(e); }
+  // The table or figure: kept while cruises and options change, started afresh for a new report.
+  function drawBuilder(out) {
+    if (!out.columns.length && !out.chart?.tree) { $('paper').innerHTML = ''; return; }
+    if (!state.view || state.view.report !== state.report) state.view = ReportBuilder.defaultView(out, state.report);
+    const name = (state.preset || report().title).replace(/[^\w]+/g, '-').toLowerCase();
+    writeUrl();
+    ReportBuilder.render($('paper'), out, state.view, () => writeUrl(), name);
   }
   function openLink(kind, v) {
     if (kind === 'video') window.open('/apps/marp-mosaic-review/inspect.html#' + encodeURIComponent(JSON.stringify({ type: 'show', observationId: v, filters: {} })), 'marp-mosaic-video');
@@ -342,9 +355,7 @@
   }
 
   // ================================================================ charts
-  const COLOURS = () => [tok('--cyan-400'), tok('--violet-400'), tok('--amber-300'), tok('--green-400'), tok('--blue-400'), tok('--mint-400'), tok('--red-400')];
   const HAB = () => ({ 0: tok('--grey-400') || '#667', 1: tok('--cyan-400'), 2: tok('--violet-400'), 3: tok('--amber-300'), 4: tok('--red-400') });
-  const SIDE = () => ({ MPA: tok('--cyan-400'), Reference: tok('--amber-300') });
   const ink = () => ({ text: tok('--muted') || '#9ab', grid: tok('--hairline-2') || 'rgba(255,255,255,.08)' });
   function box(cls = '', title = '') {
     const d = document.createElement('div');
@@ -352,144 +363,16 @@
     $('visual').appendChild(d);
     return d.querySelector('canvas');
   }
-  /* Error whiskers on bars or points: each dataset may carry `errors` (one per value). */
-  const whiskers = { id: 'whiskers', afterDatasetsDraw(chart) {
-    const { ctx } = chart; ctx.save(); ctx.strokeStyle = ink().text; ctx.lineWidth = 1;
-    chart.data.datasets.forEach((ds, di) => {
-      if (!ds.errors) return;
-      const meta = chart.getDatasetMeta(di); if (meta.hidden) return;
-      const horiz = chart.options.indexAxis === 'y'; const scale = horiz ? chart.scales.x : chart.scales.y;
-      meta.data.forEach((el, i) => {
-        const v = ds.data[i]; const e = ds.errors[i]; if (v === null || v === undefined || !e) return;
-        const val = typeof v === 'object' ? v.y : v;
-        const a = scale.getPixelForValue(val - e); const b = scale.getPixelForValue(val + e);
-        ctx.beginPath();
-        if (horiz) { ctx.moveTo(a, el.y); ctx.lineTo(b, el.y); ctx.moveTo(a, el.y - 3); ctx.lineTo(a, el.y + 3); ctx.moveTo(b, el.y - 3); ctx.lineTo(b, el.y + 3); }
-        else { ctx.moveTo(el.x, a); ctx.lineTo(el.x, b); ctx.moveTo(el.x - 3, a); ctx.lineTo(el.x + 3, a); ctx.moveTo(el.x - 3, b); ctx.lineTo(el.x + 3, b); }
-        ctx.stroke();
-      });
-    });
-    ctx.restore();
-  } };
-  /* A dashed vertical line at a value on a category axis of bins ("25–30"). */
-  const vline = { id: 'vline', afterDatasetsDraw(chart) {
-    const v = chart.options.plugins.vline; if (!v) return;
-    const labels = chart.data.labels; const i = labels.findIndex((l) => { const [a, b] = String(l).split('–').map(Number); return v.at >= a && v.at < b; });
-    if (i < 0) return;
-    const [a, b] = String(labels[i]).split('–').map(Number);
-    const x0 = chart.scales.x.getPixelForValue(i) - chart.scales.x.width / labels.length / 2;
-    const x = x0 + ((v.at - a) / (b - a)) * (chart.scales.x.width / labels.length);
-    const { ctx } = chart; ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = tok('--red-400'); ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(x, chart.chartArea.top); ctx.lineTo(x, chart.chartArea.bottom); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle = tok('--red-400'); ctx.font = '11px sans-serif'; ctx.fillText(`L50 ${v.at} cm`, x + 4, chart.chartArea.top + 12); ctx.restore();
-  } };
   function chart(canvas, config) {
     const { text, grid } = ink();
     const base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: text } } },
       scales: { x: { ticks: { color: text }, grid: { color: grid } }, y: { ticks: { color: text }, grid: { color: grid } } } };
-    const merged = { ...config, options: deep(base, config.options || {}), plugins: [whiskers, vline] };
+    const merged = { ...config, options: deep(base, config.options || {}) };
     const c = new Chart(canvas, merged); state.charts.push(c); return c;
   }
   function deep(a, b) { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = v && typeof v === 'object' && !Array.isArray(v) && a[k] ? deep(a[k], v) : v; return o; }
 
-  function rowsFor(out) { const ch = out.chart; return ch.top ? out.rows.slice(0, ch.top) : out.rows; }
-  const labelOf = (out, r) => (out.chart.label ? (groupLabel(out, r) ? `${r[out.chart.label]} · ${groupLabel(out, r)}` : r[out.chart.label]) : groupLabel(out, r) || 'All');
-
   const VISUAL = {
-    bar(out, horizontal = false) {
-      const rows = rowsFor(out); if (!rows.length || rows.length > 80) return;
-      const cs = COLOURS();
-      chart(box(horizontal ? 'tall' : ''), { type: 'bar', data: { labels: rows.map((r) => labelOf(out, r)),
-        datasets: out.chart.series.map((s, i) => ({ label: s.label, data: rows.map((r) => r[s.key]), backgroundColor: cs[i % cs.length], borderRadius: 3,
-          errors: out.chart.error && i === 0 ? rows.map((r) => r[out.chart.error]) : undefined })) },
-        options: { indexAxis: horizontal ? 'y' : 'x', plugins: { legend: { display: out.chart.series.length > 1 } }, scales: horizontal ? { y: { ticks: { autoSkip: false } } } : {} } });
-    },
-    hbar(out) { VISUAL.bar(out, true); },
-    stacked(out, horizontal = false) {
-      const rows = rowsFor(out); if (!rows.length || rows.length > 80) return;
-      const cs = [tok('--cyan-400'), tok('--violet-400'), tok('--amber-300')];
-      chart(box(horizontal ? 'tall' : ''), { type: 'bar', data: { labels: rows.map((r) => labelOf(out, r)),
-        datasets: out.chart.series.map((s, i) => ({ label: s.label, data: rows.map((r) => r[s.key]), backgroundColor: cs[i], borderRadius: 2 })) },
-        options: { indexAxis: horizontal ? 'y' : 'x', scales: { x: { stacked: true, max: horizontal ? 100 : undefined }, y: { stacked: true, max: horizontal ? undefined : 100 } } } });
-    },
-    hbarStack(out) { VISUAL.stacked(out, true); },
-    grouped(out) {
-      const ch = out.chart;
-      const series = ch.series === 'groups' ? (r) => groupLabel(out, r) || 'All' : (r) => r[ch.series];
-      // Grouped and split by something else (size by MPA pair, say): one panel per group, as the reports print them.
-      const panels = ch.series !== 'groups' ? [...new Set(out.rows.map((r) => groupLabel(out, r)))] : [''];
-      const cs = COLOURS(); const sides = SIDE();
-      for (const g of panels) {
-        const rows = ch.series !== 'groups' ? out.rows.filter((r) => groupLabel(out, r) === g) : out.rows;
-        const xs = [...new Set(out.rows.map((r) => r[ch.x]))];
-        const names = [...new Set(out.rows.map(series))];
-        chart(box('', panels.length > 1 ? g : ''), { type: 'bar', data: { labels: xs, datasets: names.map((n, i) => ({ label: n, backgroundColor: sides[n] || cs[i % cs.length], borderRadius: 2,
-          data: xs.map((x) => rows.filter((r) => r[ch.x] === x && series(r) === n).reduce((a, r) => a + (r[ch.value] || 0), 0)) })) },
-          options: { plugins: { vline: ch.vline || null }, scales: { y: { title: { display: true, text: ch.label, color: ink().text } } } } });
-      }
-    },
-    trend(out) {
-      const taxa = [...new Set(out.rows.map((r) => r.taxon))];
-      const years = [...new Set(out.rows.map((r) => r.year))].sort();
-      const cs = COLOURS(); const sides = SIDE();
-      const wrap = document.createElement('div'); wrap.className = 'charts2'; $('visual').appendChild(wrap);
-      for (const t of taxa) {
-        const rows = out.rows.filter((r) => r.taxon === t);
-        const series = [...new Set(rows.map((r) => [groupLabel(out, r), r.side].filter(Boolean).join(' · ')))];
-        const d = document.createElement('div'); d.innerHTML = `<h3>${esc(t)} per 100 m²</h3><div class="chartbox"><canvas></canvas></div>`; wrap.appendChild(d);
-        chart(d.querySelector('canvas'), { type: 'bar', data: { labels: years, datasets: series.map((g, i) => {
-          const pick = (y) => rows.find((r) => r.year === y && [groupLabel(out, r), r.side].filter(Boolean).join(' · ') === g);
-          const colour = sides[g] || cs[i % cs.length];
-          return { label: g, data: years.map((y) => pick(y)?.mean ?? null), errors: years.map((y) => pick(y)?.se ?? null), backgroundColor: colour, borderRadius: 2 };
-        }) }, options: { scales: { y: { beginAtZero: true } } } });
-      }
-    },
-    ratio(out) {
-      const rows = out.rows.slice(0, out.chart.top || 30); if (!rows.length) return;
-      const labels = rows.map((r) => labelOf(out, r));
-      const colourOf = (r) => (r.verdict === 'Higher in MPA' ? tok('--cyan-400') : r.verdict === 'Lower in MPA' ? tok('--amber-300') : tok('--grey-400') || '#778');
-      chart(box('tall'), { type: 'bar', data: { labels, datasets: [
-        { type: 'bar', label: '95% interval', data: rows.map((r) => [r.rr_lo, r.rr_hi]), backgroundColor: rows.map((r) => colourOf(r) + '55'), borderColor: rows.map(colourOf), borderWidth: 1, barThickness: 8 },
-        { type: 'scatter', label: 'ln(MPA ÷ reference)', data: rows.map((r, i) => ({ x: r.rr, y: labels[i] })), backgroundColor: rows.map(colourOf), pointRadius: 5 },
-      ] }, options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { y: { type: 'category', ticks: { autoSkip: false } }, x: { title: { display: true, text: 'ln((MPA + c) ÷ (reference + c)); right of 0 is higher in the MPA', color: ink().text } } } } });
-    },
-    bubble(out) {
-      const ch = out.chart; const groups = [...new Set(out.rows.map((r) => groupLabel(out, r)))];
-      const xs = [...new Set(out.rows.map((r) => r.bin))].sort((a, b) => a - b);
-      const taxa = ch.taxa; const max = Math.max(...out.rows.map((r) => r.density || 0), 1);
-      for (const g of groups) {
-        const rows = out.rows.filter((r) => groupLabel(out, r) === g);
-        chart(box('tall', g || ''), { type: 'bubble', data: { datasets: [{ label: 'Per 100 m²', backgroundColor: tok('--cyan-400') + 'aa',
-          data: rows.map((r) => ({ x: xs.indexOf(r.bin), y: taxa.indexOf(r.taxon), r: 2 + 18 * Math.sqrt((r.density || 0) / max), v: r.density })) }] },
-          options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${taxa[c.raw.y]} · ${xs[c.raw.x]}–${xs[c.raw.x] + Number(state.opts.bin)} m: ${c.raw.v} per 100 m²` } } },
-            scales: { x: { min: -0.5, max: xs.length - 0.5, ticks: { stepSize: 1, callback: (v) => (xs[v] !== undefined ? `${xs[v]} m` : '') }, title: { display: true, text: 'Depth', color: ink().text } },
-              y: { reverse: true, min: -0.5, max: taxa.length - 0.5, ticks: { stepSize: 1, autoSkip: false, callback: (v) => taxa[v] || '' } } } } });
-      }
-    },
-    paired(out) {
-      const wrap = document.createElement('div'); wrap.className = 'charts2'; $('visual').appendChild(wrap);
-      for (const ex of out.extra) {
-        const d = document.createElement('div'); d.innerHTML = `<h3>${esc(ex.title)}</h3><div class="chartbox"><canvas></canvas></div>`; wrap.appendChild(d);
-        const s = SIDE();
-        chart(d.querySelector('canvas'), { type: 'bar', data: { labels: ex.rows.map((r) => r.bin),
-          datasets: ['MPA', 'Reference'].map((k) => ({ label: k, data: ex.rows.map((r) => r[k] || 0), backgroundColor: s[k], borderRadius: 2 })) } });
-      }
-    },
-    curves(out) {
-      const cs = COLOURS();
-      chart(box(), { type: 'line', data: { datasets: out.chart.curves.map((c, i) => ({ label: c.label, data: c.points, borderColor: cs[i % cs.length], backgroundColor: cs[i % cs.length], pointRadius: 0, borderWidth: 2 })) },
-        options: { parsing: false, scales: { x: { type: 'linear', title: { display: true, text: out.chart.xLabel, color: ink().text } }, y: { title: { display: true, text: out.chart.yLabel, color: ink().text } } } } });
-    },
-    cluster(out) {
-      const wrap = document.createElement('div'); wrap.className = 'charts2'; $('visual').appendChild(wrap);
-      const d1 = document.createElement('div'); d1.innerHTML = '<h3>Bray–Curtis dissimilarity (average linkage)</h3><div class="dendro"></div>'; wrap.appendChild(d1);
-      d1.querySelector('.dendro').innerHTML = dendrogram(out.chart.tree);
-      const d2 = document.createElement('div'); d2.innerHTML = '<h3>Ordination (PCoA)</h3><div class="chartbox"><canvas></canvas></div>'; wrap.appendChild(d2);
-      const s = SIDE();
-      chart(d2.querySelector('canvas'), { type: 'scatter', data: { datasets: [{ label: 'Groups', data: out.chart.points,
-        backgroundColor: out.chart.points.map((p) => (/Reference/.test(p.label) ? s.Reference : /MPA/.test(p.label) ? s.MPA : tok('--violet-400'))), pointRadius: 6 }] },
-        options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => c.raw.label } } } } });
-    },
     profile(out) {
       const secs = out.chart.secs; if (!secs.length) return;
       const obs = out.rows.filter((r) => r.dist !== null && r.depth !== null);
@@ -513,22 +396,6 @@
       $('visual').appendChild(lg);
     },
   };
-  /* A dendrogram as SVG, leaves down the left, joins at their dissimilarity. */
-  function dendrogram(tree) {
-    const leaves = []; (function walk(n) { if (n.c) n.c.forEach(walk); else leaves.push(n); })(tree);
-    const rowH = 18; const W = 560; const left = 150; const H = leaves.length * rowH + 30;
-    const maxH = tree.h || 1; const x = (h) => left + (h / maxH) * (W - left - 20);
-    let path = ''; let labels = '';
-    (function place(n) {
-      if (!n.c) { const i = leaves.indexOf(n); n.y = 10 + i * rowH + rowH / 2; n.x = x(0); labels += `<text x="${left - 6}" y="${n.y + 4}" text-anchor="end">${esc(n.label)}</text>`; return; }
-      n.c.forEach(place); n.x = x(n.h); n.y = (n.c[0].y + n.c[1].y) / 2;
-      for (const ch of n.c) path += `M${ch.x},${ch.y}H${n.x}`;
-      path += `M${n.x},${n.c[0].y}V${n.c[1].y}`;
-    })(tree);
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => `<text x="${x(t * maxH)}" y="${H - 4}" text-anchor="middle">${(t * maxH).toFixed(2)}</text>`).join('');
-    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${labels}<path d="${path}"/>${ticks}</svg>`;
-  }
-
   // ================================================================ the map
   let boundaries = null;
   async function drawMap(out) {
@@ -584,7 +451,7 @@
       state.opts = { ...DEFAULTS };
       for (const k of Object.keys(DEFAULTS)) if (u.has(k)) state.opts[k] = u.get(k);
       state.preset = u.get('preset');
-      try { state.layout = u.get('layout') ? JSON.parse(u.get('layout')) : null; } catch { state.layout = null; }
+      try { state.view = u.get('view') ? JSON.parse(u.get('view')) : null; } catch { state.view = null; }
       drawRail(); drawPresets(); drawGroups((u.get('groupBy') || '').split(',').filter(Boolean)); drawCruises(); drawOpts();
       if (state.picked.size) run(); else if (report().presets[0]) usePreset(report().presets[0]);
     } catch (e) { showError(e); }
