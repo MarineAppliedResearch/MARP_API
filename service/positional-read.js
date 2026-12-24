@@ -86,7 +86,8 @@ function stamp(date, time) {
 
 /** A line's fields, by the mapping's separator. */
 function fieldsOf(line, separator) {
-    const s = String(line).trim();
+    // A stray "." before a line's first digit (CAMPA 2026-A's SM files for dives 6-19) is not data.
+    const s = String(line).trim().replace(separator === 'comma' ? /^$/ : /^\.(?=\d)/, '');
     if (!s) return [];
     return separator === 'comma' ? s.split(',').map((f) => f.trim()) : s.split(/\s+/);
 }
@@ -369,7 +370,7 @@ function kindOf(name, head) {
     if (!first.length && /^power/i.test(n)) return 'power';
     // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
     const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
-    const sm = lines.filter((l) => /^\s*(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
+    const sm = lines.filter((l) => /^\s*\.?(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
         && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
     if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
     if (!lines.length && /\.out$/i.test(String(name ?? ''))) return 'sm';

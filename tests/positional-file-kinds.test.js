@@ -70,3 +70,13 @@ describe('power and error logs', () => {
             .toEqual([['2030-01-02T23:59:58.000Z', 'No communication from power module.'], ['2030-01-03T00:00:03.000Z', 'Thruster fault.']]);
     });
 });
+
+describe('an SM file whose lines start with a stray dot', () => {
+    const { fieldsOf } = require('../service/positional-read');
+    test('is still an SM file, and its first field is the date without the dot', () => {
+        const line = '.06/11/2030 6 15:48:56.753 4 0.00 0.00 155.00 0.40 0.10 0.00 0.0175 0000.0000 00000.0000 730667.00 3814000.00 12.00 9 2';
+        expect(kindOf('Dive06.out', `${line}\n${line}\n`)).toBe('sm');
+        expect(fieldsOf(line, 'spaces')[0]).toBe('06/11/2030');
+        expect(fieldsOf('.5 is a value', 'comma')[0]).toBe('.5 is a value'); // only space-separated lines lose it
+    });
+});

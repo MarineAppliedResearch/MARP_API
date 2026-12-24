@@ -16,7 +16,7 @@
 'use strict';
 
 const db = require('../model');
-const { readText, readHypackText, readPowerText, readErrorText } = require('./positional-read');
+const { readText, readHypackText, readPowerText, readErrorText, fieldsOf } = require('./positional-read');
 
 const { sequelize } = db;
 
@@ -55,7 +55,8 @@ async function readFile(rawFileId, text, columnLayoutId, { transaction } = {}) {
         const name = { osd: 'OSD', sm: 'SM', hypack: 'Hypack raw' };
         return { stored: 0, problems: [`This mapping is for ${name[file.layout_kind]} files; this file is ${name[file.kind]}.`], skipped: 0 };
     }
-    const result = file.kind === 'hypack' ? readHypackText(text, file.fields) : readText(file.kind, text, file.fields);
+    const result = file.kind === 'hypack' ? readHypackText(text, file.fields)
+        : file.kind === 'sm' ? await readSmMixed(rawFileId, text, file.fields, transaction) : readText(file.kind, text, file.fields);
     // A mapping that cannot be used reads nothing; keep whatever the file had rather than wiping it.
     if (!result.readings.length && result.problems.length) return { stored: 0, problems: result.problems, skipped: result.skipped };
 
@@ -75,6 +76,34 @@ async function readFile(rawFileId, text, columnLayoutId, { transaction } = {}) {
     if (transaction) await work(transaction);
     else await sequelize.transaction(work);
     return { stored: result.readings.length, problems: result.problems, skipped: result.skipped };
+}
+
+/**
+ * An SM file read line by line with the mapping for that line's number of columns. A file can hold
+ * two layouts -- CAMPA 2026-A's Dive01 and Dive02 start with a tracking test in 17 columns and
+ * then the dive in 18 -- so lines of another width are read with the ROV's saved SM mapping for
+ * that width, when it has one; every line keeps its own line number.
+ */
+async function readSmMixed(rawFileId, text, layout, transaction) {
+    const lines = String(text).split(/\r?\n/);
+    const width = (l) => fieldsOf(l, 'spaces').length;
+    const widths = new Set(lines.map(width).filter(Boolean));
+    const own = Number(layout?.fieldCount) || null;
+    if (!own || widths.size < 2) return readText('sm', text, layout);
+    const saved = await sequelize.query(
+        `SELECT l.fields FROM column_layouts l JOIN raw_files f ON f.id = :file JOIN positional_setups s ON s.project_id = f.project_id
+          WHERE l.vehicle_id = s.vehicle_id AND l.kind = 'sm' ORDER BY l.id DESC`,
+        { replacements: { file: rawFileId }, type: db.Sequelize.QueryTypes.SELECT, transaction });
+    const forWidth = (n) => (n === own ? layout : saved.find((x) => Number(x.fields?.fieldCount) === n)?.fields || layout);
+    const out = { readings: [], problems: [], skipped: lines.filter((l) => !l.trim()).length };
+    for (const n of widths) {
+        // Only this width's lines; the rest left blank so the line numbers stay the file's.
+        const part = readText('sm', lines.map((l) => (width(l) === n ? l : '')).join('\n'), forWidth(n));
+        out.readings.push(...part.readings);
+        out.problems.push(...part.problems);
+    }
+    out.readings.sort((a, b) => a.line_number - b.line_number);
+    return out;
 }
 
 /**
