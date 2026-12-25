@@ -1821,7 +1821,7 @@
       $('findRecs').disabled = true;
       try {
         const r = await api(`dives/${d.id}/recordings/find`, { json: {} });
-        $('runStatus').textContent = `Dive ${d.dive}: ${r.found} found, ${r.added.length} added${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}${r.failed.length ? `, ${r.failed.length} not added` : ''}`;
+        $('runStatus').textContent = `Dive ${d.dive}: ${r.found} found, ${r.added.length} added${r.retimed ? `, ${r.retimed.toLocaleString()} record${r.retimed === 1 ? '' : 's'} timed` : ''}${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}${r.failed.length ? `, ${r.failed.length} not added` : ''}`;
         await load(); await refreshVideo();
       } finally { if ($('findRecs')) $('findRecs').disabled = false; }
     }));

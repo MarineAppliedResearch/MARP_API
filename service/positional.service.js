@@ -1686,7 +1686,7 @@ async function diveSpan(did) {
  * has a clock for it already (an entered or synced one is better than the name). Lines an added
  * forward recording covers are read again. Runs on every processing, so later uploads are found.
  *
- * @returns {Promise<{found: number, added: string[], failed: Array<{name: string, error: string}>, reread: number}>}
+ * @returns {Promise<{found: number, added: string[], retimed: number, failed: Array<{name: string, error: string}>, reread: number}>}
  */
 async function findRecordings(did, userId = null) {
     const d = await diveSpan(did);
@@ -1714,15 +1714,20 @@ async function findRecordings(did, userId = null) {
     const names = [...found.keys()];
     const held = new Set(names.length ? (await q('SELECT lower(video_source) AS name FROM videos WHERE recorded_start IS NOT NULL AND lower(video_source) IN (:names)', { names }))
         .map((r) => r.name) : []);
-    const added = []; const failed = [];
+    const added = []; const failed = []; let retimed = 0;
     for (const [key, r] of found) {
-        if (held.has(key)) continue;
+        if (held.has(key)) {
+            // A clock MARP had: annotation naming the recording since, or named another way, is timed by it (#408).
+            try { retimed += await videoClock.retime(r.name); }
+            catch (error) { failed.push({ name: r.name, error: error.message }); }
+            continue;
+        }
         // One recording that cannot be added does not stop the others.
         try { await videoClock.setClock({ videoSource: r.name, start: r.start.toISOString(), source: 'file-name', userId }); added.push(r); }
         catch (error) { failed.push({ name: r.name, error: error.message }); }
     }
     const reread = await rereadUnder(did, added);
-    return { found: found.size, added: added.map((r) => r.name), failed, reread };
+    return { found: found.size, added: added.map((r) => r.name), retimed, failed, reread };
 }
 
 /**
@@ -2233,5 +2238,5 @@ module.exports = {
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
     queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints, fixesChanged,
-    findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare,
+    findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare, linkSessions,
 };

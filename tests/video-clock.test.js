@@ -21,7 +21,8 @@
 
 const db = require('../model');
 const { formatTimeSpan, deriveTc, deriveFrame } = require('../db/timecode');
-const { startFromName } = require('../service/video-clock.service');
+const videoClockService = require('../service/video-clock.service');
+const { startFromName } = videoClockService;
 
 /** Distinguishes this run's fixtures in the database. @constant @type {number} */
 const runId = Date.now();
@@ -87,6 +88,8 @@ describe('A video\'s clock', () => {
         ids.other = await insertObservation({ sessionId: sessionIds[0], videoSource: OTHER, mediaMs: 60400 });
         // The same video as an older GUI build spelled it: a space where the file name has an underscore.
         ids.spaced = await insertObservation({ sessionId: sessionIds[1], videoSource: VIDEO.replace('_Jest', ' Jest'), mediaMs: 60400 });
+        // And as some builds wrote it: no extension (#408).
+        ids.bare = await insertObservation({ sessionId: sessionIds[1], videoSource: VIDEO.replace(/\.mp4$/, ''), mediaMs: 60400 });
     }, 30000);
 
     afterAll(async () => {
@@ -125,7 +128,7 @@ describe('A video\'s clock', () => {
         expect(res.status).toBe(200);
         expect(res.body.recorded_start).toBe('2021-06-14T16:40:41.000Z');
         expect(res.body.start_source).toBe('file-name');
-        expect(res.body.observations).toBe(4);
+        expect(res.body.observations).toBe(5);
 
         const first = await stored(ids.first);
         expect(new Date(first.observed_at).toISOString()).toBe('2021-06-14T16:41:41.400Z');
@@ -151,6 +154,30 @@ describe('A video\'s clock', () => {
     it('times the video however its name was typed (#408)', async () => {
         const spaced = await stored(ids.spaced);
         expect(new Date(spaced.observed_at).toISOString()).toBe('2021-06-14T16:41:41.400Z');
+    });
+
+    it('times the video when its name was written with no extension (#408)', async () => {
+        const bare = await stored(ids.bare);
+        expect(new Date(bare.observed_at).toISOString()).toBe('2021-06-14T16:41:41.400Z');
+    });
+
+    it('times a record written for a clocked video since, when asked to, and leaves the timed alone (#408)', async () => {
+        const late = await insertObservation({ sessionId: sessionIds[1], videoSource: VIDEO.replace(/\.mp4$/, ''), mediaMs: 120000 });
+        const before = await stored(ids.first);
+
+        expect(await videoClockService.retime(VIDEO)).toBe(1);
+        expect(new Date((await stored(late)).observed_at).toISOString()).toBe('2021-06-14T16:42:41.000Z');
+        expect(await stored(ids.first)).toEqual(before);
+        // Nothing left untimed: nothing to do.
+        expect(await videoClockService.retime(VIDEO)).toBe(0);
+        // A video with no clock times nothing.
+        expect(await videoClockService.retime(OTHER)).toBe(0);
+        expect((await stored(ids.other)).observed_at).toBeNull();
+    });
+
+    it('gives a record named with no extension the moment it was seen (#408)', async () => {
+        const at = await videoClockService.observedAtFor(VIDEO.replace(/\.mp4$/, '').replace('_Jest', ' Jest'), '00:01:00.4000000');
+        expect(at.toISOString()).toBe('2021-06-14T16:41:41.400Z');
     });
 
     it('leaves every other video alone', async () => {

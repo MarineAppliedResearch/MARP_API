@@ -45,7 +45,11 @@ function aDive({ held = [], lines = [], have = null } = {}) {
 
 /** The video server's answer to a search for the dive's day. */
 const onTheServer = (items) => jest.spyOn(jellyfinRepository, 'searchVideoItems').mockResolvedValue(items);
-const clockSet = () => jest.spyOn(videoClock, 'setClock').mockResolvedValue({});
+/** Setting a clock stood in for; so is retiming a held one, which times nothing unless a test says. */
+const clockSet = (retimed = 0) => {
+    jest.spyOn(videoClock, 'retime').mockResolvedValue(retimed);
+    return jest.spyOn(videoClock, 'setClock').mockResolvedValue({});
+};
 
 describe('finding a dive\'s recordings on the video server', () => {
     const inside = '20300102_163000_Fwd.mp4';
@@ -87,20 +91,22 @@ describe('finding a dive\'s recordings on the video server', () => {
         expect(set.mock.calls.map(([r]) => r.videoSource)).not.toContain(clip);
     });
 
-    test('a recording MARP already has a clock for is left alone, whatever set it', async () => {
+    test('a recording MARP already has a clock for keeps it, whatever set it, and times records named for it since (#408)', async () => {
         aDive({ held: [known] });
         onTheServer(everything);
-        const set = clockSet();
+        const set = clockSet(3);
 
         const result = await service.findRecordings(1, 7);
 
         expect(set.mock.calls.map(([r]) => r.videoSource)).toEqual([inside]);
-        expect(result).toMatchObject({ found: 2, added: [inside] });
+        expect(videoClock.retime.mock.calls).toEqual([[known]]);
+        expect(result).toMatchObject({ found: 2, added: [inside], retimed: 3 });
     });
 
     test('one recording that cannot be added does not stop the others', async () => {
         aDive();
         onTheServer([item(inside, 30), item(known, 30)]);
+        clockSet();
         jest.spyOn(videoClock, 'setClock').mockImplementation(async ({ videoSource }) => {
             if (videoSource === inside) throw new Error('refused');
             return {};
