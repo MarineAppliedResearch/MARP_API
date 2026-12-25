@@ -49,7 +49,8 @@ class WorkerProvisioningRepository {
 
     async activate({ activationCode, localId, name, platform, architecture, compute_runtime, workerVersion }) {
         return db.sequelize.transaction(async (transaction) => {
-            const code = await db.worker_activation_codes.findOne({
+            // No code is an open join (2026-12-24); a code, when given, is checked and spent as before.
+            const code = activationCode === null ? null : await db.worker_activation_codes.findOne({
                 where: { code_hash: hashSecret(activationCode) },
                 transaction,
                 lock: transaction.LOCK.UPDATE,
@@ -57,7 +58,7 @@ class WorkerProvisioningRepository {
             // `max_uses` null means no limit (#208): the code in the volunteer installer must
             // not stop working at a number nobody is watching. Revoking is the control.
             const spent = code && code.max_uses != null && code.use_count >= code.max_uses;
-            if (!code || code.revoked_at || spent || new Date(code.expires_at) <= new Date()) return null;
+            if (activationCode !== null && (!code || code.revoked_at || spent || new Date(code.expires_at) <= new Date())) return null;
 
             let client = await db.service_clients.findOne({
                 where: { name: WORKER_APP_NAME },
@@ -129,7 +130,7 @@ class WorkerProvisioningRepository {
                     { where: { service_token_id: previousTokenId }, transaction }
                 );
             }
-            await code.update({
+            if (code) await code.update({
                 use_count: code.use_count + 1,
                 consumed_at: new Date(),
                 consumed_by_worker_id: worker.id,

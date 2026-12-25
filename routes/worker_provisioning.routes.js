@@ -36,14 +36,14 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
     registerOpenApiRoute(app, {
         method: 'post',
         path: '/api/v2/gpu/workers/activate',
-        summary: 'Exchange a one-time code for a machine credential',
-        description: 'Consumes an activation code and returns one worker-specific bearer credential once.',
+        summary: 'Join a worker, with or without an activation code',
+        description: 'Returns one worker-specific bearer credential once. With no activation code the worker joins openly and an administrator removes one that should not be there; a code that is given must be valid, and is spent.',
         tags: [TAG],
         requestBody: {
             required: true,
             content: { 'application/json': { schema: {
                 type: 'object',
-                required: ['activation_code', 'local_id', 'name', 'platform', 'architecture', 'compute_runtime'],
+                required: ['local_id', 'name', 'platform', 'architecture', 'compute_runtime'],
                 properties: {
                     activation_code: { type: 'string', maxLength: 128 },
                     local_id: { type: 'string', maxLength: 128 },

@@ -200,6 +200,37 @@ describe('worker activation and operator-selected updates', () => {
         }
     });
 
+    it('joins a worker with no activation code, and a second join replaces its credential (2026-12-24)', async () => {
+        const open = `open-${runId}`;
+        const join = () => request(app).post('/api/v2/gpu/workers/activate').send({
+            local_id: open, name: `worker-${open}`, platform: 'windows', architecture: 'x86_64', compute_runtime: 'cuda12.8', worker_version: '0.1.35',
+        });
+        const first = await join();
+        const second = await join();
+        try {
+            expect(first.status).toBe(201);
+            expect(first.body.credential).toMatch(/^svc_/);
+            expect(second.status).toBe(201);
+            expect(second.body.worker_id).toBe(first.body.worker_id);
+            // One live credential for one machine: the first was revoked when the second was issued.
+            const tokens = await db.service_tokens.findAll({ where: { token_prefix: [first.body.token_prefix, second.body.token_prefix] } });
+            expect(tokens.filter((x) => !x.revoked_at).map((x) => x.token_prefix)).toEqual([second.body.token_prefix]);
+            // A code that is given still has to be a real one.
+            const bad = await request(app).post('/api/v2/gpu/workers/activate').send({
+                activation_code: 'not-a-code', local_id: open, name: 'x', platform: 'windows', architecture: 'x86_64', compute_runtime: 'cpu',
+            });
+            expect(bad.status).toBe(401);
+        } finally {
+            const worker = await db.gpu_workers.findOne({ where: { local_id: open } });
+            const tokens = await db.service_tokens.findAll({ where: { token_prefix: [first.body.token_prefix, second.body.token_prefix].filter(Boolean) } });
+            if (worker) await db.gpu_workers.destroy({ where: { id: worker.id } });
+            for (const tk of tokens) {
+                await db.service_token_permissions.destroy({ where: { service_token_id: tk.service_token_id } });
+                await tk.destroy();
+            }
+        }
+    });
+
     it('binds a revocable credential to one worker and keeps failed updates terminal', async () => {
         const code = await global.api
             .post('/api/v2/gpu/worker-activation-codes')
