@@ -85,6 +85,8 @@ describe('A video\'s clock', () => {
         // A tc somebody typed, which the arithmetic does not reproduce.
         ids.handTc = await insertObservation({ sessionId: sessionIds[0], videoSource: VIDEO, mediaMs: 90000, tc: '09:09:09' });
         ids.other = await insertObservation({ sessionId: sessionIds[0], videoSource: OTHER, mediaMs: 60400 });
+        // The same video as an older GUI build spelled it: a space where the file name has an underscore.
+        ids.spaced = await insertObservation({ sessionId: sessionIds[1], videoSource: VIDEO.replace('_Jest', ' Jest'), mediaMs: 60400 });
     }, 30000);
 
     afterAll(async () => {
@@ -123,7 +125,7 @@ describe('A video\'s clock', () => {
         expect(res.status).toBe(200);
         expect(res.body.recorded_start).toBe('2021-06-14T16:40:41.000Z');
         expect(res.body.start_source).toBe('file-name');
-        expect(res.body.observations).toBe(3);
+        expect(res.body.observations).toBe(4);
 
         const first = await stored(ids.first);
         expect(new Date(first.observed_at).toISOString()).toBe('2021-06-14T16:41:41.400Z');
@@ -144,6 +146,11 @@ describe('A video\'s clock', () => {
         expect(hand.tc).toBe('09:09:09');
         expect(hand.actualPosition).toBe('16:42:11.0000000');
         expect(new Date(hand.observed_at).toISOString()).toBe('2021-06-14T16:42:11.000Z');
+    });
+
+    it('times the video however its name was typed (#408)', async () => {
+        const spaced = await stored(ids.spaced);
+        expect(new Date(spaced.observed_at).toISOString()).toBe('2021-06-14T16:41:41.400Z');
     });
 
     it('leaves every other video alone', async () => {

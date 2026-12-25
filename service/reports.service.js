@@ -369,6 +369,10 @@ const PARAMS = {
     // Site codes to keep ("PSG1, PSG2") or, with a minus, to leave out ("-AI1, -AI3").
     sites: (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean),
     pool: (v) => v === true || v === 'true',
+    // Where habitat comes from: people's logging, or also the habitat model on lines nobody logged (#408).
+    habitat: (v) => (v === undefined ? 'people' : ['people', 'model'].includes(v) ? v : bad('Habitat is people or model.')),
+    // Every line, or only lines a model has written this kind of record on: a cruise part-way through its runs (#408).
+    lines: (v) => (v === undefined ? 'all' : ['all', 'modelled'].includes(v) ? v : bad('Lines are all or modelled.')),
 };
 function bad(message) { throw new ReportError(message); }
 function num(v, dflt, lo, hi, name) {
@@ -420,7 +424,9 @@ function linesSql(p) {
             LEFT JOIN sites s ON s.id = t.site_id
             LEFT JOIN report_lines rl ON rl.line_id = t.id
            WHERE d.project_id IN (:projects) AND t.kind = 'survey'${p.onlySites.length ? ' AND s.code IN (:onlySites)' : ''}${
-             p.skipSites.length ? ' AND (s.code IS NULL OR s.code NOT IN (:skipSites))' : ''}${p.onlyLine ? ' AND t.id = :onlyLine' : ''}) l
+             p.skipSites.length ? ' AND (s.code IS NULL OR s.code NOT IN (:skipSites))' : ''}${p.onlyLine ? ' AND t.id = :onlyLine' : ''}${p.lines === 'modelled' ? `
+             AND EXISTS (SELECT 1 FROM sessions s3 JOIN observations o3 ON o3.session_id = s3.session_id
+                          WHERE s3.transect_id = t.id AND s3.type = :type AND o3.ml_model_id IS NOT NULL)` : ''}) l
         ${p.status === 'all' ? '' : 'WHERE l.side = :status'}),
         ${SECONDS}`;
 }
@@ -441,7 +447,8 @@ const SECONDS = `
                   o.observed_at + make_interval(secs => mod((extract(epoch FROM o.etc::interval - o.tc::interval) + 86400)::numeric, 86400)::float) AS s1
              FROM lines l JOIN sessions se ON se.transect_id = l.id AND se.type = 'Habitat'
             CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
-            WHERE o.ml_model_id IS NULL AND o.coarsesize IS NULL
+            WHERE (o.ml_model_id IS NULL${p.habitat === 'model' ? ` OR NOT EXISTS (SELECT 1 FROM sessions s2 JOIN observations o2 ON o2.session_id = s2.session_id
+                     WHERE s2.transect_id = l.id AND s2.type = 'Habitat' AND o2.ml_model_id IS NULL)` : ''}) AND o.coarsesize IS NULL
               AND o.etc ~ '^\\d{1,2}:\\d{2}:\\d{2}$' AND o.tc ~ '^\\d{1,2}:\\d{2}:\\d{2}$'
            -- Pulls, stops and off segments, as stretches too: one pass marks every second (a lookup per second was most of the time).
            UNION ALL

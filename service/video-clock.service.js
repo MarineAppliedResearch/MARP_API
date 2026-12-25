@@ -249,7 +249,10 @@ class VideoClockService {
     async applyClock(videoSource, start, transaction) {
         const rows = await db.sequelize.query(
             `SELECT observation_id, "mediaPosition", "actualPosition", tc, frame, etc
-               FROM observations WHERE video_source = :videoSource
+               FROM observations
+              -- The same video however it was typed: annotation GUI builds wrote '20240730_190910 Fwd.mp4'
+              -- for the recording named '20240730_190910_Fwd.mp4', as scripts/name-videos-by-file.js allows.
+              WHERE lower(replace(video_source, ' ', '_')) = lower(replace(:videoSource, ' ', '_'))
               ORDER BY observation_id FOR UPDATE`,
             { replacements: { videoSource }, type: QueryTypes.SELECT, transaction }
         );
