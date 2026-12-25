@@ -433,6 +433,9 @@ function linesSql(p) {
 
 /** Each line's seconds: distance, area, habitat, usable, and the 25 m², 100 m² and 30 m² units. */
 const SECONDS = `
+    -- The lines somebody logged habitat on; with habitat 'model', the others take the habitat model's records (#408).
+    people_habitat AS (SELECT DISTINCT l.id AS line_id FROM lines l JOIN sessions se ON se.transect_id = l.id AND se.type = 'Habitat'
+            WHERE :habitat = 'model' AND EXISTS (SELECT 1 FROM observations o WHERE o.session_id = se.session_id AND o.ml_model_id IS NULL)),
     k AS (SELECT l.id AS line_id, v.width_midscreen AS kmid, v.width_bottomscreen AS kbot FROM lines l
             CROSS JOIN LATERAL (SELECT vv.* FROM vehicle_versions vv JOIN vehicles ve ON ve.id = vv.vehicle_id
                                  WHERE ve.name = 'Beagle' AND (vv.effective_from IS NULL OR vv.effective_from <= l.start_utc)
@@ -447,8 +450,7 @@ const SECONDS = `
                   o.observed_at + make_interval(secs => mod((extract(epoch FROM o.etc::interval - o.tc::interval) + 86400)::numeric, 86400)::float) AS s1
              FROM lines l JOIN sessions se ON se.transect_id = l.id AND se.type = 'Habitat'
             CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
-            WHERE (o.ml_model_id IS NULL${p.habitat === 'model' ? ` OR NOT EXISTS (SELECT 1 FROM sessions s2 JOIN observations o2 ON o2.session_id = s2.session_id
-                     WHERE s2.transect_id = l.id AND s2.type = 'Habitat' AND o2.ml_model_id IS NULL)` : ''}) AND o.coarsesize IS NULL
+            WHERE (o.ml_model_id IS NULL OR (:habitat = 'model' AND l.id NOT IN (SELECT line_id FROM people_habitat))) AND o.coarsesize IS NULL
               AND o.etc ~ '^\\d{1,2}:\\d{2}:\\d{2}$' AND o.tc ~ '^\\d{1,2}:\\d{2}:\\d{2}$'
            -- Pulls, stops and off segments, as stretches too: one pass marks every second (a lookup per second was most of the time).
            UNION ALL
