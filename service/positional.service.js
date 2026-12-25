@@ -31,7 +31,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { FFMPEG_PATH } = require('../config/thumbnails');
 const { derive } = require('./positional-derived');
-const { checkDive, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
+const { checkDive, QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
 const { utmToLatLon } = require('../scripts/load-position-data');
 const jellyfinRepository = require('../repository/jellyfin.repository');
@@ -1425,13 +1425,15 @@ async function labelsAndDistance(did, track) {
 }
 
 const SETTING_NAMES = { outlierLimitM: 'Largest move in a second (m)', smoothWindow: 'Smoothing window (seconds)',
-    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)',
+    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)', maxDepthJumpM: 'Most the depth may change in a second (m)',
     ...Object.fromEntries(Object.keys(RANGE_DEFAULTS).map((k) => [k, `${RANGE_NAMES[k.replace(/M(in|ax)$/, '')]}: ${k.endsWith('Min') ? 'lowest' : 'highest'}`])) };
 /** Settings whose number may be 0 or below: the ends of a sensor's range. */
 const RANGE_KEYS = Object.keys(RANGE_DEFAULTS);
+/** QA checks with MARP's own number rather than the manual's: what they say, changed per cruise or dive (2026-12-24). */
+const QA_KEYS = ['maxDepthJumpM'];
 /** Settings that change the processing; the others only change what a check says. */
 const PROCESSING_KEYS = ['outlierLimitM', 'smoothWindow'];
-const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS, ...RANGE_DEFAULTS };
+const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS, maxDepthJumpM: QA_DEFAULTS.maxDepthJumpM, ...RANGE_DEFAULTS };
 
 /**
  * Whether the fixes for one dive changed since its last run: the steps that apply to it now against
@@ -1482,7 +1484,7 @@ async function settingsFor(projectId, did) {
 /** The check numbers one dive is judged by: the manual's, then the cruise's, then the dive's own. */
 function checkLimitsOf(settings, did) {
     const out = {};
-    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...RANGE_KEYS]) {
+    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...QA_KEYS, ...RANGE_KEYS]) {
         const mine = settings.filter((r) => r.key === key && (!r.scope?.diveIds?.length || r.scope.diveIds.includes(did)))
             .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
         if (mine.length) out[key] = mine[mine.length - 1].value;
@@ -2153,8 +2155,9 @@ async function qa(did) {
     const constants = version;
     const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m,
         ...Object.fromEntries(sensors.map((c) => [c, s[c]])) }));
-    const lines = (await q(`SELECT label, start_utc, end_utc FROM transects WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL ORDER BY start_utc`, { did }))
-        .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc) }));
+    const lines = (await q(`SELECT t.label, t.start_utc, t.end_utc, s.code AS site FROM transects t LEFT JOIN sites s ON s.id = t.site_id
+                            WHERE t.dive_id = :did AND t.kind = 'survey' AND t.start_utc IS NOT NULL ORDER BY t.start_utc`, { did }))
+        .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc), site: l.site ?? null }));
     // The same check numbers as the Process page: the manual's, or the cruise's or dive's own.
     const [pd] = await q('SELECT project_id FROM dives WHERE id = :did', { did });
     const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
