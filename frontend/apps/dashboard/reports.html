@@ -21,9 +21,12 @@
   <script src="/apps/dashboard/report-builder.js"></script>
   <style>
     @media (max-width: 759px) {
-      .topbar .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+      /* One row: the reports button, the title, then Dashboard and the account. */
+      .topbar { flex-wrap: nowrap; }
+      .topbar .tools { display: flex; gap: 8px; width: auto; margin-left: auto; flex: none; }
       .topbar .tools > * { grid-area: auto; }
       .topbar .tools > :nth-child(1) { display: inline-flex; }
+      .topbar .tools .lbl { display: none; }
     }
     .pad { padding: 16px; }
     .mb-3 { margin-bottom: 14px; }
@@ -35,7 +38,8 @@
     .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
     .msg.warn { border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); color: var(--amber-300); }
     /* The rail: reports in sections, and what MARP cannot make at the end. */
-    .app { grid-template-columns: 236px minmax(0, 1fr); }
+    /* Wider than the shared rail, on a desktop only: on a phone the rail is a sheet. */
+    @media (min-width: 760px) { .app { grid-template-columns: 236px minmax(0, 1fr); } }
     .rail { overflow-y: auto; }
     .rail-nav a { grid-template-columns: 22px 1fr; align-items: center; padding: 6px 10px; }
     .rail-nav .num { font-size: 13px; color: var(--muted); }
@@ -95,6 +99,38 @@
     .paper [contenteditable] { outline: none; }
     .paper [contenteditable]:focus { background: #fff8d6; }
     .rawdata > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+    /* The query folds away on a phone, where it is taller than the screen; a desktop always shows it. */
+    .qfold > summary, .rb-fold > summary { display: none; }
+    @media (max-width: 759px) {
+      .rb-fold { margin-bottom: 12px; }
+      .rb-fold[open] .rb-ctl { margin-top: 12px; }
+      .qfold > summary, .rb-fold > summary { display: flex; gap: 8px; align-items: center; cursor: pointer; list-style: none; padding: 10px 12px;
+        border: 1px solid var(--hairline-2); border-radius: var(--r-sm); font-size: 13px; color: var(--text); }
+      .qfold > summary::-webkit-details-marker, .rb-fold > summary::-webkit-details-marker { display: none; }
+      .qfold > summary::after, .rb-fold > summary::after { content: '\F282'; font-family: bootstrap-icons; margin-left: auto; color: var(--muted); }
+      .qfold[open] > summary { margin-bottom: 12px; }
+      .qfold[open] > summary::after, .rb-fold[open] > summary::after { content: '\F286'; }
+    }
+    /* A phone: one column of options, buttons big enough for a thumb, and figures scaled to fit. */
+    @media (max-width: 759px) {
+      .pad { padding: 12px; }
+      .cruises { max-height: 190px; }
+      .cruises label { padding: 7px 10px; }
+      .opts { grid-template-columns: minmax(0, 1fr); }
+      .opts .wide { grid-column: auto; }
+      .opts .seg { display: flex; width: 100%; flex-wrap: nowrap; }
+      .opts .seg button { flex: 1 1 0; justify-content: center; text-align: center; white-space: normal; padding: 9px 6px; }
+      .run .btn.primary { flex: 1; justify-content: center; min-height: 44px; }
+      .presets .btn { white-space: normal; text-align: left; }
+      .chartbox { height: 260px; }
+      .chartbox.tall { height: 400px; }
+      #mapBox { height: 360px; }
+      .rb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rb-cols { overflow-x: auto; }
+      .rb-sw .inp { width: 130px; }
+      .paper { padding: 12px; }
+      .paper svg { max-width: 100%; height: auto; }
+    }
   </style>
 </head>
 <body>
@@ -106,9 +142,10 @@
     </aside>
     <div class="main">
       <header class="topbar">
+        <button class="btn icon railtoggle" type="button" id="railBtn" aria-label="Reports"><i class="bi bi-list"></i></button>
         <div class="heading"><h1 id="pageTitle">Test reports</h1><div class="sub" id="pageSub"></div></div>
         <div class="tools">
-          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a>
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="lbl"> Dashboard</span></a>
           <div class="account" data-account data-account-signed-out="show">
             <button class="account__button" type="button" data-account-button data-account-nobody="yes"
                     aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
@@ -126,6 +163,7 @@
         <div class="msg err" id="error" hidden></div>
         <section class="panel pad mb-3">
           <div class="presets" id="presets"></div>
+          <details class="qfold" id="qfold" open><summary><i class="bi bi-sliders"></i> Cruises and options <span class="muted" id="foldNote"></span></summary>
           <div class="query">
             <div>
               <div class="cruise-hd">
@@ -142,6 +180,7 @@
             </div>
             <div class="opts" id="opts"></div>
           </div>
+          </details>
           <div class="run">
             <button class="btn primary" type="button" id="runBtn"><i class="bi bi-play-fill"></i> Run</button>
             <span class="muted small" id="runNote"></span>
@@ -161,6 +200,7 @@
       </main>
     </div>
   </div>
+  <div class="scrim" id="scrim" hidden></div>
 
   <script>
   'use strict';
@@ -249,9 +289,10 @@
         <span>${esc(p.name)}</span><span class="yr">${esc(String(p.first).slice(0, 4))} · ${p.lines} lines</span></label>`).join('') || '<div class="muted small pad">No cruise matches.</div>';
     $('cruises').querySelectorAll('input').forEach((c) => c.addEventListener('change', () => {
       const id = Number(c.value); if (c.checked) state.picked.add(id); else state.picked.delete(id);
-      changed(); $('pickedCount').textContent = `${state.picked.size} picked`;
+      changed(); $('pickedCount').textContent = `${state.picked.size} picked`; $('foldNote').textContent = `· ${state.picked.size} cruises`;
     }));
     $('pickedCount').textContent = `${state.picked.size} picked`;
+    $('foldNote').textContent = `· ${state.picked.size} cruises`;
   }
   function drawGroups(groupBy = []) {
     const opts = (v) => `<option value="">—</option>${state.cat.groups.map((g) => `<option value="${g.key}" ${g.key === v ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}`;
@@ -259,7 +300,17 @@
   }
   const groupBy = () => ['g0', 'g1', 'g2'].map((id) => $(id).value).filter(Boolean);
 
+  // On a phone the rail is a sheet over the page; picking a report closes it.
+  function rail(open) { document.body.dataset.rail = open ? 'open' : 'closed'; $('scrim').hidden = !open; }
+  $('railBtn').addEventListener('click', () => rail(document.body.dataset.rail !== 'open'));
+  $('scrim').addEventListener('click', () => rail(false));
+  const phone = matchMedia('(max-width: 759px)');
+  // Folded on a phone so the result is in reach; a desktop has no fold, so it is kept open there.
+  const fold = () => { $('qfold').open = !phone.matches; if (!phone.matches) document.querySelectorAll('.rb-fold').forEach((d) => { d.open = true; }); };
+  fold(); phone.addEventListener('change', fold);
+
   function pickReport(key) {
+    rail(false);
     state.report = key; state.preset = null; state.view = null; state.last = null;
     drawRail(); drawPresets(); drawOpts(); $('result').hidden = true;
     const r = report(); if (r.presets[0] && !state.picked.size) usePreset(r.presets[0]);

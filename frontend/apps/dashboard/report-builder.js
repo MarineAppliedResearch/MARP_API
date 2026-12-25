@@ -582,6 +582,8 @@
    * Draws the controls and the result into `host`. `view` is changed in place; `onChange(view)`
    * is told after every change so the page can keep it in the address.
    */
+  // Whether the settings are folded, kept across redraws. Unset: folded on a phone, where they fill the screen.
+  let settingsOpen = null;
   function render(host, out, view, onChange, fileName) {
     const sets = datasets(out);
     const v = view;
@@ -597,11 +599,15 @@
     if (v.type === 'bubble') { if (!has(v.x)) v.x = text[1] || text[0] || ''; if (!has(v.y)) v.y = text[0] || ''; if (!has(v.size)) v.size = nums[nums.length - 1] || ''; }
     if (v.type === 'interval') { if (!has(v.y)) v.y = text[0] || ''; if (!has(v.value)) v.value = nums[0] || ''; }
 
-    host.innerHTML = `<div class="rb-ctl">${controls(v, sets, out)}</div>
+    // A desktop has no fold to open, so the settings are always open there.
+    const wide = !matchMedia('(max-width: 759px)').matches;
+    if (settingsOpen === null) settingsOpen = wide;
+    host.innerHTML = `<details class="rb-fold" ${settingsOpen || wide ? 'open' : ''}><summary><i class="bi bi-sliders"></i> Table and figure settings</summary><div class="rb-ctl">${controls(v, sets, out)}</div></details>
       <div class="paper-tools"><button class="btn sm" type="button" data-copy><i class="bi bi-clipboard"></i> ${v.type === 'table' || v.type === 'pivot' ? 'Copy table' : 'Copy figure'}</button>
         ${v.type === 'table' || v.type === 'pivot' ? '' : '<button class="btn sm" type="button" data-png><i class="bi bi-image"></i> PNG</button>'}</div>
       <div class="paper" data-paper></div>`;
     const paper = host.querySelector('[data-paper]');
+    host.querySelector('.rb-fold').addEventListener('toggle', (e) => { settingsOpen = e.currentTarget.open; });
     const draw = () => {
       const s = sets[v.data] || sets[0];
       let html;
