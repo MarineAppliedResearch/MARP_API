@@ -148,6 +148,12 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
             add(scope, 'line times', 'warning', `The line ${parts.join('; ')}.`, { ...about, data: { seconds: withPosition.length, expected } });
         }
 
+        // A transit filed as a survey line: its label says transit, as the loader reads one ("Transit 2",
+        // "PP07t", a bare "t"). It is left out of the models' runs and counted as survey effort (2026-12-24).
+        if (/transit/i.test(line.label) || /^t$|\dt\d*$/i.test(line.label)) {
+            add(scope, 'transit as a survey line', 'warning', 'The line is labelled as a transit but is filed as a survey line.', about);
+        }
+
         // A line belongs to a site: without one it is left out of every site and MPA-pair summary.
         if (line.site !== undefined) {
             add(scope, 'site', line.site ? 'ok' : 'warning', line.site ? `The line is at site ${line.site}.` : 'The line has no site.', about);

@@ -85,6 +85,12 @@ describe('what each check catches', () => {
         expect(at('TM1')).toMatchObject({ status: 'ok', message: 'The line is at site TM1.' });
         expect(at(undefined)).toBeUndefined();
     });
+    test('a transit filed as a survey line, however the label spells it', () => {
+        const { rows, derived } = dive();
+        const at = (label) => find(checkDive({ rows, derived, lines: [{ label, start: 5, end: 14 }], version: BEAGLE_2024 }), `line ${label}`, 'transit as a survey line');
+        for (const label of ['Transit 2', 'PP07t', 't']) expect(at(label)).toMatchObject({ status: 'warning', message: 'The line is labelled as a transit but is filed as a survey line.' });
+        for (const label of ['940', 'TM1_320', 'Test']) expect(at(label)).toBeUndefined();
+    });
     test('a line with no forward range at all', () => {
         const f = run((r) => { for (const x of r) x.forward_range_m = null; });
         expect(find(f, 'line 940', 'forward range')).toMatchObject({ status: 'warning', message: 'No second on this line has a forward range.' });

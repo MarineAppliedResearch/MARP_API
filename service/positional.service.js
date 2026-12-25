@@ -2161,6 +2161,18 @@ async function qa(did) {
     // The same check numbers as the Process page: the manual's, or the cruise's or dive's own.
     const [pd] = await q('SELECT project_id FROM dives WHERE id = :did', { did });
     const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
+    // Forward-camera video over each line: without it the models and the video reader have nothing to
+    // run on (2026-12-24: two CAMPA 2026-A lines fell in gaps between recordings). Asks the video server.
+    try {
+        for (const l of (await recordingsOfDive(did)).lines) {
+            const pct = Math.round(l.covered * 100);
+            findings.push({ scope: `line ${l.label}`, line: l.label, check: 'video over the line', status: pct >= 100 ? 'ok' : 'warning', data: { coveredPct: pct },
+                message: pct >= 100 ? 'Forward-camera video covers the whole line.' : pct === 0 ? 'No forward-camera video on the video server covers this line.'
+                    : `Forward-camera video covers ${pct}% of this line.` });
+        }
+    } catch (error) {
+        findings.push({ scope: 'dive', check: 'video over the line', status: 'info', message: `The video server could not be asked which lines have video: ${error.message}` });
+    }
     // The cruise's own saved checks (R8a): each expects no rows on the dive.
     findings.push(...await savedChecksOn(pd.project_id, did));
     // The ROV's own logs (2026-12-23): errors it logged during the dive, and seconds its power read 0.
