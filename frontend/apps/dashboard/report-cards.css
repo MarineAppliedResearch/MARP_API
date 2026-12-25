@@ -1,0 +1,57 @@
+/* #408: a test report's table or figure as a dashboard component, in MARP's own colours.
+ * Drawn by ReportBuilder.dashboard(); used by the test reports page and the pinned reports page. */
+
+.rc-card { min-width: 0; }
+/* Figures are drawn at a set width and scale down to fit their panel. */
+.rc-card svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.rc-svg [data-tip] { cursor: default; }
+.rc-svg [data-tip]:hover { opacity: 0.82; }
+.rc-note { color: var(--muted); font-size: 12.5px; margin: 6px 0; }
+.rc-note.err { color: var(--red-400); }
+
+/* Tables: MARP's table style, scrolling inside the card with the headings kept in view. */
+.rc-tblwrap { overflow: auto; max-height: 460px; border: 1px solid var(--hairline); border-radius: var(--r-sm); }
+.rc-tbl { width: 100%; border-collapse: collapse; }
+.rc-tbl th {
+  position: sticky; top: 0; z-index: 1;
+  padding: 8px 12px; text-align: left; background: #050f1c;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--faint); font-size: 10px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; white-space: nowrap;
+}
+.rc-tbl thead tr + tr th { top: 31px; }
+.rc-tbl th.grp { text-align: center; border-bottom: 1px solid var(--hairline-2); }
+.rc-tbl td { padding: 6px 12px; font-size: 12.5px; color: var(--text); border-bottom: 1px solid rgba(42, 214, 220, 0.055); white-space: nowrap; }
+.rc-tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+.rc-tbl td.joined { vertical-align: top; color: var(--white); }
+.rc-tbl tbody tr:hover { background: rgba(20, 126, 232, 0.055); }
+.rc-tbl tr.sub td { background: var(--card-flat); color: var(--muted); font-style: italic; }
+.rc-tbl tr.grand td { border-top: 1px solid var(--hairline-2); color: var(--white); font-weight: 700; }
+
+/* One row of numbers: tiles. */
+.rc-tiles-hd { color: var(--faint); font-size: 11px; margin-bottom: 8px; }
+.rc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.rc-tile { padding: 12px 14px; background: var(--card-flat); border: 1px solid var(--hairline); border-radius: var(--r-sm); min-width: 0; }
+.rc-tile-lab { color: var(--muted); font-size: 11.5px; line-height: 1.25; }
+.rc-tile-num { color: var(--white); font-size: 24px; font-weight: 700; line-height: 1.2; margin-top: 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rc-tile-pm { color: var(--muted); font-size: 13px; font-weight: 500; margin-left: 5px; }
+
+/* The hover note. */
+.rc-tip {
+  position: fixed; z-index: 200; pointer-events: none; max-width: 280px;
+  padding: 6px 9px; border-radius: 6px; background: #04111f; border: 1px solid var(--hairline-2);
+  color: var(--white); font-size: 12px; line-height: 1.35; box-shadow: 0 8px 24px rgba(1, 5, 13, 0.6);
+}
+.rc-tip[hidden] { display: none; }
+
+/* The profile and the map (report-visuals.js). */
+.chartbox { position: relative; height: 300px; margin-bottom: 14px; }
+.chartbox.tall { height: 560px; }
+.mapbox { height: 560px; border-radius: var(--r-sm); margin-bottom: 14px; }
+.habband { height: 14px; border-radius: 3px; margin: -6px 0 14px; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
+@media (max-width: 759px) {
+  .chartbox { height: 260px; }
+  .chartbox.tall { height: 400px; }
+  .mapbox { height: 360px; }
+}

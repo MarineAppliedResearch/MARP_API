@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
   <script src="/shared/vendor/leaflet/leaflet.js"></script>
   <script src="/apps/dashboard/report-builder.js"></script>
+  <script src="/apps/dashboard/report-visuals.js"></script>
+  <link rel="stylesheet" href="/apps/dashboard/report-cards.css">
   <style>
     @media (max-width: 759px) {
       /* One row: the reports button, the title, then Dashboard and the account. */
@@ -68,13 +70,10 @@
     .run { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .result-hd { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
     .result-hd .facts { color: var(--muted); font-size: 12px; }
-    .chartbox { position: relative; height: 300px; margin-bottom: 14px; }
-    .chartbox.tall { height: 560px; }
+    .result-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .result-tools .seg button { padding: 5px 11px; }
+    .pin-done { font-size: 12px; color: var(--cyan-300); }
     .subhead { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-weight: 500; }
-    #mapBox { height: 560px; border-radius: var(--r-sm); margin-bottom: 14px; }
-    .habband { height: 14px; border-radius: 3px; margin: -6px 0 14px; }
-    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-    .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
     .tabulator .linkcell { color: var(--cyan-300); cursor: pointer; }
     /* Table or figure for a written report: picked fields, then black ink on white to paste into Word. */
     #paper { margin-bottom: 18px; }
@@ -122,9 +121,6 @@
       .opts .seg button { flex: 1 1 0; justify-content: center; text-align: center; white-space: normal; padding: 9px 6px; }
       .run .btn.primary { flex: 1; justify-content: center; min-height: 44px; }
       .presets .btn { white-space: normal; text-align: left; }
-      .chartbox { height: 260px; }
-      .chartbox.tall { height: 400px; }
-      #mapBox { height: 360px; }
       .rb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .rb-cols { overflow-x: auto; }
       .rb-sw .inp { width: 130px; }
@@ -138,7 +134,7 @@
     <aside class="rail">
       <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
       <nav id="rail" aria-label="Reports"></nav>
-      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+      <div class="rail-foot"><a href="/apps/dashboard/report-board.html"><i class="bi bi-pin-angle"></i> Pinned reports</a><br><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
     </aside>
     <div class="main">
       <header class="topbar">
@@ -189,8 +185,16 @@
         <section class="panel pad" id="result" hidden>
           <div class="result-hd mb-3">
             <div><h2 id="resultTitle" style="font-size:14.5px;margin:0"></h2><div class="facts" id="resultFacts"></div></div>
-            <div><button class="btn sm" type="button" id="csvBtn"><i class="bi bi-download"></i> CSV</button>
-                 <button class="btn sm" type="button" id="linkBtn" title="Copy a link that runs this query again"><i class="bi bi-link-45deg"></i> Link</button></div>
+            <div class="result-tools">
+              <div class="seg" id="modeSeg" role="group" aria-label="How it is drawn">
+                <button type="button" data-mode="marp" title="MARP's own colours, with values on hover"><i class="bi bi-speedometer2"></i> Dashboard</button>
+                <button type="button" data-mode="paper" title="Black on white, to copy into a written report"><i class="bi bi-file-earmark-text"></i> For a report</button>
+              </div>
+              <button class="btn sm" type="button" id="pinBtn" title="Put this on the shared Pinned reports dashboard"><i class="bi bi-pin-angle"></i> Pin</button>
+              <button class="btn sm" type="button" id="csvBtn"><i class="bi bi-download"></i> CSV</button>
+              <button class="btn sm" type="button" id="linkBtn" title="Copy a link that runs this query again"><i class="bi bi-link-45deg"></i> Link</button>
+              <span class="pin-done" id="pinDone" hidden></span>
+            </div>
           </div>
           <div id="notes"></div>
           <div id="paper"></div>
@@ -207,7 +211,9 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, view: null, last: null, charts: [], grid: null, map: null, opts: {} };
+  // mode: the builder's table or figure as a dashboard component ('marp') or for a written report ('paper').
+  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, view: null, last: null, charts: [], grid: null, map: null, opts: {},
+    mode: localStorage.getItem('marp.reports.mode') === 'paper' ? 'paper' : 'marp' };
   const DEFAULTS = { sites: '', pool: 'false', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
 
   async function api(path, json, method) {
@@ -378,8 +384,8 @@
     if (state.map) { state.map.remove(); state.map = null; }
     $('visual').innerHTML = '';
     // The line profile and the map have no table or figure of the builder's kinds; they are drawn here.
-    if (out.chart?.type === 'profile') VISUAL.profile(out);
-    if (out.map) drawMap(out);
+    if (out.chart?.type === 'profile') { const c = ReportVisuals.profile($('visual'), out, openLink); if (c) state.charts.push(c); }
+    if (out.map) state.map = ReportVisuals.map($('visual'), out, openLink);
     if (state.grid) { state.grid.destroy(); state.grid = null; }
     $('table').innerHTML = '';
     if (out.columns.length) {
@@ -398,83 +404,11 @@
     if (!state.view || state.view.report !== state.report) state.view = ReportBuilder.defaultView(out, state.report);
     const name = (state.preset || report().title).replace(/[^\w]+/g, '-').toLowerCase();
     writeUrl();
-    ReportBuilder.render($('paper'), out, state.view, () => writeUrl(), name);
+    ReportBuilder.render($('paper'), out, state.view, () => writeUrl(), name, state.mode);
   }
   function openLink(kind, v) {
     if (kind === 'video') window.open('/apps/marp-mosaic-review/inspect.html#' + encodeURIComponent(JSON.stringify({ type: 'show', observationId: v, filters: {} })), 'marp-mosaic-video');
     if (kind === 'alongLine') { state.report = 'alongLine'; state.preset = null; state.opts.line = String(v); drawRail(); drawPresets(); drawOpts(); run(); }
-  }
-
-  // ================================================================ charts
-  const HAB = () => ({ 0: tok('--grey-400') || '#667', 1: tok('--cyan-400'), 2: tok('--violet-400'), 3: tok('--amber-300'), 4: tok('--red-400') });
-  const ink = () => ({ text: tok('--muted') || '#9ab', grid: tok('--hairline-2') || 'rgba(255,255,255,.08)' });
-  function box(cls = '', title = '') {
-    const d = document.createElement('div');
-    d.innerHTML = `${title ? `<div class="subhead">${esc(title)}</div>` : ''}<div class="chartbox ${cls}"><canvas></canvas></div>`;
-    $('visual').appendChild(d);
-    return d.querySelector('canvas');
-  }
-  function chart(canvas, config) {
-    const { text, grid } = ink();
-    const base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: text } } },
-      scales: { x: { ticks: { color: text }, grid: { color: grid } }, y: { ticks: { color: text }, grid: { color: grid } } } };
-    const merged = { ...config, options: deep(base, config.options || {}) };
-    const c = new Chart(canvas, merged); state.charts.push(c); return c;
-  }
-  function deep(a, b) { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = v && typeof v === 'object' && !Array.isArray(v) && a[k] ? deep(a[k], v) : v; return o; }
-
-  const VISUAL = {
-    profile(out) {
-      const secs = out.chart.secs; if (!secs.length) return;
-      const obs = out.rows.filter((r) => r.dist !== null && r.depth !== null);
-      const fish = obs.filter((r) => r.type === 'Fish'); const inv = obs.filter((r) => r.type === 'Invert');
-      const c = chart(box('tall'), { type: 'line', data: { datasets: [
-        { label: 'Depth', data: secs.map((s) => ({ x: s.dist, y: s.depth })), borderColor: tok('--blue-400'), pointRadius: 0, borderWidth: 1.5, order: 3 },
-        { type: 'scatter', label: 'Fish', data: fish.map((r) => ({ x: r.dist, y: r.depth, r })), backgroundColor: tok('--cyan-400'), pointRadius: 4, order: 1 },
-        { type: 'scatter', label: 'Invertebrates', data: inv.map((r) => ({ x: r.dist, y: r.depth, r })), backgroundColor: tok('--violet-400'), pointRadius: 3, order: 2 },
-      ] }, options: { parsing: false, scales: { x: { type: 'linear', title: { display: true, text: 'Metres along the line', color: ink().text } }, y: { reverse: true, title: { display: true, text: 'Depth (m)', color: ink().text } } },
-        plugins: { tooltip: { callbacks: { label: (ctx) => (ctx.raw.r ? `${ctx.raw.r.taxon} ×${ctx.raw.r.n}${ctx.raw.r.size ? `, ${ctx.raw.r.size} cm` : ''} · ${ctx.raw.r.habitat}` : `${ctx.raw.y} m`) } } },
-        onClick: (e, els) => { const el = els.find((x) => x.datasetIndex > 0); if (el) openLink('video', c.data.datasets[el.datasetIndex].data[el.index].r.oid); } } });
-      // The habitat under the line, as a strip in the same metres.
-      const band = document.createElement('div'); band.className = 'habband';
-      const total = secs[secs.length - 1].dist || 1; const H = HAB(); let stops = []; let prev = null;
-      for (const s of secs) { const col = s.usable ? H[s.hab] : H[4]; if (col !== prev) { stops.push(`${prev || col} ${(100 * s.dist / total).toFixed(2)}%`, `${col} ${(100 * s.dist / total).toFixed(2)}%`); prev = col; } }
-      stops.push(`${prev} 100%`);
-      band.style.background = `linear-gradient(to right, ${stops.join(', ')})`;
-      $('visual').appendChild(band);
-      const lg = document.createElement('div'); lg.className = 'legend';
-      lg.innerHTML = [['Hard', 1], ['Mixed', 2], ['Soft', 3], ['No habitat', 0], ['Off the line', 4]].map(([l, k]) => `<span style="--c:${H[k]}">${l}</span>`).join('') + '<span style="--c:transparent">Click a record for its video</span>';
-      $('visual').appendChild(lg);
-    },
-  };
-  // ================================================================ the map
-  let boundaries = null;
-  async function drawMap(out) {
-    const el = document.createElement('div'); el.id = 'mapBox'; $('visual').appendChild(el);
-    const lg = document.createElement('div'); lg.className = 'legend'; const H = HAB();
-    lg.innerHTML = [['Hard', 1], ['Mixed', 2], ['Soft', 3], ['No habitat', 0]].map(([l, k]) => `<span style="--c:${H[k]}">${l}</span>`).join('')
-      + `<span style="--c:${tok('--green-400')}">MPA</span>${out.map.taxon ? `<span style="--c:${tok('--red-400')}">${esc(out.map.taxon)}</span>` : ''}`;
-    $('visual').appendChild(lg);
-    const m = L.map(el, { preferCanvas: true, zoomSnap: 0.5 }); state.map = m;
-    // The Dive map's base maps, kept by MARP (/api/v2/position/tiles): Ocean, with NOAA's relief over it.
-    L.tileLayer('/api/v2/position/tiles/ocean/{z}/{x}/{y}', { maxZoom: 20, maxNativeZoom: 13, attribution: 'Tiles &copy; Esri, GEBCO, NOAA' }).addTo(m);
-    L.tileLayer('/api/v2/position/tiles/relief/{z}/{x}/{y}', { maxZoom: 20, maxNativeZoom: 18, opacity: 0.55, attribution: 'Relief &copy; NOAA NCEI' }).addTo(m);
-    const all = [];
-    for (const line of out.map.lines) {
-      let run = []; let hab = null;
-      const flush = () => { if (run.length > 1) L.polyline(run, { color: H[hab] || H[0], weight: 3, opacity: 0.95 }).bindTooltip(`${line.label}${line.site ? ` · ${line.site}` : ''}${line.mpa ? ` · ${line.mpa}` : ''}`).addTo(m); };
-      for (const [la, lo, h] of line.pts) { all.push([la, lo]); if (h !== hab && run.length) { run.push([la, lo]); flush(); run = []; } hab = h; run.push([la, lo]); }
-      flush();
-    }
-    for (const p of out.map.points) {
-      L.circleMarker([p.lat, p.lon], { radius: 3 + Math.min(8, Math.sqrt(p.n)), color: tok('--red-400'), weight: 1, fillOpacity: 0.6 })
-        .bindTooltip(`${out.map.taxon} ×${p.n}${p.size ? `, ${p.size} cm` : ''}`).on('click', () => openLink('video', p.oid)).addTo(m);
-    }
-    if (all.length) m.fitBounds(L.latLngBounds(all).pad(0.1)); else m.setView([36, -121], 6);
-    if (!boundaries) boundaries = await fetch('/shared/data/ca-mpa-boundaries.geojson').then((r) => r.json()).catch(() => null);
-    if (boundaries && state.map === m) {
-      L.geoJSON(boundaries, { style: { color: tok('--green-400'), weight: 1.2, fillOpacity: 0.06 }, interactive: false }).addTo(m);
-    }
   }
 
   // ================================================================ out of the page
@@ -489,6 +423,27 @@
   });
   $('linkBtn').addEventListener('click', async () => { await navigator.clipboard.writeText(location.href); $('linkBtn').innerHTML = '<i class="bi bi-check2"></i> Copied'; setTimeout(() => { $('linkBtn').innerHTML = '<i class="bi bi-link-45deg"></i> Link'; }, 1500); });
   $('runBtn').addEventListener('click', run);
+  // Dashboard or written-report drawing; the choice is remembered on this browser.
+  const drawMode = () => $('modeSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
+  drawMode();
+  $('modeSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || b.dataset.mode === state.mode) return;
+    state.mode = b.dataset.mode; localStorage.setItem('marp.reports.mode', state.mode); drawMode();
+    if (state.last) drawBuilder(state.last);
+  });
+  // Pinning keeps the query and the drawing for the shared dashboard, which runs it again each visit.
+  $('pinBtn').addEventListener('click', async () => {
+    const out = state.last; if (!out) return;
+    const title = window.prompt('Title on the dashboard', $('resultTitle').textContent); if (title === null) return;
+    try {
+      const r = await fetch('/api/v2/report-pins', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, report: state.report, query: body(), view: state.view, preset: state.preset, wide: !!out.map || out.chart?.type === 'profile' || (out.columns.length > 6 && state.view?.type === 'table') }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.error?.message || `The server answered ${r.status}.`);
+      $('pinDone').innerHTML = '<i class="bi bi-check2"></i> Pinned · <a href="/apps/dashboard/report-board.html">open</a>'; $('pinDone').hidden = false;
+      setTimeout(() => { $('pinDone').hidden = true; }, 6000);
+    } catch (e) { showError(e); }
+  });
   $('cruiseFilter').addEventListener('input', drawCruises);
   $('clearCruises').addEventListener('click', () => { state.picked.clear(); changed(); drawCruises(); });
   ['g0', 'g1', 'g2'].forEach((id) => $(id).addEventListener('change', changed));

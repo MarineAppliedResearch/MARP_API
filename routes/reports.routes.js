@@ -7,6 +7,7 @@
  */
 
 const service = require('../service/reports.service');
+const pins = require('../service/report-pins.service');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 
@@ -16,6 +17,7 @@ const step = (fn) => asyncHandler(async (req, res) => {
     try {
         res.json(await fn(req));
     } catch (error) {
+        if (error instanceof service.ReportError && error.status === 404) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, error.message);
         if (error instanceof service.ReportError) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, error.message);
         throw error;
     }
@@ -33,4 +35,22 @@ module.exports = function registerReportRoutes(app) {
     route('post', 'projects:read', '/api/reports/:key', 'Run a test report',
         'Body: projects, groupBy (up to three), and the report\'s own choices (type, level, unit, source, sideBy, status, value, minDensity, c, bin, taxon, line, l50, a, b). Worked out from the records as they are; nothing is stored.',
         step((req) => service.run(req.params.key, req.body)));
+
+    // The shared dashboard (#408). Pinning is open to anyone who can run reports, as Isaac asked:
+    // the same permission as running one, since a pin is a report kept to run again.
+    const userOf = (req) => (req.principal && req.principal.type === 'user' ? req.principal.id : null);
+    route('get', 'projects:read', '/api/report-pins', 'The pinned reports',
+        'The shared dashboard\'s pins in order: each a report, its query and the table or figure drawn from it. Each is run again by the page.',
+        step(() => pins.list()));
+    route('post', 'projects:read', '/api/report-pins', 'Pin a report',
+        'Body: title, report (a report key), query (the body that runs it), view, preset, wide. The query is checked as running it would be.',
+        step((req) => pins.create(req.body, userOf(req))));
+    route('put', 'projects:read', '/api/report-pins/order', 'Order the pinned reports',
+        'Body: ids, in the order they go on the dashboard.',
+        step((req) => pins.reorder(req.body?.ids)));
+    route('patch', 'projects:read', '/api/report-pins/:id', 'Change a pinned report',
+        'Body: any of title, view, wide.',
+        step((req) => pins.update(Number(req.params.id), req.body)));
+    route('delete', 'projects:read', '/api/report-pins/:id', 'Unpin a report', 'Takes it off the dashboard.',
+        step((req) => pins.remove(Number(req.params.id))));
 };

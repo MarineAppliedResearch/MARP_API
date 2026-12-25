@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Pinned reports</title>
+  <!-- #408: the shared dashboard. Each pin is a test report's query and drawing, run again on every visit. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/chart.js/chart.umd.js"></script>
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <script src="/apps/dashboard/report-builder.js"></script>
+  <script src="/apps/dashboard/report-visuals.js"></script>
+  <link rel="stylesheet" href="/apps/dashboard/report-cards.css">
+  <style>
+    @media (min-width: 760px) { .app { grid-template-columns: 236px minmax(0, 1fr); } }
+    @media (max-width: 759px) {
+      .topbar { flex-wrap: nowrap; }
+      .topbar .tools { display: flex; gap: 8px; width: auto; margin-left: auto; flex: none; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+      .topbar .tools .lbl { display: none; }
+    }
+    .msg { padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; margin-bottom: 14px; }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
+    .rail-nav a { grid-template-columns: 22px 1fr; align-items: center; padding: 6px 10px; }
+    .rail-nav .num { font-size: 13px; color: var(--muted); }
+    .rail-nav a[aria-current] .num { color: var(--cyan-300); }
+    /* The board: two across on a wide screen, a pin across both when it asks for it. */
+    .board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .pin.wide { grid-column: 1 / -1; }
+    @media (max-width: 1100px) { .board { grid-template-columns: minmax(0, 1fr); } }
+    .pin { padding: 14px 16px 16px; min-width: 0; }
+    .pin-hd { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; }
+    .pin-hd .t { flex: 1; min-width: 0; }
+    .pin-hd h2 { font-size: 14.5px; color: var(--white); margin: 0; overflow-wrap: anywhere; }
+    .pin-hd .facts { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .pin-hd .facts .fresh { color: var(--faint); }
+    .pin-acts { display: flex; gap: 4px; flex: none; }
+    .pin-acts .btn { width: 30px; height: 30px; padding: 0; justify-content: center; }
+    .pin-acts .btn.danger:hover { color: var(--red-400); border-color: color-mix(in srgb, var(--red-400) 45%, transparent); }
+    .pin-run { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12.5px; padding: 18px 0; }
+    .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--hairline-2); border-top-color: var(--cyan-300); animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+    .pin .msg { margin: 0; }
+    .empty { display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 13px; padding: 18px; }
+    @media (max-width: 759px) {
+      .board { gap: 12px; }
+      .pin { padding: 12px; }
+      .pin-hd { flex-wrap: wrap; }
+      .pin-acts { width: 100%; justify-content: flex-end; }
+      .pin-acts .btn { width: 36px; height: 36px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
+      <nav aria-label="Reports">
+        <div class="rail-sec">Reports</div>
+        <div class="rail-nav">
+          <a href="/apps/dashboard/reports.html"><span class="num"><i class="bi bi-file-earmark-bar-graph"></i></span><span>Test reports</span></a>
+          <a href="/apps/dashboard/report-board.html" aria-current="page"><span class="num"><i class="bi bi-pin-angle"></i></span><span>Pinned reports</span></a>
+        </div>
+      </nav>
+      <div></div>
+      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <button class="btn icon railtoggle" type="button" id="railBtn" aria-label="Sections"><i class="bi bi-list"></i></button>
+        <div class="heading"><h1>Pinned reports</h1><div class="sub" id="pageSub"></div></div>
+        <div class="tools">
+          <button class="btn sm" type="button" id="refreshBtn" title="Run every pin again"><i class="bi bi-arrow-clockwise"></i><span class="lbl"> Refresh</span></button>
+          <a class="btn sm" href="/apps/dashboard/reports.html" title="Test reports"><i class="bi bi-arrow-left"></i><span class="lbl"> Test reports</span></a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="content">
+        <div class="msg err" id="error" hidden></div>
+        <div class="board" id="board"></div>
+      </main>
+    </div>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <script>
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // pins: as the server lists them; live: per pin id, what is drawn in it (to tidy up) and when it last ran.
+  const state = { pins: [], names: new Map(), live: new Map() };
+
+  async function call(path, method = 'GET', body) {
+    const init = { method, credentials: 'same-origin' };
+    if (body !== undefined) Object.assign(init, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(`/api/v2${path}`, init);
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(j?.error?.message || `The server answered ${r.status}.`);
+    return j;
+  }
+  function showError(e) { $('error').textContent = e ? (e.message || String(e)) : ''; $('error').hidden = !e; }
+
+  // On a phone the rail is a sheet over the page.
+  function rail(open) { document.body.dataset.rail = open ? 'open' : 'closed'; $('scrim').hidden = !open; }
+  $('railBtn').addEventListener('click', () => rail(document.body.dataset.rail !== 'open'));
+  $('scrim').addEventListener('click', () => rail(false));
+
+  /** The test reports page with this pin's query and drawing in its address, as its Link button makes. */
+  function openUrl(p) {
+    const q = p.query || {};
+    const u = new URLSearchParams({ report: p.report, projects: (q.projects || []).join(','), groupBy: (q.groupBy || []).join(',') });
+    for (const [k, v] of Object.entries(q)) if (!['projects', 'groupBy'].includes(k)) u.set(k, v);
+    if (p.preset) u.set('preset', p.preset);
+    if (p.view) u.set('view', JSON.stringify(p.view));
+    return `/apps/dashboard/reports.html?${u}`;
+  }
+  const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+
+  function drawBoard() {
+    for (const l of state.live.values()) tidy(l);
+    state.live.clear();
+    $('pageSub').textContent = `${state.pins.length} pinned · shared`;
+    if (!state.pins.length) {
+      $('board').innerHTML = '<div class="panel empty"><i class="bi bi-pin-angle"></i> Nothing pinned <a class="btn sm" href="/apps/dashboard/reports.html">Test reports</a></div>';
+      return;
+    }
+    $('board').innerHTML = state.pins.map((p, i) => `<section class="panel pin ${p.wide ? 'wide' : ''}" data-id="${p.id}">
+      <div class="pin-hd">
+        <div class="t"><h2>${esc(p.title)}</h2><div class="facts" data-facts></div></div>
+        <div class="pin-acts">
+          <a class="btn sm" href="${esc(openUrl(p))}" title="Open in Test reports"><i class="bi bi-box-arrow-up-right"></i></a>
+          <button class="btn sm" type="button" data-act="up" title="Move earlier" ${i ? '' : 'disabled'}><i class="bi bi-arrow-up"></i></button>
+          <button class="btn sm" type="button" data-act="down" title="Move later" ${i < state.pins.length - 1 ? '' : 'disabled'}><i class="bi bi-arrow-down"></i></button>
+          <button class="btn sm" type="button" data-act="wide" title="${p.wide ? 'Half width' : 'Full width'}"><i class="bi ${p.wide ? 'bi-arrows-angle-contract' : 'bi-arrows-angle-expand'}"></i></button>
+          <button class="btn sm" type="button" data-act="rename" title="Rename"><i class="bi bi-pencil"></i></button>
+          <button class="btn sm danger" type="button" data-act="unpin" title="Unpin"><i class="bi bi-x-lg"></i></button>
+        </div>
+      </div>
+      <div data-body></div>
+    </section>`).join('');
+    runAll();
+  }
+  function tidy(l) { for (const c of l.charts || []) c.destroy(); if (l.map) l.map.remove(); }
+
+  /** Runs each pin's query, two at a time so a full board does not queue the whole server at once. */
+  async function runAll() {
+    const queue = state.pins.slice();
+    const worker = async () => { while (queue.length) await runPin(queue.shift()); };
+    await Promise.all([worker(), worker()]);
+  }
+  async function runPin(p) {
+    const el = document.querySelector(`.pin[data-id="${p.id}"]`); if (!el) return;
+    const bodyEl = el.querySelector('[data-body]');
+    const old = state.live.get(p.id); if (old) tidy(old);
+    const live = { charts: [], map: null, at: null, running: true }; state.live.set(p.id, live);
+    bodyEl.innerHTML = '<div class="pin-run"><span class="spin"></span> Running…</div>';
+    facts(p);
+    try {
+      const out = await call(`/reports/${encodeURIComponent(p.report)}`, 'POST', p.query);
+      if (state.live.get(p.id) !== live) return;
+      bodyEl.innerHTML = '';
+      if (out.chart?.type === 'profile') { const c = ReportVisuals.profile(bodyEl, out, open); if (c) live.charts.push(c); }
+      if (out.map) live.map = ReportVisuals.map(bodyEl, out, open);
+      if (out.columns.length || out.chart?.tree) {
+        const card = document.createElement('div'); card.className = 'rc-card';
+        bodyEl.appendChild(card);
+        card.innerHTML = ReportBuilder.dashboard(out, p.view ? { ...p.view } : ReportBuilder.defaultView(out, p.report), card.clientWidth);
+      }
+      live.out = out;
+    } catch (e) {
+      if (state.live.get(p.id) !== live) return;
+      bodyEl.innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
+    }
+    live.running = false; live.at = Date.now();
+    facts(p);
+  }
+  /** Under the title: the cruises, the rows and how long ago it ran -- kept current. */
+  function facts(p) {
+    const el = document.querySelector(`.pin[data-id="${p.id}"] [data-facts]`); if (!el) return;
+    const live = state.live.get(p.id) || {};
+    const cruises = (p.query.projects || []).map((id) => state.names.get(id)).filter(Boolean);
+    const parts = [cruises.length > 3 ? `${cruises.length} cruises` : cruises.join(', ')];
+    if (live.out) parts.push(`${live.out.rows.length} rows`, `${live.out.seconds} s`);
+    el.innerHTML = `${esc(parts.filter(Boolean).join(' · '))}${live.at ? ` · <span class="fresh">updated ${ago(live.at)}</span>` : ''}`;
+  }
+  setInterval(() => state.pins.forEach(facts), 15000);
+  function open(kind, v) {
+    if (kind === 'video') window.open('/apps/marp-mosaic-review/inspect.html#' + encodeURIComponent(JSON.stringify({ type: 'show', observationId: v, filters: {} })), 'marp-mosaic-video');
+  }
+
+  // ================================================================ changing the board
+  $('board').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const id = Number(b.closest('.pin').dataset.id); const i = state.pins.findIndex((p) => p.id === id); const p = state.pins[i];
+    showError(null);
+    try {
+      if (b.dataset.act === 'up' || b.dataset.act === 'down') {
+        const ids = state.pins.map((x) => x.id); const j = b.dataset.act === 'up' ? i - 1 : i + 1;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        state.pins = (await call('/report-pins/order', 'PUT', { ids })).pins;
+        // Moving swaps two panels; their drawings stay, so nothing is run again.
+        movePanels(i, j);
+      }
+      if (b.dataset.act === 'wide') {
+        Object.assign(p, await call(`/report-pins/${id}`, 'PATCH', { wide: !p.wide }));
+        const el = b.closest('.pin'); el.classList.toggle('wide', p.wide);
+        b.title = p.wide ? 'Half width' : 'Full width'; b.innerHTML = `<i class="bi ${p.wide ? 'bi-arrows-angle-contract' : 'bi-arrows-angle-expand'}"></i>`;
+        const live = state.live.get(id); if (live?.map) setTimeout(() => live.map.invalidateSize(), 50);
+        for (const c of live?.charts || []) c.resize();
+      }
+      if (b.dataset.act === 'rename') {
+        const t = window.prompt('Title', p.title); if (t === null || !t.trim()) return;
+        Object.assign(p, await call(`/report-pins/${id}`, 'PATCH', { title: t }));
+        b.closest('.pin').querySelector('h2').textContent = p.title;
+      }
+      if (b.dataset.act === 'unpin') {
+        if (!window.confirm(`Unpin "${p.title}"?`)) return;
+        await call(`/report-pins/${id}`, 'DELETE');
+        const live = state.live.get(id); if (live) tidy(live); state.live.delete(id);
+        state.pins.splice(i, 1);
+        b.closest('.pin').remove();
+        if (!state.pins.length) drawBoard(); else fixArrows();
+        $('pageSub').textContent = `${state.pins.length} pinned · shared`;
+      }
+    } catch (err) { showError(err); }
+  });
+  function movePanels(i, j) {
+    const els = [...$('board').children];
+    if (j > i) els[j].after(els[i]); else els[j].before(els[i]);
+    fixArrows();
+  }
+  function fixArrows() {
+    [...$('board').querySelectorAll('.pin')].forEach((el, k, all) => {
+      el.querySelector('[data-act="up"]').disabled = k === 0;
+      el.querySelector('[data-act="down"]').disabled = k === all.length - 1;
+    });
+  }
+  $('refreshBtn').addEventListener('click', () => { showError(null); runAll(); });
+
+  (async () => {
+    try {
+      const [cat, list] = await Promise.all([call('/reports'), call('/report-pins')]);
+      state.names = new Map(cat.projects.map((x) => [x.id, x.name]));
+      state.pins = list.pins;
+      drawBoard();
+    } catch (e) { showError(e); }
+  })();
+  </script>
+</body>
+</html>
