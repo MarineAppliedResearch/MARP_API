@@ -4270,6 +4270,136 @@
           }
         }
       },
+      "GpuBatch": {
+        "type": "object",
+        "description": "One batch -- the pieces of one split run -- or one job with no batch, with how far it has got.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "1f0c2d9e-7b1a-4c55-9a51-3f7f1e2d4b6a",
+            "description": "The `batch_id`, or `job-<id>` for a job with no batch."
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "pieces": {
+            "type": "integer",
+            "example": 7
+          },
+          "states": {
+            "type": "object",
+            "description": "How many pieces are in each job state.",
+            "properties": {
+              "queued": {
+                "type": "integer",
+                "example": 0
+              },
+              "leased": {
+                "type": "integer",
+                "example": 0
+              },
+              "succeeded": {
+                "type": "integer",
+                "example": 0
+              },
+              "failed": {
+                "type": "integer",
+                "example": 0
+              },
+              "cancelled": {
+                "type": "integer",
+                "example": 0
+              },
+              "interrupted": {
+                "type": "integer",
+                "example": 0
+              },
+              "expired": {
+                "type": "integer",
+                "example": 0
+              }
+            }
+          },
+          "frames_total": {
+            "type": "number",
+            "nullable": true,
+            "example": 172500,
+            "description": "Every piece's range, or what a finished piece really covered. Null when no piece has a range."
+          },
+          "frames_done": {
+            "type": "number",
+            "nullable": true,
+            "example": 98000,
+            "description": "Succeeded pieces whole, running pieces as far as their latest heartbeat."
+          },
+          "frames_left": {
+            "type": "number",
+            "nullable": true,
+            "example": 61000,
+            "description": "What queued and running pieces still have to do."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the first piece was first leased. Null before any was."
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the last piece finished, once none is queued or running."
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The latest of any piece's creation, finish or heartbeat."
+          },
+          "running_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "ABYSS"
+            ],
+            "description": "The machines running a piece now."
+          },
+          "job": {
+            "$ref": "#/components/schemas/GpuJob"
+          }
+        }
+      },
+      "GpuBatchList": {
+        "type": "object",
+        "properties": {
+          "batches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GpuBatch"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "example": 1700,
+            "description": "How many batches matched, not how many were returned."
+          },
+          "limit": {
+            "type": "integer",
+            "example": 50
+          },
+          "offset": {
+            "type": "integer",
+            "example": 0
+          }
+        }
+      },
       "GpuJobDetail": {
         "type": "object",
         "description": "One job, every attempt at it, and everything it produced.",
@@ -10580,7 +10710,7 @@
     "/v2/positional/projects/{projectId}/files": {
       "post": {
         "summary": "Upload raw files",
-        "description": "Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from its name unless `kind` says otherwise. Requires the `projects:write` permission.",
+        "description": "Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
@@ -10687,6 +10817,26 @@
         "responses": {
           "200": {
             "description": "Save a column mapping"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/zone-hints": {
+      "get": {
+        "summary": "The UTM zone the cruise's files state",
+        "description": "What each Hypack raw file's header says the projection is: its UTM zone and hemisphere. `zone` is set when they all agree. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "The UTM zone the cruise's files state"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -10915,6 +11065,26 @@
         }
       }
     },
+    "/v2/positional/dives/{diveId}/progress": {
+      "get": {
+        "summary": "What a dive being processed is doing",
+        "description": "The step a dive's processing is on now (`step`, `at`), or null when it is not being processed. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "What a dive being processed is doing"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/positional/dives/{diveId}/qa": {
       "get": {
         "summary": "A dive's QA/QC findings",
@@ -10975,14 +11145,14 @@
         }
       },
       "post": {
-        "summary": "Remove seconds as tracking errors",
-        "description": "`seconds` and an optional `reason`. Records one decision covering every stretch, then processes the dive again with it. Requires the `projects:write` permission.",
+        "summary": "Clean seconds: remove them, or set the compass to the track",
+        "description": "`seconds`, an optional `reason`, and `kind`: `remove` (default; the seconds are removed as tracking errors and redrawn as a straight line) `compass_to_track` (their heading becomes the direction the track is moving), or `move_point` (one second, put at `to`: `{lat, lon}`). Records one decision covering every stretch, then processes the dive again with it. Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
         "responses": {
           "200": {
-            "description": "Remove seconds as tracking errors"
+            "description": "Clean seconds: remove them, or set the compass to the track"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -11036,7 +11206,7 @@
     "/v2/positional/projects/{projectId}/cleaning": {
       "get": {
         "summary": "A cruise's cleaning at a glance",
-        "description": "For each dive with cleaning in force, how many decisions need another look because an earlier step changed. Requires the `projects:read` permission.",
+        "description": "For each dive with cleaning in force, how many decisions need another look because an earlier step changed; and each dive marked cleaned, with who, when, its note and anything changed since (`cleaned`). Requires the `projects:read` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
@@ -11096,7 +11266,7 @@
     "/v2/positional/dives/{diveId}/cleaning/preview": {
       "post": {
         "summary": "Preview removing seconds",
-        "description": "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Returns each stretch with the straight line that would replace it, its length and the furthest it moves the track. Nothing is stored. Requires the `projects:write` permission.",
+        "description": "`seconds`: the seconds picked on the map. Lines' first and last points are taken out of the pick. Optional `bends`: for a stretch, keyed by its first second, the points (`{lat, lon}`) its fill is bent through. Returns each stretch with the line that would replace it, its length and the furthest it moves the track. Nothing is stored. Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
@@ -11450,13 +11620,33 @@
       },
       "post": {
         "summary": "Read the video for lines, dives or the whole cruise",
-        "description": "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background. Requires the `projects:write` permission.",
+        "description": "`lines` ([{diveId, label}]) or `diveIds`, or neither for every dive of the cruise; `again` reads lines already read. Queued and read one line at a time in the background, ahead of lines queued by processing. Returns `queued` (new), `moved` (already waiting, moved to the front) and `reading` (being read now). Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
         "responses": {
           "200": {
             "description": "Read the video for lines, dives or the whole cruise"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/video/stop": {
+      "post": {
+        "summary": "Stop reading a cruise's video",
+        "description": "Its waiting lines are taken off the queue, and its line being read is stopped and kept as stopped (`failed`, 'Stopped before it finished.'). Returns `removed` and `stopped` (the line, or null). Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Stop reading a cruise's video"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -11573,6 +11763,142 @@
         "responses": {
           "200": {
             "description": "Change how many cruises rotating storage keeps"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/reports": {
+      "get": {
+        "summary": "The test reports",
+        "description": "Each report with its presets (the query that regenerates a published table or figure), what it can be grouped by, what MARP cannot make, and the cruises with survey lines. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "The test reports"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/reports/{key}": {
+      "post": {
+        "summary": "Run a test report",
+        "description": "Body: projects, groupBy (up to three), and the report's own choices (type, level, unit, source, sideBy, status, value, minDensity, c, bin, taxon, line, l50, a, b). Worked out from the records as they are; nothing is stored. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "Run a test report"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/report-pins": {
+      "get": {
+        "summary": "The pinned reports",
+        "description": "The shared dashboard's pins in order: each a report, its query and the table or figure drawn from it. Each is run again by the page. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "The pinned reports"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Pin a report",
+        "description": "Body: title, report (a report key), query (the body that runs it), view, preset, wide. The query is checked as running it would be. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "Pin a report"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/report-pins/order": {
+      "put": {
+        "summary": "Order the pinned reports",
+        "description": "Body: ids, in the order they go on the dashboard. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "Order the pinned reports"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/report-pins/{id}": {
+      "patch": {
+        "summary": "Change a pinned report",
+        "description": "Body: any of title, view, wide. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "Change a pinned report"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Unpin a report",
+        "description": "Takes it off the dashboard. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "Unpin a report"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -21151,6 +21477,182 @@
         }
       }
     },
+    "/v2/gpu/batches": {
+      "get": {
+        "summary": "List GPU jobs grouped into batches, with how far each has got",
+        "description": "One row per batch -- the pieces of one split run, sharing a `batch_id` -- and one per job that has no batch, so a run of thousands of pieces reads as the handful of runs it is (#268). Each row counts its pieces by state, adds up the frames done, left and in total, and says when the batch was submitted, when its first piece was leased, when it last moved and which machines are running it, together with its first piece as `GET /gpu/jobs` returns a job, for the name, model and session.\n\n**The filters choose batches; the counts cover every piece.** A batch is listed when any of its pieces matches the same filters `GET /gpu/jobs` takes, and its numbers are always over all of its pieces -- so `state=failed` lists every run with a failure in it and still says how many of its pieces finished.\n\nOrdered running first, then queued, then by latest activity, unless sorted otherwise. Read the pieces of one with `GET /gpu/jobs?batch_id=`. Requires the `jobs:read` permission.",
+        "tags": [
+          "V2 · GpuCompute"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "leased",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "expired"
+              ]
+            },
+            "description": "Only batches with at least one piece in this state."
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "inference,tracking"
+            },
+            "description": "Only batches of this kind, or of any of several, comma-separated."
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "As on `GET /gpu/jobs`: a piece's name, its video's source name or its batch id."
+          },
+          {
+            "in": "query",
+            "name": "issues",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only batches where some pieces succeeded and others failed or expired."
+          },
+          {
+            "in": "query",
+            "name": "created_after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece queued at or after this instant."
+          },
+          {
+            "in": "query",
+            "name": "created_before",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece queued before this instant."
+          },
+          {
+            "in": "query",
+            "name": "finished_after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece finished at or after this instant."
+          },
+          {
+            "in": "query",
+            "name": "finished_before",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece finished before this instant."
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "live",
+                "created_at",
+                "last_activity",
+                "name",
+                "kind",
+                "model",
+                "progress",
+                "scope",
+                "worker"
+              ],
+              "default": "live"
+            },
+            "description": "`live` is running, then queued, then latest activity. `progress` is frames done over frames in total, or pieces where there are no frames."
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "description": "Order direction. `live` reads ascending and defaults to it; every other key defaults to descending."
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "maximum": 500
+            },
+            "description": "Page size. Defaults to 50, capped at 500."
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0
+            },
+            "description": "Batches to skip."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page of batches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuBatchList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
     "/v2/gpu/jobs/deletable": {
       "get": {
         "summary": "What clearing a state would delete",
@@ -22137,8 +22639,8 @@
     },
     "/v2/gpu/workers/activate": {
       "post": {
-        "summary": "Exchange a one-time code for a machine credential",
-        "description": "Consumes an activation code and returns one worker-specific bearer credential once.",
+        "summary": "Join a worker, with or without an activation code",
+        "description": "Returns one worker-specific bearer credential once. With no activation code the worker joins openly and an administrator removes one that should not be there; a code that is given must be valid, and is spent.",
         "tags": [
           "V2 · Worker Provisioning"
         ],
@@ -22149,7 +22651,6 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "activation_code",
                   "local_id",
                   "name",
                   "platform",
