@@ -60,6 +60,9 @@ const gpuRepository = require('../repository/gpu.repository');
  */
 const JOB_SORT_KEYS = Object.keys(gpuRepository.JOB_SORT_COLUMNS);
 
+/** What the batch list may be sorted by, from the repository's whitelist for the same reason. */
+const BATCH_SORT_KEYS = Object.keys(gpuRepository.BATCH_SORT_COLUMNS);
+
 /**
  * OpenAPI tag for every route in this file. Declared in V1 terms, like every
  * other route registered through `registerVersionedRoute`, which rewrites it to
@@ -1039,6 +1042,44 @@ function registerGpuRoutes(app) {
         },
         handler: asyncHandler(async (req, res) => {
             const data = await gpuController.listJobs(req.query || {});
+            res.json(data);
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'jobs:read',
+        path: '/api/gpu/batches',
+        summary: 'List GPU jobs grouped into batches, with how far each has got',
+        description:
+            'One row per batch -- the pieces of one split run, sharing a `batch_id` -- and one per job that has no batch, so a run of thousands of pieces reads as the handful of runs it is (#268). Each row counts its pieces by state, adds up the frames done, left and in total, and says when the batch was submitted, when its first piece was leased, when it last moved and which machines are running it, together with its first piece as `GET /gpu/jobs` returns a job, for the name, model and session.\n\n'
+            + '**The filters choose batches; the counts cover every piece.** A batch is listed when any of its pieces matches the same filters `GET /gpu/jobs` takes, and its numbers are always over all of its pieces -- so `state=failed` lists every run with a failure in it and still says how many of its pieces finished.\n\n'
+            + 'Ordered running first, then queued, then by latest activity, unless sorted otherwise. Read the pieces of one with `GET /gpu/jobs?batch_id=`.',
+        tags: [GPU_TAG],
+        parameters: [
+            { in: 'query', name: 'state', required: false, schema: { type: 'string', enum: JOB_STATES }, description: 'Only batches with at least one piece in this state.' },
+            { in: 'query', name: 'kind', required: false, schema: { type: 'string', example: 'inference,tracking' }, description: 'Only batches of this kind, or of any of several, comma-separated.' },
+            { in: 'query', name: 'search', required: false, schema: { type: 'string' }, description: 'As on `GET /gpu/jobs`: a piece\'s name, its video\'s source name or its batch id.' },
+            { in: 'query', name: 'issues', required: false, schema: { type: 'boolean' }, description: 'Only batches where some pieces succeeded and others failed or expired.' },
+            { in: 'query', name: 'created_after', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece queued at or after this instant.' },
+            { in: 'query', name: 'created_before', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece queued before this instant.' },
+            { in: 'query', name: 'finished_after', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece finished at or after this instant.' },
+            { in: 'query', name: 'finished_before', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece finished before this instant.' },
+            { in: 'query', name: 'sort', required: false, schema: { type: 'string', enum: BATCH_SORT_KEYS, default: 'live' }, description: '`live` is running, then queued, then latest activity. `progress` is frames done over frames in total, or pieces where there are no frames.' },
+            { in: 'query', name: 'direction', required: false, schema: { type: 'string', enum: ['asc', 'desc'] }, description: 'Order direction. `live` reads ascending and defaults to it; every other key defaults to descending.' },
+            { in: 'query', name: 'limit', required: false, schema: { type: 'integer', default: 50, maximum: 500 }, description: 'Page size. Defaults to 50, capped at 500.' },
+            { in: 'query', name: 'offset', required: false, schema: { type: 'integer', default: 0 }, description: 'Batches to skip.' },
+        ],
+        responses: {
+            200: {
+                description: 'The page of batches.',
+                content: { 'application/json': { schema: { $ref: '#/components/schemas/GpuBatchList' } } },
+            },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const data = await gpuController.listBatches(req.query || {});
             res.json(data);
         }),
     });

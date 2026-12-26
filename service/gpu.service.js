@@ -2512,6 +2512,62 @@ class GpuService {
     }
 
     /**
+     * List jobs grouped into batches, with how far each batch has got (#268).
+     *
+     * The job list's filters, read the same way, choose which groups are listed;
+     * `kind` may name several kinds, comma-separated, and `issues=true` keeps only
+     * batches where some pieces succeeded and others failed or expired.
+     *
+     * @async
+     * @param {Object} query - As {@link GpuService#listJobs} takes it, with `issues`, and
+     *   `sort` one of the batch sort keys.
+     * @returns {Promise<Object>} `{batches, total, limit, offset}`.
+     * @throws {ApiError} 400 for an unknown state, kind, sort key or timestamp.
+     */
+    async listBatches(query) {
+        const filters = {};
+
+        if (query.state !== undefined) {
+            filters.state = requiredEnum(query.state, 'state', JOB_STATES);
+        }
+
+        if (query.kind !== undefined) {
+            filters.kinds = String(query.kind).split(',').map((kind) => requiredEnum(kind.trim(), 'kind', JOB_KINDS));
+        }
+
+        filters.createdAfter = optionalInstant(query.created_after, 'created_after');
+        filters.createdBefore = optionalInstant(query.created_before, 'created_before');
+        filters.finishedAfter = optionalInstant(query.finished_after, 'finished_after');
+        filters.finishedBefore = optionalInstant(query.finished_before, 'finished_before');
+
+        if (query.search !== undefined && String(query.search).trim() !== '') {
+            filters.search = String(query.search).trim();
+        }
+
+        if (query.issues !== undefined) {
+            filters.issues = requiredEnum(String(query.issues), 'issues', ['true', 'false']) === 'true';
+        }
+
+        if (query.sort !== undefined) {
+            filters.sort = requiredEnum(query.sort, 'sort', Object.keys(gpuRepository.BATCH_SORT_COLUMNS));
+        }
+
+        if (query.direction !== undefined) {
+            filters.direction = requiredEnum(query.direction, 'direction', ['asc', 'desc']);
+        }
+
+        filters.limit = Math.min(Math.max(Number(query.limit) || 50, 1), 500);
+        filters.offset = Math.max(Number(query.offset) || 0, 0);
+
+        // Sweeping before a read, same reason as the job list.
+        await this.expireStaleLeases();
+
+        const { batches, total } = await gpuRepository.listBatches(filters);
+
+        return { batches, total, limit: filters.limit, offset: filters.offset };
+    }
+
+    /**
      * One job, with every attempt at it and everything it produced.
      *
      * @async

@@ -251,6 +251,18 @@ class GpuController {
     }
 
     /**
+     * List jobs grouped into batches (#268).
+     *
+     * @async
+     * @param {Object} query - Query-string filters.
+     * @returns {Promise<Object>} `{batches, total, limit, offset}`.
+     */
+    async listBatches(query) {
+        logger.info('Controller: listBatches');
+        return gpuService.listBatches(query);
+    }
+
+    /**
      * Which frames of a video have actually been processed (#257).
      *
      * @async

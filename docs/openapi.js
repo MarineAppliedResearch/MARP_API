@@ -3038,6 +3038,39 @@ const buildOpenApiSpec = () => {
                             offset: { type: 'integer', example: 0 },
                         },
                     },
+                    GpuBatch: {
+                        type: 'object',
+                        description: 'One batch -- the pieces of one split run -- or one job with no batch, with how far it has got.',
+                        properties: {
+                            key: { type: 'string', example: '1f0c2d9e-7b1a-4c55-9a51-3f7f1e2d4b6a', description: 'The `batch_id`, or `job-<id>` for a job with no batch.' },
+                            batch_id: { type: 'string', format: 'uuid', nullable: true },
+                            pieces: { type: 'integer', example: 7 },
+                            states: {
+                                type: 'object',
+                                description: 'How many pieces are in each job state.',
+                                properties: Object.fromEntries(['queued', 'leased', 'succeeded', 'failed', 'cancelled', 'interrupted', 'expired']
+                                    .map((state) => [state, { type: 'integer', example: 0 }])),
+                            },
+                            frames_total: { type: 'number', nullable: true, example: 172500, description: 'Every piece\'s range, or what a finished piece really covered. Null when no piece has a range.' },
+                            frames_done: { type: 'number', nullable: true, example: 98000, description: 'Succeeded pieces whole, running pieces as far as their latest heartbeat.' },
+                            frames_left: { type: 'number', nullable: true, example: 61000, description: 'What queued and running pieces still have to do.' },
+                            created_at: { type: 'string', format: 'date-time' },
+                            started_at: { type: 'string', format: 'date-time', nullable: true, description: 'When the first piece was first leased. Null before any was.' },
+                            finished_at: { type: 'string', format: 'date-time', nullable: true, description: 'When the last piece finished, once none is queued or running.' },
+                            last_activity_at: { type: 'string', format: 'date-time', description: 'The latest of any piece\'s creation, finish or heartbeat.' },
+                            running_on: { type: 'array', items: { type: 'string' }, example: ['ABYSS'], description: 'The machines running a piece now.' },
+                            job: { $ref: '#/components/schemas/GpuJob' },
+                        },
+                    },
+                    GpuBatchList: {
+                        type: 'object',
+                        properties: {
+                            batches: { type: 'array', items: { $ref: '#/components/schemas/GpuBatch' } },
+                            total: { type: 'integer', example: 1700, description: 'How many batches matched, not how many were returned.' },
+                            limit: { type: 'integer', example: 50 },
+                            offset: { type: 'integer', example: 0 },
+                        },
+                    },
                     GpuJobDetail: {
                         type: 'object',
                         description: 'One job, every attempt at it, and everything it produced.',

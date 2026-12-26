@@ -65,6 +65,8 @@ const SUBSYSTEMS = {
             // scored on the held-out lines, and registrable as a model.
             'gpu-epoch-artifacts',
             'gpu-job-list',
+            // #268: the job list grouped into batches, with how far each has got.
+            'gpu-batch-list',
             'gpu-pool-telemetry',
             'gpu-telemetry-series',
             // #67: training as a job -- serving the dataset, and queueing a run
