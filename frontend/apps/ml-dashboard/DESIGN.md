@@ -253,6 +253,45 @@ Breakpoints, and they are the only three:
 A table that cannot fit gets `overflow-x: auto` **on its own wrapper**. The page body
 never scrolls sideways at any width — that is an acceptance criterion, not a nicety.
 
+## The list standard
+
+Every list on every screen follows these, phone first. Approved by Isaac on 2026-12-26 after
+*"Queuing up a job and having 2,360 things to look at is ridiculously too much"* and *"all
+these ML dashboard lists are very hard to navigate and understand, and really look very
+badly designed on the phone"* (#268). Measured on an iPhone 13 before: rows 250-310 px
+tall, about two to a screen, the first one three screens down; Training overprinting its
+times and squeezing a name to one letter a line; Datasets labelling a date as *Classes*.
+
+1. **A row is two lines on a phone.** Line 1 is what it is and how it stands -- the name,
+   ellipsised, and the state as its dot. Line 2 is the one or two numbers that matter: a
+   progress bar and a count, or two numbers, each labelled once with its column's own word.
+   Nothing on a row repeats something else on it. Every other column opens on tap: an
+   expandable row writes its hidden cells, under their column headings, at the top of its
+   detail (`phoneRowFacts`), so no screen has to remember to repeat them. Desktop keeps its
+   columns over the same row model.
+2. **Live first.** Running and queued work leads; finished work folds under *Finished (n)*
+   where a list has a natural end, or sorts below the live work where it is a filtered,
+   paged queue (Jobs).
+3. **Drill down instead of scrolling**, with a back trail at the top and the place in the
+   address, so a phone's back button walks back up. Each level is read from MARP as it is
+   opened; a browser never fetches thousands of rows to group them.
+   - **Inference**: *Running now* (the pieces on a GPU this moment) and then **runs**, one
+     per survey by model (`GET /gpu/runs`); a run opens onto its **dives as tiles** coloured
+     done, running, waiting, failed or cancelled and filled by lines done; a dive onto its
+     **lines**; a line onto its **pieces**; a piece onto what it found.
+   - **Jobs**: the same runs for inference, opening in place onto the same drill; training,
+     dataset builds and diagnostics stay rows of their own.
+   - **Training**: runs, opening onto their epochs. **Datasets**: datasets, builds in flight
+     first. **Models**, **Workers**, the **Dashboard** preview: two-line rows.
+4. **The top of a phone is small.** The stat cards are one strip of numbers; the donut and
+   its graph go below the list, or away where they sit with the cards (Training, Datasets);
+   a list that sat below a long setup form moves above it.
+
+The phone half is the last block of `screens.css`, and it wins on purpose over the per-table
+card layouts written before it. `tools/phone-check.mjs` is the check: it fails a screen at
+an iPhone 13 viewport that scrolls sideways, has a list row taller than 90 px, a cell
+narrower than three characters, or a label naming a column other than its own.
+
 ## The component vocabulary
 
 Authored in `screens.css`. Use these; do not re-cut them.

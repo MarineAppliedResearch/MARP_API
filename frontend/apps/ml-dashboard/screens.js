@@ -12559,7 +12559,13 @@ function fillSavedDatasets(body, datasets, builds) {
      `created_at` rather than `updated_at`: a build that reports progress touches
      `updated_at` every few seconds, so sorting on that would shuffle the table under
      somebody reading it. When it was queued is a fact that stays still. */
+  /* **Live first** (#268, DESIGN.md *The list standard*): a build still queued or running
+     leads, then the rest newest first. A build moves out of the lead only by finishing,
+     which is a change somebody would expect to see. */
+  const live = (set) => (['building', 'queued'].includes(datasetScreenStatus(set, builds.get(set.id) || null)) ? 0 : 1);
   const newestFirst = [...datasets].sort((a, b) => {
+    const first = live(a) - live(b);
+    if (first) return first;
     const at = Date.parse(b.created_at) - Date.parse(a.created_at);
 
     /* Two datasets created in the same millisecond is a tie the id breaks, so the order
@@ -14563,6 +14569,7 @@ function wireAccordions() {
       const open = head.getAttribute('aria-expanded') !== 'true';
       head.setAttribute('aria-expanded', String(open));
       body.hidden = !open;
+      if (open) phoneRowFacts(head, body);
     });
   }
 
@@ -14578,6 +14585,35 @@ function wireAccordions() {
     });
     all.lastChild.textContent = opening ? 'Collapse all ready' : 'Expand all ready';
   });
+}
+
+/**
+ * On a phone a row is two lines and hides its other columns (#268, DESIGN.md *The list
+ * standard*), so opening it writes them at the top of its detail: every hidden cell, under
+ * its own column's heading. **Nothing the row stopped showing is lost**, and no screen has
+ * to remember to repeat its columns in its detail -- the rule the standard depends on.
+ *
+ * @param {Element} head - The row opened.
+ * @param {Element} body - Its detail row.
+ * @returns {void}
+ */
+function phoneRowFacts(head, body) {
+  const cell = body.firstElementChild;
+  if (!cell) return;
+
+  const stale = $(':scope > .rowfacts', cell);
+  if (stale) stale.outerHTML = '';
+  if (!window.matchMedia || !window.matchMedia('(max-width: 759px)').matches) return;
+
+  const heads = $$('thead th', head.closest('table'));
+  const facts = [...head.children].map((td, index) => {
+    const label = heads[index] ? heads[index].textContent.trim() : '';
+    if (!label || td.classList.contains('ex') || td.classList.contains('chk') || td.classList.contains('jacts')) return '';
+    if (getComputedStyle(td).display !== 'none' || !td.textContent.trim()) return '';
+    return `<dt>${escapeHtml(label)}</dt><dd>${td.innerHTML}</dd>`;
+  }).join('');
+
+  if (facts) cell.insertAdjacentHTML('afterbegin', `<dl class="rowfacts">${facts}</dl>`);
 }
 
 /* ================================================================== tips */
