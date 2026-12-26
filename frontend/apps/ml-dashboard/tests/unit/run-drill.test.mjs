@@ -157,8 +157,11 @@ function runs() {
   });
 }
 
+let runReads = 0;
+
 /** `GET /gpu/runs`: live order, the active or the finished, a page. */
 async function listRuns({ active, limit = 50, offset = 0 } = {}) {
+  runReads += 1;
   const all = runs();
   const live = (one) => one.states.queued + one.states.leased > 0;
   const rank = (one) => (one.states.leased ? 0 : (one.states.queued ? 1 : 2));
@@ -345,6 +348,35 @@ test('where MARP does not group runs, Inference keeps its batch table', async ()
   try {
     assert.equal(document.querySelector('[data-run-drill]').hidden, true);
     assert.equal(document.querySelector('.inference-recent').hidden, false);
+  } finally {
+    close();
+  }
+});
+
+test('Jobs draws a run to a row, and a run opens in place onto its dives', async () => {
+  const before = runReads;
+  const { document, close } = await drawScreen('jobs.html', ANSWERS);
+  try {
+    assert.ok(runReads > before, 'Jobs asked for runs');
+    const body = document.querySelector('#jobs tbody');
+    const heads = [...body.querySelectorAll(':scope > tr[data-run-row]')];
+    assert.equal(heads[0].dataset.runRow, '75:247', 'the running run first');
+    assert.equal(text(heads[0].querySelector('.jname .a')), 'CAMPA 2026-B · CAMPA-generic-starfish');
+    assert.equal(text(heads[0].querySelector('.jprog .pct')), '7/12');
+
+    heads[0].querySelector('.jname').click();
+    await settle();
+    const host = heads[0].nextElementSibling.querySelector('[data-run-host]');
+    assert.equal(heads[0].nextElementSibling.hidden, false);
+    assert.equal(host.querySelectorAll('.tile').length, 12);
+    assert.deepEqual([...host.querySelectorAll('[data-run-crumbs] .crumb')].map(text),
+      ['CAMPA 2026-B · CAMPA-generic-starfish'], 'no Runs crumb inside a row');
+
+    // A tile moves this row's drill, not the page.
+    host.querySelectorAll('.tile')[7].click();
+    await settle();
+    assert.equal(host.querySelectorAll('[data-run-lines] .lrow').length, 6);
+    assert.equal(document.defaultView.location.hash, '');
   } finally {
     close();
   }

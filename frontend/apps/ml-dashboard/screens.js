@@ -1618,6 +1618,219 @@ async function patchJobsBatches() {
   return anyBatchLive(answer.batches);
 }
 
+/* --------------------------------------------------- the Jobs table, by run */
+
+/* **Inference by run on Jobs too** (#268): one row per survey by model, from the same
+   `GET /gpu/runs` Inference opens on, and every training job, build and diagnostic as the
+   job row it always was. A run row opens in place onto the same drill Inference has --
+   dives as tiles, then lines, then pieces -- with its own back trail, so Jobs keeps its
+   filters, its sorting and its paging while a run is open. */
+
+/** Whether Jobs draws a run to a row: unknown until the first read, then yes or no. */
+let jobsRunMode = null;
+
+/** The page of runs Jobs last drew, and the read drawing one now. */
+let jobsRunPage = null;
+let jobsRunRead = 0;
+
+/**
+ * One row of `GET /gpu/runs` on Jobs: a run in the job row's columns, opening onto its
+ * drill, or a job of its own as the job row it is.
+ *
+ * @param {Object} run - From `GET /gpu/runs`.
+ * @returns {string} One `<tr>` for a job; a head and its detail for a run.
+ */
+function jobsRunRow(run) {
+  if (!run.is_run) return run.job ? rowFor(jobView(run.job, new Set())) : '';
+
+  const { survey, model } = runNames(run);
+  const s = run.states || {};
+  const machines = run.running_on || [];
+  const label = RUN_PART_LABEL[run.state] || run.state;
+  const left = partLeft(run);
+  const columns = $$('table#jobs thead th').length || 11;
+
+  return `<tr class="runrow-head" data-run-row="${escapeHtml(run.key)}" aria-expanded="false">`
+    + `<td class="chk"><button class="exbtn" type="button" aria-label="Open ${escapeHtml(`${survey} · ${model}`)}" title="Show its dives"><svg class="ico sm"><use href="#i-right"/></svg></button></td>`
+    + `<td class="jname" title="${escapeHtml(`${survey} · ${model}`)}"><span class="name"><svg class="ico inference"><use href="#i-inference"/></svg>`
+    + `<span class="two"><span class="a t">${escapeHtml(survey)} &middot; ${escapeHtml(model)}</span><span class="b">${countOf(run.pieces, 'piece')}</span></span></span></td>`
+    + '<td class="jtype"><span class="tag inference">Inference</span></td>'
+    + `<td class="jscope"><span class="two"><span class="a">${escapeHtml(survey)}</span><span class="b">${ofText(run.dives.done, run.dives.total, 'dives')} &middot; ${ofText(run.lines.done, run.lines.total, 'lines')}</span></span></td>`
+    + `<td class="jmodel"><span class="two"><span class="a">${escapeHtml(model)}</span><span class="b"></span></span></td>`
+    + `<td class="jstatus" data-sort="${JOB_STATE_RANK[run.state] ?? 9}"><span class="two"><span class="a"><span class="st" data-state="${run.state}"><span class="dot"></span>${label}</span></span>`
+    + `<span class="b">${batchCountsHtml(run)}</span></span></td>`
+    + `<td class="jprog" data-sort="${partShare(run)}"><span class="two"><span class="a"><span class="prog" data-state="${run.state}" title="${escapeHtml(partFacts(run))}">${partBar(run)}`
+    + `<span class="pct">${ofText(run.dives.done, run.dives.total, '').trim()}</span></span></span>`
+    + `<span class="b">${[run.frames_total > 0 ? `${framesText(run.frames_done || 0)}/${framesText(run.frames_total)} frames` : ofText(s.succeeded, run.pieces, 'pieces'), left].filter(Boolean).join(' &middot; ')}</span></span></td>`
+    + `<td class="jworker"><span class="two"><span class="a"${machines.length > 1 ? ` title="${escapeHtml(machines.join(', '))}"` : ''}>`
+    + `${machines.length > 1 ? `${machines.length} machines` : (machines[0] ? escapeHtml(machines[0]) : '<span class="dash" title="No piece is running now">&mdash;</span>')}</span>`
+    + '<span class="b"></span></span></td>'
+    + `<td class="jtime" data-sort="${run.created_at}">${datasetStamp(run.created_at)}</td>`
+    + `<td class="jseen" data-updated data-sort="${run.last_activity_at}">${datasetStamp(run.last_activity_at)}</td>`
+    + '<td class="jacts"></td>'
+    + '</tr>'
+    + `<tr class="runrow-body" hidden><td colspan="${columns}"><div class="run-host" data-run-host="${escapeHtml(run.key)}" data-run-noroot>`
+    + '<nav class="crumbs" data-run-crumbs aria-label="Where you are"></nav><div data-running-now hidden></div>'
+    + '<div class="run-body" data-run-body><p class="faint none">Reading its dives&hellip;</p></div></div></td></tr>';
+}
+
+/**
+ * Draw one place of a run in a host of its own -- a Jobs row's detail -- rather than in
+ * the address, so several rows can be open at different depths.
+ *
+ * @param {Element} host - `[data-run-host]`.
+ * @param {{run: string, dive: ?string, line: ?string}} place
+ * @param {boolean} fresh - A new place rather than a poll of the one showing.
+ * @returns {Promise<void>}
+ */
+async function drawRunHost(host, place, fresh) {
+  const read = (host.runRead || 0) + 1;
+  host.runRead = read;
+  let data;
+
+  try {
+    data = await readRunLevel(place);
+  } catch (error) {
+    if (read === host.runRead) {
+      $('[data-run-body]', host).innerHTML = `<p class="error none">Could not read this (${(error && error.status) || 'no answer'})</p>`;
+    }
+    return;
+  }
+
+  if (read !== host.runRead) return;
+  host.runPlace = place;
+  drawRunLevel(host, place, data, fresh);
+}
+
+/**
+ * Wire the Jobs table's run rows once: opening a run draws its dives, and a link inside an
+ * open run moves that run's drill rather than the page.
+ *
+ * @param {Element} body - The table body.
+ * @returns {void}
+ */
+function wireJobsRunRows(body) {
+  if (body.dataset.runsWired) return;
+  body.dataset.runsWired = 'true';
+
+  body.addEventListener('click', (event) => {
+    const link = event.target.closest('[data-run-host] a[href^="#"]');
+    if (link) {
+      event.preventDefault();
+      const ask = new URLSearchParams(link.getAttribute('href').slice(1));
+      const host = link.closest('[data-run-host]');
+      drawRunHost(host, {
+        run: ask.get('run') || host.dataset.runHost,
+        dive: ask.has('dive') ? ask.get('dive') : null,
+        line: ask.has('line') ? ask.get('line') : null,
+      }, true);
+      return;
+    }
+
+    /* Opening is the shared expander's; drawing what it opened onto is this. Read after
+       the expander has run, so the detail is already showing. */
+    const head = event.target.closest('tr[data-run-row]');
+    if (!head || head.parentElement !== body) return;
+    setTimeout(() => {
+      const host = head.nextElementSibling && $('[data-run-host]', head.nextElementSibling);
+      if (host && head.getAttribute('aria-expanded') === 'true' && !host.runPlace) {
+        drawRunHost(host, { run: head.dataset.runRow, dive: null, line: null }, true);
+      }
+    }, 0);
+  });
+}
+
+/**
+ * Draw the Jobs table a run to a row, from MARP's grouped read; the batch rows where MARP
+ * does not group runs.
+ *
+ * @returns {Promise<void>}
+ */
+async function drawJobsRuns() {
+  const table = $('table#jobs');
+  if (!table) return;
+
+  const body = $('tbody', table);
+  const columns = $$('thead th', table).length;
+  const read = ++jobsRunRead;
+  let answer;
+
+  try {
+    answer = await window.MarpApi.listRuns(jobsBatchAsk());
+  } catch (error) {
+    if (read !== jobsRunRead) return;
+    if (error && error.status === 404) {
+      jobsRunMode = false;
+      await drawJobsBatches();
+      return;
+    }
+    body.innerHTML = `<tr class="tblmsg"><td class="error" colspan="${columns}">Could not load jobs (${(error && error.status) || 'no answer'}).</td></tr>`;
+    return;
+  }
+
+  if (read !== jobsRunRead) return;
+  jobsRunMode = true;
+
+  const pages = Math.max(1, Math.ceil(answer.total / jobsQuery.perPage));
+  if (jobsQuery.page > pages) {
+    jobsQuery.page = pages;
+    await drawJobsRuns();
+    return;
+  }
+
+  jobsRunPage = answer;
+  body.innerHTML = answer.runs.length
+    ? answer.runs.map(jobsRunRow).join('')
+    : `<tr class="tblmsg"><td class="empty" colspan="${columns}">No jobs match these filters.</td></tr>`;
+
+  renderJobsHeaderState(answer.total, (jobsQuery.page - 1) * jobsQuery.perPage, answer.runs.length, pages);
+  wireJobsRunRows(body);
+  wireJobsOverview();
+  wireSelection();
+  applyTips();
+}
+
+/**
+ * Bring the run rows on Jobs up to date, and every open run's drill.
+ *
+ * **The head is replaced, the detail is kept**: an open run stays open at whatever depth
+ * somebody had walked it to, and its drill is read again in place.
+ *
+ * @returns {Promise<void>}
+ */
+async function patchJobsRuns() {
+  const body = $('table#jobs tbody');
+  if (!body || !jobsRunPage) return;
+
+  const read = jobsRunRead;
+  const answer = await window.MarpApi.listRuns(jobsBatchAsk());
+  if (read !== jobsRunRead) return;
+
+  jobsRunPage = answer;
+  const views = new Map();
+
+  for (const run of answer.runs) {
+    if (!run.is_run) {
+      if (run.job) views.set(run.job.id, jobView(run.job, new Set()));
+      continue;
+    }
+
+    const old = $(`:scope > tr[data-run-row="${CSS.escape(run.key)}"]`, body);
+    if (!old) continue;
+
+    const holder = document.createElement('tbody');
+    holder.innerHTML = jobsRunRow(run);
+    const fresh = holder.firstElementChild;
+    fresh.setAttribute('aria-expanded', old.getAttribute('aria-expanded') || 'false');
+    old.replaceWith(fresh);
+
+    const host = fresh.nextElementSibling && $('[data-run-host]', fresh.nextElementSibling);
+    if (host && host.runPlace && fresh.getAttribute('aria-expanded') === 'true') drawRunHost(host, host.runPlace, false);
+  }
+
+  patchJobRows(body, views);
+}
+
 /**
  * The ranges the Completed cards follow, matched to the 1h / 24h / 7d / 30d menus beside
  * them (#284), and the Jobs window each one opens.
@@ -2136,6 +2349,7 @@ function applyJobsQuery() {
   /* **A batch to a row where MARP groups them** (#268), filtered, sorted and paged there:
      the window here is the newest 500 jobs, and the runs it would group are thousands of
      pieces. The narrowing above still feeds Export, which is about the window. */
+  if (jobsRunMode !== false) return drawJobsRuns();
   if (jobsBatchMode !== false) return drawJobsBatches();
 
   const total = views.length;
@@ -10494,7 +10708,8 @@ async function renderJobsTable() {
           patchJobRows(body, new Map(window_.jobs.map((job) => [job.id, jobView(job, issues)])));
           /* By batch (#268): the batch rows, and every piece of an open one. A failed read
              leaves the last good answer on screen, as a failed poll always does. */
-          if (jobsBatchMode) patchJobsBatches().catch(() => {});
+          if (jobsRunMode) patchJobsRuns().catch(() => {});
+          else if (jobsBatchMode) patchJobsBatches().catch(() => {});
         },
       });
     }
@@ -10592,9 +10807,10 @@ function wireJobsOverview() {
      the row as its stop button and the tick-box bar; attempts and why a job ended are on
      that screen's row. */
   /* A batch moves with its open pieces under it (#268). */
-  const groups = () => $$(':scope > tr[data-job]:not([data-piece-of]), :scope > tr[data-batch-row]', body)
+  const groups = () => $$(':scope > tr[data-job]:not([data-piece-of]), :scope > tr[data-batch-row], :scope > tr[data-run-row]', body)
     .map((head) => [head, ...(head.dataset.batchRow
-      ? $$(`:scope > tr[data-piece-of="${CSS.escape(head.dataset.batchRow)}"]`, body) : [])]);
+      ? $$(`:scope > tr[data-piece-of="${CSS.escape(head.dataset.batchRow)}"]`, body) : []),
+    ...(head.dataset.runRow && head.nextElementSibling?.classList.contains('runrow-body') ? [head.nextElementSibling] : [])]);
   $$('[data-job-priority]').forEach((card) => {
     card.addEventListener('click', () => {
       const priority = card.dataset.jobPriority;
