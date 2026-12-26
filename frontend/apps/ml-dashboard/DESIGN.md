@@ -287,8 +287,10 @@ times and squeezing a name to one letter a line; Datasets labelling a date as *C
    its graph go below the list, or away where they sit with the cards (Training, Datasets);
    a list that sat below a long setup form moves above it.
 
-The phone half is the last block of `screens.css`, and it wins on purpose over the per-table
-card layouts written before it. `tools/phone-check.mjs` is the check: it fails a screen at
+The phone half is the last two blocks of `screens.css`, and they win on purpose over the
+per-table card layouts written before them. The rows go to two lines from 1050px down, the
+width at which Jobs, Inference and Training stopped fitting their columns and became cards;
+the small top is phone width only. `tools/phone-check.mjs` is the check: it fails a screen at
 an iPhone 13 viewport that scrolls sideways, has a list row taller than 90 px, a cell
 narrower than three characters, or a label naming a column other than its own.
 

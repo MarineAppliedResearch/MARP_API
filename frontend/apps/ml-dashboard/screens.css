@@ -3441,7 +3441,8 @@ td.whb.quiet { color: var(--amber-300); }
   border-bottom: 1px solid var(--hairline); color: inherit; text-decoration: none;
 }
 .lrows > .lrow:last-child { border-bottom: 0; }
-.lrow:hover { background: color-mix(in srgb, var(--cyan-300) 5%, transparent); }
+.lrow:hover { background: color-mix(in srgb, var(--cyan-300) 5%, transparent); text-decoration: none; }
+.tile:hover, .crumbs .crumb:not(a) { text-decoration: none; }
 .lrow:focus-visible { outline: 2px solid var(--cyan-300); outline-offset: -2px; }
 .lrow .l1, .lrow .l2 {
   display: flex; align-items: center; gap: 8px; min-width: 0;
@@ -3552,8 +3553,13 @@ td.whb.quiet { color: var(--amber-300); }
   .runfacts .fact b { font-size: 13px; }
   .run-drill .run-pieces { margin: 0 -12px; width: calc(100% + 24px); }
 
-  /* ---- every list: two lines a row. Line 1 is what it is and how it stands, line 2 the
-     one or two numbers that matter. Everything else is in the detail the row opens. */
+}
+
+/* ---- every list: two lines a row, from the width where the tables stopped fitting and
+   became cards -- 1050px for Jobs, Inference and Training -- down. Line 1 is what it is and
+   how it stands, line 2 the one or two numbers that matter. Everything else is in the
+   detail the row opens. */
+@media (max-width: 1050px) {
   :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table),
   :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody {
     display: block !important; width: 100%; min-width: 0;

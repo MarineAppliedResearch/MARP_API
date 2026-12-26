@@ -15257,8 +15257,8 @@ function wireAccordions() {
 }
 
 /**
- * On a phone a row is two lines and hides its other columns (#268, DESIGN.md *The list
- * standard*), so opening it writes them at the top of its detail: every hidden cell, under
+ * On a phone -- anywhere under 1050px, where the tables became cards -- a row is two lines
+ * and hides its other columns (#268, DESIGN.md *The list standard*), so opening it writes them at the top of its detail: every hidden cell, under
  * its own column's heading. **Nothing the row stopped showing is lost**, and no screen has
  * to remember to repeat its columns in its detail -- the rule the standard depends on.
  *
@@ -15272,7 +15272,7 @@ function phoneRowFacts(head, body) {
 
   const stale = $(':scope > .rowfacts', cell);
   if (stale) stale.outerHTML = '';
-  if (!window.matchMedia || !window.matchMedia('(max-width: 759px)').matches) return;
+  if (!window.matchMedia || !window.matchMedia('(max-width: 1050px)').matches) return;
 
   const heads = $$('thead th', head.closest('table'));
   const facts = [...head.children].map((td, index) => {
