@@ -432,9 +432,10 @@ function wireSorting() {
          detail under it -- so they are gathered into pairs and moved together.
          Sorting the `tr` list flat interleaved every run with someone else's
          charts. */
+      /* A batch's open pieces travel with it the same way (#268). */
       const groups = [];
-      $$('tr', body).forEach((tr) => {
-        if (tr.classList.contains('runrow-body') && groups.length) {
+      $$(':scope > tr', body).forEach((tr) => {
+        if ((tr.classList.contains('runrow-body') || tr.dataset.pieceOf) && groups.length) {
           groups[groups.length - 1].push(tr);
         } else {
           groups.push([tr]);
@@ -969,9 +970,10 @@ function jobView(job, issueBatches) {
  * A view model, as a table row.
  *
  * @param {Object} view - From `jobView`.
+ * @param {string} [attrs] - More attributes for the `<tr>`: a batch's piece says whose (#268).
  * @returns {string} A `<tr>`.
  */
-function rowFor(view) {
+function rowFor(view, attrs = '') {
   const { job, spec, session, state } = view;
 
   const scope = session.dive
@@ -1082,7 +1084,7 @@ function rowFor(view) {
      DOM rather than holding the job, so anything it needs and cannot scrape from
      a visible cell travels here. It used to invent these -- "itravers", "5 ·
      normal", "Up to 3 attempts", "heartbeat 4s ago" -- on every job. */
-  return `<tr data-job="${job.id}"`
+  return `<tr data-job="${job.id}"${attrs}`
     + ` data-worker="${job.worker_name || (job.worker_id ? `Worker ${job.worker_id}` : '')}"`
     + ` data-workers-used="${job.workers_used ?? 0}"`
     + ` data-attempts="${job.attempts_made ?? 0}"`
@@ -1118,6 +1120,502 @@ function rowFor(view) {
     + `${datasetStamp(jobLastSeen(job) || job.created_at)}</td>`
     + `<td class="jacts"><span>${actions}</span></td>`
     + '</tr>';
+}
+
+/* ============================================================ batches */
+
+/* **The batch is the row** (#268). Isaac: *"I thought I would give one job and that one
+   job would be broken up into a bunch of sub pieces ... there's literally thousands of
+   records there that I can't go through."* A run split into pieces shares a `batch_id`,
+   and `GET /gpu/batches` groups them in MARP -- thousands of pieces are never fetched here
+   to be grouped. Inference and Jobs draw one row per batch, a job with no batch stays a
+   row of its own, and opening a batch lists its pieces as the job rows they always were. */
+
+/** Pieces by state: the API's word, the colour it is drawn in, and what a row calls it. */
+const BATCH_COUNTS = [
+  ['leased', 'running', 'running'],
+  ['queued', 'queued', 'queued'],
+  ['succeeded', 'done', 'done'],
+  ['failed', 'failed', 'failed'],
+  ['expired', 'expired', 'expired'],
+  ['interrupted', 'cancelled', 'interrupted'],
+  ['cancelled', 'cancelled', 'cancelled'],
+];
+
+/**
+ * A batch's state, in the screens' words: running while any piece runs, queued while any
+ * waits, then what its finished pieces add up to -- *Issues* when some succeeded and
+ * others failed, which is the rule `batchesWithIssues` applies to a piece.
+ *
+ * @param {Object} states - Pieces per job state.
+ * @returns {string[]} `[state, label]`.
+ */
+function batchState(states) {
+  const n = (key) => Number(states[key]) || 0;
+
+  if (n('leased')) return ['running', 'Running'];
+  if (n('queued')) return ['queued', 'Queued'];
+  if (n('succeeded') && (n('failed') || n('expired'))) return ['issues', 'Issues'];
+  if (n('failed')) return ['failed', 'Failed'];
+  if (n('expired')) return ['expired', 'Expired'];
+  if (n('succeeded')) return ['done', 'Done'];
+  return ['cancelled', n('interrupted') && !n('cancelled') ? 'Interrupted' : 'Cancelled'];
+}
+
+/**
+ * A batch, reduced to what its row shows: its first piece's view for the name, model and
+ * session, with the batch's own state over it.
+ *
+ * @param {Object} batch - From `GET /gpu/batches`.
+ * @returns {Object}
+ */
+function batchView(batch) {
+  const view = jobView(batch.job || { id: null, kind: null, spec: {} }, new Set());
+  const [state, label] = batchState(batch.states || {});
+
+  return { ...view, batch, state, label };
+}
+
+/** The pieces of a batch with issues are drawn as Issues, as they always were. */
+function batchIssues(batch) {
+  return batchState(batch.states || {})[0] === 'issues' ? new Set([batch.batch_id]) : new Set();
+}
+
+/** Frames as a reader takes them in: 980, 98k, 1.2M. */
+function framesText(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(Math.round(n));
+}
+
+/**
+ * How long a batch has left, at the pace it has kept so far, or null.
+ *
+ * **Only while a piece runs, and once one has finished**, so the pace is measured rather
+ * than guessed from a piece still warming up -- and not while every piece left is waiting
+ * in the queue, when what it has left is the queue rather than its pace. Frames done since
+ * its first piece started, against frames still to do; pieces the same way where nothing
+ * counts frames. It assumes the machines keep working at the rate they have, which is what
+ * "at the pace so far" says on hover.
+ *
+ * @param {Object} batch - From `GET /gpu/batches`.
+ * @param {number} [now] - Epoch ms.
+ * @returns {?number} Milliseconds.
+ */
+function batchTimeLeft(batch, now = Date.now()) {
+  const s = batch.states || {};
+  const live = (s.queued || 0) + (s.leased || 0);
+  const elapsed = batch.started_at ? now - Date.parse(batch.started_at) : 0;
+
+  if (!s.leased || !s.succeeded || elapsed <= 0) return null;
+  if (batch.frames_done > 0 && batch.frames_left !== null && batch.frames_left !== undefined) {
+    return batch.frames_left / (batch.frames_done / elapsed);
+  }
+  return live / (s.succeeded / elapsed);
+}
+
+/** The pieces in each state, as dots: `2 running · 3 queued · 1 done`. */
+function batchCountsHtml(batch) {
+  const s = batch.states || {};
+
+  return `<span class="batchcounts">${BATCH_COUNTS.filter(([key]) => s[key])
+    .map(([key, colour, word]) => `<span data-state="${colour}"><span class="dot"></span>${Number(s[key]).toLocaleString()} ${word}</span>`)
+    .join(' ')}</span>`;
+}
+
+/**
+ * Pieces done of the whole, as a bar, with the frames behind it and the time left.
+ *
+ * The bar is frames where the pieces count frames, so a short last piece weighs what it
+ * is; the number beside it is pieces, because pieces are what a reader can open.
+ *
+ * @param {Object} batch - From `GET /gpu/batches`.
+ * @param {string} state - From `batchState`.
+ * @returns {{bar: string, frames: string, eta: string, detail: string, sort: number}}
+ */
+function batchProgress(batch, state) {
+  const s = batch.states || {};
+  const byFrames = batch.frames_total > 0 && batch.frames_done !== null;
+  const share = byFrames ? batch.frames_done / batch.frames_total : (s.succeeded || 0) / Math.max(1, batch.pieces);
+  const pct = Math.max(0, Math.min(100, Math.round(share * 100)));
+  const frames = byFrames
+    ? `${framesText(batch.frames_done)} / ${framesText(batch.frames_total)} frames`
+    : '';
+  const left = batchTimeLeft(batch);
+  const eta = left === null
+    ? ''
+    : `<span class="batcheta" title="At the pace so far, since the first piece started">&asymp; ${tookText(left)} left</span>`;
+
+  return {
+    sort: share,
+    bar: `<span class="prog" data-state="${state}" title="${(s.succeeded || 0).toLocaleString()} of ${batch.pieces.toLocaleString()} pieces done${frames ? `, ${frames}` : ''}">`
+      + `<span class="bar" role="progressbar" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span>`
+      + `<span class="pct">${(s.succeeded || 0).toLocaleString()} / ${batch.pieces.toLocaleString()}</span></span>`,
+    frames,
+    eta,
+    detail: [frames, eta].filter(Boolean).join(' &middot; '),
+  };
+}
+
+/** The dive and line a batch covers, and its frames; the same words as a job row's scope. */
+function batchScope(view) {
+  const { session, spec, batch } = view;
+  const where = session.dive
+    ? `${diveText(session.dive)}${session.line ? ` &middot; Line ${session.line}` : ''}`
+    : (spec.session && spec.session.session_id !== undefined ? `Session ${spec.session.session_id}` : 'No session');
+  const frames = batch.frames_total > 0 ? `${framesText(batch.frames_total)} frames` : '';
+
+  return `<span class="two"><span class="a">${where}</span><span class="b">${[session.type, frames].filter(Boolean).join(' &middot; ')}</span></span>`;
+}
+
+/** Into the Mosaic: a batch's pieces share one session, so it is the job row's link. */
+function batchReview(view) {
+  const s = view.batch.states || {};
+  const sessionId = view.spec.session && view.spec.session.session_id;
+
+  return INFERENCE_KINDS.includes(view.job.kind) && sessionId != null && (s.leased || s.succeeded)
+    ? `<a class="btn sm" data-mosaic href="${mosaicHrefFor({ session: sessionId })}" title="Review what this job found in the Mosaic">Review</a>`
+    : '';
+}
+
+/** A time, or a dash saying nothing has started. */
+function batchStarted(batch) {
+  return batch.started_at
+    ? datasetStamp(batch.started_at)
+    : '<span class="dash" title="No piece has started yet">&mdash;</span>';
+}
+
+/**
+ * The batch's expander: opens onto its pieces, read when opened.
+ *
+ * @param {Object} view - From `batchView`.
+ * @returns {string}
+ */
+function batchOpener(view) {
+  return `<button class="exbtn" type="button" data-batch-open aria-label="Show the ${countOf(view.batch.pieces, 'piece')} of ${escapeHtml(view.title)}"`
+    + ` title="Show its pieces"><svg class="ico sm"><use href="#i-right"/></svg></button>`;
+}
+
+/**
+ * Read `GET /gpu/batches`, or null where there is no such route.
+ *
+ * Null rather than a throw for a 404 only -- the fixture, or a MARP from before #268 --
+ * so the screen draws its jobs one per row as it did before. Any other failure is a
+ * failure and is thrown.
+ *
+ * @param {Object} ask - Query parameters.
+ * @returns {Promise<?Object>}
+ */
+async function readBatches(ask) {
+  try {
+    return await window.MarpApi.listBatches(ask);
+  } catch (error) {
+    if (error && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/**
+ * A batch's pieces, in the order they sit in the video.
+ *
+ * @param {string} batchId - The batch.
+ * @returns {Promise<Object[]>}
+ */
+async function readBatchPieces(batchId) {
+  const { jobs = [] } = await window.MarpApi.listJobs({ batch_id: batchId, limit: 500 });
+  const from = (job) => (job.spec && job.spec.range ? Number(job.spec.range.start_frame) : 0);
+
+  return jobs.slice().sort((a, b) => from(a) - from(b) || a.id - b.id);
+}
+
+/**
+ * Open or close a batch row onto its pieces, which are drawn as rows straight after it.
+ *
+ * **Siblings, not a table in a cell**, so each piece keeps the columns, the stacking on a
+ * phone and the controls a job row has; they carry `data-piece-of`, which is how they are
+ * found again, closed, and kept with their batch when a table is sorted.
+ *
+ * @param {Element} row - The batch's `tr[data-batch-row]`.
+ * @param {Function} draw - `(pieces, batchId) => html` for the screen's rows.
+ * @param {Function} [after] - Called with the table body and the batch once the pieces are drawn.
+ * @returns {Promise<void>}
+ */
+async function toggleBatch(row, draw, after) {
+  const batchId = row.dataset.batchRow;
+  const body = row.parentElement;
+  const open = row.getAttribute('aria-expanded') !== 'true';
+
+  row.setAttribute('aria-expanded', String(open));
+  $$(`:scope > tr[data-piece-of="${CSS.escape(batchId)}"]`, body).forEach((piece) => piece.remove());
+
+  if (!open) return;
+
+  const columns = row.children.length;
+  row.insertAdjacentHTML('afterend', `<tr class="tblmsg piecerow" data-piece-of="${escapeHtml(batchId)}">`
+    + `<td class="loading" colspan="${columns}">Reading its pieces&hellip;</td></tr>`);
+
+  let html;
+  try {
+    html = draw(await readBatchPieces(batchId), batchId);
+  } catch (error) {
+    html = `<tr class="tblmsg piecerow" data-piece-of="${escapeHtml(batchId)}"><td class="error" colspan="${columns}">`
+      + `Could not read its pieces (${error.status || 'no answer'}).</td></tr>`;
+  }
+
+  // Closed again while it was reading: the newer click wins.
+  if (row.getAttribute('aria-expanded') !== 'true') return;
+
+  $$(`:scope > tr[data-piece-of="${CSS.escape(batchId)}"]`, body).forEach((piece) => piece.remove());
+  row.insertAdjacentHTML('afterend', html);
+  if (after) after(body, batchId);
+}
+
+/**
+ * The clicks that open a batch, on one table: its expander, or anywhere on the row that is
+ * not a control of its own -- the rule the expandable rows keep.
+ *
+ * @param {Element} body - The table body.
+ * @param {Function} draw - As `toggleBatch` takes it.
+ * @param {Function} [after] - As `toggleBatch` takes it.
+ * @returns {void}
+ */
+function wireBatchRows(body, draw, after) {
+  if (!body || body.dataset.batchesWired) return;
+  body.dataset.batchesWired = 'true';
+
+  body.addEventListener('click', (event) => {
+    const row = event.target.closest('tr[data-batch-row]');
+    if (!row || row.parentElement !== body) return;
+    if (!event.target.closest('[data-batch-open]') && event.target.closest('button, input, a, select')) return;
+    toggleBatch(row, draw, after);
+  });
+}
+
+/**
+ * Write a fresh read of a page of batches over the rows already drawn.
+ *
+ * **Patched, not redrawn**, for the reason every live table here is: an open batch stays
+ * open with its pieces under it. Each batch row is replaced whole, keeping whether it was
+ * open; its pieces are siblings and are not touched.
+ *
+ * @param {Element} body - The table body.
+ * @param {Object[]} batches - The fresh page.
+ * @param {Function} rowHtml - The screen's batch row.
+ * @returns {void}
+ */
+function patchBatchRows(body, batches, rowHtml) {
+  for (const batch of batches) {
+    if (!batch.batch_id) continue;
+    const old = $(`:scope > tr[data-batch-row="${CSS.escape(batch.batch_id)}"]`, body);
+    if (!old) continue;
+
+    const holder = document.createElement('tbody');
+    holder.innerHTML = rowHtml(batch);
+    const fresh = holder.firstElementChild;
+    if (!fresh) continue;
+
+    fresh.setAttribute('aria-expanded', old.getAttribute('aria-expanded') || 'false');
+    if (old.hasAttribute('aria-current')) fresh.setAttribute('aria-current', old.getAttribute('aria-current'));
+    old.replaceWith(fresh);
+  }
+}
+
+/** The batches open on a table, by id. */
+function openBatches(body) {
+  return $$(':scope > tr[data-batch-row][aria-expanded="true"]', body).map((row) => row.dataset.batchRow);
+}
+
+/** Is any batch on this page still moving? */
+const anyBatchLive = (batches) => batches.some((batch) => (batch.states.queued || 0) + (batch.states.leased || 0) > 0);
+
+/* --------------------------------------------------- the Jobs table, by batch */
+
+/** Whether Jobs draws a batch to a row: unknown until the first read, then yes or no. */
+let jobsBatchMode = null;
+
+/** The page of batches Jobs last drew. */
+let jobsBatchPage = null;
+
+/** Bumped by every read, so an answer overtaken by a newer filter is dropped. */
+let jobsBatchRead = 0;
+
+/** Each Jobs header, as the batch list's sort key. Status sorts as the live order does. */
+const JOBS_BATCH_SORT = {
+  live: 'live', hstatus: 'live', hjob: 'name', htype: 'kind', hscope: 'scope', hmodel: 'model',
+  hprog: 'progress', hworker: 'worker', hupd: 'created_at', hseen: 'last_activity',
+};
+
+/**
+ * What the Jobs filters ask `GET /gpu/batches` for: the same kind, state, *Issues*, search
+ * and window the job rows were narrowed by, sorted and paged by MARP.
+ *
+ * @returns {Object}
+ */
+function jobsBatchAsk() {
+  const { key, dir } = jobsQuery.sort;
+  const ask = {
+    sort: JOBS_BATCH_SORT[key] || 'live',
+    /* Ascending is the live order's own way up -- running first -- and Status ascending
+       meant the same on the job rows, where running ranks 0. */
+    direction: key === 'live' || dir === 'ascending' ? 'asc' : 'desc',
+    created_after: new Date(Date.now() - jobsQuery.windowDays * 86400000).toISOString(),
+    limit: jobsQuery.perPage,
+    offset: (jobsQuery.page - 1) * jobsQuery.perPage,
+  };
+
+  if (jobsQuery.kind) ask.kind = jobsQuery.kind;
+  if (jobsQuery.state) ask.state = jobsQuery.state;
+  if (jobsQuery.issuesOnly) ask.issues = true;
+  if (jobsQuery.search) ask.search = jobsQuery.search;
+  return ask;
+}
+
+/**
+ * One batch on Jobs, in the job row's columns. A job with no batch is its job row.
+ *
+ * @param {Object} batch - From `GET /gpu/batches`.
+ * @returns {string} A `<tr>`.
+ */
+function jobsBatchRow(batch) {
+  if (!batch.batch_id) return batch.job ? rowFor(jobView(batch.job, new Set())) : '';
+
+  const view = batchView(batch);
+  const s = batch.states;
+  const progress = batchProgress(batch, view.state);
+  const live = (s.queued || 0) + (s.leased || 0) > 0;
+  const machines = batch.running_on || [];
+
+  /* The run's own buttons, the ones each piece already carries for its run: retry its
+     failed pieces, cancel what is still going. */
+  const retry = (s.failed || 0) + (s.expired || 0)
+    ? `<button class="btn sm icon" type="button" data-control data-retry-run="${batch.batch_id}" aria-label="Retry the failed pieces of ${escapeHtml(view.title)}"`
+      + ' title="Retry every failed or expired piece of this run; finished pieces are not rerun"><svg class="ico sm"><use href="#i-refresh"/></svg><span class="vh">run</span></button>'
+    : '';
+  const cancel = live
+    ? `<button class="btn sm icon" type="button" data-control data-cancel-run="${batch.batch_id}" aria-label="Cancel every piece of ${escapeHtml(view.title)}"`
+      + ' title="Cancel every piece of this run that is still queued or running"><svg class="ico sm"><use href="#i-stop"/></svg><span class="vh">run</span></button>'
+    : '';
+
+  return `<tr class="batchrow" data-batch-row="${batch.batch_id}" aria-expanded="false">`
+    + `<td class="chk">${batchOpener(view)}</td>`
+    + `<td class="jname" title="${escapeHtml(view.title)}"><span class="name"><svg class="ico ${view.kindIcon}"><use href="#i-${view.kindIcon}"/></svg>`
+    + `<span class="two"><span class="a t">${view.title}</span><span class="b">${countOf(batch.pieces, 'piece')}</span></span></span></td>`
+    + `<td class="jtype"><span class="tag ${view.kindIcon}">${view.kindLabel}</span></td>`
+    + `<td class="jscope">${batchScope(view)}</td>`
+    + `<td class="jmodel"><span class="two"><span class="a">${view.model}</span><span class="b">${view.reduction}</span></span></td>`
+    + `<td class="jstatus" data-sort="${JOB_STATE_RANK[view.state]}"><span class="two"><span class="a"><span class="st" data-state="${view.state}"><span class="dot"></span>${view.label}</span></span>`
+    + `<span class="b">${batchCountsHtml(batch)}</span></span></td>`
+    + `<td class="jprog" data-sort="${progress.sort}"><span class="two"><span class="a">${progress.bar}</span><span class="b">${progress.detail}</span></span></td>`
+    + `<td class="jworker"><span class="two"><span class="a"${machines.length > 1 ? ` title="${escapeHtml(machines.join(', '))}"` : ''}>`
+    + `${machines.length > 1 ? `${machines.length} machines` : (machines[0] ? escapeHtml(machines[0]) : '<span class="dash" title="No piece is running now">&mdash;</span>')}</span>`
+    + `<span class="b">${batch.started_at
+      ? `<span title="When its first piece started: ${new Date(batch.started_at).toLocaleString()}">started ${new Date(batch.started_at).toTimeString().slice(0, 5)}</span>`
+      : ''}</span></span></td>`
+    + `<td class="jtime" data-sort="${batch.created_at}">${datasetStamp(batch.created_at)}</td>`
+    + `<td class="jseen" data-updated data-sort="${batch.last_activity_at}">${datasetStamp(batch.last_activity_at)}</td>`
+    + `<td class="jacts"><span>${batchReview(view)}${retry}${cancel}</span></td>`
+    + '</tr>';
+}
+
+/**
+ * A batch's pieces on Jobs: each the job row it always was.
+ *
+ * @param {Object[]} pieces - The batch's jobs.
+ * @param {string} batchId - The batch.
+ * @returns {string}
+ */
+function jobsPieceRows(pieces, batchId) {
+  const page = (jobsBatchPage && jobsBatchPage.batches) || [];
+  const batch = page.find((one) => one.batch_id === batchId);
+  const issues = batch ? batchIssues(batch) : new Set();
+
+  return pieces.map((job) => rowFor(jobView(job, issues), ` data-piece-of="${escapeHtml(batchId)}" class="piecerow"`)).join('');
+}
+
+/**
+ * Draw the Jobs table a batch to a row, from MARP's grouped read.
+ *
+ * @returns {Promise<void>}
+ */
+async function drawJobsBatches() {
+  const table = $('table#jobs');
+  if (!table) return;
+
+  const body = $('tbody', table);
+  const columns = $$('thead th', table).length;
+  const read = ++jobsBatchRead;
+  let answer;
+
+  try {
+    answer = await readBatches(jobsBatchAsk());
+  } catch (error) {
+    if (read === jobsBatchRead) {
+      body.innerHTML = `<tr class="tblmsg"><td class="error" colspan="${columns}">Could not load jobs (${error.status || 'no answer'}).</td></tr>`;
+    }
+    return;
+  }
+
+  if (read !== jobsBatchRead) return;
+
+  /* No grouped read here: the jobs one per row, as before #268. */
+  if (!answer) {
+    jobsBatchMode = false;
+    applyJobsQuery();
+    return;
+  }
+
+  jobsBatchMode = true;
+
+  // A filter that left fewer pages than the one showing: the last page that exists.
+  const pages = Math.max(1, Math.ceil(answer.total / jobsQuery.perPage));
+  if (jobsQuery.page > pages) {
+    jobsQuery.page = pages;
+    await drawJobsBatches();
+    return;
+  }
+
+  jobsBatchPage = answer;
+  body.innerHTML = answer.batches.length
+    ? answer.batches.map(jobsBatchRow).join('')
+    : `<tr class="tblmsg"><td class="empty" colspan="${columns}">No jobs match these filters.</td></tr>`;
+
+  renderJobsHeaderState(answer.total, (jobsQuery.page - 1) * jobsQuery.perPage, answer.batches.length, pages);
+  wireBatchRows(body, jobsPieceRows, () => { wireSelection(); applyTips(); });
+  wireJobsOverview();
+  wireSelection();
+  applyTips();
+}
+
+/**
+ * Bring the batch rows on Jobs, and the pieces of any open one, up to date.
+ *
+ * @returns {Promise<boolean>} Whether any batch on the page is still moving.
+ */
+async function patchJobsBatches() {
+  const body = $('table#jobs tbody');
+  if (!body || !jobsBatchPage) return false;
+
+  const read = jobsBatchRead;
+  const answer = await readBatches(jobsBatchAsk());
+
+  // A filter or a page turned while this was asked: that draw is the one to keep.
+  if (!answer || read !== jobsBatchRead) return true;
+
+  jobsBatchPage = answer;
+  patchBatchRows(body, answer.batches, jobsBatchRow);
+
+  const views = new Map();
+  for (const batch of answer.batches) {
+    if (!batch.batch_id && batch.job) views.set(batch.job.id, jobView(batch.job, new Set()));
+  }
+  for (const batchId of openBatches(body)) {
+    const batch = answer.batches.find((one) => one.batch_id === batchId);
+    const issues = batch ? batchIssues(batch) : new Set();
+    for (const job of await readBatchPieces(batchId)) views.set(job.id, jobView(job, issues));
+  }
+  patchJobRows(body, views);
+
+  return anyBatchLive(answer.batches);
 }
 
 /**
@@ -1635,6 +2133,11 @@ function applyJobsQuery() {
 
   jobsWindowViews = views;
 
+  /* **A batch to a row where MARP groups them** (#268), filtered, sorted and paged there:
+     the window here is the newest 500 jobs, and the runs it would group are thousands of
+     pieces. The narrowing above still feeds Export, which is about the window. */
+  if (jobsBatchMode !== false) return drawJobsBatches();
+
   const total = views.length;
   const pages = Math.max(1, Math.ceil(total / jobsQuery.perPage));
   if (jobsQuery.page > pages) jobsQuery.page = pages;
@@ -1642,7 +2145,7 @@ function applyJobsQuery() {
   const shown = views.slice(from, from + jobsQuery.perPage);
 
   body.innerHTML = shown.length
-    ? shown.map(rowFor).join('')
+    ? shown.map((view) => rowFor(view)).join('')
     : `<tr class="tblmsg"><td class="empty" colspan="${columns}">No jobs match these filters.</td></tr>`;
 
   renderJobsHeaderState(total, from, shown.length, pages);
@@ -5982,6 +6485,16 @@ function renderInferenceRecent(views = inferenceList.views) {
 
   inferenceList.views = views;
 
+  /* **A batch to a row where MARP groups them** (#268), drawn once and then paged and
+     patched; one job to a row only where it cannot. A range change redraws the cards and
+     comes through here, and must not close the batch somebody has open. */
+  if (inferenceBatchMode !== false) {
+    if (!inferenceBatchPage && !inferenceBatchDraw) {
+      inferenceBatchDraw = drawInferenceBatches().finally(() => { inferenceBatchDraw = null; });
+    }
+    return;
+  }
+
   const body = $('tbody', table);
   /* **In flight first, then newest.** Every failure used to outrank every success, so six
      September failures filled the table and the seven runs that succeeded today could
@@ -6009,51 +6522,73 @@ function renderInferenceRecent(views = inferenceList.views) {
   const heading = $('.inference-recent .panel-hd h2');
   if (heading) heading.textContent = `Recent inference jobs (${views.length.toLocaleString()})`;
 
-  body.innerHTML = shown.map((view) => {
-    const { job, session } = view;
-    const started = new Date(job.created_at);
-    const took = tookCell(view);
-    const lastSeen = jobLastSeen(job) || job.created_at;
+  body.innerHTML = shown.map((view) => inferenceJobRows(view)).join('');
 
-    /* **Expands onto what it found** (#288): the piece's species, and its whole run's when
-       it is one piece of a split video. */
-    return `<tr class="runrow-head" aria-expanded="false" data-job="${job.id}">`
-      + `<td class="ex"><button class="exbtn" type="button" aria-label="Show what ${escapeHtml(view.title)} found"><svg class="ico sm"><use href="#i-right"/></svg></button></td>`
-      + `<td class="jname"><span class="name"><svg class="ico inference"><use href="#i-inference"/></svg><span class="t">${view.title}</span></span></td>`
-      + `<td class="jscope"><span class="two"><span class="a">${session.dive ? diveText(session.dive) : 'Dive ?'} &middot; Line ${session.line || '?'}</span><span class="b">${[session.type, job.spec && job.spec.range ? `frames ${Number(job.spec.range.start_frame).toLocaleString()}–${Number(job.spec.range.end_frame).toLocaleString()}` : ''].filter(Boolean).join(' &middot; ')}</span></span></td>`
-      + `<td class="jmodel"><span class="two"><span class="a">${view.model}</span><span class="b">${view.reduction}</span></span></td>`
-      + `<td class="jstatus" data-sort="${JOB_STATE_RANK[view.state]}">${statusWithProgress(view)}</td>`
-      /* **A dash until asked, then whatever the answer is -- including zero.** Nothing
-         rolls detections onto the job row itself, so this used to be a permanent dash
-         (gap 11). `GET /gpu/jobs/:id/observations` answers it now, and is asked for the
-         jobs on this page once they are finished; until that lands there is no
-         measurement, and a 0 would claim one. */
-      + '<td class="jdet">' + NOT_COUNTED + '</td>'
-      + `<td class="jtime" data-sort="${job.created_at}"><span class="two"><span class="a">${started.toTimeString().slice(0, 5)}</span><span class="b">${started.toISOString().slice(0, 10)}</span></span></td>`
-      + `<td class="jtook num" data-sort="${took.ms}">${took.html}</td>`
-      /* **When it last reported** (#281), as Jobs and Training say it: the later of the
-         job's own stamp and its attempt's heartbeat, which is what moves while it runs. */
-      + `<td class="jseen" data-updated data-sort="${lastSeen}">${datasetStamp(lastSeen)}</td>`
-      /* The Open arrow that stood here opened nothing; the row's expander does now. */
-      + '<td class="jacts"></td>'
-      + '</tr>'
-      + `<tr class="runrow-body" hidden><td colspan="10"><div class="rundetail" data-inference-findings="${job.id}"`
-      + ` data-batch="${job.batch_id || ''}" data-state="${view.state}"`
-      // The run it belongs to, for opening every line of it in the Mosaic at once (#350).
-      + ` data-run="${job.submission_id || job.batch_id ? escapeHtml(runKeyOf(job)) : ''}">`
-      + '<p class="faint">Opening the row reads what it found.</p></div></td></tr>';
-  }).join('');
+  wireInferenceFindings(body);
+  fillInferenceOutcomes(body, shown);
+  watchInference();
+  openRequestedJob(body, inferenceList);
+}
 
-  /* However it is opened, the row's `hidden` is what changes, so that is what is watched. */
+/**
+ * One inference job as its table rows: the row, and the detail it opens onto.
+ *
+ * @param {Object} view - From `jobView`.
+ * @param {string} [attrs] - More attributes for both rows: a batch's piece says whose (#268).
+ * @returns {string} Two `<tr>`s.
+ */
+function inferenceJobRows(view, attrs = '') {
+  const { job, session } = view;
+  const started = new Date(job.created_at);
+  const took = tookCell(view);
+  const lastSeen = jobLastSeen(job) || job.created_at;
+
+  /* **Expands onto what it found** (#288): the piece's species, and its whole run's when
+     it is one piece of a split video. */
+  return `<tr class="runrow-head" aria-expanded="false" data-job="${job.id}"${attrs}>`
+    + `<td class="ex"><button class="exbtn" type="button" aria-label="Show what ${escapeHtml(view.title)} found"><svg class="ico sm"><use href="#i-right"/></svg></button></td>`
+    + `<td class="jname"><span class="name"><svg class="ico inference"><use href="#i-inference"/></svg><span class="t">${view.title}</span></span></td>`
+    + `<td class="jscope"><span class="two"><span class="a">${session.dive ? diveText(session.dive) : 'Dive ?'} &middot; Line ${session.line || '?'}</span><span class="b">${[session.type, job.spec && job.spec.range ? `frames ${Number(job.spec.range.start_frame).toLocaleString()}–${Number(job.spec.range.end_frame).toLocaleString()}` : ''].filter(Boolean).join(' &middot; ')}</span></span></td>`
+    + `<td class="jmodel"><span class="two"><span class="a">${view.model}</span><span class="b">${view.reduction}</span></span></td>`
+    + `<td class="jstatus" data-sort="${JOB_STATE_RANK[view.state]}">${statusWithProgress(view)}</td>`
+    /* **A dash until asked, then whatever the answer is -- including zero.** Nothing
+       rolls detections onto the job row itself, so this used to be a permanent dash
+       (gap 11). `GET /gpu/jobs/:id/observations` answers it now, and is asked for the
+       jobs on this page once they are finished; until that lands there is no
+       measurement, and a 0 would claim one. */
+    + '<td class="jdet">' + NOT_COUNTED + '</td>'
+    + `<td class="jtime" data-sort="${job.created_at}"><span class="two"><span class="a">${started.toTimeString().slice(0, 5)}</span><span class="b">${started.toISOString().slice(0, 10)}</span></span></td>`
+    + `<td class="jtook num" data-sort="${took.ms}">${took.html}</td>`
+    /* **When it last reported** (#281), as Jobs and Training say it: the later of the
+       job's own stamp and its attempt's heartbeat, which is what moves while it runs. */
+    + `<td class="jseen" data-updated data-sort="${lastSeen}">${datasetStamp(lastSeen)}</td>`
+    /* The Open arrow that stood here opened nothing; the row's expander does now. */
+    + '<td class="jacts"></td>'
+    + '</tr>'
+    + `<tr class="runrow-body" hidden${attrs}><td colspan="10"><div class="rundetail" data-inference-findings="${job.id}"`
+    + ` data-batch="${job.batch_id || ''}" data-state="${view.state}"`
+    // The run it belongs to, for opening every line of it in the Mosaic at once (#350).
+    + ` data-run="${job.submission_id || job.batch_id ? escapeHtml(runKeyOf(job)) : ''}">`
+    + '<p class="faint">Opening the row reads what it found.</p></div></td></tr>';
+}
+
+/**
+ * Read what a job found when its row is opened.
+ *
+ * However it is opened, the row's `hidden` is what changes, so that is what is watched.
+ * Once per detail, so a batch opened later does not watch the rows already drawn twice.
+ *
+ * @param {Element} body - The table body.
+ * @returns {void}
+ */
+function wireInferenceFindings(body) {
   $$('[data-inference-findings]', body).forEach((place) => {
+    if (place.dataset.watched) return;
+    place.dataset.watched = 'true';
     const detail = place.closest('tr.runrow-body');
     new MutationObserver(() => { if (!detail.hidden) fillInferenceFindings(place); })
       .observe(detail, { attributes: true, attributeFilter: ['hidden'] });
   });
-
-  fillInferenceOutcomes(body, shown);
-  watchInference();
-  openRequestedJob(body, inferenceList);
 }
 
 /**
@@ -6122,8 +6657,17 @@ async function fillInferenceOutcomes(body, views) {
  * @returns {void}
  */
 function paintOutcome(body, jobId, outcome) {
-  const row = $(`tr[data-job="${CSS.escape(String(jobId))}"]`, body);
+  paintOutcomeRow($(`tr[data-job="${CSS.escape(String(jobId))}"]`, body), outcome);
+}
 
+/**
+ * Write an outcome onto one row: a job's, or a whole batch's (#268).
+ *
+ * @param {?Element} row - The row.
+ * @param {Object} outcome - What `jobObservations` or `batchObservations` answered.
+ * @returns {void}
+ */
+function paintOutcomeRow(row, outcome) {
   if (!row || !outcome) return;
 
   const cell = $('.jdet', row);
@@ -6215,6 +6759,12 @@ function watchInference() {
       const issues = batchesWithIssues(jobs.jobs);
       const views = new Map(jobs.jobs.map((job) => [job.id, jobView(job, issues)]));
 
+      /* By batch (#268): the batch rows from a fresh grouped read, and the pieces of an
+         open one read whole, since a queued piece may be older than the window. */
+      const batchesLive = inferenceBatchMode && inferenceBatchPage
+        ? await patchInferenceBatches(body, views)
+        : false;
+
       patchInferenceRows(body, views);
 
       const drawn = $$(':scope > tr[data-job]', body)
@@ -6231,7 +6781,7 @@ function watchInference() {
         fillInferenceFindings(place);
       }
 
-      live = drawn.some((view) => ['running', 'queued'].includes(view.state));
+      live = batchesLive || drawn.some((view) => ['running', 'queued'].includes(view.state));
     } catch {
       /* A poll that fails is a blip; the last good answer stays on screen. Keep
          watching, because the thing that failed is the thing being watched. */
@@ -6252,6 +6802,265 @@ function watchInference() {
  * nothing draws 0, because that is a measurement somebody made.
  */
 const NOT_COUNTED = '<span class="dash" title="Not counted yet for this row. A finished run that found nothing shows 0.">&mdash;</span>';
+
+/* ---------------------------------------------- the Inference table, by batch */
+
+/** Whether Inference draws a batch to a row: unknown until the first read, then yes or no. */
+let inferenceBatchMode = null;
+
+/** The page of batches Inference last drew, and the read drawing one now. */
+let inferenceBatchPage = null;
+let inferenceBatchDraw = null;
+let inferenceBatchRead = 0;
+
+/** Each open batch's piece views, for counting what its finished pieces found. */
+const inferencePieceViews = new Map();
+
+/** What Inference asks `GET /gpu/batches` for: running, then queued, then recent. */
+function inferenceBatchAsk() {
+  return {
+    kind: INFERENCE_KINDS.join(','), sort: 'live',
+    limit: inferenceList.perPage, offset: (inferenceList.page - 1) * inferenceList.perPage,
+  };
+}
+
+/**
+ * One batch on Inference, in the job row's columns. A job with no batch is its job row.
+ *
+ * @param {Object} batch - From `GET /gpu/batches`.
+ * @returns {string} One `<tr>` for a batch; a job row's two for a job on its own.
+ */
+function inferenceBatchRow(batch) {
+  if (!batch.batch_id) return batch.job ? inferenceJobRows(jobView(batch.job, new Set())) : '';
+
+  const view = batchView(batch);
+  const s = batch.states;
+  const progress = batchProgress(batch, view.state);
+  const live = (s.queued || 0) + (s.leased || 0) > 0;
+  const start = batch.started_at ? Date.parse(batch.started_at) : null;
+
+  /* Took: so far while it runs, start to finish once it has, nothing before it starts. */
+  let took = '<span class="dash" title="No piece has started yet">&mdash;</span>';
+  let tookMs = -1;
+  if (start !== null && live) {
+    tookMs = Math.max(0, Date.now() - start);
+    took = `<span title="So far; still running">${tookText(tookMs)}</span>`;
+  } else if (start !== null && batch.finished_at) {
+    tookMs = Math.max(0, Date.parse(batch.finished_at) - start);
+    took = tookText(tookMs);
+  }
+
+  return `<tr class="batchrow" data-batch-row="${batch.batch_id}" aria-expanded="false">`
+    + `<td class="ex">${batchOpener(view)}</td>`
+    + `<td class="jname" title="${escapeHtml(view.title)}"><span class="name"><svg class="ico inference"><use href="#i-inference"/></svg>`
+    + `<span class="two"><span class="a t">${view.title}</span><span class="b">${countOf(batch.pieces, 'piece')}</span></span></span></td>`
+    + `<td class="jscope">${batchScope(view)}</td>`
+    + `<td class="jmodel"><span class="two"><span class="a">${view.model}</span><span class="b">${view.reduction}</span></span></td>`
+    + `<td class="jstatus" data-sort="${JOB_STATE_RANK[view.state]}"><span class="batchstatus">`
+    + `<span class="st" data-state="${view.state}"><span class="dot"></span>${view.label}</span>${progress.bar}`
+    + `<span class="batchline">${batchCountsHtml(batch)}${progress.frames ? `<span class="batchframes">${progress.frames}</span>` : ''}</span></span></td>`
+    + `<td class="jdet">${NOT_COUNTED}</td>`
+    + `<td class="jtime" data-sort="${batch.started_at || ''}">${batchStarted(batch)}</td>`
+    + `<td class="jtook num" data-sort="${tookMs}"><span class="two"><span class="a">${took}</span><span class="b">${progress.eta}</span></span></td>`
+    + `<td class="jseen" data-updated data-sort="${batch.last_activity_at}">${datasetStamp(batch.last_activity_at)}</td>`
+    + `<td class="jacts">${batchReview(view)}</td>`
+    + '</tr>';
+}
+
+/**
+ * A batch's pieces on Inference: each the job row it always was, opening onto what it found.
+ *
+ * @param {Object[]} pieces - The batch's jobs.
+ * @param {string} batchId - The batch.
+ * @returns {string}
+ */
+function inferencePieceRows(pieces, batchId) {
+  const batch = ((inferenceBatchPage && inferenceBatchPage.batches) || []).find((one) => one.batch_id === batchId);
+  const issues = batch ? batchIssues(batch) : new Set();
+  const views = pieces.map((job) => jobView(job, issues));
+
+  inferencePieceViews.set(batchId, views);
+  return views.map((view) => inferenceJobRows(view, ` data-piece-of="${escapeHtml(batchId)}"`)).join('');
+}
+
+/** Once a batch's pieces are drawn: their findings open as a job row's do, and are counted. */
+function afterInferencePieces(body, batchId) {
+  wireInferenceFindings(body);
+  fillInferenceOutcomes(body, inferencePieceViews.get(batchId) || []);
+}
+
+/**
+ * What a finished batch found, on its row: the whole run's count, read once.
+ *
+ * @param {Element} body - The table body.
+ * @param {Object[]} batches - The page.
+ * @returns {Promise<void>}
+ */
+async function fillBatchDetections(body, batches) {
+  if (!window.MarpApi.batchObservations) return;
+
+  const finished = batches.filter((batch) => batch.batch_id && !anyBatchLive([batch]) && batch.states.succeeded);
+
+  await Promise.all(finished.map(async (batch) => {
+    let held = inferenceRunOutcomes.get(batch.batch_id);
+
+    if (!held || !held.done) {
+      try {
+        held = { outcome: await window.MarpApi.batchObservations(batch.batch_id), done: true };
+        inferenceRunOutcomes.set(batch.batch_id, held);
+      } catch {
+        return;
+      }
+    }
+
+    const row = $(`:scope > tr[data-batch-row="${CSS.escape(batch.batch_id)}"]`, body);
+    if (row) paintOutcomeRow(row, held.outcome);
+  }));
+}
+
+/**
+ * The job a `?job=` link asked for, as the batch it belongs to, so it can be opened.
+ *
+ * @returns {Promise<?Object>} A batch with `wanted` on it, or null.
+ */
+async function requestedInferenceBatch() {
+  const wanted = requestedJobId();
+
+  if (!wanted || inferenceList.requestedShown) return null;
+
+  let job = (lastInferenceJobs || []).find((one) => one.id === wanted);
+
+  if (!job) {
+    try {
+      ({ job } = await window.MarpApi.getJob(wanted));
+    } catch {
+      return null;
+    }
+  }
+
+  if (!job) return null;
+  if (!job.batch_id) return { key: `job-${job.id}`, batch_id: null, job, wanted };
+
+  const found = await readBatches({ search: job.batch_id, limit: 5 });
+  const batch = found && found.batches.find((one) => one.batch_id === job.batch_id);
+
+  return batch ? { ...batch, wanted } : null;
+}
+
+/**
+ * Draw the Inference table a batch to a row, from MARP's grouped read.
+ *
+ * @returns {Promise<void>}
+ */
+async function drawInferenceBatches() {
+  const table = $('.inference-table');
+  if (!table) return;
+
+  const body = $('tbody', table);
+  const read = ++inferenceBatchRead;
+  let answer;
+
+  try {
+    answer = await readBatches(inferenceBatchAsk());
+  } catch (error) {
+    if (read === inferenceBatchRead) {
+      body.innerHTML = `<tr class="tblmsg"><td class="error" colspan="10">Could not load inference jobs (${error.status || 'no answer'}).</td></tr>`;
+    }
+    return;
+  }
+
+  if (read !== inferenceBatchRead) return;
+
+  /* No grouped read here: the jobs one per row, as before #268. */
+  if (!answer) {
+    inferenceBatchMode = false;
+    renderInferenceRecent(inferenceList.views);
+    return;
+  }
+
+  inferenceBatchMode = true;
+
+  const pages = Math.max(1, Math.ceil(answer.total / inferenceList.perPage));
+  if (inferenceList.page > pages) {
+    inferenceList.page = pages;
+    await drawInferenceBatches();
+    return;
+  }
+
+  /* A job a link asked for leads page 1 whether or not it would have been on it. */
+  const asked = await requestedInferenceBatch().catch(() => null);
+  const rows = asked && !answer.batches.some((batch) => batch.key === asked.key)
+    ? [asked, ...answer.batches]
+    : answer.batches;
+
+  inferenceBatchPage = { ...answer, batches: rows };
+  const from = (inferenceList.page - 1) * inferenceList.perPage;
+
+  drawPager(table.closest('.panel')?.querySelector('.panel-ft'), inferenceList, {
+    total: answer.total, from, count: answer.batches.length, pages, noun: 'inference job', empty: 'No inference jobs yet',
+    redraw: () => drawInferenceBatches(),
+  });
+
+  const heading = $('.inference-recent .panel-hd h2');
+  if (heading) heading.textContent = `Recent inference jobs (${answer.total.toLocaleString()})`;
+
+  body.innerHTML = rows.map(inferenceBatchRow).join('');
+
+  const solo = rows.filter((batch) => !batch.batch_id && batch.job).map((batch) => jobView(batch.job, new Set()));
+  wireBatchRows(body, inferencePieceRows, afterInferencePieces);
+  wireInferenceFindings(body);
+  fillInferenceOutcomes(body, solo);
+  fillBatchDetections(body, rows);
+  watchInference();
+
+  if (!asked) return;
+
+  if (!asked.batch_id) {
+    openRequestedJob(body, inferenceList);
+    return;
+  }
+
+  inferenceList.requestedShown = true;
+  const row = $(`:scope > tr[data-batch-row="${CSS.escape(asked.batch_id)}"]`, body);
+  if (!row) return;
+  row.setAttribute('aria-current', 'true');
+  await toggleBatch(row, inferencePieceRows, afterInferencePieces);
+
+  const head = $(`:scope > tr[data-job="${asked.wanted}"]`, body);
+  if (head && head.getAttribute('aria-expanded') !== 'true') $('.exbtn', head)?.click();
+  requestAnimationFrame(() => (head || row).scrollIntoView({ block: 'center' }));
+}
+
+/**
+ * Bring the batch rows on Inference, and the pieces of any open one, up to date.
+ *
+ * @param {Element} body - The table body.
+ * @param {Map<number, Object>} views - Job views to patch with; this adds every piece shown.
+ * @returns {Promise<boolean>} Whether any batch on the page is still moving.
+ */
+async function patchInferenceBatches(body, views) {
+  const read = inferenceBatchRead;
+  const answer = await readBatches(inferenceBatchAsk());
+
+  if (!answer || read !== inferenceBatchRead) return true;
+
+  // A row a link brought to the top stays there.
+  const kept = (inferenceBatchPage.batches || []).filter((one) => !answer.batches.some((batch) => batch.key === one.key));
+  inferenceBatchPage = { ...answer, batches: answer.batches.concat(kept) };
+  patchBatchRows(body, answer.batches, inferenceBatchRow);
+  fillBatchDetections(body, answer.batches);
+
+  for (const batch of answer.batches) {
+    if (!batch.batch_id && batch.job) views.set(batch.job.id, jobView(batch.job, new Set()));
+  }
+  for (const batchId of openBatches(body)) {
+    const batch = answer.batches.find((one) => one.batch_id === batchId);
+    const issues = batch ? batchIssues(batch) : new Set();
+    for (const job of await readBatchPieces(batchId)) views.set(job.id, jobView(job, issues));
+  }
+
+  return anyBatchLive(answer.batches);
+}
 
 /**
  * Fills the Inference screen from the data layer.
@@ -9214,7 +10023,7 @@ async function renderJobsTable() {
     /* The cards count the window, not the page: they are about the queue, not
        about what happens to be on screen. */
     renderJobsSummary(jobsWindow.jobs);
-    applyJobsQuery();
+    await applyJobsQuery();
 
     /* **Jobs is the screen somebody leaves open while work runs**, and until now it was
        a snapshot of whenever the tab was opened. The rows are `tr[data-job]` with the
@@ -9230,6 +10039,9 @@ async function renderJobsTable() {
 
           renderJobsSummary(window_.jobs);
           patchJobRows(body, new Map(window_.jobs.map((job) => [job.id, jobView(job, issues)])));
+          /* By batch (#268): the batch rows, and every piece of an open one. A failed read
+             leaves the last good answer on screen, as a failed poll always does. */
+          if (jobsBatchMode) patchJobsBatches().catch(() => {});
         },
       });
     }
@@ -9326,7 +10138,10 @@ function wireJobsOverview() {
      those belong. The name links to the job on the screen that owns it; Cancel stays on
      the row as its stop button and the tick-box bar; attempts and why a job ended are on
      that screen's row. */
-  const groups = () => $$('tr[data-job]', body).map((head) => [head]);
+  /* A batch moves with its open pieces under it (#268). */
+  const groups = () => $$(':scope > tr[data-job]:not([data-piece-of]), :scope > tr[data-batch-row]', body)
+    .map((head) => [head, ...(head.dataset.batchRow
+      ? $$(`:scope > tr[data-piece-of="${CSS.escape(head.dataset.batchRow)}"]`, body) : [])]);
   $$('[data-job-priority]').forEach((card) => {
     card.addEventListener('click', () => {
       const priority = card.dataset.jobPriority;

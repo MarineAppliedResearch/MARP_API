@@ -2195,6 +2195,20 @@ tr[aria-expanded="true"] .exbtn .ico { transform: rotate(90deg); }
 
 tr[aria-expanded="true"] { background: rgba(20, 126, 232, 0.07); }
 .runrow-body > td { padding: 0 !important; background: var(--sunk); }
+
+/* A batch and its pieces (#268). The pieces are job rows drawn under their batch, set in
+   a little and on the sunk ground an opened row's detail uses. */
+.tbl tbody tr.batchrow { cursor: pointer; }
+.tbl tbody tr[data-piece-of]:not(.runrow-body) > td { background: var(--sunk); }
+.tbl tbody tr[data-piece-of] > td.jname { padding-left: 30px; }
+.tbl td.chk .exbtn { margin: 0 auto; }
+.batchstatus { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-width: 0; }
+.batchstatus > .st { align-self: flex-start; }
+.batchline { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.batchcounts { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-size: 10.5px; }
+.batchcounts > span { display: inline-flex; align-items: center; gap: 5px; color: var(--s); }
+.batchcounts .dot { width: 6px; height: 6px; box-shadow: none; }
+.batchframes, .batcheta { color: var(--faint); font-size: 10.5px; }
 .rundetail {
   padding: 20px; display: grid; gap: 20px; border-top: 1px solid var(--hairline);
   /* The detail lives inside a table cell, and `.tbl tbody td` sets nowrap --

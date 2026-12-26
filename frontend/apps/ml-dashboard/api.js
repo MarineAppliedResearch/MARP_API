@@ -1034,6 +1034,25 @@
   }
 
   /**
+   * `GET /api/v2/gpu/batches` -- jobs grouped into batches, a page at a time (#268).
+   *
+   * One row per split run and one per job with no batch, each with its pieces counted by
+   * state, its frames done and left, when it started and its first piece as a job. The
+   * grouping is MARP's: thousands of pieces are never fetched here to be grouped.
+   *
+   * **The fixture has no batches and says so with a 404**, which the screens read as
+   * "draw the jobs one per row", as they did before this route existed.
+   *
+   * @param {Object} [query] - The job list's filters, plus `issues`, `sort` and `direction`.
+   * @returns {Promise<{batches: Object[], total: number, limit: number, offset: number}>}
+   */
+  function listBatches(query) {
+    return serve('jobs', () => request('/gpu/batches', { query: query || {} }), () => {
+      throw new ApiError(404, 'The fixture does not group jobs into batches');
+    });
+  }
+
+  /**
    * `GET /api/v2/gpu/jobs/:id` -- the job, its attempts, its artifacts.
    *
    * @param {number} id - Job id.
@@ -2116,6 +2135,7 @@
     listWorkers,
     workerSeries,
     listJobs,
+    listBatches,
     getJob,
     jobObservations,
     batchObservations,
