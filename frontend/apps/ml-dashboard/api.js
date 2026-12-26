@@ -1053,6 +1053,34 @@
   }
 
   /**
+   * `GET /api/v2/gpu/runs` -- inference grouped into runs, one survey by one model (#268).
+   *
+   * Every other job is a row of its own. **The fixture has no runs and says so with a
+   * 404**, which the screens read as "draw the batch list", as they did before.
+   *
+   * @param {Object} [query] - `kind`, `active`, `run`, the job list's filters, `sort`, paging.
+   * @returns {Promise<{runs: Object[], total: number, active_total: number, finished_total: number}>}
+   */
+  function listRuns(query) {
+    return serve('jobs', () => request('/gpu/runs', { query: query || {} }), () => {
+      throw new ApiError(404, 'The fixture does not group jobs into runs');
+    });
+  }
+
+  /**
+   * One level under a run (#268): `GET /api/v2/gpu/runs/dives`, `/lines` or `/pieces`.
+   *
+   * @param {string} level - `dives`, `lines` or `pieces`.
+   * @param {Object} query - `run`, and `dive` and `line` as the level needs.
+   * @returns {Promise<Object>}
+   */
+  function runPart(level, query) {
+    return serve('jobs', () => request(`/gpu/runs/${level}`, { query }), () => {
+      throw new ApiError(404, 'The fixture does not group jobs into runs');
+    });
+  }
+
+  /**
    * `GET /api/v2/gpu/jobs/:id` -- the job, its attempts, its artifacts.
    *
    * @param {number} id - Job id.
@@ -2136,6 +2164,8 @@
     workerSeries,
     listJobs,
     listBatches,
+    listRuns,
+    runPart,
     getJob,
     jobObservations,
     batchObservations,

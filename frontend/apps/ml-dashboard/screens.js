@@ -6485,6 +6485,10 @@ function renderInferenceRecent(views = inferenceList.views) {
 
   inferenceList.views = views;
 
+  /* **The runs replace this table where MARP groups them** (#268); it stays, hidden, for a
+     MARP that does not, and as the head the drill's piece table copies its columns from. */
+  if (runDrill.on) return;
+
   /* **A batch to a row where MARP groups them** (#268), drawn once and then paged and
      patched; one job to a row only where it cannot. A range change redraws the cards and
      comes through here, and must not close the batch somebody has open. */
@@ -7062,6 +7066,449 @@ async function patchInferenceBatches(body, views) {
   return anyBatchLive(answer.batches);
 }
 
+/* ============================================================ runs (#268) */
+
+/* **The run is the row, and a run opens downwards** (#268). Isaac: *"Queuing up a job and
+   having 2,360 things to look at is ridiculously too much. I need to see the current
+   running jobs first at the top, and then under it a list of the things that are
+   happening."* `GET /gpu/runs` groups inference into runs -- one survey by one model -- so
+   the screen opens on what is on a GPU this moment, then the runs still going, then the
+   finished ones folded away. A run opens onto its dives as tiles, a dive onto its lines,
+   a line onto its pieces, and a piece onto the job detail it always had; a back trail at
+   the top says where you are, and the address carries it so the phone's back button walks
+   back up. Every level is read from MARP as it is opened: thousands of pieces never reach
+   the browser to be grouped. */
+
+/** The drill's state: what it last read, which read is current, and its poll. */
+const runDrill = { on: false, read: 0, timer: null, finished: { page: 1, perPage: PAGE_SIZES[0] }, live: false };
+
+/** The piece table's columns: `inferenceJobRows`' cells, in order. */
+const PIECE_HEADS = [
+  ['ex', '<span class="vh">Expand</span>'], ['hjob', 'Piece'], ['hscope', 'Scope'], ['hmodel', 'Model'],
+  ['hstatus', 'Status'], ['hprog', 'Detections'], ['hupd', 'Started'], ['htype', 'Took'],
+  ['hseen', 'Last update'], ['hacts', '<span class="vh">Actions</span>'],
+];
+
+/** The tile and dot states a run, dive or line can be in, and what each is called. */
+const RUN_PART_LABEL = {
+  running: 'Running', queued: 'Waiting', done: 'Done', issues: 'Some failed', failed: 'Failed', cancelled: 'Cancelled',
+};
+
+/**
+ * Where the drill is, from the address: a run key, a dive and a line, each or none.
+ *
+ * @returns {{run: ?string, dive: ?string, line: ?string}}
+ */
+function runPlace() {
+  const ask = new URLSearchParams(location.hash.replace(/^#/, ''));
+
+  return {
+    run: ask.get('run'),
+    dive: ask.has('dive') ? ask.get('dive') : null,
+    line: ask.has('line') ? ask.get('line') : null,
+  };
+}
+
+/**
+ * The address of a place in the drill.
+ *
+ * @param {{run?: ?string, dive?: ?string, line?: ?string}} place
+ * @returns {string} A `#...` link; `#` is the list of runs.
+ */
+function runHref({ run = null, dive = null, line = null } = {}) {
+  const ask = new URLSearchParams();
+
+  if (run) ask.set('run', run);
+  if (run && dive !== null) ask.set('dive', dive);
+  if (run && dive !== null && line !== null) ask.set('line', line);
+
+  const text = ask.toString();
+  return text ? `#${text}` : '#';
+}
+
+/** How far a group of pieces has got, 0..1: frames where they count frames, else pieces. */
+function partShare(part) {
+  const s = part.states || {};
+  return part.frames_total > 0 && part.frames_done !== null
+    ? part.frames_done / part.frames_total
+    : (s.succeeded || 0) / Math.max(1, part.pieces || 0);
+}
+
+/** A group's progress bar, coloured by the state around it. */
+function partBar(part) {
+  const pct = Math.max(0, Math.min(100, Math.round(partShare(part) * 100)));
+  return `<span class="bar" role="progressbar" aria-valuenow="${pct}" aria-label="${pct}% done"><i style="width:${pct}%"></i></span>`;
+}
+
+/** `16 / 28`, with the noun after it. */
+function ofText(done, total, noun) {
+  return `${Number(done || 0).toLocaleString()}/${Number(total || 0).toLocaleString()} ${noun}`;
+}
+
+/** A dive's label inside a tile: the number alone, since the grid says they are dives. */
+function tileText(dive) {
+  if (dive === null || dive === undefined || dive === '') return '?';
+  return String(dive).replace(/^dive\s*/i, '');
+}
+
+/** What a run is called: its survey, and its model. */
+function runNames(run) {
+  return {
+    survey: run.survey || (run.is_run ? 'No survey' : (run.job ? jobView(run.job, new Set()).title : run.key)),
+    model: run.is_run ? (run.model || 'No model') : (run.job ? jobView(run.job, new Set()).kindLabel : ''),
+  };
+}
+
+/**
+ * The counts behind a run, a dive or a line, for its hover: everything the row leaves out.
+ *
+ * @param {Object} part - A run, dive or line.
+ * @returns {string} Plain text.
+ */
+function partFacts(part) {
+  const s = part.states || {};
+  const failed = (s.failed || 0) + (s.expired || 0);
+  return [
+    ofText(s.succeeded, part.pieces, 'pieces done'),
+    part.frames_total > 0 ? `${framesText(part.frames_done || 0)}/${framesText(part.frames_total)} frames` : '',
+    s.leased ? `${s.leased} running` : '',
+    s.queued ? `${s.queued.toLocaleString()} waiting` : '',
+    failed ? `${failed} failed` : '',
+    s.cancelled ? `${s.cancelled.toLocaleString()} cancelled` : '',
+    (part.running_on || []).length ? `on ${part.running_on.join(', ')}` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/** The time left at the pace so far, or nothing; the batch rows' arithmetic. */
+function partLeft(part) {
+  const left = batchTimeLeft(part);
+  return left === null ? '' : `<span class="n" title="At the pace so far, since its first piece started">&asymp; ${tookText(left)} left</span>`;
+}
+
+/**
+ * One run as a two-line row: its names and state, then how far it has got.
+ *
+ * @param {Object} run - From `GET /gpu/runs`.
+ * @returns {string} An `<a>`.
+ */
+function runRowHtml(run) {
+  const { survey, model } = runNames(run);
+  const s = run.states || {};
+  const failed = (s.failed || 0) + (s.expired || 0);
+  const dives = run.dives && run.dives.total
+    ? `<span class="n">${ofText(run.dives.done, run.dives.total, 'dives')}</span>`
+    : `<span class="n">${ofText(s.succeeded, run.pieces, 'pieces')}</span>`;
+
+  return `<a class="lrow" href="${runHref({ run: run.key })}" data-run-row="${escapeHtml(run.key)}" data-state="${run.state}"`
+    + ` title="${escapeHtml(`${survey} · ${model} — ${partFacts(run)}`)}">`
+    + `<span class="l1"><span class="dot" aria-label="${RUN_PART_LABEL[run.state] || run.state}"></span>`
+    + `<b class="t">${escapeHtml(survey)}</b><span class="m">${escapeHtml(model)}</span></span>`
+    + `<span class="l2">${partBar(run)}${dives}`
+    + (failed ? `<span class="n bad">${failed.toLocaleString()} failed</span>` : '')
+    + `<span class="n desk">${ofText(s.succeeded, run.pieces, 'pieces')}</span>`
+    + (run.frames_total > 0 ? `<span class="n desk">${framesText(run.frames_done || 0)}/${framesText(run.frames_total)} frames</span>` : '')
+    + `${partLeft(run)}</span></a>`;
+}
+
+/**
+ * A piece on a GPU now, as a two-line row that opens its line.
+ *
+ * @param {Object} job - A leased job from `GET /gpu/jobs`.
+ * @returns {string} An `<a>`.
+ */
+function runningPieceHtml(job) {
+  const view = jobView(job, new Set());
+  const { session, spec } = view;
+  const model = spec.model || {};
+  const key = `${session.project_id || 0}:${model.ml_model_id ?? model.name ?? ''}`;
+  const where = session.dive
+    ? `${diveText(session.dive)}${session.line ? ` · Line ${session.line}` : ''}`
+    : view.title;
+  const href = session.dive ? runHref({ run: key, dive: String(session.dive), line: session.line ? String(session.line) : null }) : runHref({ run: key });
+  const pct = view.pct >= 0 ? view.pct : null;
+
+  return `<a class="lrow" href="${href}" data-running-job="${job.id}" data-state="running" title="${escapeHtml(`${view.title}${job.worker_name ? ` — on ${job.worker_name}` : ''}`)}">`
+    + `<span class="l1"><span class="dot" aria-label="Running"></span><b class="t">${escapeHtml(where)}</b><span class="m">${escapeHtml(model.name || '')}</span></span>`
+    + `<span class="l2">${pct === null
+      ? '<span class="dash" title="No heartbeat with progress yet">&mdash;</span>'
+      : `<span class="bar" role="progressbar" aria-valuenow="${pct}" aria-label="${pct}% done"><i style="width:${pct}%"></i></span><span class="n">${pct}%</span>`}`
+    /* Pieces of one line read alike on line 1; where each sits in the video tells them apart. */
+    + (spec.range ? `<span class="n" title="Frames ${Number(spec.range.start_frame).toLocaleString()}–${Number(spec.range.end_frame).toLocaleString()}">`
+      + `${framesText(Number(spec.range.start_frame))}–${framesText(Number(spec.range.end_frame))}</span>` : '')
+    + `${job.worker_name ? `<span class="n desk">${escapeHtml(job.worker_name)}</span>` : ''}</span></a>`;
+}
+
+/** The back trail: Runs, then the run, the dive and the line, the last one where you are. */
+function runCrumbs(place, run, root = true) {
+  const steps = root ? [['Runs', runHref()]] : [];
+
+  if (place.run) {
+    const { survey, model } = run ? runNames(run) : { survey: place.run, model: '' };
+    steps.push([`${survey}${model ? ` · ${model}` : ''}`, runHref({ run: place.run })]);
+  }
+  if (place.run && place.dive !== null) steps.push([diveText(place.dive || '?'), runHref(place)]);
+  if (place.run && place.dive !== null && place.line !== null) steps.push([`Line ${place.line || '?'}`, runHref(place)]);
+
+  return steps.map(([text, href], index) => (index === steps.length - 1
+    ? `<span class="crumb" aria-current="page" title="${escapeHtml(text)}">${escapeHtml(text)}</span>`
+    : `<a class="crumb${root && index === 0 ? ' root' : ''}" href="${href}" title="${escapeHtml(text)}">${escapeHtml(text)}</a>`))
+    .join('<svg class="ico sm sep" aria-hidden="true"><use href="#i-right"/></svg>');
+}
+
+/** A run's headline numbers, once it is opened: labels and numbers only. */
+function runFactsHtml(run) {
+  const s = run.states || {};
+  const failed = (s.failed || 0) + (s.expired || 0);
+  const left = batchTimeLeft(run);
+  const fact = (label, value, extra = '') => `<span class="fact"${extra}><small>${label}</small><b>${value}</b></span>`;
+
+  return `<div class="runfacts" data-state="${run.state}">${partBar(run)}`
+    + fact('Pieces', ofText(s.succeeded, run.pieces, '').trim())
+    + (run.dives && run.dives.total ? fact('Dives', ofText(run.dives.done, run.dives.total, '').trim()) : '')
+    + (run.frames_total > 0 ? fact('Frames', `${framesText(run.frames_done || 0)}/${framesText(run.frames_total)}`) : '')
+    + fact('Failed', failed.toLocaleString(), failed ? ' data-state="failed"' : '')
+    + fact('Left', left === null ? '&mdash;' : `&asymp; ${tookText(left)}`, ' title="At the pace so far, since its first piece started"')
+    + '</div>';
+}
+
+/** A dive as a tile: its number, coloured by how it stands, filled by its lines done. */
+function diveTileHtml(runKey, dive) {
+  const lines = dive.lines || {};
+  const pct = lines.total ? Math.round((lines.done / lines.total) * 100) : 0;
+  const label = dive.dive === null ? '' : String(dive.dive);
+
+  return `<a class="tile" href="${runHref({ run: runKey, dive: label })}" data-dive="${escapeHtml(label)}" data-state="${dive.state}"`
+    + ` title="${escapeHtml(`${diveText(label || '?')} — ${RUN_PART_LABEL[dive.state] || dive.state} — ${ofText(lines.done, lines.total, 'lines done')} · ${partFacts(dive)}`)}">`
+    + `<b>${escapeHtml(tileText(label))}</b><i style="width:${pct}%"></i></a>`;
+}
+
+/** The tile key: how many dives stand each way. */
+function tileKeyHtml(dives) {
+  const count = (state) => dives.filter((dive) => (state === 'failed' ? ['failed', 'issues'].includes(dive.state) : dive.state === state)).length;
+
+  return `<div class="tilekey">${['done', 'running', 'queued', 'failed', 'cancelled']
+    .map((state) => [state, count(state)])
+    .filter(([state, n]) => n || state !== 'cancelled')
+    .map(([state, n]) => `<span data-state="${state}"><span class="dot"></span>${n} ${(RUN_PART_LABEL[state] || state).toLowerCase()}</span>`)
+    .join('')}</div>`;
+}
+
+/** One line of a dive, as a two-line row. */
+function lineRowHtml(runKey, dive, line) {
+  const s = line.states || {};
+  const label = line.line === null ? '' : String(line.line);
+
+  return `<a class="lrow" href="${runHref({ run: runKey, dive, line: label })}" data-line-row="${escapeHtml(label)}" data-state="${line.state}"`
+    + ` title="${escapeHtml(`Line ${label || '?'} — ${partFacts(line)}`)}">`
+    + `<span class="l1"><span class="dot" aria-label="${RUN_PART_LABEL[line.state] || line.state}"></span><b class="t">Line ${escapeHtml(label || '?')}</b>`
+    + `<span class="m">${RUN_PART_LABEL[line.state] || line.state}</span></span>`
+    + `<span class="l2">${partBar(line)}<span class="n">${ofText(s.succeeded, line.pieces, 'pieces')}</span>`
+    + (line.frames_total > 0 ? `<span class="n desk">${framesText(line.frames_done || 0)}/${framesText(line.frames_total)} frames</span>` : '')
+    + `${partLeft(line)}</span></a>`;
+}
+
+/**
+ * Read one level of the drill, as the address says.
+ *
+ * @param {{run: ?string, dive: ?string, line: ?string}} place
+ * @returns {Promise<Object>} What the level draws from.
+ */
+async function readRunLevel(place) {
+  const api = window.MarpApi;
+
+  if (!place.run) {
+    const finished = runDrill.finished;
+    const [active, done, running] = await Promise.all([
+      api.listRuns({ kind: INFERENCE_KINDS.join(','), active: true, limit: 100 }),
+      api.listRuns({ kind: INFERENCE_KINDS.join(','), active: false, limit: finished.perPage, offset: (finished.page - 1) * finished.perPage }),
+      api.listJobs({ state: 'leased', limit: 100 }).catch(() => ({ jobs: [] })),
+    ]);
+    return { level: 'runs', active, done, running: (running.jobs || []).filter((job) => INFERENCE_KINDS.includes(job.kind)) };
+  }
+
+  if (place.dive === null) return { level: 'dives', ...(await api.runPart('dives', { run: place.run })) };
+  if (place.line === null) return { level: 'lines', ...(await api.runPart('lines', { run: place.run, dive: place.dive })) };
+  return { level: 'pieces', ...(await api.runPart('pieces', { run: place.run, dive: place.dive, line: place.line })) };
+}
+
+/** Is anything at this level still moving? */
+function runLevelLive(data) {
+  if (data.level === 'runs') return (data.active.runs || []).length > 0 || data.running.length > 0;
+  return ['running', 'queued'].includes(data.run && data.run.state);
+}
+
+/**
+ * Write a level into the drill.
+ *
+ * **Lists are rewritten, pieces are patched.** The runs, tiles and lines are links with
+ * nothing open inside them, so writing them again loses nothing -- the Finished fold is
+ * the panel's own and keeps whether it is open. The pieces are job rows that open onto
+ * what they found, and a rewrite would close the one somebody is reading, so a poll
+ * patches them as the batch rows always were.
+ *
+ * @param {Element} panel - The drill's panel.
+ * @param {{run: ?string, dive: ?string, line: ?string}} place
+ * @param {Object} data - From `readRunLevel`.
+ * @param {boolean} fresh - Drawn for a new place, rather than a poll of the same one.
+ * @returns {void}
+ */
+function drawRunLevel(panel, place, data, fresh) {
+  const crumbs = $('[data-run-crumbs]', panel);
+  const body = $('[data-run-body]', panel);
+  const now = $('[data-running-now]', panel);
+
+  crumbs.innerHTML = runCrumbs(place, data.run, !panel.hasAttribute('data-run-noroot'));
+  now.hidden = data.level !== 'runs';
+
+  if (data.level === 'runs') {
+    const { active, done, running } = data;
+
+    now.innerHTML = running.length
+      ? `<h3>Running now <span class="count">${running.length.toLocaleString()}</span></h3><div class="lrows">${running.map(runningPieceHtml).join('')}</div>`
+      : '<h3>Running now <span class="count">0</span></h3><p class="faint none">Nothing on a GPU</p>';
+
+    if (fresh || !$('[data-runs-active]', body)) {
+      body.innerHTML = '<div class="lrows" data-runs-active></div>'
+        + '<details class="fold" data-runs-finished><summary></summary><div class="lrows" data-runs-done></div><footer class="panel-ft"></footer></details>';
+    }
+
+    $('[data-runs-active]', body).innerHTML = (active.runs || []).length
+      ? active.runs.map(runRowHtml).join('')
+      : '<p class="faint none">No run waiting or running</p>';
+
+    const fold = $('[data-runs-finished]', body);
+    $('summary', fold).innerHTML = `Finished <span class="count">(${Number(done.total || 0).toLocaleString()})</span>`;
+    $('[data-runs-done]', fold).innerHTML = (done.runs || []).map(runRowHtml).join('');
+
+    const pages = Math.max(1, Math.ceil((done.total || 0) / runDrill.finished.perPage));
+    drawPager($('.panel-ft', fold), runDrill.finished, {
+      total: done.total || 0, from: (runDrill.finished.page - 1) * runDrill.finished.perPage, count: (done.runs || []).length,
+      pages, noun: 'finished run', empty: 'No finished runs', redraw: () => showRunPlace(false),
+    });
+    return;
+  }
+
+  if (data.level === 'dives') {
+    body.innerHTML = runFactsHtml(data.run)
+      + `<div class="tiles" data-run-tiles>${data.dives.map((dive) => diveTileHtml(place.run, dive)).join('')}</div>`
+      + tileKeyHtml(data.dives);
+    return;
+  }
+
+  if (data.level === 'lines') {
+    body.innerHTML = runFactsHtml(data.run)
+      + `<div class="lrows" data-run-lines>${data.lines.length
+        ? data.lines.map((line) => lineRowHtml(place.run, place.dive, line)).join('')
+        : '<p class="faint none">No lines on this dive</p>'}</div>`;
+    return;
+  }
+
+  /* Pieces: the job rows Inference has always drawn, opening onto what each found. */
+  const issues = data.run && data.run.states && data.run.states.succeeded && (data.run.states.failed || data.run.states.expired)
+    ? new Set(data.jobs.map((job) => job.batch_id).filter(Boolean))
+    : new Set();
+  const views = data.jobs.map((job) => jobView(job, issues));
+  let tbody = $('table.run-pieces tbody', body);
+
+  if (fresh || !tbody) {
+    body.innerHTML = runFactsHtml(data.run)
+      + '<div class="tblwrap"><table class="tbl fixed stack expandable run-pieces">'
+      + `<thead><tr>${PIECE_HEADS.map(([cls, text]) => `<th class="${cls}">${text}</th>`).join('')}</tr></thead>`
+      + `<tbody>${views.map((view) => inferenceJobRows(view)).join('')}</tbody></table></div>`;
+    tbody = $('table.run-pieces tbody', body);
+    wireInferenceFindings(tbody);
+  } else {
+    const facts = $('.runfacts', body);
+    if (facts) facts.outerHTML = runFactsHtml(data.run);
+    patchInferenceRows(tbody, new Map(views.map((view) => [view.job.id, view])));
+    for (const spot of $$('tr.runrow-body:not([hidden]) [data-inference-findings]', tbody)) fillInferenceFindings(spot);
+  }
+
+  fillInferenceOutcomes(tbody, views);
+}
+
+/**
+ * Read and draw where the address says, and keep it current while anything moves.
+ *
+ * @param {boolean} [fresh] - A new place, rather than a poll of the one showing.
+ * @returns {Promise<boolean>} Whether MARP groups runs at all; false on a 404.
+ */
+async function showRunPlace(fresh = true) {
+  const panel = $('[data-run-drill]');
+  if (!panel) return false;
+
+  const place = runPlace();
+  const read = ++runDrill.read;
+  let data;
+
+  if (fresh) panel.dataset.level = place.run ? (place.dive === null ? 'dives' : (place.line === null ? 'lines' : 'pieces')) : 'runs';
+
+  try {
+    data = await readRunLevel(place);
+  } catch (error) {
+    if (error && error.status === 404 && !place.run) return false;
+    if (read === runDrill.read) {
+      $('[data-run-crumbs]', panel).innerHTML = runCrumbs(place, null);
+      $('[data-running-now]', panel).hidden = true;
+      $('[data-run-body]', panel).innerHTML = `<p class="error none">${error && error.status === 404
+        ? 'Nothing here any more'
+        : `Could not read this (${(error && error.status) || 'no answer'})`}</p>`;
+    }
+    return true;
+  }
+
+  // A newer place was asked for while this was reading: that one draws.
+  if (read !== runDrill.read) return true;
+
+  panel.dataset.level = data.level;
+  drawRunLevel(panel, place, data, fresh);
+  if (fresh) applyTips();
+
+  runDrill.live = runLevelLive(data);
+  scheduleRunPoll();
+  return true;
+}
+
+/** Poll the drill while anything at its level moves; a poll that fails tries again. */
+function scheduleRunPoll() {
+  if (runDrill.timer) clearTimeout(runDrill.timer);
+  runDrill.timer = runDrill.live
+    ? setTimeout(() => { runDrill.timer = null; showRunPlace(false).catch(() => scheduleRunPoll()); }, TRAINING_EPOCH_POLL_MS)
+    : null;
+}
+
+/**
+ * Put the drill on the Inference screen, in place of the batch table, where MARP groups
+ * runs; leave the batch table where it does not.
+ *
+ * @returns {Promise<boolean>} Whether the drill is showing.
+ */
+async function startRunDrill() {
+  const panel = $('[data-run-drill]');
+  if (!panel || !window.MarpApi || !window.MarpApi.listRuns) return false;
+
+  const shown = await showRunPlace(true).catch(() => false);
+
+  runDrill.on = shown;
+  panel.hidden = !shown;
+  const old = $('.inference-recent');
+  if (old) old.hidden = shown;
+  if (!shown) return false;
+
+  if (!panel.dataset.wired) {
+    panel.dataset.wired = 'true';
+    window.addEventListener('hashchange', () => {
+      showRunPlace(true);
+      panel.scrollIntoView({ block: 'start' });
+    });
+    /* The DOM tier's seam, as every live screen's poll is: one tick on demand. */
+    screenPolls.push(() => showRunPlace(false));
+    window.addEventListener('pagehide', () => { runDrill.live = false; scheduleRunPoll(); });
+  }
+
+  return true;
+}
+
 /**
  * Fills the Inference screen from the data layer.
  *
@@ -7071,7 +7518,13 @@ async function renderInferenceScreen() {
   if (document.body.dataset.screen !== 'inference' || !window.MarpApi) return;
 
   try {
-    const jobs = await loadSessions().then(() => listJobWindow());
+    /* The runs and the window are asked together; the drill needs the sessions to name a
+       running piece's dive and line, and the batch table waits to hear whether it is
+       wanted at all. */
+    const sessions = loadSessions();
+    const drill = sessions.then(() => startRunDrill()).catch(() => false);
+    const jobs = await sessions.then(() => listJobWindow());
+    await drill;
 
     renderInference(jobs.jobs);
     wireVideoPicker();

@@ -3411,6 +3411,92 @@ td.whb.quiet { color: var(--amber-300); }
    comes first and finished work folds away. A list too long to scroll opens downwards
    instead, with a back trail at the top. */
 
+/* -------- the run drill on Inference: running now, runs, dives, lines, pieces */
+
+.run-drill .panel-hd { gap: 10px; }
+.crumbs {
+  display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1;
+  font-size: 13px; font-weight: 600; color: var(--white); overflow: hidden;
+}
+.crumbs .crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.crumbs a.crumb { color: var(--cyan-300); text-decoration: none; flex-shrink: 2; }
+.crumbs .crumb.root { flex: none; }
+.run-host { padding: 10px 16px 12px; white-space: normal; }
+.run-host .run-body { padding: 0; }
+.crumbs a.crumb:hover { text-decoration: underline; }
+.crumbs .sep { flex: none; color: var(--faint); width: 12px; height: 12px; }
+
+.running-now { padding: 10px 16px 4px; border-bottom: 1px solid var(--hairline); }
+.running-now h3, .fold > summary {
+  margin: 0 0 4px; font-size: 10px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--muted);
+}
+.running-now h3 .count, .fold > summary .count { color: var(--faint); margin-left: 4px; }
+.run-body .none, .running-now .none { margin: 0; padding: 10px 0; font-size: 11.5px; }
+.run-body { padding: 4px 16px 12px; }
+
+.lrows { display: grid; }
+.lrow {
+  display: grid; gap: 4px; padding: 8px 2px; min-width: 0;
+  border-bottom: 1px solid var(--hairline); color: inherit; text-decoration: none;
+}
+.lrows > .lrow:last-child { border-bottom: 0; }
+.lrow:hover { background: color-mix(in srgb, var(--cyan-300) 5%, transparent); }
+.lrow:focus-visible { outline: 2px solid var(--cyan-300); outline-offset: -2px; }
+.lrow .l1, .lrow .l2 {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  white-space: nowrap; overflow: hidden;
+}
+.lrow .l1 .t { color: var(--white); font-weight: 600; font-size: 12.5px; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.lrow .l1 .m { color: var(--muted); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lrow .l2 { font-size: 11px; color: var(--text); font-variant-numeric: tabular-nums; }
+.lrow .l2 .bar { flex: 1 1 auto; width: auto; min-width: 60px; max-width: 280px; }
+.lrow .l2 .n { flex: none; }
+.lrow .l2 .n.bad { color: var(--red-400); }
+.lrow .l2 .n.desk { color: var(--muted); }
+.lrow .dot { flex: none; }
+
+.fold { margin-top: 8px; border-top: 1px solid var(--hairline); padding-top: 8px; }
+.fold > summary { cursor: pointer; list-style: none; padding: 6px 0; display: flex; align-items: center; gap: 6px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: "\25B8"; color: var(--cyan-300); font-size: 11px; }
+.fold[open] > summary::before { content: "\25BE"; }
+.fold > .panel-ft { padding: 8px 0 0; border-top: 0; background: none; }
+
+.runfacts {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+  padding: 10px 0 12px; border-bottom: 1px solid var(--hairline); margin-bottom: 10px;
+}
+.runfacts > .bar { flex: 1 1 100%; width: 100%; max-width: none; }
+.runfacts .fact { display: grid; gap: 1px; font-variant-numeric: tabular-nums; }
+.runfacts .fact small { font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.runfacts .fact b { font-size: 15px; color: var(--white); font-weight: 650; }
+.runfacts .fact[data-state="failed"] b { color: var(--s); }
+
+/* A dive as a tile. Sixty fit a phone screen: eight across, eight down. */
+.tiles {
+  display: grid; gap: 5px; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+}
+.tile {
+  position: relative; display: grid; place-items: center; height: 36px; overflow: hidden;
+  border-radius: var(--r-sm); text-decoration: none; color: var(--white);
+  background: color-mix(in srgb, var(--s) 22%, var(--sunk));
+  border: 1px solid color-mix(in srgb, var(--s) 55%, transparent);
+  font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.tile b { position: relative; z-index: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.tile i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--s); }
+.tile[data-state="queued"] { color: var(--text); background: var(--sunk); }
+.tile[data-state="cancelled"] { color: var(--faint); background: var(--sunk); }
+.tile[data-state="running"] { box-shadow: 0 0 0 1px var(--s), 0 0 10px color-mix(in srgb, var(--s) 45%, transparent); }
+.tile:hover { filter: brightness(1.2); }
+.tile:focus-visible { outline: 2px solid var(--cyan-300); outline-offset: 2px; }
+.tilekey { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 10px; font-size: 11px; color: var(--text); }
+.tilekey > span { display: inline-flex; align-items: center; gap: 6px; }
+.tilekey .dot { width: 6px; height: 6px; box-shadow: none; }
+
+.run-drill .run-pieces { margin: 0 -16px; width: calc(100% + 32px); }
+
 /* -------- a row's hidden facts, written into its detail when it opens on a phone */
 
 .rowfacts {
