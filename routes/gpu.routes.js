@@ -63,6 +63,9 @@ const JOB_SORT_KEYS = Object.keys(gpuRepository.JOB_SORT_COLUMNS);
 /** What the batch list may be sorted by, from the repository's whitelist for the same reason. */
 const BATCH_SORT_KEYS = Object.keys(gpuRepository.BATCH_SORT_COLUMNS);
 
+/** What the run list may be sorted by (#268). */
+const RUN_SORT_KEYS = Object.keys(gpuRepository.RUN_SORT_COLUMNS);
+
 /**
  * OpenAPI tag for every route in this file. Declared in V1 terms, like every
  * other route registered through `registerVersionedRoute`, which rewrites it to
@@ -1083,6 +1086,81 @@ function registerGpuRoutes(app) {
             res.json(data);
         }),
     });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'jobs:read',
+        path: '/api/gpu/runs',
+        summary: 'List inference grouped into runs -- one survey by one model -- with how far each has got',
+        description:
+            'One row per run: every inference or tracking piece whose session belongs to one project, run by one model (#268). A queue action splits into a batch per line and a piece per stretch of video, so thousands of pieces read as the handful of runs they are. The survey is the session\'s project, read from `sessions`, never from a job name. Every other job -- training, a dataset build, a diagnostic -- is a row of its own keyed `job-<id>`, with `is_run` false.\n\n'
+            + 'Each row counts its pieces by state, adds up the frames done, left and in total, counts its dives and lines by how their own pieces stand (`done` is every piece finished and one at least succeeded; `failed` includes a dive where some failed and some succeeded), and says when it was submitted, started, finished and last moved, which machines are running it, together with its first piece as `GET /gpu/jobs` returns a job.\n\n'
+            + '**The filters choose runs; the counts cover every piece**, as on `GET /gpu/batches`. `active_total` and `finished_total` count the listed runs with and without work still queued or running, whichever `active` asks for. Ordered running first, then queued, then latest activity unless sorted otherwise. Drill down with `GET /gpu/runs/dives`, `/lines` and `/pieces`.',
+        tags: [GPU_TAG],
+        parameters: [
+            { in: 'query', name: 'state', required: false, schema: { type: 'string', enum: JOB_STATES }, description: 'Only runs with at least one piece in this state.' },
+            { in: 'query', name: 'kind', required: false, schema: { type: 'string', example: 'inference,tracking' }, description: 'Only these kinds, comma-separated. Every kind when absent.' },
+            { in: 'query', name: 'search', required: false, schema: { type: 'string' }, description: 'As on `GET /gpu/jobs`: a piece\'s name, its video\'s source name or its batch id.' },
+            { in: 'query', name: 'issues', required: false, schema: { type: 'boolean' }, description: 'Only runs where some pieces succeeded and others failed or expired.' },
+            { in: 'query', name: 'active', required: false, schema: { type: 'boolean' }, description: '`true`: runs with a piece queued or running. `false`: runs with none.' },
+            { in: 'query', name: 'run', required: false, schema: { type: 'string', example: '419:247' }, description: 'Only this run, by its key.' },
+            { in: 'query', name: 'created_after', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece queued at or after this instant.' },
+            { in: 'query', name: 'created_before', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece queued before this instant.' },
+            { in: 'query', name: 'finished_after', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece finished at or after this instant.' },
+            { in: 'query', name: 'finished_before', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece finished before this instant.' },
+            { in: 'query', name: 'sort', required: false, schema: { type: 'string', enum: RUN_SORT_KEYS, default: 'live' }, description: 'As on `GET /gpu/batches`.' },
+            { in: 'query', name: 'direction', required: false, schema: { type: 'string', enum: ['asc', 'desc'] }, description: 'Order direction. `live` reads ascending and defaults to it; every other key defaults to descending.' },
+            { in: 'query', name: 'limit', required: false, schema: { type: 'integer', default: 50, maximum: 500 }, description: 'Page size. Defaults to 50, capped at 500.' },
+            { in: 'query', name: 'offset', required: false, schema: { type: 'integer', default: 0 }, description: 'Runs to skip.' },
+        ],
+        responses: {
+            200: {
+                description: 'The page of runs.',
+                content: { 'application/json': { schema: { $ref: '#/components/schemas/GpuRunList' } } },
+            },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await gpuController.listRuns(req.query || {}));
+        }),
+    });
+
+    /* The three levels under a run, read one at a time as somebody opens them. */
+    const RUN_PARAM = { in: 'query', name: 'run', required: true, schema: { type: 'string', example: '419:247' }, description: 'The run\'s key, from `GET /gpu/runs`.' };
+    const DIVE_PARAM = { in: 'query', name: 'dive', required: true, schema: { type: 'string', example: '76' }, description: 'The dive, as `sessions.dive` spells it. Empty for pieces whose session names none.' };
+    const LINE_PARAM = { in: 'query', name: 'line', required: true, schema: { type: 'string', example: '1310' }, description: 'The line, as `sessions.line` spells it.' };
+
+    for (const [level, params, summary, description, schema] of [
+        ['dives', [RUN_PARAM], 'One run\'s dives, each with how far it has got',
+            'Every dive the run covers, in dive order, each counted as a run is -- pieces by state, frames, and its lines by how their own pieces stand -- with the dive\'s own `state` (`running`, `queued`, `done`, `issues`, `failed` or `cancelled`) for drawing it as one tile (#268).',
+            'GpuRunDives'],
+        ['lines', [RUN_PARAM, DIVE_PARAM], 'One dive of a run, a row per line',
+            'Every line of one dive the run covers, in line order, counted as a run is, with the sessions its pieces wrote into (#268).',
+            'GpuRunLines'],
+        ['pieces', [RUN_PARAM, DIVE_PARAM, LINE_PARAM], 'One line of a run, its pieces',
+            'The pieces of one line of one run, as `GET /gpu/jobs` returns jobs, in the order they sit in the video (#268). At most 500.',
+            'GpuRunPieces'],
+    ]) {
+        registerVersionedRoute(app, {
+            method: 'get',
+            permission: 'jobs:read',
+            path: `/api/gpu/runs/${level}`,
+            summary,
+            description,
+            tags: [GPU_TAG],
+            parameters: params,
+            responses: {
+                200: { description: summary, content: { 'application/json': { schema: { $ref: `#/components/schemas/${schema}` } } } },
+                400: { $ref: '#/components/responses/BadRequestError' },
+                404: { $ref: '#/components/responses/NotFoundError' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+            handler: asyncHandler(async (req, res) => {
+                res.json(await gpuController.listRunPart(level, req.query || {}));
+            }),
+        });
+    }
 
     registerVersionedRoute(app, {
         method: 'get',

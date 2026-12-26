@@ -3071,6 +3071,111 @@ const buildOpenApiSpec = () => {
                             offset: { type: 'integer', example: 0 },
                         },
                     },
+                    GpuRunPart: {
+                        type: 'object',
+                        description: 'A group of pieces -- a run, a dive or a line -- counted as `GET /gpu/batches` counts a batch.',
+                        properties: {
+                            state: { type: 'string', enum: ['running', 'queued', 'done', 'issues', 'failed', 'cancelled'], description: 'Running while any piece runs, queued while any waits, then issues (some succeeded, some failed), failed, done, or cancelled when every piece was stopped.' },
+                            pieces: { type: 'integer', example: 1115 },
+                            states: {
+                                type: 'object',
+                                description: 'How many pieces are in each job state.',
+                                properties: Object.fromEntries(['queued', 'leased', 'succeeded', 'failed', 'cancelled', 'interrupted', 'expired']
+                                    .map((state) => [state, { type: 'integer', example: 0 }])),
+                            },
+                            frames_total: { type: 'number', nullable: true, example: 1672500 },
+                            frames_done: { type: 'number', nullable: true, example: 98000 },
+                            frames_left: { type: 'number', nullable: true, example: 1574500 },
+                            created_at: { type: 'string', format: 'date-time' },
+                            started_at: { type: 'string', format: 'date-time', nullable: true },
+                            finished_at: { type: 'string', format: 'date-time', nullable: true },
+                            last_activity_at: { type: 'string', format: 'date-time' },
+                            running_on: { type: 'array', items: { type: 'string' }, example: ['ABYSS'] },
+                        },
+                    },
+                    GpuRunCounts: {
+                        type: 'object',
+                        description: 'Dives or lines, by how their own pieces stand. `failed` includes issues.',
+                        properties: Object.fromEntries(['total', 'done', 'running', 'queued', 'failed', 'cancelled']
+                            .map((field) => [field, { type: 'integer', example: 0 }])),
+                    },
+                    GpuRun: {
+                        allOf: [
+                            { $ref: '#/components/schemas/GpuRunPart' },
+                            {
+                                type: 'object',
+                                properties: {
+                                    key: { type: 'string', example: '419:247', description: '`<project id, or 0>:<model id, or name>` for a run; `job-<id>` for a job of its own.' },
+                                    kind: { type: 'string', example: 'inference' },
+                                    is_run: { type: 'boolean', description: 'False for a job that is a row of its own.' },
+                                    project_id: { type: 'integer', nullable: true, example: 419 },
+                                    survey: { type: 'string', nullable: true, example: 'CAMPA 2026-A' },
+                                    ml_model_id: { type: 'integer', nullable: true, example: 247 },
+                                    model: { type: 'string', nullable: true, example: 'CAMPA-generic-starfish-run178-epoch-26' },
+                                    dives: { $ref: '#/components/schemas/GpuRunCounts' },
+                                    lines: { $ref: '#/components/schemas/GpuRunCounts' },
+                                    job: { $ref: '#/components/schemas/GpuJob' },
+                                },
+                            },
+                        ],
+                    },
+                    GpuRunList: {
+                        type: 'object',
+                        properties: {
+                            runs: { type: 'array', items: { $ref: '#/components/schemas/GpuRun' } },
+                            total: { type: 'integer', example: 20, description: 'How many runs matched, not how many were returned.' },
+                            active_total: { type: 'integer', example: 4, description: 'Of the listed runs, how many have work queued or running.' },
+                            finished_total: { type: 'integer', example: 16, description: 'Of the listed runs, how many have none.' },
+                            limit: { type: 'integer', example: 50 },
+                            offset: { type: 'integer', example: 0 },
+                        },
+                    },
+                    GpuRunDives: {
+                        type: 'object',
+                        properties: {
+                            run: { $ref: '#/components/schemas/GpuRun' },
+                            dives: {
+                                type: 'array',
+                                items: {
+                                    allOf: [
+                                        { $ref: '#/components/schemas/GpuRunPart' },
+                                        { type: 'object', properties: { dive: { type: 'string', nullable: true, example: '76' }, lines: { $ref: '#/components/schemas/GpuRunCounts' } } },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                    GpuRunLines: {
+                        type: 'object',
+                        properties: {
+                            run: { $ref: '#/components/schemas/GpuRun' },
+                            dive: { type: 'string', nullable: true, example: '76' },
+                            lines: {
+                                type: 'array',
+                                items: {
+                                    allOf: [
+                                        { $ref: '#/components/schemas/GpuRunPart' },
+                                        {
+                                            type: 'object',
+                                            properties: {
+                                                line: { type: 'string', nullable: true, example: '1310' },
+                                                session_ids: { type: 'array', items: { type: 'integer' }, example: [24999] },
+                                            },
+                                        },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                    GpuRunPieces: {
+                        type: 'object',
+                        properties: {
+                            run: { $ref: '#/components/schemas/GpuRun' },
+                            dive: { type: 'string', nullable: true, example: '76' },
+                            line: { type: 'string', nullable: true, example: '1310' },
+                            jobs: { type: 'array', items: { $ref: '#/components/schemas/GpuJob' } },
+                        },
+                    },
                     GpuJobDetail: {
                         type: 'object',
                         description: 'One job, every attempt at it, and everything it produced.',

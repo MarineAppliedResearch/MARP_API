@@ -115,6 +115,20 @@ function invalid(message) {
 }
 
 /**
+ * Read a run's key (#268): `<project_id, or 0 for none>:<ml_model_id or model name>`,
+ * as `GET /gpu/runs` answers it.
+ *
+ * @param {*} value - Value as supplied.
+ * @returns {{key: string, projectId: number, modelKey: string}}
+ * @throws {ApiError} 400 when it is missing or not of that shape.
+ */
+function parseRunKey(value) {
+    const match = typeof value === 'string' ? /^([0-9]+):(.+)$/.exec(value) : null;
+    if (!match) invalid('run must be a run key, <project id>:<model>.');
+    return { key: value, projectId: Number(match[1]), modelKey: match[2] };
+}
+
+/**
  * Read a required non-empty string.
  *
  * @param {*} value - Value as supplied.
@@ -2565,6 +2579,114 @@ class GpuService {
         const { batches, total } = await gpuRepository.listBatches(filters);
 
         return { batches, total, limit: filters.limit, offset: filters.offset };
+    }
+
+    /**
+     * Inference grouped into runs, one survey by one model, and every other job as a row of
+     * its own, with how far each has got (#268).
+     *
+     * The batch list's filters, read the same way, plus `active=true|false` for runs with
+     * work still queued or running, or none.
+     *
+     * @async
+     * @param {Object} query - As {@link GpuService#listBatches} takes it, with `active`.
+     * @returns {Promise<Object>} `{runs, total, active_total, finished_total, limit, offset}`.
+     * @throws {ApiError} 400 for an unknown state, kind, sort key or timestamp.
+     */
+    async listRuns(query) {
+        const filters = {};
+
+        if (query.state !== undefined) {
+            filters.state = requiredEnum(query.state, 'state', JOB_STATES);
+        }
+
+        if (query.kind !== undefined) {
+            filters.kinds = String(query.kind).split(',').map((kind) => requiredEnum(kind.trim(), 'kind', JOB_KINDS));
+        }
+
+        filters.createdAfter = optionalInstant(query.created_after, 'created_after');
+        filters.createdBefore = optionalInstant(query.created_before, 'created_before');
+        filters.finishedAfter = optionalInstant(query.finished_after, 'finished_after');
+        filters.finishedBefore = optionalInstant(query.finished_before, 'finished_before');
+
+        if (query.search !== undefined && String(query.search).trim() !== '') {
+            filters.search = String(query.search).trim();
+        }
+
+        for (const flag of ['issues', 'active']) {
+            if (query[flag] !== undefined) {
+                filters[flag] = requiredEnum(String(query[flag]), flag, ['true', 'false']) === 'true';
+            }
+        }
+
+        if (query.run !== undefined) {
+            filters.key = parseRunKey(query.run).key;
+        }
+
+        if (query.sort !== undefined) {
+            filters.sort = requiredEnum(query.sort, 'sort', Object.keys(gpuRepository.RUN_SORT_COLUMNS));
+        }
+
+        if (query.direction !== undefined) {
+            filters.direction = requiredEnum(query.direction, 'direction', ['asc', 'desc']);
+        }
+
+        filters.limit = Math.min(Math.max(Number(query.limit) || 50, 1), 500);
+        filters.offset = Math.max(Number(query.offset) || 0, 0);
+
+        await this.expireStaleLeases();
+
+        const result = await gpuRepository.listRuns(filters);
+
+        return { ...result, limit: filters.limit, offset: filters.offset };
+    }
+
+    /**
+     * One run's dives, or one dive's lines, or one line's pieces (#268): the drill-down
+     * under a row of `GET /gpu/runs`, each level read by MARP so a run of thousands of
+     * pieces is never fetched whole.
+     *
+     * @async
+     * @param {string} level - `dives`, `lines` or `pieces`.
+     * @param {Object} query - `run`, and `dive` for lines, `dive` and `line` for pieces.
+     * @returns {Promise<Object>} `{run, dives}`, `{run, dive, lines}` or `{run, dive, line, jobs}`.
+     * @throws {ApiError} 400 for a malformed run key or a missing dive or line; 404 for a
+     *   run with no pieces.
+     */
+    async listRunPart(level, query) {
+        const parsed = parseRunKey(query.run);
+        const needs = { dives: [], lines: ['dive'], pieces: ['dive', 'line'] }[level];
+
+        for (const field of needs) {
+            if (query[field] === undefined) invalid(`${field} is required.`);
+        }
+
+        // An empty label is a piece whose session names none.
+        const label = (value) => (value === undefined || String(value) === '' ? null : String(value));
+
+        await this.expireStaleLeases();
+
+        const { runs } = await gpuRepository.listRuns({ key: parsed.key, kinds: ['inference', 'tracking'], limit: 1, offset: 0 });
+        if (!runs.length) {
+            throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, `No run ${parsed.key}.`);
+        }
+
+        const run = runs[0];
+
+        if (level === 'dives') {
+            return { run, dives: await gpuRepository.listRunDives(parsed) };
+        }
+
+        if (level === 'lines') {
+            return { run, dive: label(query.dive), lines: await gpuRepository.listRunLines(parsed, label(query.dive)) };
+        }
+
+        return {
+            run,
+            dive: label(query.dive),
+            line: label(query.line),
+            jobs: await gpuRepository.listRunPieces(parsed, label(query.dive), label(query.line)),
+        };
     }
 
     /**

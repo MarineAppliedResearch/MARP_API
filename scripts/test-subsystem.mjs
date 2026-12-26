@@ -67,6 +67,8 @@ const SUBSYSTEMS = {
             'gpu-job-list',
             // #268: the job list grouped into batches, with how far each has got.
             'gpu-batch-list',
+            // #268: inference grouped into runs, survey by model, and its drill-down.
+            'gpu-run-list',
             'gpu-pool-telemetry',
             'gpu-telemetry-series',
             // #67: training as a job -- serving the dataset, and queueing a run
