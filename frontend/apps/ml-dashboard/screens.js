@@ -1169,6 +1169,60 @@ async function readFinishedWindow(screen, attr, kinds) {
 let lastSummaryJobs = null;
 let lastInferenceJobs = null;
 
+/** Every kind the queue holds, so the queue can be counted exactly. */
+const QUEUE_COUNT_KINDS = ['inference', 'tracking', 'training', 'diagnostic'];
+
+/** Exact queued jobs per kind from the last window read; null means count the rows. */
+let queuedTotals = null;
+
+/**
+ * The newest 500 jobs, plus every running job, plus exact queued counts.
+ *
+ * The newest 500 alone said 0 running while ten ran: 3,280 queued and a batch of
+ * cancellations were all newer than the work in flight. Running work is never more
+ * than the pool's slots, so it is fetched whole; the queue is counted, not fetched.
+ *
+ * @param {Object} [ask] - `kind` and `state`, as `listJobs` takes them.
+ * @returns {Promise<{jobs: Object[], total: number}>}
+ */
+async function listJobWindow(ask = {}) {
+  const wants = (state) => !ask.state || ask.state === state;
+  const kinds = ask.kind ? [ask.kind] : QUEUE_COUNT_KINDS;
+
+  const [page, leased, ...queued] = await Promise.all([
+    window.MarpApi.listJobs({ ...ask, limit: 500 }),
+    wants('leased') ? window.MarpApi.listJobs({ ...ask, state: 'leased', limit: 500 }) : null,
+    ...(wants('queued') ? kinds.map((kind) => window.MarpApi.listJobs({ kind, state: 'queued', limit: 1 })) : []),
+  ]);
+
+  queuedTotals = wants('queued')
+    ? Object.fromEntries(kinds.map((kind, i) => [kind, queued[i].total || 0]))
+    : null;
+
+  const seen = new Set(page.jobs.map((job) => job.id));
+  const jobs = page.jobs.concat(leased ? leased.jobs.filter((job) => !seen.has(job.id)) : []);
+
+  // Newest first, as the route orders them, so tables drawn in this order still read right.
+  jobs.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
+
+  return { ...page, jobs };
+}
+
+/**
+ * Queued jobs of these kinds: the exact count when the window read one, else the rows.
+ *
+ * @param {Object[]} rows - The window, for when there is no exact count.
+ * @param {?string[]} kinds - Kinds to count; null is every kind.
+ * @returns {number}
+ */
+function queuedCount(rows, kinds) {
+  const counted = (kind) => !kinds || kinds.includes(kind);
+
+  if (!queuedTotals) return rows.filter((job) => job.state === 'queued' && counted(job.kind)).length;
+
+  return Object.entries(queuedTotals).reduce((sum, [kind, n]) => sum + (counted(kind) ? n : 0), 0);
+}
+
 /**
  * The Completed cards follow their screen's range menu (#284).
  *
@@ -1244,7 +1298,7 @@ function renderJobsSummary(jobs) {
 
   const cards = {
     running: [running.length, [[byKind(running, 'inference'), 'inference'], [byKind(running, 'training'), 'training']]],
-    queued: [queued.length, [[byKind(queued, 'inference'), 'inference'], [byKind(queued, 'training'), 'training']]],
+    queued: [queuedCount(jobs, null), [[queuedCount(jobs, ['inference']), 'inference'], [queuedCount(jobs, ['training']), 'training']]],
     done: [done.length, [[done.filter((j) => !isIssue(j)).length, 'clean'], [done.filter(isIssue).length, 'with issues']]],
     attention: [attention.length, [[attention.filter((j) => !isIssue(j)).length, 'failed or expired'], [attention.filter(isIssue).length, 'with issues']]],
   };
@@ -1271,7 +1325,7 @@ function renderJobsSummary(jobs) {
   const donutParts = [
     ['inference', byKind(running, 'inference') + byKind(running, 'tracking'), 'Running inference'],
     ['training', byKind(running, 'training'), 'Running training'],
-    ['queued', queued.length, 'Queued'],
+    ['queued', queuedCount(jobs, null), 'Queued'],
     ['done', done.length, doneLabel],
     ['attention', attention.length, 'Need attention'],
   ];
@@ -3973,7 +4027,8 @@ function renderTraining(jobs) {
   const doneThisWeek = done.filter((v) => Date.parse(v.job.created_at) >= weekAgo).length;
 
   setCard(cards[0], running.length, [`${running.length} on GPUs`, 'in flight']);
-  setCard(cards[1], queued.length, ['waiting for a worker', `${queued.length} to start`]);
+  const waiting = queuedCount(jobs, ['training']);
+  setCard(cards[1], waiting, ['waiting for a worker', `${waiting} to start`]);
   setCard(cards[2], done.length, [`${doneThisWeek} this week`, IN_THE_EXPANSION + ' versions']);
   setCard(cards[3], attention.length, [
     `${attention.filter((v) => v.state === 'failed').length} failed`,
@@ -3996,7 +4051,7 @@ function renderTraining(jobs) {
      class, and `running` and `failed` had none, so two entries showed no dot. */
   const parts = [
     ['running', running.length, 'Running'],
-    ['queued', queued.length, 'Queued'],
+    ['queued', waiting, 'Queued'],
     ['done', done.length, 'Completed'],
     ['attention', attention.length, 'Need attention'],
   ];
@@ -4898,7 +4953,7 @@ async function renderTrainingScreen() {
          Safe for the issues rollup, which is the one thing here that reads the other
          kinds: it groups by `batch_id`, and no training job in the corpus has one -- no
          batch spans two kinds at all. */
-      loadSessions().then(() => window.MarpApi.listJobs({ limit: 500, kind: 'training' })),
+      loadSessions().then(() => listJobWindow({ kind: 'training' })),
       window.MarpApi.listModels(),
       window.MarpApi.listDatasets(),
       /* Settled rather than awaited with the rest: the runs decorate the table and a
@@ -4970,7 +5025,7 @@ function watchTrainingJobs() {
   trainingWatch = setTimeout(async function again() {
     try {
       const [jobs, runs] = await Promise.all([
-        window.MarpApi.listJobs({ limit: 500, kind: 'training' }),
+        listJobWindow({ kind: 'training' }),
         window.MarpApi.listTrainingRuns().catch(() => []),
       ]);
 
@@ -5568,7 +5623,10 @@ function renderInference(jobs) {
   const big = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M frames` : `${Math.round(n / 1000)}k frames`);
 
   set('Running inference', running.length, [big(frames(running)), 'in flight']);
-  set('Queued inference', queued.length, [big(frames(queued)), 'waiting']);
+  /* Frames only when every queued job is on hand: frames from part of the queue
+     beside a count of all of it would be two different things on one card. */
+  const waiting = queuedCount(jobs, INFERENCE_KINDS);
+  set('Queued inference', waiting, waiting === queued.length ? [big(frames(queued)), 'waiting'] : ['waiting']);
   set(doneLabel, done.length, [big(frames(done)), `${done.filter((v) => v.state === 'done').length} clean`]);
   set('Needs attention', attention.length, [
     `${attention.filter((v) => v.state === 'failed').length} failed`,
@@ -5579,7 +5637,7 @@ function renderInference(jobs) {
      class, and `running` and `failed` had none, so two entries showed no dot. */
   const parts = [
     ['running', running.length, 'Running'],
-    ['queued', queued.length, 'Queued'],
+    ['queued', waiting, 'Queued'],
     ['done', done.length, doneLabel],
     ['attention', attention.length, 'Need attention'],
   ];
@@ -6122,7 +6180,7 @@ function watchInference() {
     let live = false;
 
     try {
-      const jobs = await window.MarpApi.listJobs({ limit: 500, kind: 'inference' });
+      const jobs = await listJobWindow({ kind: 'inference' });
       const issues = batchesWithIssues(jobs.jobs);
       const views = new Map(jobs.jobs.map((job) => [job.id, jobView(job, issues)]));
 
@@ -6173,7 +6231,7 @@ async function renderInferenceScreen() {
   if (document.body.dataset.screen !== 'inference' || !window.MarpApi) return;
 
   try {
-    const jobs = await loadSessions().then(() => window.MarpApi.listJobs({ limit: 500 }));
+    const jobs = await loadSessions().then(() => listJobWindow());
 
     renderInference(jobs.jobs);
     wireVideoPicker();
@@ -7112,14 +7170,15 @@ function renderDashboard(data) {
     if (sub) sub.innerHTML = parts.map((p) => `<span>${p}</span>`).join('');
   };
 
-  set('Jobs', running.length + queued.length, [`${running.length} running`, `${queued.length} queued`]);
+  const waiting = queuedCount(jobs, null);
+  set('Jobs', running.length + waiting, [`${running.length} running`, `${waiting} queued`]);
 
   set('Inference', kindOf(running, 'inference') + kindOf(running, 'tracking'), [
     'running now',
-    `${kindOf(queued, 'inference') + kindOf(queued, 'tracking')} queued`,
+    `${queuedCount(jobs, ['inference', 'tracking'])} queued`,
   ]);
 
-  set('Training', kindOf(running, 'training'), ['running now', `${kindOf(queued, 'training')} queued`]);
+  set('Training', kindOf(running, 'training'), ['running now', `${queuedCount(jobs, ['training'])} queued`]);
 
   /* `datasets.status` exists as of #260, so "building" is a count rather than
      an apology. What still has no API behind it is the *progress* of a build,
@@ -7400,7 +7459,7 @@ async function renderDashboardScreen() {
 
   try {
     const [jobs, workers, models, datasets] = await Promise.all([
-      loadSessions().then(() => window.MarpApi.listJobs({ limit: 500 })),
+      loadSessions().then(() => listJobWindow()),
       window.MarpApi.listWorkers(),
       window.MarpApi.listModels(),
       window.MarpApi.listDatasets(),
@@ -7416,7 +7475,7 @@ async function renderDashboardScreen() {
     watchScreen({
       read: async () => {
         const [next, pool, registry, sets] = await Promise.all([
-          window.MarpApi.listJobs({ limit: 500 }),
+          listJobWindow(),
           window.MarpApi.listWorkers(),
           window.MarpApi.listModels(),
           window.MarpApi.listDatasets(),
@@ -8459,7 +8518,8 @@ function renderWorkersSummary(workers, jobs) {
     `${trainingish} training`,
     ...(others ? [`${others} diagnostic`] : []),
   ]);
-  set(cards[3], String(queued.length), [queued.length ? `longest waiting ${waitingMinutes}m` : 'nothing waiting']);
+  const waiting = queuedCount(jobs, null);
+  set(cards[3], String(waiting), [waiting ? `longest waiting ${waitingMinutes}m` : 'nothing waiting']);
 
   /* The donut's `pathLength` is the total, so each arc's dash is simply its own
      count and nothing has to be converted into a percentage first. */
@@ -8513,7 +8573,7 @@ async function renderWorkersTable() {
        half-loaded would be worse than one that says it could not. */
     const [pool, jobs] = await Promise.all([
       window.MarpApi.listWorkers(),
-      loadSessions().then(() => window.MarpApi.listJobs({ limit: 500 })),
+      loadSessions().then(() => listJobWindow()),
     ]);
 
     workersPool = pool;
@@ -9113,12 +9173,12 @@ async function renderJobsTable() {
   try {
     /* The two things the route *can* be asked. Everything else the screen
        offers is narrowed after this, because there is no parameter for it. */
-    const ask = { limit: 500 };
+    const ask = {};
     if (jobsQuery.kind) ask.kind = jobsQuery.kind;
     if (jobsQuery.state) ask.state = jobsQuery.state;
 
     await loadSessions();
-    jobsWindow = await window.MarpApi.listJobs(ask);
+    jobsWindow = await listJobWindow(ask);
 
     /* The cards count the window, not the page: they are about the queue, not
        about what happens to be on screen. */
@@ -9130,7 +9190,7 @@ async function renderJobsTable() {
        same cell classes the Training tables use, so the patcher is the same one. */
     if (anyJobLive(jobsWindow.jobs)) {
       watchScreen({
-        read: () => window.MarpApi.listJobs(ask),
+        read: () => listJobWindow(ask),
         live: (window_) => anyJobLive(window_.jobs),
         patch: (window_) => {
           jobsWindow = window_;

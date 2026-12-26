@@ -104,9 +104,9 @@ test('Jobs stops asking when nothing is left to watch', async (t) => {
   const screen = await drawScreen('jobs.html', {
     /* The header's three live counters read this endpoint too, with `limit: 1`, and the
        Completed card asks for what finished in its range (#284). The table's own read is
-       the paged one with neither. */
+       the paged one with neither, and not the `leased` read of every running job. */
     listJobs: async (query) => {
-      if (query && query.limit === 500 && !query.finished_after) reads += 1;
+      if (query && query.limit === 500 && !query.finished_after && !query.state) reads += 1;
       return { jobs: [job(901, 'succeeded')], total: 1, limit: 500, offset: 0 };
     },
     listSessions: async () => [],
