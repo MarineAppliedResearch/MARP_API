@@ -4400,6 +4400,319 @@
           }
         }
       },
+      "GpuRunPart": {
+        "type": "object",
+        "description": "A group of pieces -- a run, a dive or a line -- counted as `GET /gpu/batches` counts a batch.",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "queued",
+              "done",
+              "issues",
+              "failed",
+              "cancelled"
+            ],
+            "description": "Running while any piece runs, queued while any waits, then issues (some succeeded, some failed), failed, done, or cancelled when every piece was stopped."
+          },
+          "pieces": {
+            "type": "integer",
+            "example": 1115
+          },
+          "states": {
+            "type": "object",
+            "description": "How many pieces are in each job state.",
+            "properties": {
+              "queued": {
+                "type": "integer",
+                "example": 0
+              },
+              "leased": {
+                "type": "integer",
+                "example": 0
+              },
+              "succeeded": {
+                "type": "integer",
+                "example": 0
+              },
+              "failed": {
+                "type": "integer",
+                "example": 0
+              },
+              "cancelled": {
+                "type": "integer",
+                "example": 0
+              },
+              "interrupted": {
+                "type": "integer",
+                "example": 0
+              },
+              "expired": {
+                "type": "integer",
+                "example": 0
+              }
+            }
+          },
+          "frames_total": {
+            "type": "number",
+            "nullable": true,
+            "example": 1672500
+          },
+          "frames_done": {
+            "type": "number",
+            "nullable": true,
+            "example": 98000
+          },
+          "frames_left": {
+            "type": "number",
+            "nullable": true,
+            "example": 1574500
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "running_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "ABYSS"
+            ]
+          }
+        }
+      },
+      "GpuRunCounts": {
+        "type": "object",
+        "description": "Dives or lines, by how their own pieces stand. `failed` includes issues.",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "example": 0
+          },
+          "done": {
+            "type": "integer",
+            "example": 0
+          },
+          "running": {
+            "type": "integer",
+            "example": 0
+          },
+          "queued": {
+            "type": "integer",
+            "example": 0
+          },
+          "failed": {
+            "type": "integer",
+            "example": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "example": 0
+          }
+        }
+      },
+      "GpuRun": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GpuRunPart"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "example": "419:247",
+                "description": "`<project id, or 0>:<model id, or name>` for a run; `job-<id>` for a job of its own."
+              },
+              "kind": {
+                "type": "string",
+                "example": "inference"
+              },
+              "is_run": {
+                "type": "boolean",
+                "description": "False for a job that is a row of its own."
+              },
+              "project_id": {
+                "type": "integer",
+                "nullable": true,
+                "example": 419
+              },
+              "survey": {
+                "type": "string",
+                "nullable": true,
+                "example": "CAMPA 2026-A"
+              },
+              "ml_model_id": {
+                "type": "integer",
+                "nullable": true,
+                "example": 247
+              },
+              "model": {
+                "type": "string",
+                "nullable": true,
+                "example": "CAMPA-generic-starfish-run178-epoch-26"
+              },
+              "dives": {
+                "$ref": "#/components/schemas/GpuRunCounts"
+              },
+              "lines": {
+                "$ref": "#/components/schemas/GpuRunCounts"
+              },
+              "job": {
+                "$ref": "#/components/schemas/GpuJob"
+              }
+            }
+          }
+        ]
+      },
+      "GpuRunList": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GpuRun"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "example": 20,
+            "description": "How many runs matched, not how many were returned."
+          },
+          "active_total": {
+            "type": "integer",
+            "example": 4,
+            "description": "Of the listed runs, how many have work queued or running."
+          },
+          "finished_total": {
+            "type": "integer",
+            "example": 16,
+            "description": "Of the listed runs, how many have none."
+          },
+          "limit": {
+            "type": "integer",
+            "example": 50
+          },
+          "offset": {
+            "type": "integer",
+            "example": 0
+          }
+        }
+      },
+      "GpuRunDives": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/GpuRun"
+          },
+          "dives": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/GpuRunPart"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dive": {
+                      "type": "string",
+                      "nullable": true,
+                      "example": "76"
+                    },
+                    "lines": {
+                      "$ref": "#/components/schemas/GpuRunCounts"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GpuRunLines": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/GpuRun"
+          },
+          "dive": {
+            "type": "string",
+            "nullable": true,
+            "example": "76"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/GpuRunPart"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "type": "string",
+                      "nullable": true,
+                      "example": "1310"
+                    },
+                    "session_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "example": [
+                        24999
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GpuRunPieces": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/GpuRun"
+          },
+          "dive": {
+            "type": "string",
+            "nullable": true,
+            "example": "76"
+          },
+          "line": {
+            "type": "string",
+            "nullable": true,
+            "example": "1310"
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GpuJob"
+            }
+          }
+        }
+      },
       "GpuJobDetail": {
         "type": "object",
         "description": "One job, every attempt at it, and everything it produced.",
@@ -21646,6 +21959,375 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/gpu/runs": {
+      "get": {
+        "summary": "List inference grouped into runs -- one survey by one model -- with how far each has got",
+        "description": "One row per run: every inference or tracking piece whose session belongs to one project, run by one model (#268). A queue action splits into a batch per line and a piece per stretch of video, so thousands of pieces read as the handful of runs they are. The survey is the session's project, read from `sessions`, never from a job name. Every other job -- training, a dataset build, a diagnostic -- is a row of its own keyed `job-<id>`, with `is_run` false.\n\nEach row counts its pieces by state, adds up the frames done, left and in total, counts its dives and lines by how their own pieces stand (`done` is every piece finished and one at least succeeded; `failed` includes a dive where some failed and some succeeded), and says when it was submitted, started, finished and last moved, which machines are running it, together with its first piece as `GET /gpu/jobs` returns a job.\n\n**The filters choose runs; the counts cover every piece**, as on `GET /gpu/batches`. `active_total` and `finished_total` count the listed runs with and without work still queued or running, whichever `active` asks for. Ordered running first, then queued, then latest activity unless sorted otherwise. Drill down with `GET /gpu/runs/dives`, `/lines` and `/pieces`. Requires the `jobs:read` permission.",
+        "tags": [
+          "V2 · GpuCompute"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "leased",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "expired"
+              ]
+            },
+            "description": "Only runs with at least one piece in this state."
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "inference,tracking"
+            },
+            "description": "Only these kinds, comma-separated. Every kind when absent."
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "As on `GET /gpu/jobs`: a piece's name, its video's source name or its batch id."
+          },
+          {
+            "in": "query",
+            "name": "issues",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only runs where some pieces succeeded and others failed or expired."
+          },
+          {
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "`true`: runs with a piece queued or running. `false`: runs with none."
+          },
+          {
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "419:247"
+            },
+            "description": "Only this run, by its key."
+          },
+          {
+            "in": "query",
+            "name": "created_after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece queued at or after this instant."
+          },
+          {
+            "in": "query",
+            "name": "created_before",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece queued before this instant."
+          },
+          {
+            "in": "query",
+            "name": "finished_after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece finished at or after this instant."
+          },
+          {
+            "in": "query",
+            "name": "finished_before",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "A piece finished before this instant."
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "live",
+                "created_at",
+                "last_activity",
+                "name",
+                "kind",
+                "model",
+                "progress",
+                "scope",
+                "worker"
+              ],
+              "default": "live"
+            },
+            "description": "As on `GET /gpu/batches`."
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "description": "Order direction. `live` reads ascending and defaults to it; every other key defaults to descending."
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "maximum": 500
+            },
+            "description": "Page size. Defaults to 50, capped at 500."
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0
+            },
+            "description": "Runs to skip."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page of runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuRunList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/gpu/runs/dives": {
+      "get": {
+        "summary": "One run's dives, each with how far it has got",
+        "description": "Every dive the run covers, in dive order, each counted as a run is -- pieces by state, frames, and its lines by how their own pieces stand -- with the dive's own `state` (`running`, `queued`, `done`, `issues`, `failed` or `cancelled`) for drawing it as one tile (#268). Requires the `jobs:read` permission.",
+        "tags": [
+          "V2 · GpuCompute"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "419:247"
+            },
+            "description": "The run's key, from `GET /gpu/runs`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One run's dives, each with how far it has got",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuRunDives"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/gpu/runs/lines": {
+      "get": {
+        "summary": "One dive of a run, a row per line",
+        "description": "Every line of one dive the run covers, in line order, counted as a run is, with the sessions its pieces wrote into (#268). Requires the `jobs:read` permission.",
+        "tags": [
+          "V2 · GpuCompute"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "419:247"
+            },
+            "description": "The run's key, from `GET /gpu/runs`."
+          },
+          {
+            "in": "query",
+            "name": "dive",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "76"
+            },
+            "description": "The dive, as `sessions.dive` spells it. Empty for pieces whose session names none."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One dive of a run, a row per line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuRunLines"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/gpu/runs/pieces": {
+      "get": {
+        "summary": "One line of a run, its pieces",
+        "description": "The pieces of one line of one run, as `GET /gpu/jobs` returns jobs, in the order they sit in the video (#268). At most 500. Requires the `jobs:read` permission.",
+        "tags": [
+          "V2 · GpuCompute"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "419:247"
+            },
+            "description": "The run's key, from `GET /gpu/runs`."
+          },
+          {
+            "in": "query",
+            "name": "dive",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "76"
+            },
+            "description": "The dive, as `sessions.dive` spells it. Empty for pieces whose session names none."
+          },
+          {
+            "in": "query",
+            "name": "line",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "1310"
+            },
+            "description": "The line, as `sessions.line` spells it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One line of a run, its pieces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuRunPieces"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
