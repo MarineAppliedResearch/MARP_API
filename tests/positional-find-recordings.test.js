@@ -48,6 +48,7 @@ const onTheServer = (items) => jest.spyOn(jellyfinRepository, 'searchVideoItems'
 /** Setting a clock stood in for; so is retiming a held one, which times nothing unless a test says. */
 const clockSet = (retimed = 0) => {
     jest.spyOn(videoClock, 'retime').mockResolvedValue(retimed);
+    jest.spyOn(videoClock, 'nameStreamLinks').mockResolvedValue([]);
     return jest.spyOn(videoClock, 'setClock').mockResolvedValue({});
 };
 
@@ -100,6 +101,9 @@ describe('finding a dive\'s recordings on the video server', () => {
 
         expect(set.mock.calls.map(([r]) => r.videoSource)).toEqual([inside]);
         expect(videoClock.retime.mock.calls).toEqual([[known]]);
+        // Stream links on the dive take their session's video before the clocks time them.
+        expect(videoClock.nameStreamLinks.mock.calls).toEqual([[{ diveId: 1 }]]);
+        expect(videoClock.nameStreamLinks.mock.invocationCallOrder[0]).toBeLessThan(videoClock.retime.mock.invocationCallOrder[0]);
         expect(result).toMatchObject({ found: 2, added: [inside], retimed: 3 });
     });
 

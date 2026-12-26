@@ -175,6 +175,27 @@ describe('A video\'s clock', () => {
         expect((await stored(ids.other)).observed_at).toBeNull();
     });
 
+    it('gives a record saved with a stream link its session\'s one video, then times it (#408)', async () => {
+        // Session two names one video three ways; session one names two videos, so it is left alone.
+        const linked = await insertObservation({ sessionId: sessionIds[1], videoSource: 'stream?static=true&api_key=jest', mediaMs: 180000 });
+        const url = await insertObservation({ sessionId: sessionIds[1], videoSource: 'http://jellyfin.jest:8096/Videos/abc/stream?static=true', mediaMs: 240000 });
+        const twoVideos = await insertObservation({ sessionId: sessionIds[0], videoSource: 'stream?static=true&api_key=jest', mediaMs: 180000 });
+
+        const names = await videoClockService.nameStreamLinks({ sessionIds });
+        expect(names).toHaveLength(1);
+        expect([VIDEO, VIDEO.replace('_Jest', ' Jest'), VIDEO.replace(/\.mp4$/, '')]).toContain(names[0]);
+        expect((await stored(linked)).video_source).toBe(names[0]);
+        expect((await stored(url)).video_source).toBe(names[0]);
+        expect((await stored(twoVideos)).video_source).toBe('stream?static=true&api_key=jest');
+
+        expect(await videoClockService.retime(VIDEO)).toBe(2);
+        expect(new Date((await stored(linked)).observed_at).toISOString()).toBe('2021-06-14T16:43:41.000Z');
+        expect((await stored(twoVideos)).observed_at).toBeNull();
+        // Run again: nothing left to name.
+        expect(await videoClockService.nameStreamLinks({ sessionIds })).toEqual([]);
+        // Each change counts the whole observations table before and after (the integrity guard).
+    }, 120000);
+
     it('gives a record named with no extension the moment it was seen (#408)', async () => {
         const at = await videoClockService.observedAtFor(VIDEO.replace(/\.mp4$/, '').replace('_Jest', ' Jest'), '00:01:00.4000000');
         expect(at.toISOString()).toBe('2021-06-14T16:41:41.400Z');

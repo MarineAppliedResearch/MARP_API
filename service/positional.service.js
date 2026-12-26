@@ -1715,6 +1715,9 @@ async function findRecordings(did, userId = null) {
     const held = new Set(names.length ? (await q('SELECT lower(video_source) AS name FROM videos WHERE recorded_start IS NOT NULL AND lower(video_source) IN (:names)', { names }))
         .map((r) => r.name) : []);
     const added = []; const failed = []; let retimed = 0;
+    // Annotation saved with a stream link takes its session's video first, so the clocks below time it (#408).
+    try { await videoClock.nameStreamLinks({ diveId: did }); }
+    catch (error) { failed.push({ name: 'stream links', error: error.message }); }
     for (const [key, r] of found) {
         if (held.has(key)) {
             // A clock MARP had: annotation naming the recording since, or named another way, is timed by it (#408).

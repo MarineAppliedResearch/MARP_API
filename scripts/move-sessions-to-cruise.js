@@ -85,6 +85,10 @@ async function move(ids, to) {
 /** Time the destination's untimed records by their videos' clocks, under the name each clock is kept by. */
 async function timeUntimed(to) {
     const sameName = videoClock.sameName;
+    // Records saved with a stream link take their session's video first, lines or not.
+    const sessionIds = (await q('SELECT session_id FROM sessions WHERE project_id = :to', { to: to.id })).map((r) => r.session_id);
+    const named = await videoClock.nameStreamLinks({ sessionIds });
+    if (named.length) console.log(`Records saved with a stream link given their session's video: ${named.length} video(s).`);
     const videos = await q(`SELECT DISTINCT v.video_source AS name FROM videos v
                              WHERE v.recorded_start IS NOT NULL AND ${sameName('v.video_source')} IN
                                    (SELECT ${sameName('o.video_source')} FROM observations o JOIN sessions s ON s.session_id = o.session_id
