@@ -3433,6 +3433,21 @@ td.whb.quiet { color: var(--amber-300); }
 }
 .running-now h3 .count, .fold > summary .count { color: var(--faint); margin-left: 4px; }
 .run-body .none, .running-now .none { margin: 0; padding: 10px 0; font-size: 11.5px; }
+/* A survey's name over the lines being worked on in it. */
+.running-now .nowsurvey { margin: 6px 0 0; font-size: 11.5px; font-weight: 600; color: var(--text); }
+/* One line's running pieces as one bar, cut where they meet. */
+.segbar {
+  --s: var(--cyan-300);
+  display: flex; gap: 2px; flex: 1 1 auto; min-width: 60px; max-width: 280px; height: 6px;
+}
+.segbar .seg {
+  flex: 1 1 0; min-width: 4px; height: 100%; border-radius: 3px; overflow: hidden;
+  background: rgba(1, 6, 14, 0.72); box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.segbar .seg i {
+  display: block; height: 100%;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--s) 62%, transparent), var(--s));
+}
 .run-body { padding: 4px 16px 12px; }
 
 .lrows { display: grid; }
@@ -3526,7 +3541,11 @@ td.whb.quiet { color: var(--amber-300); }
   .stats .stat-ico, .stats .stat-sub, .stats .stat-go { display: none; }
   .stats .stat-num { font-size: 16px; line-height: 1.2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stats .stat-num .of { font-size: 11px; margin-left: 2px; }
-  .stats .stat-lab { font-size: 9px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  /* Two lines of label rather than one cut short: "Running i…" said nothing. */
+  .stats .stat-lab {
+    font-size: 9px; line-height: 1.25; color: var(--muted); overflow: hidden;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  }
   .topbar .tools .btn { padding: 5px 9px; font-size: 11px; min-height: 0; }
   .topbar .tools .btn .ico { width: 13px; height: 13px; }
   /* Sort chips wrap rather than run off the edge. */

@@ -242,9 +242,10 @@ test('Inference opens on what is on a GPU, then the runs still going, the finish
     // The one piece on a GPU: where it is, how far, and on what.
     const running = [...drill.querySelectorAll('[data-running-now] .lrow')];
     assert.equal(running.length, 1);
-    assert.equal(text(drill.querySelector('[data-running-now] h3')), 'Running now 1');
+    assert.equal(text(drill.querySelector('[data-running-now] h3')), 'Running now 1 piece');
+    assert.equal(text(drill.querySelector('[data-running-now] .nowsurvey')), 'CAMPA 2026-B', 'under the survey it is in');
     assert.equal(words(running[0].querySelector('.l1')), 'Dive 8 · Line 30 CAMPA-generic-starfish');
-    assert.match(words(running[0].querySelector('.l2')), /^40% 0–8k/);
+    assert.match(words(running[0].querySelector('.l2')), /^40% 1 piece/);
     assert.equal(running[0].getAttribute('href'), '#run=75%3A247&dive=8&line=30', 'it opens its own line');
 
     /* Two runs still going, the running one first although every queued piece is newer:

@@ -7433,31 +7433,73 @@ function runRowHtml(run) {
 }
 
 /**
- * A piece on a GPU now, as a two-line row that opens its line.
+ * One line being worked on by one model, as a two-line row that opens the line: where,
+ * which model, then its running pieces as one cut bar, how far, and how many.
  *
- * @param {Object} job - A leased job from `GET /gpu/jobs`.
+ * @param {{key: string, session: Object, model: Object, pieces: Object[]}} group
  * @returns {string} An `<a>`.
  */
-function runningPieceHtml(job) {
-  const view = jobView(job, new Set());
-  const { session, spec } = view;
-  const model = spec.model || {};
-  const key = `${session.project_id || 0}:${model.ml_model_id ?? model.name ?? ''}`;
+function runningLineHtml(group) {
+  const { session, model, key, pieces } = group;
   const where = session.dive
     ? `${diveText(session.dive)}${session.line ? ` · Line ${session.line}` : ''}`
-    : view.title;
+    : pieces[0].view.title;
   const href = session.dive ? runHref({ run: key, dive: String(session.dive), line: session.line ? String(session.line) : null }) : runHref({ run: key });
-  const pct = view.pct >= 0 ? view.pct : null;
+  const ordered = pieces.slice().sort((a, b) => (a.range ? a.range.start_frame : 0) - (b.range ? b.range.start_frame : 0));
+  const weight = (one) => (one.range ? Math.max(1, one.range.end_frame - one.range.start_frame) : 1);
+  const total = ordered.reduce((sum, one) => sum + weight(one), 0);
+  // How far the line is, across its running pieces, each weighed by its frames.
+  const pct = Math.round(ordered.reduce((sum, one) => sum + weight(one) * (one.pct ?? 0), 0) / total);
+  const workers = [...new Set(ordered.map((one) => one.job.worker_name).filter(Boolean))];
+  const pieceText = (one) => `${one.range ? `frames ${framesText(one.range.start_frame)}–${framesText(one.range.end_frame)}` : one.view.title}: ${one.pct === null ? 'starting' : `${one.pct}%`}`;
 
-  return `<a class="lrow" href="${href}" data-running-job="${job.id}" data-state="running" title="${escapeHtml(`${view.title}${job.worker_name ? ` — on ${job.worker_name}` : ''}`)}">`
+  return `<a class="lrow" href="${href}" data-running-line data-state="running"`
+    + ` title="${escapeHtml(`${model.name || ''} on ${where}${workers.length ? ` — on ${workers.join(', ')}` : ''}\n${ordered.map(pieceText).join('\n')}`)}">`
     + `<span class="l1"><span class="dot" aria-label="Running"></span><b class="t">${escapeHtml(where)}</b><span class="m">${escapeHtml(model.name || '')}</span></span>`
-    + `<span class="l2">${pct === null
-      ? '<span class="dash" title="No heartbeat with progress yet">&mdash;</span>'
-      : `<span class="bar" role="progressbar" aria-valuenow="${pct}" aria-label="${pct}% done"><i style="width:${pct}%"></i></span><span class="n">${pct}%</span>`}`
-    /* Pieces of one line read alike on line 1; where each sits in the video tells them apart. */
-    + (spec.range ? `<span class="n" title="Frames ${Number(spec.range.start_frame).toLocaleString()}–${Number(spec.range.end_frame).toLocaleString()}">`
-      + `${framesText(Number(spec.range.start_frame))}–${framesText(Number(spec.range.end_frame))}</span>` : '')
-    + `${job.worker_name ? `<span class="n desk">${escapeHtml(job.worker_name)}</span>` : ''}</span></a>`;
+    /* One bar for the line, cut where its pieces meet, each part filled as far as that
+       piece has got: the pieces of one line run side by side, so they read as one thing. */
+    + `<span class="l2"><span class="segbar" role="progressbar" aria-valuenow="${pct}" aria-label="${pct}% of the running pieces done">`
+    + ordered.map((one) => `<span class="seg" style="flex-grow:${weight(one)}"><i style="width:${one.pct ?? 0}%"></i></span>`).join('')
+    + `</span><span class="n">${pct}%</span><span class="n">${ordered.length === 1 ? '1 piece' : `${ordered.length} pieces`}</span>`
+    + `${workers.length ? `<span class="n desk">${escapeHtml(workers.join(', '))}</span>` : ''}</span></a>`;
+}
+
+/**
+ * What is on a GPU now, as a person thinks of it (#268): a survey, then each line being
+ * worked on with each model on it -- not one row per piece. Ten pieces of two models on
+ * one line read as ten identical "Dive 77 · Line 940" rows; they are two things.
+ *
+ * @param {Object[]} running - Jobs leased now, from `GET /gpu/jobs`.
+ * @param {Map<number, string>} surveys - Survey names by project id, from the runs.
+ * @returns {string} HTML.
+ */
+function runningNowHtml(running, surveys) {
+  const lines = new Map();
+  for (const job of running) {
+    const view = jobView(job, new Set());
+    const { session, spec } = view;
+    const model = spec.model || {};
+    const key = `${session.project_id || 0}:${model.ml_model_id ?? model.name ?? ''}`;
+    const id = `${key}|${session.dive ?? ''}|${session.line ?? ''}`;
+    if (!lines.has(id)) lines.set(id, { key, session, model, project: session.project_id || 0, pieces: [] });
+    const range = spec.range && Number.isFinite(Number(spec.range.start_frame)) && Number.isFinite(Number(spec.range.end_frame))
+      ? { start_frame: Number(spec.range.start_frame), end_frame: Number(spec.range.end_frame) } : null;
+    lines.get(id).pieces.push({ job, view, range, pct: view.pct >= 0 ? view.pct : null });
+  }
+
+  const bySurvey = new Map();
+  for (const group of lines.values()) {
+    if (!bySurvey.has(group.project)) bySurvey.set(group.project, []);
+    bySurvey.get(group.project).push(group);
+  }
+
+  const natural = (a, b) => (parseInt(a, 10) - parseInt(b, 10)) || String(a).localeCompare(String(b));
+  return [...bySurvey].map(([project, groups]) => {
+    groups.sort((a, b) => natural(a.session.dive ?? '', b.session.dive ?? '') || natural(a.session.line ?? '', b.session.line ?? '')
+      || String(a.model.name || '').localeCompare(String(b.model.name || '')));
+    return `<h4 class="nowsurvey">${escapeHtml(surveys.get(project) || (project ? `Survey ${project}` : 'No survey'))}</h4>`
+      + `<div class="lrows">${groups.map(runningLineHtml).join('')}</div>`;
+  }).join('');
 }
 
 /** The back trail: Runs, then the run, the dive and the line, the last one where you are. */
@@ -7585,8 +7627,10 @@ function drawRunLevel(panel, place, data, fresh) {
   if (data.level === 'runs') {
     const { active, done, running } = data;
 
+    const surveys = new Map([...(active.runs || []), ...(done.runs || [])]
+      .filter((one) => one.is_run && one.survey).map((one) => [one.project_id || 0, one.survey]));
     now.innerHTML = running.length
-      ? `<h3>Running now <span class="count">${running.length.toLocaleString()}</span></h3><div class="lrows">${running.map(runningPieceHtml).join('')}</div>`
+      ? `<h3>Running now <span class="count">${running.length === 1 ? '1 piece' : `${running.length.toLocaleString()} pieces`}</span></h3>${runningNowHtml(running, surveys)}`
       : '<h3>Running now <span class="count">0</span></h3><p class="faint none">Nothing on a GPU</p>';
 
     if (fresh || !$('[data-runs-active]', body)) {
