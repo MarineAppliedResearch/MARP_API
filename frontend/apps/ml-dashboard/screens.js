@@ -174,7 +174,7 @@ async function fillRailBadges() {
        The Jobs badge needs the rows: what needs attention is decided per job (#315). */
     const since = Date.now() - ATTENTION_BADGE_HOURS * 3600e3;
     const [finished, inference, training] = await Promise.all([
-      window.MarpApi.listJobs({ finished_after: new Date(since).toISOString(), limit: 500 }),
+      listFinishedJobs({ after: new Date(since).toISOString() }),
       window.MarpApi.listJobs({ state: 'leased', kind: 'inference', limit: 1 }),
       window.MarpApi.listJobs({ state: 'leased', kind: 'training', limit: 1 }),
     ]);
@@ -692,6 +692,37 @@ function needsAttention(finished, issues, since) {
 /** How far back the menu's Jobs badge counts: the Jobs tab's default range (#315). */
 const ATTENTION_BADGE_HOURS = 24;
 
+/** The finished states a card counts. Cancelled is in none of them. */
+const COUNTED_FINISHED_STATES = ['succeeded', 'failed', 'expired'];
+
+/**
+ * Every succeeded, failed or expired job that finished after `after`, latest first.
+ *
+ * One page of everything finished was the newest 500 by creation, so 2,500 jobs cancelled
+ * that day buried the rockfish pieces finishing every minute and Completed read 0. Asked
+ * per state, sorted by when each finished, and paged to the end.
+ *
+ * @param {Object} ask - `{kind, after}`; no kind is every kind.
+ * @returns {Promise<{jobs: Object[]}>}
+ */
+async function listFinishedJobs({ kind, after }) {
+  const read = async (state) => {
+    const rows = [];
+    for (let offset = 0; offset < 10000; offset += 500) {
+      const page = await window.MarpApi.listJobs({
+        ...(kind ? { kind } : {}), state, finished_after: after,
+        sort: 'finished_at', direction: 'desc', limit: 500, offset,
+      });
+      rows.push(...(page.jobs || []));
+      if (!page.jobs || page.jobs.length < 500 || rows.length >= (page.total || 0)) break;
+    }
+    return rows;
+  };
+
+  const answers = await Promise.all(COUNTED_FINISHED_STATES.map(read));
+  return { jobs: answers.flat() };
+}
+
 /**
  * The Progress cell.
  *
@@ -1155,9 +1186,7 @@ async function readFinishedWindow(screen, attr, kinds) {
   const since = Date.now() - FINISHED_RANGES[range].hours * 3600e3;
   const after = new Date(since).toISOString();
 
-  const answers = await Promise.all(kinds.map((kind) => window.MarpApi.listJobs({
-    ...(kind ? { kind } : {}), finished_after: after, limit: 500,
-  })));
+  const answers = await Promise.all(kinds.map((kind) => listFinishedJobs({ kind, after })));
 
   // A range changed while this was being read is the newer read's to answer.
   if (chosenRange(attr) !== range) return;
@@ -5957,7 +5986,9 @@ function renderInferenceRecent(views = inferenceList.views) {
   /* **In flight first, then newest.** Every failure used to outrank every success, so six
      September failures filled the table and the seven runs that succeeded today could
      not be reached from here at all. A failure keeps its place in *Needs attention*. */
-  const live = (view) => (['running', 'queued'].includes(view.state) ? 0 : 1);
+  /* Running ahead of queued: with thousands queued, the ten pieces on a GPU were on
+     page two. */
+  const live = (view) => ({ running: 0, queued: 1 }[view.state] ?? 2);
   const ordered = views
     .slice()
     .sort((a, b) => (live(a) - live(b))
