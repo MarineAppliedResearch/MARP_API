@@ -208,6 +208,35 @@ const RUN_SCOPE = `j.kind IN ('inference', 'tracking')
                    AND coalesce(j.spec->'model'->>'ml_model_id', j.spec->'model'->>'name', '') = :modelKey`;
 
 /**
+ * How long a finished piece's successful attempt actually ran, in seconds, over the latest
+ * attempt `a` (#268). Time waiting in the queue is not in it.
+ *
+ * @constant
+ * @type {string}
+ */
+const RUN_SECONDS_SQL = `CASE WHEN j.state = 'succeeded' AND a.attempt_finished_at > a.attempt_leased_at
+                              THEN extract(epoch FROM a.attempt_finished_at - a.attempt_leased_at)::float8 END`;
+
+/**
+ * **The pace a group's pieces actually run at**, for its time left (#268): frames and seconds
+ * of the pieces finished in the last six hours, or of every finished piece when none
+ * finished that recently. A run's age is not used -- days spent queued behind another
+ * model made a run that runs at full speed read as hundreds of hours from done.
+ *
+ * @constant
+ * @type {string}
+ */
+const PACE_AGGREGATES = `CASE WHEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours') > 0
+            THEN sum(extent) FILTER (WHERE run_seconds IS NOT NULL AND finished_at > NOW() - interval '6 hours')
+            ELSE sum(extent) FILTER (WHERE run_seconds IS NOT NULL) END::float8 AS pace_frames,
+       CASE WHEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours') > 0
+            THEN sum(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours')
+            ELSE sum(run_seconds) END::float8 AS pace_seconds,
+       CASE WHEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours') > 0
+            THEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours')
+            ELSE count(run_seconds) END::int AS pace_pieces`;
+
+/**
  * The `piece` CTE every run read starts from: one row per job, with the session it names,
  * its run key, its frames and how far its latest attempt has got -- the batch list's
  * arithmetic, so a piece counts the same way in either.
@@ -228,6 +257,7 @@ function runPieceSql(scope, hit) {
                a.last_heartbeat_at, fl.first_leased_at, w.name AS worker_name,
                CASE WHEN a.progress_unit = 'frames' THEN a.progress_done END AS frames_seen,
                r.frames, r.start_frame,
+               ${RUN_SECONDS_SQL} AS run_seconds,
                /* Finished short -- the video ran out -- covers what it covered. */
                CASE WHEN j.state = 'succeeded' AND a.completed_through_frame IS NOT NULL
                     THEN least(r.frames, greatest(0, a.completed_through_frame - r.start_frame))
@@ -245,7 +275,8 @@ function runPieceSql(scope, hit) {
                            THEN (j.spec->'range'->>'start_frame')::bigint END AS start_frame
           ) r ON TRUE
           LEFT JOIN LATERAL (
-               SELECT progress_done, progress_unit, last_heartbeat_at, worker_id, completed_through_frame
+               SELECT progress_done, progress_unit, last_heartbeat_at, worker_id, completed_through_frame,
+                      leased_at AS attempt_leased_at, finished_at AS attempt_finished_at
                  FROM gpu_job_attempts
                 WHERE job_id = j.id
                 ORDER BY id DESC
@@ -314,6 +345,7 @@ const PIECE_AGGREGATES = `count(*)::int AS pieces,
             ELSE 0 END)::float8 END AS frames_left,
        min(created_at) AS created_at,
        min(first_leased_at) AS started_at,
+       ${PACE_AGGREGATES},
        CASE WHEN count(*) FILTER (WHERE state IN ('queued', 'leased')) = 0
             THEN max(finished_at) END AS finished_at,
        greatest(max(created_at), max(finished_at), max(last_heartbeat_at)) AS last_activity_at,
@@ -354,7 +386,20 @@ function partRow(row) {
         finished_at: row.finished_at,
         last_activity_at: row.last_activity_at,
         running_on: row.running_on,
+        pace: paceOf(row),
     };
+}
+
+/**
+ * The pace a group's finished pieces ran at, as the reads answer it, or null with none.
+ *
+ * @param {Object} row - A row carrying {@link PACE_AGGREGATES}.
+ * @returns {?{frames: ?number, seconds: number, pieces: number}}
+ */
+function paceOf(row) {
+    return row.pace_pieces > 0 && row.pace_seconds > 0
+        ? { frames: row.pace_frames, seconds: row.pace_seconds, pieces: row.pace_pieces }
+        : null;
 }
 
 /**
@@ -1942,6 +1987,7 @@ class GpuRepository {
                              a.last_heartbeat_at, a.first_leased_at, w.name AS worker_name,
                              CASE WHEN a.progress_unit = 'frames' THEN a.progress_done END AS frames_seen,
                              r.frames,
+                             ${RUN_SECONDS_SQL.replace(/\bj\.state\b/g, 'm.state')} AS run_seconds,
                              /* Finished short -- the video ran out -- covers what it covered. */
                              CASE WHEN m.state = 'succeeded' AND a.completed_through_frame IS NOT NULL
                                   THEN least(r.frames, greatest(0, a.completed_through_frame - r.start_frame))
@@ -1958,6 +2004,7 @@ class GpuRepository {
                         LEFT JOIN LATERAL (
                              SELECT progress_done, progress_unit, last_heartbeat_at, worker_id,
                                     completed_through_frame,
+                                    leased_at AS attempt_leased_at, finished_at AS attempt_finished_at,
                                     (SELECT min(leased_at) FROM gpu_job_attempts WHERE job_id = m.id) AS first_leased_at
                                FROM gpu_job_attempts
                               WHERE job_id = m.id
@@ -1988,6 +2035,7 @@ class GpuRepository {
                                   ELSE 0 END)::float8 END AS frames_left,
                              min(created_at) AS created_at,
                              min(first_leased_at) AS started_at,
+                             ${PACE_AGGREGATES},
                              CASE WHEN count(*) FILTER (WHERE state IN ('queued', 'leased')) = 0
                                   THEN max(finished_at) END AS finished_at,
                              greatest(max(created_at), max(finished_at), max(last_heartbeat_at)) AS last_activity_at,
@@ -2043,6 +2091,7 @@ class GpuRepository {
                     finished_at: row.finished_at,
                     last_activity_at: row.last_activity_at,
                     running_on: row.running_on,
+                    pace: paceOf(row),
                     job: byId.get(firstJobId) || null,
                 })),
                 total,

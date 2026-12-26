@@ -227,6 +227,19 @@ describe('one row per survey by model', () => {
         expect(a.finished_at).toBeNull();
     });
 
+    test('a run\'s pace is its finished pieces\' own running time, not its age', async () => {
+        const a = (await list()).body.runs.find((one) => one.key === runA());
+
+        /* The three that succeeded ran 30, 25 and 20 minutes from lease to finish, 1,000
+           frames each. The failed piece and the two hours since the run was queued are not
+           in it -- the run's age is what made a fast run read hundreds of hours. */
+        expect(a.pace).toEqual({ frames: 3000, seconds: 75 * 60, pieces: 3 });
+
+        // A run with nothing finished yet has no pace to offer.
+        const dives = (await global.api.get('/api/v2/gpu/runs/dives').query({ run: runA() })).body.dives;
+        expect(dives.find((one) => one.dive === '4B').pace).toBeNull();
+    });
+
     test('dives and lines are counted by how their own pieces stand', async () => {
         const a = (await list()).body.runs.find((one) => one.key === runA());
 

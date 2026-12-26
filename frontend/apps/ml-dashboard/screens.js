@@ -1189,29 +1189,37 @@ function framesText(n) {
 }
 
 /**
- * How long a batch has left, at the pace it has kept so far, or null.
+ * How long a batch, run, dive or line has left at the pace its pieces run, or null.
  *
  * **Only while a piece runs, and once one has finished**, so the pace is measured rather
- * than guessed from a piece still warming up -- and not while every piece left is waiting
- * in the queue, when what it has left is the queue rather than its pace. Frames done since
- * its first piece started, against frames still to do; pieces the same way where nothing
- * counts frames. It assumes the machines keep working at the rate they have, which is what
- * "at the pace so far" says on hover.
+ * than guessed -- and not while every piece left is waiting in the queue, when what it
+ * has left is the queue rather than its pace.
  *
- * @param {Object} batch - From `GET /gpu/batches`.
+ * **The pace is how fast its finished pieces actually ran** (`pace`: their frames over
+ * their own running time, recent ones first), times how many are running now. It used to
+ * be frames done since the first piece started, which counted the days a run sat queued
+ * behind another model as slow work and read 214 hours on a run that was hours from done.
+ * The old measure stays only for an answer from a server that sends no `pace`.
+ *
+ * @param {Object} batch - From `GET /gpu/batches` or `GET /gpu/runs` and its parts.
  * @param {number} [now] - Epoch ms.
  * @returns {?number} Milliseconds.
  */
 function batchTimeLeft(batch, now = Date.now()) {
   const s = batch.states || {};
   const live = (s.queued || 0) + (s.leased || 0);
-  const elapsed = batch.started_at ? now - Date.parse(batch.started_at) : 0;
+  const pace = batch.pace;
+  const byFrames = batch.frames_done > 0 && batch.frames_left !== null && batch.frames_left !== undefined;
 
-  if (!s.leased || !s.succeeded || elapsed <= 0) return null;
-  if (batch.frames_done > 0 && batch.frames_left !== null && batch.frames_left !== undefined) {
-    return batch.frames_left / (batch.frames_done / elapsed);
+  if (!s.leased || !s.succeeded) return null;
+  if (pace && pace.seconds > 0) {
+    // Seconds one running piece takes per frame (or per piece), shared across those running.
+    if (byFrames && pace.frames > 0) return (batch.frames_left * (pace.seconds / pace.frames) * 1000) / s.leased;
+    if (pace.pieces > 0) return (live * (pace.seconds / pace.pieces) * 1000) / s.leased;
   }
-  return live / (s.succeeded / elapsed);
+  const elapsed = batch.started_at ? now - Date.parse(batch.started_at) : 0;
+  if (elapsed <= 0) return null;
+  return byFrames ? batch.frames_left / (batch.frames_done / elapsed) : live / (s.succeeded / elapsed);
 }
 
 /** The pieces in each state, as dots: `2 running · 3 queued · 1 done`. */
@@ -1244,7 +1252,7 @@ function batchProgress(batch, state) {
   const left = batchTimeLeft(batch);
   const eta = left === null
     ? ''
-    : `<span class="batcheta" title="At the pace so far, since the first piece started">&asymp; ${tookText(left)} left</span>`;
+    : `<span class="batcheta" title="At the pace its pieces run, with those running now">&asymp; ${tookText(left)} left</span>`;
 
   return {
     sort: share,
@@ -7396,7 +7404,7 @@ function partFacts(part) {
 /** The time left at the pace so far, or nothing; the batch rows' arithmetic. */
 function partLeft(part) {
   const left = batchTimeLeft(part);
-  return left === null ? '' : `<span class="n" title="At the pace so far, since its first piece started">&asymp; ${tookText(left)} left</span>`;
+  return left === null ? '' : `<span class="n" title="At the pace its pieces run, with those running now">&asymp; ${tookText(left)} left</span>`;
 }
 
 /**
@@ -7481,7 +7489,7 @@ function runFactsHtml(run) {
     + (run.dives && run.dives.total ? fact('Dives', ofText(run.dives.done, run.dives.total, '').trim()) : '')
     + (run.frames_total > 0 ? fact('Frames', `${framesText(run.frames_done || 0)}/${framesText(run.frames_total)}`) : '')
     + fact('Failed', failed.toLocaleString(), failed ? ' data-state="failed"' : '')
-    + fact('Left', left === null ? '&mdash;' : `&asymp; ${tookText(left)}`, ' title="At the pace so far, since its first piece started"')
+    + fact('Left', left === null ? '&mdash;' : `&asymp; ${tookText(left)}`, ' title="At the pace its pieces run, with those running now"')
     + '</div>';
 }
 
