@@ -21,9 +21,10 @@
  *   of its five cruises.
  * - Invertebrate transects: the usable seconds cut into 30 m² of bottom-screen area.
  *
- * Records counted: people's, plus model-made ones a reviewer marked reviewed or corrected (a
- * corrected one counts under the reviewer's species). `source` can narrow that to people's
- * only, or widen it to every record.
+ * Records counted: people's, plus model-made ones whose current review is "reviewed". A species
+ * correction renames the record itself and clears its review until someone approves the new
+ * name, so a corrected record counts, under its new name, once it is reviewed again.
+ * `source` can narrow that to people's only, or widen it to every record.
  *
  * @module service/reports.service
  */
@@ -493,13 +494,14 @@ const SECONDS = `
 function sourceSql(p) {
     if (p.source === 'people') return 'o.ml_model_id IS NULL';
     if (p.source === 'all') return 'true';
-    return `(o.ml_model_id IS NULL OR rc.decision IN ('reviewed', 'corrected'))`;
+    // Never 'corrected': the current-review view does not hold corrections, by design.
+    return `(o.ml_model_id IS NULL OR rc.decision = 'reviewed')`;
 }
 
-/** The taxon a record counts under: the reviewer's correction, then its own name or group. */
+/** The taxon a record counts under: its name or group. A correction has already renamed the record. */
 function taxonSql(p) {
-    const name = 'coalesce(csp.comname, o.comname)';
-    return p.level === 'group' ? `coalesce(coalesce(csp.report_group, sp.report_group), '(no group) ' || ${name})` : name;
+    const name = 'o.comname';
+    return p.level === 'group' ? `coalesce(sp.report_group, '(no group) ' || ${name})` : name;
 }
 
 /** The sampling unit a second falls in, and the area it counts. */
@@ -526,8 +528,6 @@ function obsSql(p, types = [p.type]) {
           CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
           LEFT JOIN species sp ON sp.id = o.species_id
           LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
-          LEFT JOIN observation_reviews rv ON rv.review_id = rc.review_id
-          LEFT JOIN species csp ON csp.id = rv.corrected_species_id
          WHERE se.type IN (${types.map((t) => `'${t}'`).join(', ')}) AND ${sourceSql(p)}),
         obs AS (
         SELECT obs0.*, rs.depth, rs.hab, rs.subs, rs.usable, rs.dist, rs.lat AS at_lat, rs.lon AS at_lon, ${unit} AS unit
@@ -1310,7 +1310,13 @@ async function debris(p) {
 async function review(p) {
     const rows = await q(`WITH ${linesSql({ ...p, status: 'all' })},
         s AS (SELECT se.transect_id, se.type FROM sessions se WHERE se.transect_id IN (SELECT id FROM lines)),
-        o AS (SELECT se.transect_id, o.ml_model_id, rc.decision FROM lines l JOIN sessions se ON se.transect_id = l.id
+        -- Corrections live only in the review history: the current-review view never holds one.
+        -- A record the reviewer renamed counts as corrected, even once its new name is approved.
+        o AS (SELECT se.transect_id, o.ml_model_id,
+                     CASE WHEN EXISTS (SELECT 1 FROM observation_reviews cr WHERE cr.observation_id = o.observation_id
+                                          AND cr.purpose = 'scientific' AND cr.decision = 'corrected')
+                          THEN 'corrected' ELSE rc.decision END AS decision
+                FROM lines l JOIN sessions se ON se.transect_id = l.id
                CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
                LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific')
         SELECT ${gsel(p.groupBy).concat(['count(DISTINCT l.id)::int AS lines',
