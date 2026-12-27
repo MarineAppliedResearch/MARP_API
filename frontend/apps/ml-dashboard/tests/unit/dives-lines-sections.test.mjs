@@ -66,12 +66,12 @@ test('Inference counts finished and failed work in lines, and its donut in lines
   try {
     await settle();
     const card = (state) => document.querySelector(`.inference-stats .stat[data-state="${state}"]`);
-    assert.deepEqual(read(card('done')), ['Lines finished, last 24 hours', '139', '24 dives 2,000 sections 16.6M frames']);
-    assert.deepEqual(read(card('failed')), ['Lines needing attention', '3', '5 sections failed 0 sections with issues']);
+    assert.deepEqual(read(card('done')), ['Lines finished', '139', 'last 24 hours 24 dives 2,000 sections 16.6M frames']);
+    assert.deepEqual(read(card('failed')), ['Lines failed', '3', 'last 24 hours 5 sections failed 0 sections with issues']);
 
     // 2 running + 359 waiting + 139 finished + 3 needing attention.
     assert.deepEqual(middle(document), ['503', 'lines']);
-    assert.deepEqual(legend(document), ['2 Lines running', '359 Lines waiting', '139 Lines finished, last 24 hours', '3 Lines needing attention']);
+    assert.deepEqual(legend(document), ['2 Lines running', '359 Lines waiting', '139 Lines finished, last 24 hours', '3 Lines failed']);
 
     const badge = document.querySelector('[data-nav-badge="inference"]');
     assert.equal(text(badge), '2', 'the sidebar counts lines running, not 10 sections');
@@ -90,10 +90,10 @@ test('Jobs counts finished and needing attention in lines, training beneath, and
   try {
     await settle();
     const card = (priority) => document.querySelector(`.stat[data-job-priority="${priority}"]`);
-    assert.deepEqual(read(card('done')), ['Lines finished, last 24 hours', '139', '2,000 sections 0 training']);
+    assert.deepEqual(read(card('done')), ['Lines finished', '139', 'last 24 hours 2,000 sections 0 training']);
     assert.deepEqual(read(card('attention')), ['Needs attention', '3', '3 lines 5 sections failed 0 training']);
     assert.deepEqual(middle(document), ['503', 'lines']);
-    assert.deepEqual(legend(document), ['2 Lines running', '0 Training running', '359 Lines waiting', '139 Lines finished', '3 Lines needing attention']);
+    assert.deepEqual(legend(document), ['2 Lines running', '0 Training running', '359 Lines waiting', '139 Lines finished', '3 Lines failed']);
   } finally {
     close();
   }

@@ -2113,10 +2113,10 @@ function renderJobsSummary(jobs) {
       const training = (rows) => rows.filter((j) => j.kind === 'training');
       const { finished: fin, attention: bad } = runPlaces;
       const trainingBad = training(attention).length;
-      cards.done = [fin.lines, [[fin.pieces.toLocaleString(), 'sections'], [training(done).length, 'training']]];
+      cards.done = [fin.lines, [['', range.label], [fin.pieces.toLocaleString(), 'sections'], [training(done).length, 'training']]];
       cards.attention = [bad.lines + trainingBad,
         [[bad.lines.toLocaleString(), 'lines'], [bad.pieces.toLocaleString(), 'sections failed'], [trainingBad, 'training']]];
-      labels.done = `Lines finished, ${range.label}`;
+      labels.done = 'Lines finished';
     }
   }
   for (const [priority, label] of Object.entries(labels)) {
@@ -2163,7 +2163,7 @@ function renderJobsSummary(jobs) {
       ['training', byKind(running, 'training'), 'Training running'],
       ['queued', pl.waiting.lines + tq, `Lines waiting${plus(tq)}`],
       ['done', pl.finished.lines + td, `Lines finished${plus(td)}`],
-      ['attention', pl.attention.lines + ta, `Lines needing attention${plus(ta)}`],
+      ['attention', pl.attention.lines + ta, `Lines failed${plus(ta)}`],
     ];
     donutUnit = byKind(running, 'training') + tq + td + ta ? 'lines and training' : 'lines';
   }
@@ -6441,11 +6441,12 @@ function drawPlaceCards() {
      the unit everywhere."* Over the range the menu has on. */
   if (!finished) return;
   const range = FINISHED_RANGES[chosenRange('data-inference-range')];
-  fill('done', `Lines finished, ${range.label}`, finished.lines,
-    [count(finished.dives, 'dive', 'dives'), count(finished.pieces, 'section', 'sections'), framesShort(finished.frames)],
+  // The range in the small text: on a phone "Lines finished, last 24 hours" ran past two lines.
+  fill('done', 'Lines finished', finished.lines,
+    [range.label, count(finished.dives, 'dive', 'dives'), count(finished.pieces, 'section', 'sections'), framesShort(finished.frames)],
     `${count(finished.lines, 'line', 'lines')} finished in the ${range.label}, nothing left to run on them -- open them on Jobs`);
-  fill('failed', 'Lines needing attention', attention.lines,
-    [`${count(attention.pieces, 'section', 'sections')} failed`, `${count(inferenceIssues, 'section', 'sections')} with issues`],
+  fill('failed', 'Lines failed', attention.lines,
+    [range.label, `${count(attention.pieces, 'section', 'sections')} failed`, `${count(inferenceIssues, 'section', 'sections')} with issues`],
     `${count(attention.lines, 'line', 'lines')} with a section that failed in the ${range.label} -- open them on Jobs`);
 }
 
@@ -6550,7 +6551,7 @@ function renderInference(jobs) {
       ['running', pl.running.lines, 'Lines running'],
       ['queued', pl.waiting.lines, 'Lines waiting'],
       ['done', pl.finished.lines, `Lines finished, ${range.label}`],
-      ['attention', pl.attention.lines, 'Lines needing attention'],
+      ['attention', pl.attention.lines, 'Lines failed'],
     ];
     noun = ['line', 'lines'];
   }
@@ -15592,7 +15593,8 @@ const TIPS = {
   'Queued inference': 'Inference jobs submitted and waiting for eligible GPU capacity',
   'Dives waiting': 'Dives with inference waiting for a GPU, each counted once however many models and sections are on it',
   'Lines running': 'Lines with a section on a GPU now, each counted once however many models are on it',
-  'Lines needing attention': 'Lines with a section that failed in the range shown',
+  'Lines failed': 'Lines with a section that failed in the range shown',
+  'Lines finished': 'Lines with a section finished in the range shown and nothing left to run on them',
   'Running training': 'Training jobs actively updating model weights now',
   'Need attention': 'Jobs that failed or completed with some work unresolved',
   'Design preview': 'Illustrative changing data used to review this design before live metrics are connected',
