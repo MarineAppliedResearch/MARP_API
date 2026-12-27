@@ -4,7 +4,7 @@
   {
    "program": "campa",
    "code": "AN1",
-   "name": null,
+   "name": "Año Nuevo",
    "locality": null,
    "designation": null,
    "protection_type": null,
@@ -16,7 +16,7 @@
   {
    "program": "campa",
    "code": "AN2",
-   "name": null,
+   "name": "Año Nuevo",
    "locality": null,
    "designation": null,
    "protection_type": null,
@@ -28,7 +28,7 @@
   {
    "program": "campa",
    "code": "BB1",
-   "name": null,
+   "name": "Bodega Bay SMR",
    "locality": "Bodega Bay",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -40,7 +40,7 @@
   {
    "program": "campa",
    "code": "BB2",
-   "name": null,
+   "name": "Bodega Bay SMCA",
    "locality": "Bodega Bay",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -52,7 +52,7 @@
   {
    "program": "campa",
    "code": "BB3",
-   "name": null,
+   "name": "Bodega Bay Reference",
    "locality": "Bodega Bay",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -64,7 +64,7 @@
   {
    "program": "campa",
    "code": "BB4",
-   "name": null,
+   "name": "Bodega Bay Reference",
    "locality": "Bodega Bay",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -76,7 +76,7 @@
   {
    "program": "campa",
    "code": "BB5",
-   "name": null,
+   "name": "Bodega Bay SMCA",
    "locality": "Bodega Bay",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -88,7 +88,7 @@
   {
    "program": "campa",
    "code": "FI1",
-   "name": null,
+   "name": "Farallon Islands Reference",
    "locality": "SE Farallon Islands",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -100,7 +100,7 @@
   {
    "program": "campa",
    "code": "FI3",
-   "name": null,
+   "name": "Farallon Islands SMR/SMCA",
    "locality": "SE Farallon Islands",
    "designation": "MPA",
    "protection_type": "SMR/SMCA",
@@ -112,7 +112,7 @@
   {
    "program": "campa",
    "code": "FI5",
-   "name": null,
+   "name": "Farallon Islands SMCA",
    "locality": "SE Farallon Islands",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -124,7 +124,7 @@
   {
    "program": "campa",
    "code": "FI6",
-   "name": null,
+   "name": "Farallon Islands Reference",
    "locality": "SE Farallon Islands",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -148,7 +148,7 @@
   {
    "program": "campa",
    "code": "MN1",
-   "name": null,
+   "name": "Montara SMR",
    "locality": "Montara",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -160,7 +160,7 @@
   {
    "program": "campa",
    "code": "MN2",
-   "name": null,
+   "name": "Montara SMR",
    "locality": "Montara",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -172,7 +172,7 @@
   {
    "program": "campa",
    "code": "MN3",
-   "name": null,
+   "name": "Montara SMR",
    "locality": "Montara",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -184,7 +184,7 @@
   {
    "program": "campa",
    "code": "PA1",
-   "name": null,
+   "name": "Point Arena SMR/SMCA",
    "locality": "Point Arena",
    "designation": "MPA",
    "protection_type": "SMR/SMCA",
@@ -196,7 +196,7 @@
   {
    "program": "campa",
    "code": "PA2",
-   "name": null,
+   "name": "Point Arena Reference",
    "locality": "Point Arena",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -208,7 +208,7 @@
   {
    "program": "campa",
    "code": "PL11",
-   "name": null,
+   "name": "Point Lobos Reference",
    "locality": "Cypress Point",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -220,7 +220,7 @@
   {
    "program": "campa",
    "code": "PL4",
-   "name": null,
+   "name": "Point Lobos SMR",
    "locality": "Point Lobos",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -232,7 +232,7 @@
   {
    "program": "campa",
    "code": "PL7",
-   "name": null,
+   "name": "Point Lobos SMR",
    "locality": "Point Lobos",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -244,7 +244,7 @@
   {
    "program": "campa",
    "code": "PP1",
-   "name": null,
+   "name": "Pillar Point SMCA",
    "locality": "Pillar Point",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -256,7 +256,7 @@
   {
    "program": "campa",
    "code": "PP2",
-   "name": null,
+   "name": "Pillar Point Reference",
    "locality": "Half Moon Bay",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -268,7 +268,7 @@
   {
    "program": "campa",
    "code": "PP3",
-   "name": null,
+   "name": "Pillar Point Reference",
    "locality": "Half Moon Bay",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -280,7 +280,7 @@
   {
    "program": "campa",
    "code": "PRL2",
-   "name": null,
+   "name": "Portuguese Ledge SMCA",
    "locality": "Portuguese Ledge",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -292,7 +292,7 @@
   {
    "program": "campa",
    "code": "PRL3",
-   "name": null,
+   "name": "Portuguese Ledge Reference",
    "locality": "Portuguese Ledge",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -304,7 +304,7 @@
   {
    "program": "campa",
    "code": "PS2",
-   "name": null,
+   "name": "Point Sur SMCA/SMR",
    "locality": "Point Sur",
    "designation": "MPA",
    "protection_type": "SMCA/SMR",
@@ -316,7 +316,7 @@
   {
    "program": "campa",
    "code": "PS3",
-   "name": null,
+   "name": "Point Sur SMCA",
    "locality": "Point Sur",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -328,7 +328,7 @@
   {
    "program": "campa",
    "code": "PS5",
-   "name": null,
+   "name": "Point Sur Reference",
    "locality": "Point Sur",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -352,7 +352,7 @@
   {
    "program": "campa",
    "code": "PSG1",
-   "name": null,
+   "name": "Point St. George SMCA",
    "locality": "Point St. George",
    "designation": "MPA",
    "protection_type": "SMCA",
@@ -364,7 +364,7 @@
   {
    "program": "campa",
    "code": "PSG2",
-   "name": null,
+   "name": "Point St. George Reference",
    "locality": "Point St. George",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -376,7 +376,7 @@
   {
    "program": "campa",
    "code": "RR1",
-   "name": null,
+   "name": "Reading Rock SMR",
    "locality": "Reading Rock",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -388,7 +388,7 @@
   {
    "program": "campa",
    "code": "RR2",
-   "name": null,
+   "name": "Reading Rock",
    "locality": null,
    "designation": null,
    "protection_type": null,
@@ -400,7 +400,7 @@
   {
    "program": "campa",
    "code": "SL1",
-   "name": null,
+   "name": "Sea Lion Gulch Reference",
    "locality": "Sea Lion Gulch",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -412,7 +412,7 @@
   {
    "program": "campa",
    "code": "SL2",
-   "name": null,
+   "name": "Sea Lion Gulch SMR",
    "locality": "Sea Lion Gulch",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -460,7 +460,7 @@
   {
    "program": "campa",
    "code": "TM1",
-   "name": null,
+   "name": "Ten Mile SMR",
    "locality": "Ten Mile",
    "designation": "MPA",
    "protection_type": "SMR",
@@ -472,7 +472,7 @@
   {
    "program": "campa",
    "code": "TM2",
-   "name": null,
+   "name": "Ten Mile Reference",
    "locality": "Ten Mile",
    "designation": "Reference",
    "protection_type": "Reference",
@@ -1420,7 +1420,7 @@
   {
    "program": "archive",
    "code": "AB1",
-   "name": null,
+   "name": "Albion",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1428,7 +1428,7 @@
   {
    "program": "archive",
    "code": "AB2",
-   "name": null,
+   "name": "Albion",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1444,7 +1444,7 @@
   {
    "program": "archive",
    "code": "AI1",
-   "name": null,
+   "name": "Anacapa Island SMCA",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1452,7 +1452,7 @@
   {
    "program": "archive",
    "code": "AI3",
-   "name": null,
+   "name": "Anacapa Island SMR",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1460,7 +1460,7 @@
   {
    "program": "archive",
    "code": "AI4",
-   "name": null,
+   "name": "Anacapa Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1468,7 +1468,7 @@
   {
    "program": "archive",
    "code": "AI5",
-   "name": null,
+   "name": "Anacapa Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1476,7 +1476,7 @@
   {
    "program": "archive",
    "code": "AS1",
-   "name": null,
+   "name": "Asilomar",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1484,7 +1484,7 @@
   {
    "program": "archive",
    "code": "AS2",
-   "name": null,
+   "name": "Asilomar",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1500,7 +1500,7 @@
   {
    "program": "archive",
    "code": "AS4",
-   "name": null,
+   "name": "Asilomar",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1516,7 +1516,7 @@
   {
    "program": "archive",
    "code": "BC1",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1524,7 +1524,7 @@
   {
    "program": "archive",
    "code": "BC2",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1532,7 +1532,7 @@
   {
    "program": "archive",
    "code": "BC3",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1540,7 +1540,7 @@
   {
    "program": "archive",
    "code": "BC4",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1548,7 +1548,7 @@
   {
    "program": "archive",
    "code": "BC5",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1556,7 +1556,7 @@
   {
    "program": "archive",
    "code": "BC6",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1564,7 +1564,7 @@
   {
    "program": "archive",
    "code": "BC7",
-   "name": null,
+   "name": "Big Creek",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1580,7 +1580,7 @@
   {
    "program": "archive",
    "code": "CA1",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1588,7 +1588,7 @@
   {
    "program": "archive",
    "code": "CA2",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1596,7 +1596,7 @@
   {
    "program": "archive",
    "code": "CA3",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1604,7 +1604,7 @@
   {
    "program": "archive",
    "code": "CB1",
-   "name": null,
+   "name": "Cabrillo",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1612,7 +1612,7 @@
   {
    "program": "archive",
    "code": "CB2",
-   "name": null,
+   "name": "Cabrillo",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1620,7 +1620,7 @@
   {
    "program": "archive",
    "code": "CC1",
-   "name": null,
+   "name": "Crescent City",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1628,7 +1628,7 @@
   {
    "program": "archive",
    "code": "CC2",
-   "name": null,
+   "name": "Crescent City",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1636,7 +1636,7 @@
   {
    "program": "archive",
    "code": "CI1",
-   "name": null,
+   "name": "Catalina Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1644,7 +1644,7 @@
   {
    "program": "archive",
    "code": "CI2",
-   "name": null,
+   "name": "Catalina Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1652,7 +1652,7 @@
   {
    "program": "archive",
    "code": "CI3",
-   "name": null,
+   "name": "Catalina Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1660,7 +1660,7 @@
   {
    "program": "archive",
    "code": "CI4",
-   "name": null,
+   "name": "Catalina Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1668,7 +1668,7 @@
   {
    "program": "archive",
    "code": "CI5",
-   "name": null,
+   "name": "Catalina Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1676,7 +1676,7 @@
   {
    "program": "archive",
    "code": "CP2",
-   "name": null,
+   "name": "Campus Point & Naples Reef",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1684,7 +1684,7 @@
   {
    "program": "archive",
    "code": "CP3",
-   "name": null,
+   "name": "Campus Point & Naples Reef",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1692,7 +1692,7 @@
   {
    "program": "archive",
    "code": "CP4",
-   "name": null,
+   "name": "Campus Point & Naples Reef",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1708,7 +1708,7 @@
   {
    "program": "archive",
    "code": "DP1",
-   "name": null,
+   "name": "Duxbury Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1716,7 +1716,7 @@
   {
    "program": "archive",
    "code": "EU2",
-   "name": null,
+   "name": "Eureka",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1724,7 +1724,7 @@
   {
    "program": "archive",
    "code": "EU3",
-   "name": null,
+   "name": "Eureka",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1732,7 +1732,7 @@
   {
    "program": "archive",
    "code": "FR1",
-   "name": null,
+   "name": "Fort Ross",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1740,7 +1740,7 @@
   {
    "program": "archive",
    "code": "MB1",
-   "name": null,
+   "name": "Morro Bay",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1748,7 +1748,7 @@
   {
    "program": "archive",
    "code": "MB2",
-   "name": null,
+   "name": "Morro Bay",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1756,7 +1756,7 @@
   {
    "program": "archive",
    "code": "MB3",
-   "name": null,
+   "name": "Morro Bay",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1764,7 +1764,7 @@
   {
    "program": "archive",
    "code": "MB4",
-   "name": null,
+   "name": "Morro Bay",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1772,7 +1772,7 @@
   {
    "program": "archive",
    "code": "MC1",
-   "name": null,
+   "name": "Mattole Canyon",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1780,7 +1780,7 @@
   {
    "program": "archive",
    "code": "MC2",
-   "name": null,
+   "name": "Mattole Canyon",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1788,7 +1788,7 @@
   {
    "program": "archive",
    "code": "MK1",
-   "name": null,
+   "name": "MacKerricher",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1796,7 +1796,7 @@
   {
    "program": "archive",
    "code": "MK3",
-   "name": null,
+   "name": "MacKerricher",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1804,7 +1804,7 @@
   {
    "program": "archive",
    "code": "NR1",
-   "name": null,
+   "name": "Campus Point & Naples Reef",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1812,7 +1812,7 @@
   {
    "program": "archive",
    "code": "NY1",
-   "name": null,
+   "name": "Noyo",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1820,7 +1820,7 @@
   {
    "program": "archive",
    "code": "PB2",
-   "name": null,
+   "name": "Point Buchon",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1828,7 +1828,7 @@
   {
    "program": "archive",
    "code": "PB5",
-   "name": null,
+   "name": "Point Buchon",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1836,7 +1836,7 @@
   {
    "program": "archive",
    "code": "PC3",
-   "name": null,
+   "name": "Point Conception",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1844,7 +1844,7 @@
   {
    "program": "archive",
    "code": "PC5",
-   "name": null,
+   "name": "Point Conception",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1852,7 +1852,7 @@
   {
    "program": "archive",
    "code": "PC6",
-   "name": null,
+   "name": "Point Conception",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1860,7 +1860,7 @@
   {
    "program": "archive",
    "code": "PC7",
-   "name": null,
+   "name": "Point Conception",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1868,7 +1868,7 @@
   {
    "program": "archive",
    "code": "PC8",
-   "name": null,
+   "name": "Point Conception",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1876,7 +1876,7 @@
   {
    "program": "archive",
    "code": "PC9",
-   "name": null,
+   "name": "Point Conception",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1884,7 +1884,7 @@
   {
    "program": "archive",
    "code": "PD1",
-   "name": null,
+   "name": "Point Dume",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1892,7 +1892,7 @@
   {
    "program": "archive",
    "code": "PD2",
-   "name": null,
+   "name": "Point Dume",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1900,7 +1900,7 @@
   {
    "program": "archive",
    "code": "PD5",
-   "name": null,
+   "name": "Point Dume",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1908,7 +1908,7 @@
   {
    "program": "archive",
    "code": "PD6",
-   "name": null,
+   "name": "Point Dume",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1916,7 +1916,7 @@
   {
    "program": "archive",
    "code": "PG1",
-   "name": null,
+   "name": "Pacific Grove",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1924,7 +1924,7 @@
   {
    "program": "archive",
    "code": "PG2",
-   "name": null,
+   "name": "Pacific Grove",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1932,7 +1932,7 @@
   {
    "program": "archive",
    "code": "PIE1",
-   "name": null,
+   "name": "Piedras Blancas",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1940,7 +1940,7 @@
   {
    "program": "archive",
    "code": "PIE2",
-   "name": null,
+   "name": "Piedras Blancas",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1948,7 +1948,7 @@
   {
    "program": "archive",
    "code": "PL1",
-   "name": null,
+   "name": "Point Lobos",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -1996,7 +1996,7 @@
   {
    "program": "archive",
    "code": "PRL1",
-   "name": null,
+   "name": "Portuguese Ledge",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2004,7 +2004,7 @@
   {
    "program": "archive",
    "code": "PSG3",
-   "name": null,
+   "name": "Point St. George",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2012,7 +2012,7 @@
   {
    "program": "archive",
    "code": "PSG4",
-   "name": null,
+   "name": "Point St. George",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2020,7 +2020,7 @@
   {
    "program": "archive",
    "code": "PVP1",
-   "name": null,
+   "name": "Palos Verdes",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2028,7 +2028,7 @@
   {
    "program": "archive",
    "code": "PVP3",
-   "name": null,
+   "name": "Palos Verdes",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2036,7 +2036,7 @@
   {
    "program": "archive",
    "code": "RR3",
-   "name": null,
+   "name": "Reading Rock",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2044,7 +2044,7 @@
   {
    "program": "archive",
    "code": "RR4",
-   "name": null,
+   "name": "Reading Rock",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2052,7 +2052,7 @@
   {
    "program": "archive",
    "code": "SB2",
-   "name": null,
+   "name": "Santa Barbara",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2060,7 +2060,7 @@
   {
    "program": "archive",
    "code": "SB3",
-   "name": null,
+   "name": "Santa Barbara",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2068,7 +2068,7 @@
   {
    "program": "archive",
    "code": "SB5",
-   "name": null,
+   "name": "Santa Barbara",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2076,7 +2076,7 @@
   {
    "program": "archive",
    "code": "SBI1",
-   "name": null,
+   "name": "Santa Barbara Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2084,7 +2084,7 @@
   {
    "program": "archive",
    "code": "SBI4",
-   "name": null,
+   "name": "Santa Barbara Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2092,7 +2092,7 @@
   {
    "program": "archive",
    "code": "SBI6",
-   "name": null,
+   "name": "Santa Barbara Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2100,7 +2100,7 @@
   {
    "program": "archive",
    "code": "SBI7",
-   "name": null,
+   "name": "Santa Barbara Island",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2108,7 +2108,7 @@
   {
    "program": "archive",
    "code": "SBK1",
-   "name": null,
+   "name": "South Bank",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2116,7 +2116,7 @@
   {
    "program": "archive",
    "code": "SBK2",
-   "name": null,
+   "name": "South Bank",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2124,7 +2124,7 @@
   {
    "program": "archive",
    "code": "SBR4",
-   "name": null,
+   "name": "Santa Barbara",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2132,7 +2132,7 @@
   {
    "program": "archive",
    "code": "SC1",
-   "name": null,
+   "name": "South Cape Mendocino",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2140,7 +2140,7 @@
   {
    "program": "archive",
    "code": "SC2",
-   "name": null,
+   "name": "South Cape Mendocino",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2148,7 +2148,7 @@
   {
    "program": "archive",
    "code": "SC3",
-   "name": null,
+   "name": "South Cape Mendocino",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2156,7 +2156,7 @@
   {
    "program": "archive",
    "code": "SG1",
-   "name": null,
+   "name": "Scorpion Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2164,7 +2164,7 @@
   {
    "program": "archive",
    "code": "SG2",
-   "name": null,
+   "name": "Scorpion Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2172,7 +2172,7 @@
   {
    "program": "archive",
    "code": "SL3",
-   "name": null,
+   "name": "Sea Lion Gulch",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2180,7 +2180,7 @@
   {
    "program": "archive",
    "code": "SL4",
-   "name": null,
+   "name": "Sea Lion Gulch",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2188,7 +2188,7 @@
   {
    "program": "archive",
    "code": "SLJ1",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2196,7 +2196,7 @@
   {
    "program": "archive",
    "code": "SLJ2",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2204,7 +2204,7 @@
   {
    "program": "archive",
    "code": "SLJ3",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2212,7 +2212,7 @@
   {
    "program": "archive",
    "code": "SLJ4",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2220,7 +2220,7 @@
   {
    "program": "archive",
    "code": "SLJ5",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2228,7 +2228,7 @@
   {
    "program": "archive",
    "code": "SP1",
-   "name": null,
+   "name": "San Pedro",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2236,7 +2236,7 @@
   {
    "program": "archive",
    "code": "SP3",
-   "name": null,
+   "name": "San Pedro",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2244,7 +2244,7 @@
   {
    "program": "archive",
    "code": "SQ3",
-   "name": null,
+   "name": "Soquel Canyon",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2260,7 +2260,7 @@
   {
    "program": "archive",
    "code": "ST1",
-   "name": null,
+   "name": "Stewarts Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2268,7 +2268,7 @@
   {
    "program": "archive",
    "code": "SW2",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2276,7 +2276,7 @@
   {
    "program": "archive",
    "code": "SW3",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2284,7 +2284,7 @@
   {
    "program": "archive",
    "code": "SW4",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2292,7 +2292,7 @@
   {
    "program": "archive",
    "code": "SW6",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2300,7 +2300,7 @@
   {
    "program": "archive",
    "code": "SW7",
-   "name": null,
+   "name": "San Diego",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2308,7 +2308,7 @@
   {
    "program": "archive",
    "code": "TM3",
-   "name": null,
+   "name": "Ten Mile",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2316,7 +2316,7 @@
   {
    "program": "archive",
    "code": "TO1",
-   "name": null,
+   "name": "Tolo Bank",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2324,7 +2324,7 @@
   {
    "program": "archive",
    "code": "TO2",
-   "name": null,
+   "name": "Tolo Bank",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2332,7 +2332,7 @@
   {
    "program": "archive",
    "code": "TO3",
-   "name": null,
+   "name": "Tolo Bank",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2340,7 +2340,7 @@
   {
    "program": "archive",
    "code": "TP1",
-   "name": null,
+   "name": "Tomales Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2348,7 +2348,7 @@
   {
    "program": "archive",
    "code": "SCI-2",
-   "name": null,
+   "name": "Gull Island SMR",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2356,7 +2356,7 @@
   {
    "program": "archive",
    "code": "SMI-1",
-   "name": null,
+   "name": "Harris Point SMR",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2364,7 +2364,7 @@
   {
    "program": "archive",
    "code": "SMI-2",
-   "name": null,
+   "name": "Castle Rock",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2372,7 +2372,7 @@
   {
    "program": "archive",
    "code": "SRI-2",
-   "name": null,
+   "name": "Carrington Point SMR",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2380,7 +2380,7 @@
   {
    "program": "archive",
    "code": "SRI-3",
-   "name": null,
+   "name": "Rodes Reef",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2388,7 +2388,7 @@
   {
    "program": "archive",
    "code": "SRI-6",
-   "name": null,
+   "name": "East Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2396,7 +2396,7 @@
   {
    "program": "archive",
    "code": "SRI-7",
-   "name": null,
+   "name": "Cluster Point",
    "locality": null,
    "designation": null,
    "protection_type": null
@@ -2404,7 +2404,7 @@
   {
    "program": "archive",
    "code": "SRI-8",
-   "name": null,
+   "name": "South Point SMR",
    "locality": null,
    "designation": null,
    "protection_type": null

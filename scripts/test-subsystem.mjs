@@ -65,6 +65,10 @@ const SUBSYSTEMS = {
             // scored on the held-out lines, and registrable as a model.
             'gpu-epoch-artifacts',
             'gpu-job-list',
+            // #268: the job list grouped into batches, with how far each has got.
+            'gpu-batch-list',
+            // #268: inference grouped into runs, survey by model, and its drill-down.
+            'gpu-run-list',
             'gpu-pool-telemetry',
             'gpu-telemetry-series',
             // #67: training as a job -- serving the dataset, and queueing a run
@@ -338,6 +342,8 @@ const SUBSYSTEMS = {
             'positional-file-kinds',
             'positional-compass-to-track',
             'positional-fill-bends',
+            // #408: test reports -- rarefied richness and the MPA a point lies in.
+            'report-units',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

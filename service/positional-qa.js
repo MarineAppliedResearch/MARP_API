@@ -18,7 +18,7 @@
 'use strict';
 
 /** The manual's numbers. */
-const QA_DEFAULTS = { maxDistanceM: 2, maxDepthM: 700, forwardRangeMinM: 1, forwardRangeMaxM: 10 };
+const QA_DEFAULTS = { maxDistanceM: 2, maxDepthM: 700, forwardRangeMinM: 1, forwardRangeMaxM: 10, maxDepthJumpM: 5 };
 
 /**
  * Starting ranges for the sensor readings, in the units the OSD files carry (2026-12-23). The
@@ -43,13 +43,16 @@ const RANGE_NAMES = { temperature: 'Temperature', conductivity: 'Conductivity', 
 const clock = (second) => new Date((second + 946684800) * 1000).toISOString().slice(11, 19);
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A depth as a person reads it: to a tenth of a metre. */
+const m1 = (v) => Math.round(v * 10) / 10;
 
 /**
  * @param {object} input
  * @param {{second: number, x: ?number, y: ?number, depth_m: ?number, forward_range_m: ?number}[]} input.rows -
  *   The dive's processed seconds in order.
  * @param {{distance_m: ?number}[]} input.derived - positional-derived's result for the same rows.
- * @param {{label: string, start: number, end: number}[]} input.lines - The dive's lines, in seconds.
+ * @param {{label: string, start: number, end: number, site?: ?string}[]} input.lines - The dive's lines, in seconds, with
+ *   their site code (null for none; leave it out to skip the site check).
  * @param {{width_midscreen: number, width_bottomscreen: number}} input.version
  * @param {object} [input.settings]
  * @returns {{scope: string, check: string, status: 'ok'|'warning'|'info', message: string, line?: string, data?: object}[]}
@@ -71,6 +74,25 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
     add('dive', 'depth', deep.length ? 'warning' : 'ok', deep.length
         ? `${plural(deep.length, 'second')} deeper than ${s.maxDepthM} m (first at ${deep[0].second}).`
         : `No second deeper than ${s.maxDepthM} m.`);
+
+    // Above the sea surface: a depth below 0 is a sensor error on any project, so it has no setting
+    // (2026-12-24: CAMPA 2026-B read -26.6 m for four minutes, and -18.9 m for one second mid-dive).
+    const above = rows.filter((r) => r.depth_m !== null && r.depth_m !== undefined && r.depth_m < 0);
+    add('dive', 'above the surface', above.length ? 'warning' : 'ok', above.length
+        ? `${plural(above.length, 'second')} read a depth above the surface (first at ${clock(above[0].second)} UTC: ${m1(above[0].depth_m)} m; shallowest ${m1(Math.min(...above.map((r) => r.depth_m)))} m).`
+        : 'No second reads a depth above the surface.', { data: { seconds: above.length } });
+
+    // A depth that changes more in one second than the vehicle can move: a single bad reading.
+    // Measured between consecutive seconds only, so a gap in the record is not a jump.
+    const jumps = [];
+    for (let i = 1; i < rows.length; i++) {
+        const a = rows[i - 1]; const b = rows[i];
+        if (b.second - a.second !== 1 || a.depth_m === null || a.depth_m === undefined || b.depth_m === null || b.depth_m === undefined) continue;
+        if (Math.abs(b.depth_m - a.depth_m) > s.maxDepthJumpM) jumps.push(b);
+    }
+    add('dive', 'depth jumps', jumps.length ? 'warning' : 'ok', jumps.length
+        ? `${plural(jumps.length, 'second')} where the depth changed by more than ${s.maxDepthJumpM} m from the second before (first at ${clock(jumps[0].second)} UTC: ${m1(jumps[0].depth_m)} m).`
+        : `The depth never changed by more than ${s.maxDepthJumpM} m in a second.`, { data: { seconds: jumps.length } });
 
     // Each sensor inside its range. A sensor with no readings on the dive is not judged.
     for (const column of Object.keys(SENSOR_RANGES)) {
@@ -125,6 +147,26 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
             if (withPosition.length !== expected) parts.push(`${withPosition.length} of ${expected} seconds have a position`);
             add(scope, 'line times', 'warning', `The line ${parts.join('; ')}.`, { ...about, data: { seconds: withPosition.length, expected } });
         }
+
+        // A transit filed as a survey line: its label says transit, as the loader reads one ("Transit 2",
+        // "PP07t", a bare "t"). It is left out of the models' runs and counted as survey effort (2026-12-24).
+        if (/transit/i.test(line.label) || /^t$|\dt\d*$/i.test(line.label)) {
+            add(scope, 'transit as a survey line', 'warning', 'The line is labelled as a transit but is filed as a survey line.', about);
+        }
+
+        // A line belongs to a site: without one it is left out of every site and MPA-pair summary.
+        if (line.site !== undefined) {
+            add(scope, 'site', line.site ? 'ok' : 'warning', line.site ? `The line is at site ${line.site}.` : 'The line has no site.', about);
+        }
+
+        // Survey lines run on the bottom: a depth of 0 or above the surface, or none, on a line is wrong.
+        const noDepth = idx.filter((i) => rows[i].depth_m === null || rows[i].depth_m === undefined).length;
+        const shallow = idx.filter((i) => rows[i].depth_m !== null && rows[i].depth_m !== undefined && rows[i].depth_m <= 0);
+        const bits = [];
+        if (shallow.length) bits.push(`${plural(shallow.length, 'second')} read a depth of 0 m or above the surface (first at ${clock(rows[shallow[0]].second)} UTC)`);
+        if (noDepth) bits.push(`${plural(noDepth, 'second')} have no depth`);
+        add(scope, 'depth on the line', bits.length ? 'warning' : 'ok', bits.length ? `${bits.join('; ')}.` : 'Every second on the line has a depth below the surface.',
+            { ...about, data: { zeroOrAbove: shallow.length, missing: noDepth } });
 
         // Distance moved: too far in a second, or not at all after the line's first second.
         const far = idx.filter((i) => (derived[i].distance_m ?? 0) > s.maxDistanceM);

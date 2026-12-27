@@ -46,6 +46,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** `YYYYMMDD_HHMMSS` anywhere in a file name, not run into other digits. */
 const NAME_TIME = /(?:^|[^0-9])((?:19|20)\d{2})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?![0-9])/;
 
+/**
+ * A video's name as matched, as SQL over `expr`: case, a space for an underscore, and a video
+ * extension do not count. Annotation GUI builds wrote '20240730_190910 Fwd.mp4' for the file
+ * '20240730_190910_Fwd.mp4', and some wrote '20260601_190053_Fwd' with no extension (#408).
+ * The same text as the index `observations_video_name` is built on, so it is used.
+ */
+const sameName = (expr) => `regexp_replace(lower(replace(${expr}, ' ', '_')), '\\.(mp4|mov|m4v|mkv|avi|mts)$', '')`;
+
 const invalid = (message) => new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message);
 
 /**
@@ -139,7 +147,14 @@ class VideoClockService {
     async startOf(videoSource, transaction) {
         if (!videoSource) return null;
         const video = await db.videos.findOne({ where: { video_source: videoSource }, transaction });
-        return video && video.recorded_start ? new Date(video.recorded_start) : null;
+        if (video) return video.recorded_start ? new Date(video.recorded_start) : null;
+        // Named another way -- no extension, a space for an underscore: the clocked file it names.
+        const [alike] = await db.sequelize.query(
+            `SELECT recorded_start FROM videos WHERE recorded_start IS NOT NULL AND ${sameName('video_source')} = ${sameName(':videoSource')}
+              ORDER BY id LIMIT 1`,
+            { replacements: { videoSource }, type: QueryTypes.SELECT, transaction }
+        );
+        return alike ? new Date(alike.recorded_start) : null;
     }
 
     /**
@@ -237,6 +252,95 @@ class VideoClockService {
     }
 
     /**
+     * Time a clocked video's observations that have no moment yet -- ones written, or found to
+     * name it, after its clock was set. Nothing happens when the video has no clock or every
+     * observation in it is timed. Finding a dive's recordings calls it for each one MARP already
+     * had, so annotation never has to be timed by hand (#408).
+     *
+     * @async
+     * @param {string} videoSource
+     * @returns {Promise<number>} How many observations were timed.
+     */
+    async retime(videoSource) {
+        const video = await db.videos.findOne({ where: { video_source: videoSource } });
+        if (!video || !video.recorded_start) return 0;
+        const [{ n }] = await db.sequelize.query(
+            `SELECT count(*)::int AS n FROM observations WHERE observed_at IS NULL AND ${sameName('video_source')} = ${sameName(':videoSource')}`,
+            { replacements: { videoSource }, type: QueryTypes.SELECT }
+        );
+        if (!n) return 0;
+        const transaction = await db.sequelize.transaction({
+            isolationLevel: db.Sequelize.Transaction.ISOLATION_LEVELS.REPEATABLE_READ,
+        });
+        try {
+            const counts = await guardDataIntegrity({
+                sequelize: db.sequelize,
+                transaction,
+                tables: ['observations', 'videos'],
+                label: 'video clock',
+                work: () => this.applyClock(videoSource, new Date(video.recorded_start), transaction),
+            });
+            await transaction.commit();
+            logger.info(`video clock: ${videoSource} -- ${n} untimed observation(s) found, ${counts.observations} timed`);
+            return n;
+        } catch (error) {
+            await transaction.rollback();
+            throw error;
+        }
+    }
+
+    /**
+     * Give untimed observations saved with a streaming link, not a file name, the video their
+     * session's other observations name -- when those name exactly one. Some annotation GUI
+     * builds saved the Jellyfin stream URL, sometimes with no item in it, so nothing else names
+     * the file. Checked on CAMPA 2026-A: the session's clock and each record's position gave the
+     * time the GUI saved with it, for all 261 (#408). Sessions on two videos are left alone.
+     *
+     * @async
+     * @param {{diveId?: number, sessionIds?: number[]}} [options] - Only sessions on this dive's lines, or
+     *   these sessions; the whole database when neither is given.
+     * @returns {Promise<string[]>} The videos observations were given.
+     */
+    async nameStreamLinks({ diveId, sessionIds } = {}) {
+        // A stream link: a URL, or the bare 'stream?static=true&...' some builds wrote.
+        const link = (expr) => `${expr} ~* '^(https?://|stream[?])'`;
+        let onDive = '';
+        if (diveId) onDive = 'AND session_id IN (SELECT se.session_id FROM sessions se JOIN transects t ON t.id = se.transect_id WHERE t.dive_id = :diveId)';
+        else if (sessionIds) onDive = sessionIds.length ? 'AND session_id IN (:sessionIds)' : 'AND false';
+        const sessionVideo = `SELECT session_id, min(video_source) AS name FROM observations
+             WHERE coalesce(video_source, '') <> '' AND NOT ${link('video_source')} ${onDive}
+             GROUP BY session_id HAVING count(DISTINCT ${sameName('video_source')}) = 1`;
+        const from = `FROM (${sessionVideo}) v WHERE o.session_id = v.session_id AND o.observed_at IS NULL AND ${link('o.video_source')}`;
+        const [{ n }] = await db.sequelize.query(`SELECT count(*)::int AS n FROM observations o, (${sessionVideo}) v
+            WHERE o.session_id = v.session_id AND o.observed_at IS NULL AND ${link('o.video_source')}`,
+        { replacements: { diveId, sessionIds }, type: QueryTypes.SELECT });
+        if (!n) return [];
+        const transaction = await db.sequelize.transaction({
+            isolationLevel: db.Sequelize.Transaction.ISOLATION_LEVELS.REPEATABLE_READ,
+        });
+        try {
+            let names = [];
+            await guardDataIntegrity({
+                sequelize: db.sequelize,
+                transaction,
+                tables: ['observations'],
+                label: 'video names',
+                work: async () => {
+                    const rows = await db.sequelize.query(`UPDATE observations o SET video_source = v.name, "updatedAt" = now() ${from}
+                        RETURNING o.video_source AS name`, { replacements: { diveId, sessionIds }, type: QueryTypes.SELECT, transaction });
+                    names = [...new Set(rows.map((r) => r.name))];
+                },
+            });
+            await transaction.commit();
+            logger.info(`video clock: ${n} observation(s) saved with a stream link given their session's video (${names.length} video(s))`);
+            return names;
+        } catch (error) {
+            await transaction.rollback();
+            throw error;
+        }
+    }
+
+    /**
      * Time every observation in one video by its clock.
      *
      * @async
@@ -249,7 +353,9 @@ class VideoClockService {
     async applyClock(videoSource, start, transaction) {
         const rows = await db.sequelize.query(
             `SELECT observation_id, "mediaPosition", "actualPosition", tc, frame, etc
-               FROM observations WHERE video_source = :videoSource
+               FROM observations
+              -- The same video however it was typed (sameName).
+              WHERE ${sameName('video_source')} = ${sameName(':videoSource')}
               ORDER BY observation_id FOR UPDATE`,
             { replacements: { videoSource }, type: QueryTypes.SELECT, transaction }
         );
@@ -295,3 +401,4 @@ module.exports = new VideoClockService();
 module.exports.startFromName = startFromName;
 module.exports.clockAt = clockAt;
 module.exports.START_SOURCES = START_SOURCES;
+module.exports.sameName = sameName;

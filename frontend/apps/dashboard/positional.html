@@ -737,7 +737,7 @@
       const showVersions = () => {
         const v = state.vehicles.find((x) => x.id === Number($('vehiclePick').value));
         $('versions').innerHTML = v ? (v.versions.length
-          ? `Forward range times: ${v.versions.map((x, i) => `${x.from ? `from ${esc(x.from)}` : v.versions[i + 1] ? `before ${esc(v.versions[i + 1].from)}` : 'always'}, mid-screen ${x.mid}, bottom ${x.bottom}`).join('; ')}. Each dive uses the numbers for its date.`
+          ? `Forward range times: ${v.versions.map((x, i) => `${x.from ? `from ${esc(x.from)}` : v.versions[i + 1] ? `before ${esc(v.versions[i + 1].from)}` : 'always'}, mid-screen ${x.mid}, bottom ${x.bottom}${x.lasers ? `, lasers ${Math.round(x.lasers * 1000) / 10} cm apart` : ''}`).join('; ')}. Each dive uses the numbers for its date.`
           : `No screen widths are recorded for ${esc(v.name)} yet; ask the MARP administrator to add them.`) : '';
       };
       $('vehiclePick').addEventListener('change', showVersions); showVersions();
@@ -1821,7 +1821,7 @@
       $('findRecs').disabled = true;
       try {
         const r = await api(`dives/${d.id}/recordings/find`, { json: {} });
-        $('runStatus').textContent = `Dive ${d.dive}: ${r.found} found, ${r.added.length} added${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}${r.failed.length ? `, ${r.failed.length} not added` : ''}`;
+        $('runStatus').textContent = `Dive ${d.dive}: ${r.found} found, ${r.added.length} added${r.retimed ? `, ${r.retimed.toLocaleString()} record${r.retimed === 1 ? '' : 's'} timed` : ''}${r.reread ? `, ${r.reread} line${r.reread === 1 ? '' : 's'} to read again` : ''}${r.failed.length ? `, ${r.failed.length} not added` : ''}`;
         await load(); await refreshVideo();
       } finally { if ($('findRecs')) $('findRecs').disabled = false; }
     }));

@@ -143,6 +143,338 @@ const JOB_SORT_COLUMNS = {
 };
 
 /**
+ * What the batch list may be sorted by, and the expression for each, over the grouped
+ * row `g` and its first piece `f` (#268).
+ *
+ * `live` is running batches, then queued, then the rest by latest activity -- the
+ * order the screens open in. Ascending is that order; descending reverses it.
+ *
+ * @constant
+ * @type {Object<string, string>}
+ */
+const BATCH_SORT_COLUMNS = {
+    live: `CASE WHEN g.leased > 0 THEN 0 WHEN g.queued > 0 THEN 1 ELSE 2 END ASC_OR_DESC,
+           g.last_activity_at DESC_OR_ASC`,
+    created_at: 'g.created_at',
+    last_activity: 'g.last_activity_at',
+    name: 'f.name',
+    kind: 'f.kind',
+    model: "f.spec->'model'->>'name'",
+    // Frames where the pieces have a range; pieces where they do not (training).
+    progress: `coalesce(g.frames_done::float8 / nullif(g.frames_total, 0),
+                        g.succeeded::float8 / g.pieces)`,
+    scope: "coalesce(s.dive, f.spec->'session'->>'dive'), coalesce(s.line, f.spec->'session'->>'line')",
+    worker: 'g.worker_name',
+};
+
+/**
+ * Every kind a run list covers when it is not narrowed (#268).
+ *
+ * @constant
+ * @type {string[]}
+ */
+const JOB_KINDS_LISTED = require('../config/gpu-orchestration').JOB_KINDS;
+
+/**
+ * What the run list may be sorted by, over the listed row `l` (#268). The same keys as
+ * the batch list, so the Jobs headers sort either the same way.
+ *
+ * @constant
+ * @type {Object<string, string>}
+ */
+const RUN_SORT_COLUMNS = {
+    live: `CASE WHEN l.leased > 0 THEN 0 WHEN l.queued > 0 THEN 1 ELSE 2 END ASC_OR_DESC,
+           l.last_activity_at DESC_OR_ASC`,
+    created_at: 'l.created_at',
+    last_activity: 'l.last_activity_at',
+    name: 'coalesce(l.survey, l.model_name)',
+    kind: 'l.kind',
+    model: 'l.model_name',
+    progress: `coalesce(l.frames_done::float8 / nullif(l.frames_total, 0),
+                        l.succeeded::float8 / l.pieces)`,
+    scope: 'l.survey',
+    worker: 'l.worker_name',
+};
+
+/**
+ * A run's pieces, scoped by `sessions` and the model the spec names (#268). A key is
+ * `<project_id or 0>:<ml_model_id, or the model's name where a spec carries no id>`.
+ *
+ * @constant
+ * @type {string}
+ */
+const RUN_SCOPE = `j.kind IN ('inference', 'tracking')
+                   AND coalesce(s.project_id, 0) = :projectId
+                   AND coalesce(j.spec->'model'->>'ml_model_id', j.spec->'model'->>'name', '') = :modelKey`;
+
+/**
+ * How long a finished piece's successful attempt actually ran, in seconds, over the latest
+ * attempt `a` (#268). Time waiting in the queue is not in it.
+ *
+ * @constant
+ * @type {string}
+ */
+const RUN_SECONDS_SQL = `CASE WHEN j.state = 'succeeded' AND a.attempt_finished_at > a.attempt_leased_at
+                              THEN extract(epoch FROM a.attempt_finished_at - a.attempt_leased_at)::float8 END`;
+
+/**
+ * **The pace a group's pieces actually run at**, for its time left (#268): frames and seconds
+ * of the pieces finished in the last six hours, or of every finished piece when none
+ * finished that recently. A run's age is not used -- days spent queued behind another
+ * model made a run that runs at full speed read as hundreds of hours from done.
+ *
+ * @constant
+ * @type {string}
+ */
+const PACE_AGGREGATES = `CASE WHEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours') > 0
+            THEN sum(extent) FILTER (WHERE run_seconds IS NOT NULL AND finished_at > NOW() - interval '6 hours')
+            ELSE sum(extent) FILTER (WHERE run_seconds IS NOT NULL) END::float8 AS pace_frames,
+       CASE WHEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours') > 0
+            THEN sum(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours')
+            ELSE sum(run_seconds) END::float8 AS pace_seconds,
+       CASE WHEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours') > 0
+            THEN count(run_seconds) FILTER (WHERE finished_at > NOW() - interval '6 hours')
+            ELSE count(run_seconds) END::int AS pace_pieces`;
+
+/**
+ * The `piece` CTE every run read starts from: one row per job, with the session it names,
+ * its run key, its frames and how far its latest attempt has got -- the batch list's
+ * arithmetic, so a piece counts the same way in either.
+ *
+ * @param {string} scope - Which jobs, over `j` and the session `s`.
+ * @param {string} hit - Whether a job matches the list's filters.
+ * @returns {string} `piece AS (...)`.
+ */
+function runPieceSql(scope, hit) {
+    return `piece AS (
+        SELECT j.id, j.kind, j.state, j.created_at, j.finished_at,
+               s.session_id, s.project_id, s.dive, s.line,
+               CASE WHEN j.kind IN ('inference', 'tracking')
+                    THEN coalesce(s.project_id, 0)::text || ':'
+                         || coalesce(j.spec->'model'->>'ml_model_id', j.spec->'model'->>'name', '')
+                    ELSE 'job-' || j.id END AS key,
+               (${hit}) AS hit,
+               a.last_heartbeat_at, fl.first_leased_at, w.name AS worker_name,
+               CASE WHEN a.progress_unit = 'frames' THEN a.progress_done END AS frames_seen,
+               r.frames, r.start_frame,
+               ${RUN_SECONDS_SQL} AS run_seconds,
+               /* Finished short -- the video ran out -- covers what it covered. */
+               CASE WHEN j.state = 'succeeded' AND a.completed_through_frame IS NOT NULL
+                    THEN least(r.frames, greatest(0, a.completed_through_frame - r.start_frame))
+                    ELSE r.frames END AS extent
+          FROM gpu_jobs j
+          LEFT JOIN sessions s
+                 ON s.session_id = CASE WHEN j.spec->'session'->>'session_id' ~ '^[0-9]+$'
+                                        THEN (j.spec->'session'->>'session_id')::int END
+          LEFT JOIN LATERAL (
+               SELECT CASE WHEN j.spec->'range'->>'end_frame' ~ '^[0-9]+$'
+                            AND j.spec->'range'->>'start_frame' ~ '^[0-9]+$'
+                           THEN (j.spec->'range'->>'end_frame')::bigint
+                                - (j.spec->'range'->>'start_frame')::bigint END AS frames,
+                      CASE WHEN j.spec->'range'->>'start_frame' ~ '^[0-9]+$'
+                           THEN (j.spec->'range'->>'start_frame')::bigint END AS start_frame
+          ) r ON TRUE
+          LEFT JOIN LATERAL (
+               SELECT progress_done, progress_unit, last_heartbeat_at, worker_id, completed_through_frame,
+                      leased_at AS attempt_leased_at, finished_at AS attempt_finished_at
+                 FROM gpu_job_attempts
+                WHERE job_id = j.id
+                ORDER BY id DESC
+                LIMIT 1
+          ) a ON TRUE
+          LEFT JOIN LATERAL (
+               SELECT min(leased_at) AS first_leased_at FROM gpu_job_attempts WHERE job_id = j.id
+          ) fl ON TRUE
+          LEFT JOIN gpu_workers w ON w.id = a.worker_id
+         WHERE ${scope}
+    )`;
+}
+
+/**
+ * How a group of pieces stands, in the dashboard's state words (#268): running while any
+ * runs, queued while any waits, then *issues* where some succeeded and some failed, then
+ * failed, done, and cancelled when every piece was stopped.
+ *
+ * @constant
+ * @type {string}
+ */
+const PART_STATE = `CASE WHEN bool_or(state = 'leased') THEN 'running'
+                         WHEN bool_or(state = 'queued') THEN 'queued'
+                         WHEN bool_or(state = 'succeeded') AND bool_or(state IN ('failed', 'expired')) THEN 'issues'
+                         WHEN bool_or(state IN ('failed', 'expired')) THEN 'failed'
+                         WHEN bool_or(state = 'succeeded') THEN 'done'
+                         ELSE 'cancelled' END`;
+
+/**
+ * Dives or lines counted by {@link PART_STATE}. *Failed* is failed and issues together:
+ * both are a dive somebody has to look at.
+ *
+ * @constant
+ * @type {string}
+ */
+const PART_COUNTS = `count(*)::int AS total,
+                     count(*) FILTER (WHERE state = 'done')::int AS done,
+                     count(*) FILTER (WHERE state = 'running')::int AS running,
+                     count(*) FILTER (WHERE state = 'queued')::int AS queued,
+                     count(*) FILTER (WHERE state IN ('failed', 'issues'))::int AS failed,
+                     count(*) FILTER (WHERE state = 'cancelled')::int AS cancelled`;
+
+/**
+ * What a group of pieces adds up to, as the batch list counts a batch (#268).
+ *
+ * @constant
+ * @type {string}
+ */
+const PIECE_AGGREGATES = `count(*)::int AS pieces,
+       count(*) FILTER (WHERE state = 'queued')::int AS queued,
+       count(*) FILTER (WHERE state = 'leased')::int AS leased,
+       count(*) FILTER (WHERE state = 'succeeded')::int AS succeeded,
+       count(*) FILTER (WHERE state = 'failed')::int AS failed,
+       count(*) FILTER (WHERE state = 'cancelled')::int AS cancelled,
+       count(*) FILTER (WHERE state = 'interrupted')::int AS interrupted,
+       count(*) FILTER (WHERE state = 'expired')::int AS expired,
+       ${PART_STATE} AS state,
+       sum(extent)::float8 AS frames_total,
+       CASE WHEN count(frames) > 0 THEN sum(CASE
+            WHEN state = 'succeeded' THEN extent
+            WHEN state = 'leased' THEN least(coalesce(frames_seen, 0), frames)
+            ELSE 0 END)::float8 END AS frames_done,
+       CASE WHEN count(frames) > 0 THEN sum(CASE
+            WHEN state = 'queued' THEN frames
+            WHEN state = 'leased' THEN greatest(0, frames - coalesce(frames_seen, 0))
+            ELSE 0 END)::float8 END AS frames_left,
+       min(created_at) AS created_at,
+       min(first_leased_at) AS started_at,
+       ${PACE_AGGREGATES},
+       CASE WHEN count(*) FILTER (WHERE state IN ('queued', 'leased')) = 0
+            THEN max(finished_at) END AS finished_at,
+       greatest(max(created_at), max(finished_at), max(last_heartbeat_at)) AS last_activity_at,
+       coalesce(array_agg(DISTINCT worker_name ORDER BY worker_name)
+                FILTER (WHERE state = 'leased' AND worker_name IS NOT NULL), '{}') AS running_on,
+       min(worker_name) AS worker_name`;
+
+/**
+ * Dive and line labels in the order a person counts them: by their leading number, then
+ * as text, so `4`, `4B`, `10`, `EXP_9`.
+ *
+ * @param {string} column - The label.
+ * @returns {string} An ORDER BY list.
+ */
+function naturalOrder(column) {
+    return `substring(${column} from '^[0-9]+')::numeric NULLS LAST, ${column} NULLS LAST`;
+}
+
+/**
+ * A group of pieces as the run reads answer it: the batch list's fields, with its state.
+ *
+ * @param {Object} row - A row carrying {@link PIECE_AGGREGATES}.
+ * @returns {Object}
+ */
+function partRow(row) {
+    return {
+        state: row.state,
+        pieces: row.pieces,
+        states: {
+            queued: row.queued, leased: row.leased, succeeded: row.succeeded, failed: row.failed,
+            cancelled: row.cancelled, interrupted: row.interrupted, expired: row.expired,
+        },
+        frames_total: row.frames_done === null ? null : row.frames_total,
+        frames_done: row.frames_done,
+        frames_left: row.frames_left,
+        created_at: row.created_at,
+        started_at: row.started_at,
+        finished_at: row.finished_at,
+        last_activity_at: row.last_activity_at,
+        running_on: row.running_on,
+        pace: paceOf(row),
+    };
+}
+
+/**
+ * The pace a group's finished pieces ran at, as the reads answer it, or null with none.
+ *
+ * @param {Object} row - A row carrying {@link PACE_AGGREGATES}.
+ * @returns {?{frames: ?number, seconds: number, pieces: number}}
+ */
+function paceOf(row) {
+    return row.pace_pieces > 0 && row.pace_seconds > 0
+        ? { frames: row.pace_frames, seconds: row.pace_seconds, pieces: row.pace_pieces }
+        : null;
+}
+
+/**
+ * The WHERE a job list is narrowed by, shared by the job list and the batch list so a
+ * filter means the same thing on both.
+ *
+ * @param {Object} filters - As {@link GpuRepository#listJobs} takes them, plus `kinds`
+ *   (any of several) and `ids` (exactly these jobs).
+ * @returns {{where: string, replacements: Object}}
+ */
+function jobFilterSql(filters) {
+    const conditions = [];
+    const replacements = {};
+
+    if (filters.state) {
+        conditions.push('j.state = :state');
+        replacements.state = filters.state;
+    }
+
+    if (filters.kind) {
+        conditions.push('j.kind = :kind');
+        replacements.kind = filters.kind;
+    }
+
+    if (filters.kinds && filters.kinds.length) {
+        conditions.push('j.kind IN (:kinds)');
+        replacements.kinds = filters.kinds;
+    }
+
+    if (filters.ids) {
+        // An empty list matches nothing, rather than `IN ()`, which is a syntax error.
+        conditions.push(filters.ids.length ? 'j.id IN (:ids)' : 'FALSE');
+        replacements.ids = filters.ids;
+    }
+
+    if (filters.batchId) {
+        conditions.push('j.batch_id = :batchId');
+        replacements.batchId = filters.batchId;
+    }
+
+    // Half-open on purpose: `before` excludes its own instant, so two
+    // adjacent windows cannot both claim the same job.
+    if (filters.createdAfter) {
+        conditions.push('j.created_at >= :createdAfter');
+        replacements.createdAfter = filters.createdAfter;
+    }
+
+    if (filters.createdBefore) {
+        conditions.push('j.created_at < :createdBefore');
+        replacements.createdBefore = filters.createdBefore;
+    }
+
+    if (filters.finishedAfter) {
+        conditions.push('j.finished_at >= :finishedAfter');
+        replacements.finishedAfter = filters.finishedAfter;
+    }
+
+    if (filters.finishedBefore) {
+        conditions.push('j.finished_at < :finishedBefore');
+        replacements.finishedBefore = filters.finishedBefore;
+    }
+
+    // The three things visible on the row. A search that matches
+    // something invisible looks broken to whoever typed it.
+    if (filters.search) {
+        conditions.push(`(j.name ILIKE :search
+                          OR j.spec->'video'->>'source_name' ILIKE :search
+                          OR j.batch_id::text ILIKE :search)`);
+        replacements.search = `%${filters.search}%`;
+    }
+
+    return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', replacements };
+}
+
+/**
  * Outcomes that leave observations worth taking into the record.
  *
  * A stop is in here with a success, because the frames a volunteer got through
@@ -1475,56 +1807,7 @@ class GpuRepository {
      */
     async listJobs(filters = {}) {
         try {
-            const conditions = [];
-            const replacements = {};
-
-            if (filters.state) {
-                conditions.push('j.state = :state');
-                replacements.state = filters.state;
-            }
-
-            if (filters.kind) {
-                conditions.push('j.kind = :kind');
-                replacements.kind = filters.kind;
-            }
-
-            if (filters.batchId) {
-                conditions.push('j.batch_id = :batchId');
-                replacements.batchId = filters.batchId;
-            }
-
-            // Half-open on purpose: `before` excludes its own instant, so two
-            // adjacent windows cannot both claim the same job.
-            if (filters.createdAfter) {
-                conditions.push('j.created_at >= :createdAfter');
-                replacements.createdAfter = filters.createdAfter;
-            }
-
-            if (filters.createdBefore) {
-                conditions.push('j.created_at < :createdBefore');
-                replacements.createdBefore = filters.createdBefore;
-            }
-
-            if (filters.finishedAfter) {
-                conditions.push('j.finished_at >= :finishedAfter');
-                replacements.finishedAfter = filters.finishedAfter;
-            }
-
-            if (filters.finishedBefore) {
-                conditions.push('j.finished_at < :finishedBefore');
-                replacements.finishedBefore = filters.finishedBefore;
-            }
-
-            // The three things visible on the row. A search that matches
-            // something invisible looks broken to whoever typed it.
-            if (filters.search) {
-                conditions.push(`(j.name ILIKE :search
-                                  OR j.spec->'video'->>'source_name' ILIKE :search
-                                  OR j.batch_id::text ILIKE :search)`);
-                replacements.search = `%${filters.search}%`;
-            }
-
-            const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+            const { where, replacements } = jobFilterSql(filters);
 
             // Whitelisted, because this is interpolated rather than bound -- a
             // column name cannot be a parameter.
@@ -1640,6 +1923,438 @@ class GpuRepository {
                 })),
                 total,
             };
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * Jobs grouped into batches, a page at a time, with how far each has got (#268).
+     *
+     * A batch is the pieces of one split run, sharing a `batch_id`; a job without one is
+     * a group of its own. **The filters choose groups, the counts cover every piece**: a
+     * group is listed when any of its pieces matches, and its numbers are over all of
+     * them, so asking for `state=failed` lists the runs with a failure in them and still
+     * says how many pieces of each finished.
+     *
+     * Frames: a piece's extent is its range, or what it really covered when it finished
+     * short; done is the whole extent for a succeeded piece and the latest heartbeat's
+     * frames for a running one; left is what queued and running pieces still have to do.
+     * Null when no piece has a range.
+     *
+     * @async
+     * @param {Object} filters - The job list's filters (`kinds` for several kinds),
+     *   plus `issues`, `sort` (a key of {@link BATCH_SORT_COLUMNS}), `direction`,
+     *   `limit` and `offset`.
+     * @returns {Promise<{batches: Array<Object>, total: number}>}
+     * @throws {Error} Re-throws any database failure.
+     */
+    async listBatches(filters = {}) {
+        try {
+            const { where, replacements } = jobFilterSql(filters);
+
+            /* `live` reads naturally ascending -- running first -- so its direction is the
+               other way up from every other key's default. */
+            const key = BATCH_SORT_COLUMNS[filters.sort] ? filters.sort : 'live';
+            const asc = (filters.direction || (key === 'live' ? 'asc' : 'desc')) === 'asc';
+            const order = key === 'live'
+                ? BATCH_SORT_COLUMNS.live
+                    .replace('ASC_OR_DESC', asc ? 'ASC' : 'DESC')
+                    .replace('DESC_OR_ASC', asc ? 'DESC NULLS LAST' : 'ASC NULLS FIRST')
+                : BATCH_SORT_COLUMNS[key].split(/,(?![^(]*\))/)
+                    .map((part) => `${part.trim()} ${asc ? 'ASC' : 'DESC'} NULLS LAST`).join(', ');
+
+            // Some succeeded and some failed or expired: the screens' *Issues*.
+            const having = filters.issues ? 'WHERE g.succeeded > 0 AND g.failed + g.expired > 0' : '';
+
+            const rows = await this.db.sequelize.query(
+                `WITH hit AS (
+                      SELECT j.id, j.batch_id FROM gpu_jobs j ${where}
+                 ),
+                 member AS (
+                      /* Two halves so each can use its index: every piece of a batch that
+                         had a hit, and each unbatched job that was one. */
+                      SELECT j.* FROM gpu_jobs j
+                       WHERE j.batch_id IN (SELECT batch_id FROM hit WHERE batch_id IS NOT NULL)
+                      UNION ALL
+                      SELECT j.* FROM gpu_jobs j
+                       WHERE j.batch_id IS NULL AND j.id IN (SELECT id FROM hit WHERE batch_id IS NULL)
+                 ),
+                 piece AS (
+                      SELECT m.id, m.batch_id, m.state, m.created_at, m.finished_at,
+                             coalesce(m.batch_id::text, 'job-' || m.id) AS key,
+                             a.last_heartbeat_at, a.first_leased_at, w.name AS worker_name,
+                             CASE WHEN a.progress_unit = 'frames' THEN a.progress_done END AS frames_seen,
+                             r.frames,
+                             ${RUN_SECONDS_SQL.replace(/\bj\.state\b/g, 'm.state')} AS run_seconds,
+                             /* Finished short -- the video ran out -- covers what it covered. */
+                             CASE WHEN m.state = 'succeeded' AND a.completed_through_frame IS NOT NULL
+                                  THEN least(r.frames, greatest(0, a.completed_through_frame - r.start_frame))
+                                  ELSE r.frames END AS extent
+                        FROM member m
+                        LEFT JOIN LATERAL (
+                             SELECT CASE WHEN m.spec->'range'->>'end_frame' ~ '^[0-9]+$'
+                                          AND m.spec->'range'->>'start_frame' ~ '^[0-9]+$'
+                                         THEN (m.spec->'range'->>'end_frame')::bigint
+                                              - (m.spec->'range'->>'start_frame')::bigint END AS frames,
+                                    CASE WHEN m.spec->'range'->>'start_frame' ~ '^[0-9]+$'
+                                         THEN (m.spec->'range'->>'start_frame')::bigint END AS start_frame
+                        ) r ON TRUE
+                        LEFT JOIN LATERAL (
+                             SELECT progress_done, progress_unit, last_heartbeat_at, worker_id,
+                                    completed_through_frame,
+                                    leased_at AS attempt_leased_at, finished_at AS attempt_finished_at,
+                                    (SELECT min(leased_at) FROM gpu_job_attempts WHERE job_id = m.id) AS first_leased_at
+                               FROM gpu_job_attempts
+                              WHERE job_id = m.id
+                              ORDER BY id DESC
+                              LIMIT 1
+                        ) a ON TRUE
+                        LEFT JOIN gpu_workers w ON w.id = a.worker_id
+                 ),
+                 grouped AS (
+                      SELECT key,
+                             min(id) AS first_job_id,
+                             count(*)::int AS pieces,
+                             count(*) FILTER (WHERE state = 'queued')::int AS queued,
+                             count(*) FILTER (WHERE state = 'leased')::int AS leased,
+                             count(*) FILTER (WHERE state = 'succeeded')::int AS succeeded,
+                             count(*) FILTER (WHERE state = 'failed')::int AS failed,
+                             count(*) FILTER (WHERE state = 'cancelled')::int AS cancelled,
+                             count(*) FILTER (WHERE state = 'interrupted')::int AS interrupted,
+                             count(*) FILTER (WHERE state = 'expired')::int AS expired,
+                             sum(extent)::float8 AS frames_total,
+                             CASE WHEN count(frames) > 0 THEN sum(CASE
+                                  WHEN state = 'succeeded' THEN extent
+                                  WHEN state = 'leased' THEN least(coalesce(frames_seen, 0), frames)
+                                  ELSE 0 END)::float8 END AS frames_done,
+                             CASE WHEN count(frames) > 0 THEN sum(CASE
+                                  WHEN state = 'queued' THEN frames
+                                  WHEN state = 'leased' THEN greatest(0, frames - coalesce(frames_seen, 0))
+                                  ELSE 0 END)::float8 END AS frames_left,
+                             min(created_at) AS created_at,
+                             min(first_leased_at) AS started_at,
+                             ${PACE_AGGREGATES},
+                             CASE WHEN count(*) FILTER (WHERE state IN ('queued', 'leased')) = 0
+                                  THEN max(finished_at) END AS finished_at,
+                             greatest(max(created_at), max(finished_at), max(last_heartbeat_at)) AS last_activity_at,
+                             coalesce(array_agg(DISTINCT worker_name ORDER BY worker_name)
+                                      FILTER (WHERE state = 'leased' AND worker_name IS NOT NULL),
+                                      '{}') AS running_on,
+                             min(worker_name) AS worker_name
+                        FROM piece
+                       GROUP BY key
+                 )
+                 SELECT g.*, count(*) OVER ()::int AS total
+                   FROM grouped g
+                   JOIN gpu_jobs f ON f.id = g.first_job_id
+                   LEFT JOIN sessions s
+                          ON s.session_id = CASE WHEN f.spec->'session'->>'session_id' ~ '^[0-9]+$'
+                                                 THEN (f.spec->'session'->>'session_id')::int END
+                   ${having}
+                  ORDER BY ${order}, g.key ${asc ? 'ASC' : 'DESC'}
+                  LIMIT :limit OFFSET :offset`,
+                {
+                    replacements: { ...replacements, limit: filters.limit, offset: filters.offset },
+                    type: QueryTypes.SELECT,
+                }
+            );
+
+            /* A page past the end carries no row to read the window count from, so the
+               total is asked again rather than reported as zero. */
+            let total = rows.length ? rows[0].total : 0;
+            if (!rows.length && filters.offset > 0) {
+                ({ total } = await this.listBatches({ ...filters, limit: 1, offset: 0 }));
+            }
+
+            // The first piece as the job list draws it: name, spec, kind, progress, worker.
+            const { jobs } = rows.length
+                ? await this.listJobs({ ids: rows.map((row) => row.first_job_id), limit: rows.length, offset: 0 })
+                : { jobs: [] };
+            const byId = new Map(jobs.map((job) => [job.id, job]));
+
+            return {
+                batches: rows.map(({ total: _total, first_job_id: firstJobId, worker_name: _worker, ...row }) => ({
+                    key: row.key,
+                    batch_id: row.key.startsWith('job-') ? null : row.key,
+                    pieces: row.pieces,
+                    states: {
+                        queued: row.queued, leased: row.leased, succeeded: row.succeeded, failed: row.failed,
+                        cancelled: row.cancelled, interrupted: row.interrupted, expired: row.expired,
+                    },
+                    frames_total: row.frames_done === null ? null : row.frames_total,
+                    frames_done: row.frames_done,
+                    frames_left: row.frames_left,
+                    created_at: row.created_at,
+                    started_at: row.started_at,
+                    finished_at: row.finished_at,
+                    last_activity_at: row.last_activity_at,
+                    running_on: row.running_on,
+                    pace: paceOf(row),
+                    job: byId.get(firstJobId) || null,
+                })),
+                total,
+            };
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * **How much inference is waiting and running, in dives and lines** (#268).
+     *
+     * Isaac: *"I'm just irritated that there is 2700 queued sections -- maybe if we showed
+     * how many dives and lines are queued instead."* Pieces are how the work is cut, not how
+     * a person counts it. A dive or line is counted once however many models and pieces
+     * are on it, read from the session each piece names. *Waiting* is a place with a
+     * piece queued, *running* one with a piece on a GPU; a line can be both.
+     *
+     * @async
+     * @returns {Promise<{waiting: Object, running: Object}>} Each `{surveys, dives, lines, pieces}`.
+     * @throws {Error} Re-throws any database failure.
+     */
+    async countRunPlaces() {
+        try {
+            const rows = await this.db.sequelize.query(
+                `SELECT j.state,
+                        count(DISTINCT s.project_id)::int AS surveys,
+                        count(DISTINCT (s.project_id, s.dive))::int AS dives,
+                        count(DISTINCT (s.project_id, s.dive, s.line))::int AS lines,
+                        count(*)::int AS pieces
+                   FROM gpu_jobs j
+                   LEFT JOIN sessions s
+                          ON s.session_id = CASE WHEN j.spec->'session'->>'session_id' ~ '^[0-9]+$'
+                                                 THEN (j.spec->'session'->>'session_id')::int END
+                  WHERE j.kind IN ('inference', 'tracking') AND j.state IN ('queued', 'leased')
+                  GROUP BY j.state`,
+                { type: QueryTypes.SELECT }
+            );
+            const of = (state) => {
+                const row = rows.find((one) => one.state === state);
+                return row
+                    ? { surveys: row.surveys, dives: row.dives, lines: row.lines, pieces: row.pieces }
+                    : { surveys: 0, dives: 0, lines: 0, pieces: 0 };
+            };
+            return { waiting: of('queued'), running: of('leased') };
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * Inference grouped into runs -- one survey by one model -- a page at a time (#268).
+     *
+     * Isaac: *"Queuing up a job and having 2,360 things to look at is ridiculously too
+     * much."* Every queue action splits into a batch per line and a piece per stretch of
+     * video, so thousands of pieces are a handful of runs. A run is every inference piece
+     * whose session belongs to one project, run by one model; **the survey comes from the
+     * session's own row, never from parsing a job name.** Any other kind of job --
+     * training, a dataset build, a diagnostic -- is a row of its own, keyed `job-<id>`,
+     * as the batch list keys a job with no batch.
+     *
+     * **The filters choose runs, the counts cover every piece**, the batch list's rule: a
+     * run is listed when any of its pieces matches.
+     *
+     * Dives and lines are counted by how their own pieces stand -- see {@link PART_STATE}
+     * -- so *dives done* is dives every piece of which finished and at least one succeeded.
+     *
+     * @async
+     * @param {Object} filters - The job list's filters (`kinds` for several kinds), plus
+     *   `issues`, `active` (true: queued or running pieces left; false: none), `key` (one
+     *   run), `sort`, `direction`, `limit` and `offset`.
+     * @returns {Promise<{runs: Array<Object>, total: number, active_total: number, finished_total: number}>}
+     * @throws {Error} Re-throws any database failure.
+     */
+    async listRuns(filters = {}) {
+        try {
+            const { kinds, ...rest } = filters;
+            const scopeKinds = kinds && kinds.length ? kinds : JOB_KINDS_LISTED;
+            const { where, replacements } = jobFilterSql({ ...rest, kinds: undefined });
+            const hit = where ? where.replace(/^WHERE /, '') : 'TRUE';
+
+            const key = RUN_SORT_COLUMNS[filters.sort] ? filters.sort : 'live';
+            const asc = (filters.direction || (key === 'live' ? 'asc' : 'desc')) === 'asc';
+            const order = key === 'live'
+                ? RUN_SORT_COLUMNS.live
+                    .replace('ASC_OR_DESC', asc ? 'ASC' : 'DESC')
+                    .replace('DESC_OR_ASC', asc ? 'DESC NULLS LAST' : 'ASC NULLS FIRST')
+                : RUN_SORT_COLUMNS[key].split(/,(?![^(]*\))/)
+                    .map((part) => `${part.trim()} ${asc ? 'ASC' : 'DESC'} NULLS LAST`).join(', ');
+
+            // Which runs are listed at all; the counts of active and finished are over these.
+            const listedWhere = ['g.hit'];
+            if (filters.issues) listedWhere.push('g.succeeded > 0 AND g.failed + g.expired > 0');
+            if (filters.key) listedWhere.push('g.key = :key');
+            const activeWhere = filters.active === true ? 'WHERE l.queued + l.leased > 0'
+                : (filters.active === false ? 'WHERE l.queued + l.leased = 0' : '');
+
+            const rows = await this.db.sequelize.query(
+                `WITH ${runPieceSql('j.kind IN (:scopeKinds)', hit)},
+                 dive_g AS (SELECT key, dive, ${PART_STATE} AS state FROM piece WHERE dive IS NOT NULL GROUP BY key, dive),
+                 line_g AS (SELECT key, dive, line, ${PART_STATE} AS state FROM piece WHERE dive IS NOT NULL GROUP BY key, dive, line),
+                 dive_c AS (SELECT key, ${PART_COUNTS} FROM dive_g GROUP BY key),
+                 line_c AS (SELECT key, ${PART_COUNTS} FROM line_g GROUP BY key),
+                 grouped AS (
+                      SELECT key, min(id) AS first_job_id, bool_or(hit) AS hit, min(project_id) AS project_id,
+                             ${PIECE_AGGREGATES}
+                        FROM piece
+                       GROUP BY key
+                 ),
+                 listed AS (
+                      SELECT g.*, f.kind, p.name AS survey,
+                             CASE WHEN f.spec->'model'->>'ml_model_id' ~ '^[0-9]+$'
+                                  THEN (f.spec->'model'->>'ml_model_id')::int END AS ml_model_id,
+                             coalesce(m.name, f.spec->'model'->>'name') AS model_name,
+                             to_jsonb(dc) - 'key' AS dives, to_jsonb(lc) - 'key' AS lines,
+                             count(*) FILTER (WHERE g.queued + g.leased > 0) OVER ()::int AS active_total,
+                             count(*) FILTER (WHERE g.queued + g.leased = 0) OVER ()::int AS finished_total
+                        FROM grouped g
+                        JOIN gpu_jobs f ON f.id = g.first_job_id
+                        LEFT JOIN projects p ON p.project_id = g.project_id
+                        LEFT JOIN ml_models m
+                               ON m.id = CASE WHEN f.spec->'model'->>'ml_model_id' ~ '^[0-9]+$'
+                                              THEN (f.spec->'model'->>'ml_model_id')::int END
+                        LEFT JOIN dive_c dc ON dc.key = g.key
+                        LEFT JOIN line_c lc ON lc.key = g.key
+                       WHERE ${listedWhere.join(' AND ')}
+                 )
+                 SELECT l.*, count(*) OVER ()::int AS total
+                   FROM listed l
+                   ${activeWhere}
+                  ORDER BY ${order}, l.key ${asc ? 'ASC' : 'DESC'}
+                  LIMIT :limit OFFSET :offset`,
+                {
+                    replacements: {
+                        ...replacements, scopeKinds, key: filters.key,
+                        limit: filters.limit || 50, offset: filters.offset || 0,
+                    },
+                    type: QueryTypes.SELECT,
+                }
+            );
+
+            /* A page past the end carries no row to read the window counts from. */
+            if (!rows.length && filters.offset > 0) {
+                const { total, active_total: active, finished_total: finished } = await this.listRuns({ ...filters, limit: 1, offset: 0 });
+                return { runs: [], total, active_total: active, finished_total: finished };
+            }
+
+            // A row that is one job draws as that job; a run draws its first piece for the session.
+            const { jobs } = rows.length
+                ? await this.listJobs({ ids: rows.map((row) => row.first_job_id), limit: rows.length, offset: 0 })
+                : { jobs: [] };
+            const byId = new Map(jobs.map((job) => [job.id, job]));
+            const counts = (part) => (part ? {
+                total: part.total, done: part.done, running: part.running, queued: part.queued,
+                failed: part.failed, cancelled: part.cancelled,
+            } : { total: 0, done: 0, running: 0, queued: 0, failed: 0, cancelled: 0 });
+
+            return {
+                runs: rows.map((row) => ({
+                    key: row.key,
+                    kind: row.kind,
+                    is_run: !row.key.startsWith('job-'),
+                    project_id: row.project_id,
+                    survey: row.survey,
+                    ml_model_id: row.ml_model_id,
+                    model: row.model_name,
+                    ...partRow(row),
+                    dives: counts(row.dives),
+                    lines: counts(row.lines),
+                    job: byId.get(row.first_job_id) || null,
+                })),
+                total: rows.length ? rows[0].total : 0,
+                active_total: rows.length ? rows[0].active_total : 0,
+                finished_total: rows.length ? rows[0].finished_total : 0,
+            };
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * One run's dives, each counted as a run is, in dive order (#268).
+     *
+     * @async
+     * @param {{projectId: number, modelKey: string}} run - From the run's key.
+     * @returns {Promise<Array<Object>>} One row per dive, `lines` counted by line state.
+     * @throws {Error} Re-throws any database failure.
+     */
+    async listRunDives(run) {
+        try {
+            const rows = await this.db.sequelize.query(
+                `WITH ${runPieceSql(RUN_SCOPE, 'TRUE')},
+                 line_g AS (SELECT dive, line, ${PART_STATE} AS state FROM piece GROUP BY dive, line),
+                 line_c AS (SELECT dive, ${PART_COUNTS} FROM line_g GROUP BY dive),
+                 dive_g AS (SELECT dive, ${PIECE_AGGREGATES} FROM piece GROUP BY dive)
+                 SELECT d.*, to_jsonb(lc) - 'dive' AS lines
+                   FROM dive_g d
+                   LEFT JOIN line_c lc ON lc.dive IS NOT DISTINCT FROM d.dive
+                  ORDER BY ${naturalOrder('d.dive')}`,
+                { replacements: { projectId: run.projectId, modelKey: run.modelKey }, type: QueryTypes.SELECT }
+            );
+
+            return rows.map((row) => ({ dive: row.dive, ...partRow(row), lines: row.lines }));
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * One dive of one run, a row per line, in line order (#268).
+     *
+     * @async
+     * @param {{projectId: number, modelKey: string}} run - From the run's key.
+     * @param {?string} dive - The dive as `sessions.dive` spells it; null for pieces with none.
+     * @returns {Promise<Array<Object>>} One row per line, with the sessions and batches in it.
+     * @throws {Error} Re-throws any database failure.
+     */
+    async listRunLines(run, dive) {
+        try {
+            const rows = await this.db.sequelize.query(
+                `WITH ${runPieceSql(`${RUN_SCOPE} AND s.dive IS NOT DISTINCT FROM :dive`, 'TRUE')}
+                 SELECT line, ${PIECE_AGGREGATES},
+                        array_agg(DISTINCT session_id ORDER BY session_id) FILTER (WHERE session_id IS NOT NULL) AS session_ids
+                   FROM piece
+                  GROUP BY line
+                  ORDER BY ${naturalOrder('line')}`,
+                { replacements: { projectId: run.projectId, modelKey: run.modelKey, dive }, type: QueryTypes.SELECT }
+            );
+
+            return rows.map((row) => ({ line: row.line, ...partRow(row), session_ids: row.session_ids || [] }));
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
+     * The pieces of one line of one run, as the job list returns jobs, in video order (#268).
+     *
+     * @async
+     * @param {{projectId: number, modelKey: string}} run - From the run's key.
+     * @param {?string} dive - As {@link GpuRepository#listRunLines} takes it.
+     * @param {?string} line - The line as `sessions.line` spells it.
+     * @returns {Promise<Array<Object>>} Jobs.
+     * @throws {Error} Re-throws any database failure.
+     */
+    async listRunPieces(run, dive, line) {
+        try {
+            const ids = await this.db.sequelize.query(
+                `WITH ${runPieceSql(`${RUN_SCOPE} AND s.dive IS NOT DISTINCT FROM :dive AND s.line IS NOT DISTINCT FROM :line`, 'TRUE')}
+                 SELECT id FROM piece ORDER BY start_frame NULLS LAST, id LIMIT 500`,
+                { replacements: { projectId: run.projectId, modelKey: run.modelKey, dive, line }, type: QueryTypes.SELECT }
+            );
+
+            if (!ids.length) return [];
+
+            const { jobs } = await this.listJobs({ ids: ids.map((row) => row.id), limit: ids.length, offset: 0 });
+            const rank = new Map(ids.map((row, index) => [row.id, index]));
+            return jobs.sort((a, b) => rank.get(a.id) - rank.get(b.id));
         } catch (error) {
             logger.error('Error::' + error);
             throw error;
@@ -4660,3 +5375,5 @@ module.exports = new GpuRepository();
 /* The sort whitelist travels with the repository that applies it, so the
    service validates against the same list rather than a second copy of it. */
 module.exports.JOB_SORT_COLUMNS = JOB_SORT_COLUMNS;
+module.exports.BATCH_SORT_COLUMNS = BATCH_SORT_COLUMNS;
+module.exports.RUN_SORT_COLUMNS = RUN_SORT_COLUMNS;

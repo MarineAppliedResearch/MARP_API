@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Test reports</title>
+  <!-- #408: every table and figure in MARE and CDFW's MPA reports, regenerated from MARP's records.
+       Every query is in the address, so a report can be run again or sent to someone. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link href="/shared/vendor/tabulator/tabulator_midnight.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
+  <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
+  <script src="/shared/vendor/chart.js/chart.umd.js"></script>
+  <link rel="stylesheet" href="/shared/vendor/leaflet/leaflet.css">
+  <script src="/shared/vendor/leaflet/leaflet.js"></script>
+  <script src="/apps/dashboard/report-builder.js"></script>
+  <script src="/apps/dashboard/report-visuals.js"></script>
+  <link rel="stylesheet" href="/apps/dashboard/report-cards.css">
+  <style>
+    @media (max-width: 759px) {
+      /* One row: the reports button, the title, then Dashboard and the account. */
+      .topbar { flex-wrap: nowrap; }
+      .topbar .tools { display: flex; gap: 8px; width: auto; margin-left: auto; flex: none; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+      .topbar .tools .lbl { display: none; }
+    }
+    .pad { padding: 16px; }
+    .mb-3 { margin-bottom: 14px; }
+    .small { font-size: 12px; }
+    .muted { color: var(--muted); }
+    .lab { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+    .lab i { color: var(--faint); cursor: help; }
+    .msg { padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid var(--hairline-2); background: var(--card-flat); font-size: 12.5px; margin-bottom: 14px; }
+    .msg.err { border-color: color-mix(in srgb, var(--red-400) 45%, transparent); color: var(--red-400); }
+    .msg.warn { border-color: color-mix(in srgb, var(--amber-300) 45%, transparent); color: var(--amber-300); }
+    /* The rail: reports in sections, and what MARP cannot make at the end. */
+    /* Wider than the shared rail, on a desktop only: on a phone the rail is a sheet. */
+    @media (min-width: 760px) { .app { grid-template-columns: 236px minmax(0, 1fr); } }
+    .rail { overflow-y: auto; }
+    .rail-nav a { grid-template-columns: 22px 1fr; align-items: center; padding: 6px 10px; }
+    .rail-nav .num { font-size: 13px; color: var(--muted); }
+    .rail-nav a[aria-current] .num { color: var(--cyan-300); }
+    .rail .rail-sec.sub { margin-top: 10px; }
+    .nope { padding: 2px 18px; font-size: 11.5px; color: var(--faint); cursor: help; }
+    .nope i { margin-right: 6px; }
+    /* The query. */
+    .query { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 2fr) minmax(0, 4fr); gap: 16px; }
+    @media (max-width: 1000px) { .query { grid-template-columns: 1fr; } }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .presets .btn.on { border-color: var(--cyan-400); color: var(--cyan-300); }
+    .cruises { border: 1px solid var(--hairline-2); border-radius: var(--r-sm); max-height: 236px; overflow: auto; padding: 4px 0; }
+    .cruises label { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; align-items: center; padding: 3px 10px; font-size: 12.5px; cursor: pointer; }
+    .cruises label:hover { background: var(--card-flat); }
+    .cruises .yr { color: var(--faint); font-size: 11px; }
+    .cruises .yr i { color: var(--green-400); }
+    .cruise-hd { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+    .cruise-hd .inp { flex: 1; }
+    .linkbtn { background: none; border: 0; padding: 0; color: var(--cyan-300); font: inherit; font-size: 12px; cursor: pointer; }
+    .stack > * + * { margin-top: 10px; }
+    .opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; align-content: start; }
+    .opts .wide { grid-column: span 2; }
+    .sel, .inp { width: 100%; }
+    .seg button { white-space: nowrap; }
+    .run { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .result-hd { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+    .result-hd .facts { color: var(--muted); font-size: 12px; }
+    .result-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .result-tools .seg button { padding: 5px 11px; }
+    .pin-done { font-size: 12px; color: var(--cyan-300); }
+    .subhead { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-weight: 500; }
+    .tabulator .linkcell { color: var(--cyan-300); cursor: pointer; }
+    /* Table or figure for a written report: picked fields, then black ink on white to paste into Word. */
+    #paper { margin-bottom: 18px; }
+    .rb-types { margin-bottom: 12px; flex-wrap: wrap; }
+    .rb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; align-items: end; margin-bottom: 10px; }
+    .rb-f { display: block; margin: 0; }
+    .rb-f select[multiple] { height: auto; }
+    .rb-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 32px; }
+    .rb-chk { font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+    .rb-cols { margin-bottom: 10px; font-size: 12.5px; }
+    .rb-cols summary { cursor: pointer; color: var(--cyan-300); margin-bottom: 6px; }
+    .rb-cols table { border-collapse: collapse; }
+    .rb-cols td, .rb-cols th { padding: 2px 6px; text-align: left; font-weight: 500; color: var(--muted); }
+    .rb-cols .inp, .rb-cols .sel { min-width: 0; padding: 2px 6px; height: 26px; }
+    .rb-cols td:nth-child(2) .inp { width: 220px; } .rb-cols td:nth-child(3) .sel { width: 88px; } .rb-cols td:nth-child(4) .inp { width: 64px; }
+    .rb-series { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; }
+    .rb-sw { display: inline-flex; gap: 6px; align-items: center; }
+    .rb-sw input[type=color] { width: 28px; height: 26px; padding: 0; border: 1px solid var(--hairline-2); background: none; border-radius: 4px; cursor: pointer; }
+    .rb-sw .inp { width: 170px; height: 26px; padding: 2px 6px; }
+    .paper-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .paper { background: #fff; color: #000; padding: 24px 28px; border-radius: 4px; overflow-x: auto; }
+    .paper [contenteditable] { outline: none; }
+    .paper [contenteditable]:focus { background: #fff8d6; }
+    .rawdata > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+    /* The query folds away on a phone, where it is taller than the screen; a desktop always shows it. */
+    .qfold > summary, .rb-fold > summary { display: none; }
+    @media (max-width: 759px) {
+      .rb-fold { margin-bottom: 12px; }
+      .rb-fold[open] .rb-ctl { margin-top: 12px; }
+      .qfold > summary, .rb-fold > summary { display: flex; gap: 8px; align-items: center; cursor: pointer; list-style: none; padding: 10px 12px;
+        border: 1px solid var(--hairline-2); border-radius: var(--r-sm); font-size: 13px; color: var(--text); }
+      .qfold > summary::-webkit-details-marker, .rb-fold > summary::-webkit-details-marker { display: none; }
+      .qfold > summary::after, .rb-fold > summary::after { content: '\F282'; font-family: bootstrap-icons; margin-left: auto; color: var(--muted); }
+      .qfold[open] > summary { margin-bottom: 12px; }
+      .qfold[open] > summary::after, .rb-fold[open] > summary::after { content: '\F286'; }
+    }
+    /* A phone: one column of options, buttons big enough for a thumb, and figures scaled to fit. */
+    @media (max-width: 759px) {
+      .pad { padding: 12px; }
+      .cruises { max-height: 190px; }
+      .cruises label { padding: 7px 10px; }
+      .opts { grid-template-columns: minmax(0, 1fr); }
+      .opts .wide { grid-column: auto; }
+      .opts .seg { display: flex; width: 100%; flex-wrap: nowrap; }
+      .opts .seg button { flex: 1 1 0; justify-content: center; text-align: center; white-space: normal; padding: 9px 6px; }
+      .run .btn.primary { flex: 1; justify-content: center; min-height: 44px; }
+      .presets .btn { white-space: normal; text-align: left; }
+      .rb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rb-cols { overflow-x: auto; }
+      .rb-sw .inp { width: 130px; }
+      .paper { padding: 12px; }
+      .paper svg { max-width: 100%; height: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
+      <nav id="rail" aria-label="Reports"></nav>
+      <div class="rail-foot"><a href="/apps/dashboard/report-board.html"><i class="bi bi-pin-angle"></i> Pinned reports</a><br><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <button class="btn icon railtoggle" type="button" id="railBtn" aria-label="Reports"><i class="bi bi-list"></i></button>
+        <div class="heading"><h1 id="pageTitle">Test reports</h1><div class="sub" id="pageSub"></div></div>
+        <div class="tools">
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="lbl"> Dashboard</span></a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="content">
+        <div class="msg err" id="error" hidden></div>
+        <section class="panel pad mb-3">
+          <div class="presets" id="presets"></div>
+          <details class="qfold" id="qfold" open><summary><i class="bi bi-sliders"></i> Cruises and options <span class="muted" id="foldNote"></span></summary>
+          <div class="query">
+            <div>
+              <div class="cruise-hd">
+                <input class="inp" id="cruiseFilter" placeholder="Find a cruise" aria-label="Find a cruise">
+                <span class="muted small" id="pickedCount"></span>
+                <button class="linkbtn" type="button" id="clearCruises">Clear</button>
+              </div>
+              <div class="cruises" id="cruises"></div>
+            </div>
+            <div class="stack">
+              <div><label class="lab" for="g0">Group by</label><select class="sel" id="g0"></select></div>
+              <div><label class="lab" for="g1">Then by</label><select class="sel" id="g1"></select></div>
+              <div><label class="lab" for="g2">Then by</label><select class="sel" id="g2"></select></div>
+            </div>
+            <div class="opts" id="opts"></div>
+          </div>
+          </details>
+          <div class="run">
+            <button class="btn primary" type="button" id="runBtn"><i class="bi bi-play-fill"></i> Run</button>
+            <span class="muted small" id="runNote"></span>
+          </div>
+        </section>
+        <section class="panel pad" id="result" hidden>
+          <div class="result-hd mb-3">
+            <div><h2 id="resultTitle" style="font-size:14.5px;margin:0"></h2><div class="facts" id="resultFacts"></div></div>
+            <div class="result-tools">
+              <div class="seg" id="modeSeg" role="group" aria-label="How it is drawn">
+                <button type="button" data-mode="marp" title="MARP's own colours, with values on hover"><i class="bi bi-speedometer2"></i> Dashboard</button>
+                <button type="button" data-mode="paper" title="Black on white, to copy into a written report"><i class="bi bi-file-earmark-text"></i> For a report</button>
+              </div>
+              <button class="btn sm" type="button" id="pinBtn" title="Put this on the shared Pinned reports dashboard"><i class="bi bi-pin-angle"></i> Pin</button>
+              <button class="btn sm" type="button" id="csvBtn"><i class="bi bi-download"></i> CSV</button>
+              <button class="btn sm" type="button" id="linkBtn" title="Copy a link that runs this query again"><i class="bi bi-link-45deg"></i> Link</button>
+              <span class="pin-done" id="pinDone" hidden></span>
+            </div>
+          </div>
+          <div id="notes"></div>
+          <div id="paper"></div>
+          <div id="visual"></div>
+          <details class="rawdata" open><summary>The rows</summary><div id="table"></div></details>
+        </section>
+      </main>
+    </div>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <script>
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  // mode: the builder's table or figure as a dashboard component ('marp') or for a written report ('paper').
+  const state = { cat: null, report: 'headline', picked: new Set(), preset: null, view: null, last: null, charts: [], grid: null, map: null, opts: {},
+    mode: localStorage.getItem('marp.reports.mode') === 'paper' ? 'paper' : 'marp' };
+  const DEFAULTS = { sites: '', pool: 'false', type: 'Fish', level: 'taxon', unit: 'transect', source: 'reviewed', sideBy: 'recorded', status: 'all', value: 'lines', minDensity: 0, c: 0.01, bin: 10, taxon: '', line: '', l50: '', a: '', b: '' };
+
+  async function api(path, json, method) {
+    const init = { credentials: 'same-origin' };
+    if (json !== undefined) Object.assign(init, { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
+    const r = await fetch(`/api/v2/reports${path}`, init);
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Sign in first (the button at the top right).');
+    if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
+    return body;
+  }
+  function showError(e) { $('error').textContent = e ? (e.message || String(e)) : ''; $('error').hidden = !e; }
+  const report = () => state.cat.reports.find((r) => r.key === state.report);
+
+  // ================================================================ the rail
+  function drawRail() {
+    const sections = [...new Set(state.cat.reports.map((r) => r.section))];
+    $('rail').innerHTML = sections.map((s, i) => `<div class="rail-sec${i ? ' sub' : ''}">${esc(s)}</div><div class="rail-nav">${
+      state.cat.reports.filter((r) => r.section === s).map((r) => `<a href="#" data-r="${r.key}" title="${esc(r.about)}" ${r.key === state.report ? 'aria-current="page"' : ''}>
+        <span class="num"><i class="bi ${r.icon}"></i></span><span>${esc(r.title)}</span></a>`).join('')}</div>`).join('')
+      + `<div class="rail-sec sub">Not from MARP's data</div>${state.cat.notPossible.map((n) => `<div class="nope" title="${esc(n.why)}"><i class="bi bi-slash-circle"></i>${esc(n.title)}</div>`).join('')}`;
+    $('rail').querySelectorAll('a[data-r]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); pickReport(a.dataset.r); }));
+  }
+
+  // ================================================================ the query
+  const OPTS = {
+    status: () => seg('status', 'Sites', [['all', 'All'], ['MPA', 'MPA'], ['Reference', 'Reference']], 'MPA or reference, as chosen beside it.'),
+    sites: () => inp('sites', 'Only these sites', 'text', '', 'Site codes, comma-separated (PSG1, PSG2); a minus leaves one out (-AI1, -AI3). Empty: every site.'),
+    sideBy: () => seg('sideBy', 'MPA or reference from', [['recorded', 'Site table'], ['track', 'Track']], 'The site table\'s designation, or whether the line lies inside an MPA boundary. Many older sites have no designation; the track always answers.'),
+    type: () => seg('type', 'Records', [['Fish', 'Fish'], ['Invert', 'Invertebrates']]),
+    level: () => seg('level', 'Count by', [['taxon', 'Taxon'], ['group', 'Group']], 'Group: the species list\'s report group (Rockfish - Demersal, Sea Stars…).'),
+    source: () => seg('source', 'Records from', [['people', 'People'], ['reviewed', '+ reviewed models'], ['all', 'Everything']], 'Model records count once a reviewer marked them reviewed or corrected; Everything adds unchecked ones too.'),
+    unit: () => sel('unit', 'Unit', [['transect', 'Transects (100 m² fish, 30 m² inverts)'], ['seg10', '10 m segments'], ['seg20', '20 m segments'], ['line', 'Whole lines']], 'Fish transects: 25 m² subunits at least half hard or mixed, four in a row, then a spacer.'),
+    value: () => sel('value', 'Value', [['lines', 'Lines'], ['km', 'Km'], ['transects', 'Fish transects'], ['ha', 'Hectares']]),
+    minDensity: () => inp('minDensity', 'Minimum density (per 100 m²)', 'number', '0.01', 'The Channel Islands reports listed taxa at 0.05 or more.'),
+    c: () => inp('c', 'Constant c in ln((MPA+c)/(ref+c))', 'number', '0.001', 'Keeps a zero from making the ratio infinite.'),
+    bin: () => inp('bin', 'Bin size (m or cm)', 'number', '1'),
+    pool: () => seg('pool', 'MPA and reference', [['false', 'Apart'], ['true', 'Together']], 'Together, as the North Coast report\'s size figures show them.'),
+    l50: () => inp('l50', 'Length at 50% maturity (cm)', 'number', '0.1', 'Leave empty to use the North Coast 2017 report\'s value for the taxon, where it gives one.'),
+    a: () => inp('a', 'a (W = a·L^b)', 'number', 'any', 'Grams and centimetres; FishBase lists a and b per species.'),
+    b: () => inp('b', 'b', 'number', 'any'),
+    taxon: () => `<div class="wide"><label class="lab" for="o_taxon">Taxon${tip(state.report === 'trend' ? 'One, or several separated by commas (a panel each). Empty: the six commonest.' : 'Empty: the commonest.')}</label>
+      <input class="inp" id="o_taxon" list="taxaList" value="${esc(state.opts.taxon)}" placeholder="The commonest"><datalist id="taxaList">${
+      (state.last?.taxa || []).map((t) => `<option value="${esc(t)}">`).join('')}</datalist></div>`,
+    line: () => `<div class="wide"><label class="lab" for="o_line">Line</label><select class="sel" id="o_line"><option value="">The first</option>${
+      (state.last?.lines || []).map((l) => `<option value="${l.id}" ${String(l.id) === String(state.opts.line) ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}</select></div>`,
+  };
+  const tip = (t) => (t ? ` <i class="bi bi-info-circle" title="${esc(t)}"></i>` : '');
+  const seg = (k, label, opts, t) => `<div><span class="lab">${label}${tip(t)}</span><div class="seg" data-opt="${k}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(state.opts[k]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  const sel = (k, label, opts, t) => `<div><label class="lab" for="o_${k}">${label}${tip(t)}</label><select class="sel" id="o_${k}" data-opt="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(state.opts[k]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+  const inp = (k, label, type, step, t) => `<div><label class="lab" for="o_${k}">${label}${tip(t)}</label><input class="inp" id="o_${k}" data-opt="${k}" type="${type}" step="${step}" value="${esc(state.opts[k])}"></div>`;
+
+  function drawOpts() {
+    const r = report();
+    const keys = ['status', 'sites', ...r.params.filter((k) => k !== 'status')];
+    $('opts').innerHTML = keys.map((k) => OPTS[k]?.() || '').join('');
+    $('opts').querySelectorAll('.seg').forEach((s) => s.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      state.opts[s.dataset.opt] = b.dataset.v; s.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); changed();
+    }));
+    $('opts').querySelectorAll('select[data-opt], input[data-opt]').forEach((el) => el.addEventListener('change', () => { state.opts[el.dataset.opt] = el.value; changed(); }));
+    const t = $('o_taxon'); if (t) t.addEventListener('change', () => { state.opts.taxon = t.value; run(); });
+    const l = $('o_line'); if (l) l.addEventListener('change', () => { state.opts.line = l.value; run(); });
+  }
+  function changed() { state.preset = null; drawPresets(); }
+  function drawPresets() {
+    const r = report();
+    $('pageTitle').textContent = r.title;
+    $('pageSub').textContent = r.about;
+    $('presets').innerHTML = r.presets.map((p, i) => `<button type="button" class="btn sm ${state.preset === p.name ? 'on' : ''}" data-i="${i}" title="Rerun it"><i class="bi bi-file-earmark-text"></i> ${esc(p.name)}</button>`).join('')
+      || '<span class="muted small">Pick cruises and run.</span>';
+    $('presets').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => usePreset(r.presets[Number(b.dataset.i)])));
+  }
+  function drawCruises() {
+    const f = $('cruiseFilter').value.trim().toLowerCase();
+    const list = state.cat.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || state.picked.has(p.id))
+      .sort((a, b) => Number(state.picked.has(b.id)) - Number(state.picked.has(a.id)));
+    $('cruises').innerHTML = list.map((p) => `<label><input type="checkbox" value="${p.id}" ${state.picked.has(p.id) ? 'checked' : ''}>
+        <span>${esc(p.name)}</span><span class="yr">${esc(String(p.first).slice(0, 4))} · ${p.lines} lines</span></label>`).join('') || '<div class="muted small pad">No cruise matches.</div>';
+    $('cruises').querySelectorAll('input').forEach((c) => c.addEventListener('change', () => {
+      const id = Number(c.value); if (c.checked) state.picked.add(id); else state.picked.delete(id);
+      changed(); $('pickedCount').textContent = `${state.picked.size} picked`; $('foldNote').textContent = `· ${state.picked.size} cruises`;
+    }));
+    $('pickedCount').textContent = `${state.picked.size} picked`;
+    $('foldNote').textContent = `· ${state.picked.size} cruises`;
+  }
+  function drawGroups(groupBy = []) {
+    const opts = (v) => `<option value="">—</option>${state.cat.groups.map((g) => `<option value="${g.key}" ${g.key === v ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}`;
+    ['g0', 'g1', 'g2'].forEach((id, i) => { $(id).innerHTML = opts(groupBy[i]); });
+  }
+  const groupBy = () => ['g0', 'g1', 'g2'].map((id) => $(id).value).filter(Boolean);
+
+  // On a phone the rail is a sheet over the page; picking a report closes it.
+  function rail(open) { document.body.dataset.rail = open ? 'open' : 'closed'; $('scrim').hidden = !open; }
+  $('railBtn').addEventListener('click', () => rail(document.body.dataset.rail !== 'open'));
+  $('scrim').addEventListener('click', () => rail(false));
+  const phone = matchMedia('(max-width: 759px)');
+  // Folded on a phone so the result is in reach; a desktop has no fold, so it is kept open there.
+  const fold = () => { $('qfold').open = !phone.matches; if (!phone.matches) document.querySelectorAll('.rb-fold').forEach((d) => { d.open = true; }); };
+  fold(); phone.addEventListener('change', fold);
+
+  function pickReport(key) {
+    rail(false);
+    state.report = key; state.preset = null; state.view = null; state.last = null;
+    drawRail(); drawPresets(); drawOpts(); $('result').hidden = true;
+    const r = report(); if (r.presets[0] && !state.picked.size) usePreset(r.presets[0]);
+  }
+  function usePreset(p) {
+    const byName = new Map(state.cat.projects.map((x) => [x.name, x.id]));
+    const missing = p.projects.filter((n) => !byName.has(n));
+    state.picked = new Set(p.projects.map((n) => byName.get(n)).filter(Boolean));
+    state.opts = { ...DEFAULTS, ...Object.fromEntries(Object.keys(DEFAULTS).filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) };
+    state.preset = p.name; state.view = p.view ? { ...p.view, report: state.report } : null; state.last = null;
+    $('cruiseFilter').value = '';
+    drawGroups(p.groupBy); drawCruises(); drawPresets(); drawOpts();
+    if (!state.picked.size) { showError(new Error(`Not in this database: ${missing.join(', ')}.`)); return; }
+    run();
+  }
+
+  // ================================================================ running it
+  function body() {
+    const r = report();
+    const b = { projects: [...state.picked], groupBy: groupBy(), status: state.opts.status, sites: state.opts.sites };
+    for (const k of r.params) if (state.opts[k] !== '' && state.opts[k] !== undefined) b[k] = state.opts[k];
+    return b;
+  }
+  // The query and the table or figure made from it, in the address: a link redraws both.
+  function writeUrl() {
+    const b = body();
+    const u = new URLSearchParams({ report: state.report, projects: b.projects.join(','), groupBy: b.groupBy.join(',') });
+    for (const [k, v] of Object.entries(b)) if (!['projects', 'groupBy'].includes(k)) u.set(k, v);
+    if (state.preset) u.set('preset', state.preset);
+    if (state.view) u.set('view', JSON.stringify(state.view));
+    history.replaceState(null, '', `?${u}`);
+  }
+  async function run() {
+    showError(null);
+    const b = body();
+    writeUrl();
+    $('runBtn').disabled = true; $('runNote').textContent = 'Running…';
+    // Only the latest query is drawn: an older one answering late is dropped.
+    const seq = (state.seq = (state.seq || 0) + 1);
+    try {
+      const out = await api(`/${state.report}`, b);
+      if (seq !== state.seq) return;
+      state.last = out;
+      if (out.taxon && !state.opts.taxon) state.opts.taxon = '';
+      if (out.line) state.opts.line = String(out.line);
+      draw(out); drawOpts();
+      drawBuilder(out);
+      $('runNote').textContent = '';
+    } catch (e) { if (seq === state.seq) { showError(e); $('runNote').textContent = ''; } } finally { if (seq === state.seq) $('runBtn').disabled = false; }
+  }
+  const fmt = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 3 }) : v);
+
+  function draw(out) {
+    $('result').hidden = false;
+    const names = new Map(state.cat.projects.map((x) => [x.id, x.name]));
+    const cruises = out.query.projects.map((id) => names.get(id)).filter(Boolean);
+    const shown = out.taxon ? ` — ${out.taxon}` : '';
+    $('resultTitle').textContent = (state.preset || `${report().title}: ${cruises.length > 3 ? `${cruises.length} cruises` : cruises.join(', ')}`) + shown;
+    const src = { people: "people's records", reviewed: "people's records and reviewed model records", all: 'every record' }[out.query.source];
+    $('resultFacts').textContent = [`${out.rows.length} rows`, `${out.seconds} s`, out.query.status !== 'all' ? `${out.query.status} sites only` : null,
+      report().params.includes('source') ? src : null, ...(out.facts || [])].filter(Boolean).join(' · ');
+    $('notes').innerHTML = (out.notes || []).map((n) => `<div class="msg warn">${esc(n)}</div>`).join('');
+    for (const c of state.charts) c.destroy();
+    state.charts = [];
+    if (state.map) { state.map.remove(); state.map = null; }
+    $('visual').innerHTML = '';
+    // The line profile and the map have no table or figure of the builder's kinds; they are drawn here.
+    if (out.chart?.type === 'profile') { const c = ReportVisuals.profile($('visual'), out, openLink); if (c) state.charts.push(c); }
+    if (out.map) state.map = ReportVisuals.map($('visual'), out, openLink);
+    if (state.grid) { state.grid.destroy(); state.grid = null; }
+    $('table').innerHTML = '';
+    if (out.columns.length) {
+      state.grid = new Tabulator($('table'), {
+        data: out.rows, layout: 'fitDataStretch', maxHeight: '62vh', placeholder: 'Nothing matches.',
+        columns: out.columns.map((c) => ({ title: c.label, field: c.key, headerTooltip: c.tip || c.label, hozAlign: c.num ? 'right' : 'left',
+          sorter: c.num ? 'number' : 'string',
+          formatter: c.link ? (cell) => `<span class="linkcell">${c.link === 'video' ? '<i class="bi bi-play-btn"></i> Video' : '<i class="bi bi-activity"></i> Profile'}</span>` : (cell) => esc(c.plain ? String(cell.getValue() ?? '') : fmt(cell.getValue())),
+          cellClick: c.link ? (e, cell) => openLink(c.link, cell.getValue()) : undefined })),
+      });
+    }
+  }
+  // The table or figure: kept while cruises and options change, started afresh for a new report.
+  function drawBuilder(out) {
+    if (!out.columns.length && !out.chart?.tree) { $('paper').innerHTML = ''; return; }
+    if (!state.view || state.view.report !== state.report) state.view = ReportBuilder.defaultView(out, state.report);
+    const name = (state.preset || report().title).replace(/[^\w]+/g, '-').toLowerCase();
+    writeUrl();
+    ReportBuilder.render($('paper'), out, state.view, () => writeUrl(), name, state.mode);
+  }
+  function openLink(kind, v) {
+    if (kind === 'video') window.open('/apps/marp-mosaic-review/inspect.html#' + encodeURIComponent(JSON.stringify({ type: 'show', observationId: v, filters: {} })), 'marp-mosaic-video');
+    if (kind === 'alongLine') { state.report = 'alongLine'; state.preset = null; state.opts.line = String(v); drawRail(); drawPresets(); drawOpts(); run(); }
+  }
+
+  // ================================================================ out of the page
+  $('csvBtn').addEventListener('click', () => {
+    const out = state.last; if (!out || !out.columns.length) return;
+    const cell = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const csv = [out.columns.map((c) => cell(c.label)).join(','), ...out.rows.map((r) => out.columns.map((c) => cell(r[c.key])).join(','))].join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `${(state.preset || report().title).replace(/[^\w]+/g, '-').toLowerCase()}.csv`;
+    a.click(); URL.revokeObjectURL(a.href);
+  });
+  $('linkBtn').addEventListener('click', async () => { await navigator.clipboard.writeText(location.href); $('linkBtn').innerHTML = '<i class="bi bi-check2"></i> Copied'; setTimeout(() => { $('linkBtn').innerHTML = '<i class="bi bi-link-45deg"></i> Link'; }, 1500); });
+  $('runBtn').addEventListener('click', run);
+  // Dashboard or written-report drawing; the choice is remembered on this browser.
+  const drawMode = () => $('modeSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
+  drawMode();
+  $('modeSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || b.dataset.mode === state.mode) return;
+    state.mode = b.dataset.mode; localStorage.setItem('marp.reports.mode', state.mode); drawMode();
+    if (state.last) drawBuilder(state.last);
+  });
+  // Pinning keeps the query and the drawing for the shared dashboard, which runs it again each visit.
+  $('pinBtn').addEventListener('click', async () => {
+    const out = state.last; if (!out) return;
+    const title = window.prompt('Title on the dashboard', $('resultTitle').textContent); if (title === null) return;
+    try {
+      const r = await fetch('/api/v2/report-pins', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, report: state.report, query: body(), view: state.view, preset: state.preset, wide: !!out.map || out.chart?.type === 'profile' || (out.columns.length > 6 && state.view?.type === 'table') }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.error?.message || `The server answered ${r.status}.`);
+      $('pinDone').innerHTML = '<i class="bi bi-check2"></i> Pinned · <a href="/apps/dashboard/report-board.html">open</a>'; $('pinDone').hidden = false;
+      setTimeout(() => { $('pinDone').hidden = true; }, 6000);
+    } catch (e) { showError(e); }
+  });
+  $('cruiseFilter').addEventListener('input', drawCruises);
+  $('clearCruises').addEventListener('click', () => { state.picked.clear(); changed(); drawCruises(); });
+  ['g0', 'g1', 'g2'].forEach((id) => $(id).addEventListener('change', changed));
+
+  (async () => {
+    try {
+      state.cat = await api('');
+      const u = new URLSearchParams(location.search);
+      if (u.get('report') && state.cat.reports.some((r) => r.key === u.get('report'))) state.report = u.get('report');
+      state.picked = new Set((u.get('projects') || '').split(',').map(Number).filter(Boolean));
+      state.opts = { ...DEFAULTS };
+      for (const k of Object.keys(DEFAULTS)) if (u.has(k)) state.opts[k] = u.get(k);
+      state.preset = u.get('preset');
+      try { state.view = u.get('view') ? JSON.parse(u.get('view')) : null; } catch { state.view = null; }
+      drawRail(); drawPresets(); drawGroups((u.get('groupBy') || '').split(',').filter(Boolean)); drawCruises(); drawOpts();
+      if (state.picked.size) run(); else if (report().presets[0]) usePreset(report().presets[0]);
+    } catch (e) { showError(e); }
+  })();
+  </script>
+</body>
+</html>

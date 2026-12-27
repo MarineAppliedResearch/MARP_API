@@ -2195,6 +2195,20 @@ tr[aria-expanded="true"] .exbtn .ico { transform: rotate(90deg); }
 
 tr[aria-expanded="true"] { background: rgba(20, 126, 232, 0.07); }
 .runrow-body > td { padding: 0 !important; background: var(--sunk); }
+
+/* A batch and its pieces (#268). The pieces are job rows drawn under their batch, set in
+   a little and on the sunk ground an opened row's detail uses. */
+.tbl tbody tr.batchrow { cursor: pointer; }
+.tbl tbody tr[data-piece-of]:not(.runrow-body) > td { background: var(--sunk); }
+.tbl tbody tr[data-piece-of] > td.jname { padding-left: 30px; }
+.tbl td.chk .exbtn { margin: 0 auto; }
+.batchstatus { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-width: 0; }
+.batchstatus > .st { align-self: flex-start; }
+.batchline { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.batchcounts { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-size: 10.5px; }
+.batchcounts > span { display: inline-flex; align-items: center; gap: 5px; color: var(--s); }
+.batchcounts .dot { width: 6px; height: 6px; box-shadow: none; }
+.batchframes, .batcheta { color: var(--faint); font-size: 10.5px; }
 .rundetail {
   padding: 20px; display: grid; gap: 20px; border-top: 1px solid var(--hairline);
   /* The detail lives inside a table cell, and `.tbl tbody td` sets nowrap --
@@ -3389,3 +3403,288 @@ td.whb.quiet { color: var(--amber-300); }
 .video-strip i.this { outline: 2px solid var(--white); outline-offset: -2px; z-index: 1; }
 .video-strip-axis { display: flex; justify-content: space-between; margin-top: 3px; color: var(--faint); font-size: 10px; }
 .species-time { margin-top: 12px; }
+
+/* ======================================================= the list standard (#268)
+
+   DESIGN.md, *The list standard*. A row is two lines -- what it is and how it stands,
+   then the one or two numbers that matter -- and everything else opens on tap. Live work
+   comes first and finished work folds away. A list too long to scroll opens downwards
+   instead, with a back trail at the top. */
+
+/* -------- the run drill on Inference: running now, runs, dives, lines, pieces */
+
+.run-drill .panel-hd { gap: 10px; }
+.crumbs {
+  display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1;
+  font-size: 13px; font-weight: 600; color: var(--white); overflow: hidden;
+}
+.crumbs .crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.crumbs a.crumb { color: var(--cyan-300); text-decoration: none; flex-shrink: 2; }
+.crumbs .crumb.root { flex: none; }
+.run-host { padding: 10px 16px 12px; white-space: normal; }
+.run-host .run-body { padding: 0; }
+.crumbs a.crumb:hover { text-decoration: underline; }
+.crumbs .sep { flex: none; color: var(--faint); width: 12px; height: 12px; }
+
+.running-now { padding: 10px 16px 4px; border-bottom: 1px solid var(--hairline); }
+.running-now h3, .fold > summary {
+  margin: 0 0 4px; font-size: 10px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--muted);
+}
+.running-now h3 .count, .fold > summary .count { color: var(--faint); margin-left: 4px; }
+.run-body .none, .running-now .none { margin: 0; padding: 10px 0; font-size: 11.5px; }
+/* A survey's name over the lines being worked on in it. */
+.running-now .nowsurvey { margin: 6px 0 0; font-size: 11.5px; font-weight: 600; color: var(--text); }
+/* One line's running pieces as one bar, cut where they meet. */
+.segbar {
+  --s: var(--cyan-300);
+  display: flex; gap: 2px; flex: 1 1 auto; min-width: 60px; max-width: 280px; height: 6px;
+}
+.segbar .seg {
+  flex: 1 1 0; min-width: 4px; height: 100%; border-radius: 3px; overflow: hidden;
+  background: rgba(1, 6, 14, 0.72); box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.segbar .seg i {
+  display: block; height: 100%;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--s) 62%, transparent), var(--s));
+}
+.run-body { padding: 4px 16px 12px; }
+
+.lrows { display: grid; }
+.lrow {
+  display: grid; gap: 4px; padding: 8px 2px; min-width: 0;
+  border-bottom: 1px solid var(--hairline); color: inherit; text-decoration: none;
+}
+.lrows > .lrow:last-child { border-bottom: 0; }
+.lrow:hover { background: color-mix(in srgb, var(--cyan-300) 5%, transparent); text-decoration: none; }
+.tile:hover, .crumbs .crumb:not(a) { text-decoration: none; }
+.lrow:focus-visible { outline: 2px solid var(--cyan-300); outline-offset: -2px; }
+.lrow .l1, .lrow .l2 {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  white-space: nowrap; overflow: hidden;
+}
+.lrow .l1 .t { color: var(--white); font-weight: 600; font-size: 12.5px; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.lrow .l1 .m { color: var(--muted); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lrow .l2 { font-size: 11px; color: var(--text); font-variant-numeric: tabular-nums; }
+.lrow .l2 .bar { flex: 1 1 auto; width: auto; min-width: 60px; max-width: 280px; }
+.lrow .l2 .n { flex: none; }
+.lrow .l2 .n.bad { color: var(--red-400); }
+.lrow .l2 .n.desk { color: var(--muted); }
+.lrow .dot { flex: none; }
+
+.fold { margin-top: 8px; border-top: 1px solid var(--hairline); padding-top: 8px; }
+.fold > summary { cursor: pointer; list-style: none; padding: 6px 0; display: flex; align-items: center; gap: 6px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: "\25B8"; color: var(--cyan-300); font-size: 11px; }
+.fold[open] > summary::before { content: "\25BE"; }
+.fold > .panel-ft { padding: 8px 0 0; border-top: 0; background: none; }
+
+.runfacts {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+  padding: 10px 0 12px; border-bottom: 1px solid var(--hairline); margin-bottom: 10px;
+}
+.runfacts > .bar { flex: 1 1 100%; width: 100%; max-width: none; }
+.runfacts .fact { display: grid; gap: 1px; font-variant-numeric: tabular-nums; }
+.runfacts .fact small { font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.runfacts .fact b { font-size: 15px; color: var(--white); font-weight: 650; }
+.runfacts .fact[data-state="failed"] b { color: var(--s); }
+
+/* A dive as a tile. Sixty fit a phone screen: eight across, eight down. */
+.tiles {
+  display: grid; gap: 5px; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+}
+.tile {
+  position: relative; display: grid; place-items: center; height: 36px; overflow: hidden;
+  border-radius: var(--r-sm); text-decoration: none; color: var(--white);
+  background: color-mix(in srgb, var(--s) 22%, var(--sunk));
+  border: 1px solid color-mix(in srgb, var(--s) 55%, transparent);
+  font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.tile b { position: relative; z-index: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.tile i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--s); }
+.tile[data-state="queued"] { color: var(--text); background: var(--sunk); }
+.tile[data-state="cancelled"] { color: var(--faint); background: var(--sunk); }
+.tile[data-state="running"] { box-shadow: 0 0 0 1px var(--s), 0 0 10px color-mix(in srgb, var(--s) 45%, transparent); }
+.tile:hover { filter: brightness(1.2); }
+.tile:focus-visible { outline: 2px solid var(--cyan-300); outline-offset: 2px; }
+.tilekey { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 10px; font-size: 11px; color: var(--text); }
+.tilekey > span { display: inline-flex; align-items: center; gap: 6px; }
+.tilekey .dot { width: 6px; height: 6px; box-shadow: none; }
+
+.run-drill .run-pieces { margin: 0 -16px; width: calc(100% + 32px); }
+
+/* -------- a row's hidden facts, written into its detail when it opens on a phone */
+
+.rowfacts {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px;
+  padding: 12px 13px; border-bottom: 1px solid var(--hairline); font-size: 11.5px;
+}
+.rowfacts dt { color: var(--faint); font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; align-self: center; }
+.rowfacts dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.rowfacts dd .two { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+
+/* -------- phones. Last in this file on purpose: the earlier phone blocks lay rows out as
+   labelled cards, and these override them rather than sit beside them. `!important` only
+   on display and placement, where four generations of per-table card rules otherwise win
+   on specificity -- which is exactly how Training's cells landed on each other. */
+
+@media (max-width: 759px) {
+  /* The top is small: the cards become one thin strip of numbers, the job buttons shrink. */
+  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .stats .stat {
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: "num" "lab" "sub";
+    padding: 6px 8px; row-gap: 0; column-gap: 0; min-width: 0;
+    border-left: 3px solid var(--s); box-shadow: none;
+  }
+  .stats .stat-link { padding-right: 8px; }
+  .stats .stat.span2 { grid-column: auto; }
+  .stats .stat-ico, .stats .stat-go { display: none; }
+  /* The small text stays, smaller: "2,735 pieces" under "70 dives waiting" is what was asked
+     for, and hiding it left the phone a number with no breakdown. */
+  .stats .stat-sub {
+    margin-top: 2px; font-size: 9px; line-height: 1.25; color: var(--faint);
+    flex-wrap: wrap; gap: 0 6px; min-width: 0;
+  }
+  .stats .stat-sub b { font-weight: 600; }
+  .stats .stat-num { font-size: 16px; line-height: 1.2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stats .stat-num .of { font-size: 11px; margin-left: 2px; }
+  /* Two lines of label rather than one cut short: "Running i…" said nothing. */
+  .stats .stat-lab {
+    font-size: 9px; line-height: 1.25; color: var(--muted); overflow: hidden;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  }
+  .topbar .tools .btn { padding: 5px 9px; font-size: 11px; min-height: 0; }
+  .topbar .tools .btn .ico { width: 13px; height: 13px; }
+  /* Sort chips wrap rather than run off the edge. */
+  .jobs-sort-mobile, .activity-sort { flex-wrap: wrap; overflow: visible; row-gap: 5px; }
+  .jobs-sort-mobile > span, .activity-sort > span { position: static; }
+
+  /* The list comes before what summarises it. Inference, Jobs and Models put the donut
+     and its graph under the list; Training and Datasets keep theirs beside the cards, so on
+     a phone they go -- the strip above carries the same counts -- and the list moves above
+     the long setup forms. The Dashboard's short activity list follows its strip. */
+  .grid > .inference-overview, .content > .jobs-overview, .content > .ops-overview { order: 5; }
+  .training-overview, .dataset-overview { display: none !important; }
+  .training-workspace > .training-recent { order: -1; }
+  .content > .dataset-overview-shell { order: -2; }
+  .content > .dataset-saved { order: -1; }
+  .dashboard-panels > #current-activity { order: -1; }
+
+  .run-body { padding: 2px 12px 10px; }
+  .running-now { padding: 8px 12px 2px; }
+  .lrow .l2 .n.desk { display: none; }
+  .tiles { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+  .tile { height: 34px; font-size: 11px; }
+  .runfacts { gap: 4px 14px; }
+  .runfacts .fact b { font-size: 13px; }
+  .run-drill .run-pieces { margin: 0 -12px; width: calc(100% + 24px); }
+
+}
+
+/* ---- every list: two lines a row, from the width where the tables stopped fitting and
+   became cards -- 1050px for Jobs, Inference and Training -- down. Line 1 is what it is and
+   how it stands, line 2 the one or two numbers that matter. Everything else is in the
+   detail the row opens. */
+@media (max-width: 1050px) {
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table),
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody {
+    display: block !important; width: 100%; min-width: 0;
+  }
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) thead,
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) colgroup {
+    display: none !important;
+  }
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr:where(:not(.runrow-body):not(.tblmsg)) {
+    display: grid !important; grid-template-columns: 22px minmax(0, 1fr) auto !important; grid-template-rows: none !important;
+    grid-auto-rows: auto; align-items: center; gap: 3px 8px !important; padding: 9px 12px !important;
+    border-bottom: 1px solid var(--hairline);
+  }
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr:where(:not(.runrow-body):not(.tblmsg)) > td {
+    display: none !important; padding: 0; border: 0; min-width: 0; width: auto; white-space: nowrap; overflow: hidden;
+  }
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr > td::before {
+    content: none !important;
+  }
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr.runrow-body {
+    display: block; padding: 0;
+  }
+  :where(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr.runrow-body > td {
+    display: block; width: auto;
+  }
+
+  /* The cells that stay, and where. */
+  :is(.inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers) > tbody > tr > td.ex {
+    display: block !important; grid-area: 1 / 1 !important; align-self: center;
+  }
+  :is(#jobs, .inference-table, .training-table, #runs, #saved-datasets, #workers) > tbody > tr > td.jname,
+  #models > tbody > tr > td.hname {
+    display: block !important; grid-area: 1 / 2 !important;
+  }
+  :is(.training-table, #runs, #saved-datasets, #workers) > tbody > tr > td.jstatus,
+  #models > tbody > tr > td.hstatus {
+    display: block !important; grid-area: 1 / 3 !important; justify-self: end;
+  }
+
+  /* No expander column: Jobs (its tick boxes need a pointer) and the Dashboard preview. */
+  :is(#jobs, .activity-table) > tbody > tr:not(.runrow-body):not(.tblmsg) { grid-template-columns: minmax(0, 1fr) auto !important; }
+  #jobs > tbody > tr > td.jname { grid-area: 1 / 1 !important; }
+  #jobs > tbody > tr > td.jstatus { display: block !important; grid-area: 1 / 2 !important; justify-self: end; }
+  #jobs > tbody > tr > td.jprog { display: block !important; grid-area: 2 / 1 / 2 / -1 !important; }
+  .activity-table > tbody > tr > td:nth-child(1) { display: block !important; grid-area: 1 / 1 !important; }
+  .activity-table > tbody > tr > td:nth-child(3) { display: block !important; grid-area: 1 / 2 !important; justify-self: end; }
+  .activity-table > tbody > tr > td:nth-child(4) { display: block !important; grid-area: 2 / 1 / 2 / -1 !important; }
+  .activity-table > tbody { padding: 0; }
+
+  /* Inference rows: the state and its bar are one cell, so they are line 2 together. */
+  :is(.inference-table, .run-pieces) > tbody > tr:not(.runrow-body):not(.tblmsg) { grid-template-columns: 22px minmax(0, 1fr) !important; }
+  :is(.inference-table, .run-pieces) > tbody > tr > td.jstatus { display: flex !important; grid-area: 2 / 2 !important; align-items: center; gap: 10px; }
+  /* A line's pieces share a name; where each sits in the video is what tells them apart. */
+  .run-pieces > tbody > tr > td.jscope { display: block !important; grid-area: 1 / 2 !important; }
+  .run-pieces > tbody > tr > td.jscope .two > .a { display: none; }
+
+  /* Line 2 on the rest: one number left, one right. */
+  :is(.training-table) > tbody > tr > td.jepochs { display: block !important; grid-area: 2 / 2 !important; }
+  :is(.training-table) > tbody > tr > td.jmap { display: block !important; grid-area: 2 / 3 !important; justify-self: end; }
+  #runs > tbody > tr > td.jprog { display: block !important; grid-area: 2 / 2 !important; }
+  #runs > tbody > tr > td.jmap { display: block !important; grid-area: 2 / 3 !important; justify-self: end; }
+  #saved-datasets > tbody > tr > td:nth-child(5) { display: block !important; grid-area: 2 / 2 !important; }
+  #saved-datasets > tbody > tr > td[data-frames] { display: block !important; grid-area: 2 / 3 !important; justify-self: end; }
+  #models > tbody > tr > td.htask { display: block !important; grid-area: 2 / 2 !important; }
+  #models > tbody > tr > td.hupd { display: block !important; grid-area: 2 / 3 !important; justify-self: end; }
+  #workers > tbody > tr > td.wcpu { display: block !important; grid-area: 2 / 2 !important; }
+  #workers > tbody > tr > td.whb { display: block !important; grid-area: 2 / 3 !important; justify-self: end; }
+
+  /* What a number is, said once beside it, in its column's own word. */
+  .training-table > tbody > tr > td.jepochs::after { content: " epochs"; color: var(--faint); }
+  :is(.training-table, #runs) > tbody > tr > td.jmap::after { content: " mAP"; color: var(--faint); }
+  #saved-datasets > tbody > tr > td:nth-child(5)::after { content: " observations"; color: var(--faint); }
+  #saved-datasets > tbody > tr > td[data-frames]::after { content: " frames"; color: var(--faint); }
+
+  /* Line 1: one line of name, ellipsised; the state as its dot alone. */
+  :is(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr > td :is(.two, .name) {
+    display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: nowrap;
+  }
+  :is(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers) > tbody > tr > td:is(.jname, .hname) :is(.two .b, .tag, .badge, small) { display: none; }
+  :is(#jobs, .inference-table, .run-pieces, .training-table, #runs, #saved-datasets, #models, #workers, .activity-table) > tbody > tr > td :is(.t, .a, a) {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  :is(#jobs, .training-table, #runs, #saved-datasets, #workers, .activity-table) > tbody > tr > td.jstatus :is(.st, .pill),
+  .activity-table > tbody > tr > td:nth-child(3) :is(.st, .pill),
+  #models > tbody > tr > td.hstatus :is(.st, .pill) {
+    font-size: 0; gap: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  }
+  :is(#jobs, .training-table, #runs, #saved-datasets, #workers) > tbody > tr > td.jstatus :is(.two > .b, .batchline, .batchcounts, .prog, .bar),
+  #models > tbody > tr > td.hstatus :not(.st):not(.pill):not(.dot) { display: none; }
+  /* A dataset's pill carries a dot only while its build runs; on a phone every row needs one. */
+  #saved-datasets > tbody > tr > td.jstatus .pill:not(:has(.dot))::before {
+    content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--s);
+  }
+  :is(#jobs, .training-table, #runs, #saved-datasets, #workers, .activity-table) > tbody > tr > td :is(.st, .pill) .dot,
+  #models > tbody > tr > td.hstatus .dot { width: 9px; height: 9px; }
+  :is(#jobs, #runs, .activity-table) > tbody > tr > td:is(.jprog, :nth-child(4)) .two > .b { display: none; }
+  :is(#jobs, #runs, .inference-table, .run-pieces, #workers, .activity-table) > tbody > tr > td .prog { display: flex; align-items: center; gap: 8px; width: 100%; }
+  :is(#jobs, #runs, .inference-table, .run-pieces, #workers, .activity-table) > tbody > tr > td .prog .bar { flex: 1 1 auto; width: auto; min-width: 80px; }
+  :is(#jobs, #runs, .activity-table) > tbody > tr > td:is(.jprog, :nth-child(4)) .two > .a { flex: 1 1 auto; min-width: 0; }
+  :is(.inference-table, .run-pieces) > tbody > tr > td.jstatus .prog { flex: 1 1 auto; }
+  #jobs > tbody > tr > td.jprog .batchstatus, #jobs > tbody > tr > td.jprog .two { flex-direction: row; }
+}

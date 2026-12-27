@@ -24,7 +24,9 @@ test('the menu counts follow MARP without a reload', async (t) => {
 
     /* The Jobs badge reads the jobs that finished in the last 24 hours (#315). */
     if (query.finished_after) {
-      const jobs = Array.from({ length: counts.failed }, (_, i) => ({
+      // Filtered by state as MARP filters it: these are all failed.
+      const n = !query.state || query.state === 'failed' ? counts.failed : 0;
+      const jobs = Array.from({ length: n }, (_, i) => ({
         id: 900 + i, kind: 'inference', state: 'failed', finished_at: new Date().toISOString(),
       }));
       return { jobs, total: jobs.length, limit: 500, offset: 0 };

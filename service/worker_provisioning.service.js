@@ -67,7 +67,9 @@ class WorkerProvisioningService {
 
     async activate(body) {
         const result = await repository.activate({
-            activationCode: requiredString(body.activation_code, 'activation_code', 128),
+            // Optional: a worker joins with no code at all, and an administrator removes one that should
+            // not be there (2026-12-24). A code that is given must still be a valid one.
+            activationCode: body.activation_code ? requiredString(body.activation_code, 'activation_code', 128) : null,
             localId: requiredString(body.local_id, 'local_id', 128),
             name: requiredString(body.name, 'name'),
             platform: requiredString(body.platform, 'platform', 32),

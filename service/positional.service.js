@@ -31,7 +31,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { FFMPEG_PATH } = require('../config/thumbnails');
 const { derive } = require('./positional-derived');
-const { checkDive, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
+const { checkDive, QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
 const { utmToLatLon } = require('../scripts/load-position-data');
 const jellyfinRepository = require('../repository/jellyfin.repository');
@@ -125,7 +125,7 @@ async function saveSetup(projectId, { vehicleId, utmZone }, userId) {
 
 const vehicles = () => q(`SELECT v.id, v.name,
     COALESCE((SELECT json_agg(json_build_object('id', vv.id, 'name', vv.name, 'from', vv.effective_from,
-        'mid', vv.width_midscreen, 'bottom', vv.width_bottomscreen) ORDER BY vv.effective_from NULLS FIRST)
+        'mid', vv.width_midscreen, 'bottom', vv.width_bottomscreen, 'lasers', vv.laser_spacing_m) ORDER BY vv.effective_from NULLS FIRST)
       FROM vehicle_versions vv WHERE vv.vehicle_id = v.id), '[]') AS versions
     FROM vehicles v ORDER BY v.name`);
 
@@ -1425,13 +1425,15 @@ async function labelsAndDistance(did, track) {
 }
 
 const SETTING_NAMES = { outlierLimitM: 'Largest move in a second (m)', smoothWindow: 'Smoothing window (seconds)',
-    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)',
+    maxDistanceM: 'Most a second may move (m)', maxDepthM: 'Deepest a second may be (m)', maxDepthJumpM: 'Most the depth may change in a second (m)',
     ...Object.fromEntries(Object.keys(RANGE_DEFAULTS).map((k) => [k, `${RANGE_NAMES[k.replace(/M(in|ax)$/, '')]}: ${k.endsWith('Min') ? 'lowest' : 'highest'}`])) };
 /** Settings whose number may be 0 or below: the ends of a sensor's range. */
 const RANGE_KEYS = Object.keys(RANGE_DEFAULTS);
+/** QA checks with MARP's own number rather than the manual's: what they say, changed per cruise or dive (2026-12-24). */
+const QA_KEYS = ['maxDepthJumpM'];
 /** Settings that change the processing; the others only change what a check says. */
 const PROCESSING_KEYS = ['outlierLimitM', 'smoothWindow'];
-const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS, ...RANGE_DEFAULTS };
+const DEFAULT_OF = { outlierLimitM: DEFAULTS.outlierLimitM, smoothWindow: DEFAULTS.smoothWindow, ...stagesOf.CHECK_DEFAULTS, maxDepthJumpM: QA_DEFAULTS.maxDepthJumpM, ...RANGE_DEFAULTS };
 
 /**
  * Whether the fixes for one dive changed since its last run: the steps that apply to it now against
@@ -1482,7 +1484,7 @@ async function settingsFor(projectId, did) {
 /** The check numbers one dive is judged by: the manual's, then the cruise's, then the dive's own. */
 function checkLimitsOf(settings, did) {
     const out = {};
-    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...RANGE_KEYS]) {
+    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...QA_KEYS, ...RANGE_KEYS]) {
         const mine = settings.filter((r) => r.key === key && (!r.scope?.diveIds?.length || r.scope.diveIds.includes(did)))
             .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
         if (mine.length) out[key] = mine[mine.length - 1].value;
@@ -1684,7 +1686,7 @@ async function diveSpan(did) {
  * has a clock for it already (an entered or synced one is better than the name). Lines an added
  * forward recording covers are read again. Runs on every processing, so later uploads are found.
  *
- * @returns {Promise<{found: number, added: string[], failed: Array<{name: string, error: string}>, reread: number}>}
+ * @returns {Promise<{found: number, added: string[], retimed: number, failed: Array<{name: string, error: string}>, reread: number}>}
  */
 async function findRecordings(did, userId = null) {
     const d = await diveSpan(did);
@@ -1712,15 +1714,23 @@ async function findRecordings(did, userId = null) {
     const names = [...found.keys()];
     const held = new Set(names.length ? (await q('SELECT lower(video_source) AS name FROM videos WHERE recorded_start IS NOT NULL AND lower(video_source) IN (:names)', { names }))
         .map((r) => r.name) : []);
-    const added = []; const failed = [];
+    const added = []; const failed = []; let retimed = 0;
+    // Annotation saved with a stream link takes its session's video first, so the clocks below time it (#408).
+    try { await videoClock.nameStreamLinks({ diveId: did }); }
+    catch (error) { failed.push({ name: 'stream links', error: error.message }); }
     for (const [key, r] of found) {
-        if (held.has(key)) continue;
+        if (held.has(key)) {
+            // A clock MARP had: annotation naming the recording since, or named another way, is timed by it (#408).
+            try { retimed += await videoClock.retime(r.name); }
+            catch (error) { failed.push({ name: r.name, error: error.message }); }
+            continue;
+        }
         // One recording that cannot be added does not stop the others.
         try { await videoClock.setClock({ videoSource: r.name, start: r.start.toISOString(), source: 'file-name', userId }); added.push(r); }
         catch (error) { failed.push({ name: r.name, error: error.message }); }
     }
     const reread = await rereadUnder(did, added);
-    return { found: found.size, added: added.map((r) => r.name), failed, reread };
+    return { found: found.size, added: added.map((r) => r.name), retimed, failed, reread };
 }
 
 /**
@@ -2153,11 +2163,24 @@ async function qa(did) {
     const constants = version;
     const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m,
         ...Object.fromEntries(sensors.map((c) => [c, s[c]])) }));
-    const lines = (await q(`SELECT label, start_utc, end_utc FROM transects WHERE dive_id = :did AND kind = 'survey' AND start_utc IS NOT NULL ORDER BY start_utc`, { did }))
-        .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc) }));
+    const lines = (await q(`SELECT t.label, t.start_utc, t.end_utc, s.code AS site FROM transects t LEFT JOIN sites s ON s.id = t.site_id
+                            WHERE t.dive_id = :did AND t.kind = 'survey' AND t.start_utc IS NOT NULL ORDER BY t.start_utc`, { did }))
+        .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc), site: l.site ?? null }));
     // The same check numbers as the Process page: the manual's, or the cruise's or dive's own.
     const [pd] = await q('SELECT project_id FROM dives WHERE id = :did', { did });
     const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
+    // Forward-camera video over each line: without it the models and the video reader have nothing to
+    // run on (2026-12-24: two CAMPA 2026-A lines fell in gaps between recordings). Asks the video server.
+    try {
+        for (const l of (await recordingsOfDive(did)).lines) {
+            const pct = Math.round(l.covered * 100);
+            findings.push({ scope: `line ${l.label}`, line: l.label, check: 'video over the line', status: pct >= 100 ? 'ok' : 'warning', data: { coveredPct: pct },
+                message: pct >= 100 ? 'Forward-camera video covers the whole line.' : pct === 0 ? 'No forward-camera video on the video server covers this line.'
+                    : `Forward-camera video covers ${pct}% of this line.` });
+        }
+    } catch (error) {
+        findings.push({ scope: 'dive', check: 'video over the line', status: 'info', message: `The video server could not be asked which lines have video: ${error.message}` });
+    }
     // The cruise's own saved checks (R8a): each expects no rows on the dive.
     findings.push(...await savedChecksOn(pd.project_id, did));
     // The ROV's own logs (2026-12-23): errors it logged during the dive, and seconds its power read 0.
@@ -2218,5 +2241,5 @@ module.exports = {
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
     queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints, fixesChanged,
-    findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare,
+    findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare, linkSessions,
 };

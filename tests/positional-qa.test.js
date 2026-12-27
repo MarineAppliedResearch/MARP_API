@@ -57,6 +57,40 @@ describe('what each check catches', () => {
         expect(find(run((r) => { r[3].depth_m = 701; }), 'dive', 'depth').status).toBe('warning');
         expect(find(run((r) => { r[3].depth_m = 701; }, { maxDepthM: 800 }), 'dive', 'depth').status).toBe('ok');
     });
+    test('a depth above the surface, on any project (2026-12-24)', () => {
+        const f = run((r) => { r[3].depth_m = -2; });
+        expect(find(f, 'dive', 'above the surface')).toMatchObject({ status: 'warning',
+            message: '1 second read a depth above the surface (first at 00:00:03 UTC: -2 m; shallowest -2 m).' });
+        expect(find(run(), 'dive', 'above the surface').status).toBe('ok');
+    });
+    test('a single bad depth reading is a jump either side of it, and the limit is a setting', () => {
+        const f = run((r) => { r[8].depth_m = 30; });
+        expect(find(f, 'dive', 'depth jumps')).toMatchObject({ status: 'warning',
+            message: '2 seconds where the depth changed by more than 5 m from the second before (first at 00:00:08 UTC: 30 m).' });
+        expect(find(run((r) => { r[8].depth_m = 30; }, { maxDepthJumpM: 25 }), 'dive', 'depth jumps').status).toBe('ok');
+    });
+    test('a gap in the record is not a depth jump', () => {
+        expect(find(run((r) => { r.splice(8, 3); r[8].depth_m = 70; for (let i = 9; i < r.length; i++) r[i].depth_m = 70; }), 'dive', 'depth jumps').status).toBe('ok');
+    });
+    test('a second on a line at 0 m, or with no depth', () => {
+        const f = run((r) => { r[7].depth_m = 0; r[9].depth_m = null; });
+        expect(find(f, 'line 940', 'depth on the line')).toMatchObject({ status: 'warning',
+            message: '1 second read a depth of 0 m or above the surface (first at 00:00:07 UTC); 1 second have no depth.' });
+        expect(find(run(), 'line 940', 'depth on the line').status).toBe('ok');
+    });
+    test('a line with no site; a line the caller gave no site for is not judged', () => {
+        const { rows, derived } = dive();
+        const at = (site) => find(checkDive({ rows, derived, lines: [{ label: '940', start: 5, end: 14, site }], version: BEAGLE_2024 }), 'line 940', 'site');
+        expect(at(null)).toMatchObject({ status: 'warning', message: 'The line has no site.' });
+        expect(at('TM1')).toMatchObject({ status: 'ok', message: 'The line is at site TM1.' });
+        expect(at(undefined)).toBeUndefined();
+    });
+    test('a transit filed as a survey line, however the label spells it', () => {
+        const { rows, derived } = dive();
+        const at = (label) => find(checkDive({ rows, derived, lines: [{ label, start: 5, end: 14 }], version: BEAGLE_2024 }), `line ${label}`, 'transit as a survey line');
+        for (const label of ['Transit 2', 'PP07t', 't']) expect(at(label)).toMatchObject({ status: 'warning', message: 'The line is labelled as a transit but is filed as a survey line.' });
+        for (const label of ['940', 'TM1_320', 'Test']) expect(at(label)).toBeUndefined();
+    });
     test('a line with no forward range at all', () => {
         const f = run((r) => { for (const x of r) x.forward_range_m = null; });
         expect(find(f, 'line 940', 'forward range')).toMatchObject({ status: 'warning', message: 'No second on this line has a forward range.' });

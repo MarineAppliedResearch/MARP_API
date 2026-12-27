@@ -251,6 +251,43 @@ class GpuController {
     }
 
     /**
+     * List jobs grouped into batches (#268).
+     *
+     * @async
+     * @param {Object} query - Query-string filters.
+     * @returns {Promise<Object>} `{batches, total, limit, offset}`.
+     */
+    async listBatches(query) {
+        logger.info('Controller: listBatches');
+        return gpuService.listBatches(query);
+    }
+
+    /**
+     * List inference grouped into runs, and other jobs one to a row (#268).
+     *
+     * @async
+     * @param {Object} query - Query-string filters.
+     * @returns {Promise<Object>} `{runs, total, active_total, finished_total, limit, offset}`.
+     */
+    async listRuns(query) {
+        logger.info('Controller: listRuns');
+        return gpuService.listRuns(query);
+    }
+
+    /**
+     * One level of a run's drill-down: its dives, a dive's lines, or a line's pieces (#268).
+     *
+     * @async
+     * @param {string} level - `dives`, `lines` or `pieces`.
+     * @param {Object} query - Query-string parameters.
+     * @returns {Promise<Object>}
+     */
+    async listRunPart(level, query) {
+        logger.info(`Controller: listRunPart ${level}`);
+        return gpuService.listRunPart(level, query);
+    }
+
+    /**
      * Which frames of a video have actually been processed (#257).
      *
      * @async
