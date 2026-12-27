@@ -79,7 +79,7 @@ test('ten pieces of two models on one line read as two rows under their survey',
     const now = document.querySelector('[data-running-now]');
     const rows = [...now.querySelectorAll('.lrow')];
 
-    assert.equal(text(now.querySelector('h3')), 'Running now 10 pieces');
+    assert.equal(text(now.querySelector('h3')), 'Running now 1 line · 10 sections');
     assert.equal(text(now.querySelector('.nowsurvey')), 'CAMPA 2026-B', 'the survey is named');
     assert.equal(rows.length, 2, 'one row per line and model, not one per piece');
 
@@ -92,8 +92,8 @@ test('ten pieces of two models on one line read as two rows under their survey',
     assert.deepEqual(parts(rows[0]), ['48%', '50%', '50%', '62%', '75%']);
 
     // The line's share done across its running pieces, the count, and the machine.
-    assert.equal(words(rows[1].querySelector('.l2')), '16% 5 pieces ABYSS');
-    assert.equal(words(rows[0].querySelector('.l2')), '57% 5 pieces ABYSS');
+    assert.equal(words(rows[1].querySelector('.l2')), '16% 5 sections ABYSS');
+    assert.equal(words(rows[0].querySelector('.l2')), '57% 5 sections ABYSS');
     assert.equal(rows[0].getAttribute('href'), '#run=75%3A247&dive=77&line=940', 'a row opens its line');
   } finally {
     close();
@@ -109,8 +109,8 @@ test('the cards count dives and lines, with the pieces underneath', async () => 
     const card = (state) => document.querySelector(`.inference-stats .stat[data-state="${state}"]`);
     const read = (state) => [card(state).querySelector('.stat-lab'), card(state).querySelector('.stat-num'), card(state).querySelector('.stat-sub')].map(text);
 
-    assert.deepEqual(read('queued'), ['Dives waiting', '72', '369 lines2,750 pieces']);
-    assert.deepEqual(read('running'), ['Lines running', '1', '1 dive10 pieces']);
+    assert.deepEqual(read('queued'), ['Dives waiting', '72', '369 lines2,750 sections']);
+    assert.deepEqual(read('running'), ['Lines running', '1', '1 dive10 sections']);
   } finally {
     close();
   }

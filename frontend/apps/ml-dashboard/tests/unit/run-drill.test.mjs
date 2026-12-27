@@ -242,10 +242,10 @@ test('Inference opens on what is on a GPU, then the runs still going, the finish
     // The one piece on a GPU: where it is, how far, and on what.
     const running = [...drill.querySelectorAll('[data-running-now] .lrow')];
     assert.equal(running.length, 1);
-    assert.equal(text(drill.querySelector('[data-running-now] h3')), 'Running now 1 piece');
+    assert.equal(text(drill.querySelector('[data-running-now] h3')), 'Running now 1 section');
     assert.equal(text(drill.querySelector('[data-running-now] .nowsurvey')), 'CAMPA 2026-B', 'under the survey it is in');
     assert.equal(words(running[0].querySelector('.l1')), 'Dive 8 · Line 30 CAMPA-generic-starfish');
-    assert.match(words(running[0].querySelector('.l2')), /^40% 1 piece/);
+    assert.match(words(running[0].querySelector('.l2')), /^40% 1 section/);
     assert.equal(running[0].getAttribute('href'), '#run=75%3A247&dive=8&line=30', 'it opens its own line');
 
     /* Two runs still going, the running one first although every queued piece is newer:
@@ -254,10 +254,10 @@ test('Inference opens on what is on a GPU, then the runs still going, the finish
     assert.deepEqual(active.map((row) => row.dataset.runRow), ['75:247', '419:244']);
     assert.equal(words(active[0].querySelector('.l1')), 'CAMPA 2026-B CAMPA-generic-starfish');
     assert.equal(active[0].dataset.state, 'running');
-    assert.match(words(active[0].querySelector('.l2')), /^7\/12 dives 88\/144 pieces 663k\/1.1M frames ≈ /);
+    assert.match(words(active[0].querySelector('.l2')), /^7\/12 dives 88\/144 sections 663k\/1.1M frames ≈ /);
     assert.equal(active[0].querySelector('.l2 .bar').getAttribute('aria-valuenow'), '61');
     assert.equal(words(active[1].querySelector('.l1')), 'CAMPA 2026-A CAMPA-three-species');
-    assert.match(words(active[1].querySelector('.l2')), /^0\/60 dives 0\/600 pieces/);
+    assert.match(words(active[1].querySelector('.l2')), /^0\/60 dives 0\/600 sections/);
 
     // The finished: counted, folded, and drawn inside the fold.
     const fold = drill.querySelector('[data-runs-finished]');
@@ -287,7 +287,7 @@ test('a run opens onto its dives as tiles, a dive onto its lines, a line onto it
     assert.equal(tiles[7].querySelector('i').style.width, '33%', 'dive 8: two of its six lines done');
     assert.equal(words(drill.querySelector('.tilekey')), '7 done 1 running 4 waiting 0 failed');
     const facts = [...drill.querySelectorAll('.runfacts .fact')].map(words);
-    assert.deepEqual(facts.slice(0, 4), ['Pieces 88/144', 'Dives 7/12', 'Frames 663k/1.1M', 'Failed 0']);
+    assert.deepEqual(facts.slice(0, 4), ['Sections 88/144', 'Dives 7/12', 'Frames 663k/1.1M', 'Failed 0']);
 
     await go(window, tiles[7].getAttribute('href').slice(1));
     assert.deepEqual([...drill.querySelectorAll('[data-run-crumbs] .crumb')].map(text),
@@ -296,7 +296,7 @@ test('a run opens onto its dives as tiles, a dive onto its lines, a line onto it
     assert.deepEqual(lines.map((row) => text(row.querySelector('.l1 .t'))),
       ['Line 10', 'Line 20', 'Line 30', 'Line 40', 'Line 50', 'Line 60']);
     assert.deepEqual(lines.map((row) => row.dataset.state), ['done', 'done', 'running', 'queued', 'queued', 'queued']);
-    assert.match(words(lines[2].querySelector('.l2')), /^0\/2 pieces/);
+    assert.match(words(lines[2].querySelector('.l2')), /^0\/2 sections/);
     assert.equal(lines[2].querySelector('.bar').getAttribute('aria-valuenow'), '20', '3,000 of 15,000 frames');
 
     await go(window, lines[2].getAttribute('href').slice(1));

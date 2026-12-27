@@ -1108,6 +1108,7 @@ function registerGpuRoutes(app) {
             { in: 'query', name: 'created_before', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece queued before this instant.' },
             { in: 'query', name: 'finished_after', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece finished at or after this instant.' },
             { in: 'query', name: 'finished_before', required: false, schema: { type: 'string', format: 'date-time' }, description: 'A piece finished before this instant.' },
+            { in: 'query', name: 'places_after', required: false, schema: { type: 'string', format: 'date-time' }, description: 'Where `places.finished` and `places.attention` start counting. The last 24 hours when absent.' },
             { in: 'query', name: 'sort', required: false, schema: { type: 'string', enum: RUN_SORT_KEYS, default: 'live' }, description: 'As on `GET /gpu/batches`.' },
             { in: 'query', name: 'direction', required: false, schema: { type: 'string', enum: ['asc', 'desc'] }, description: 'Order direction. `live` reads ascending and defaults to it; every other key defaults to descending.' },
             { in: 'query', name: 'limit', required: false, schema: { type: 'integer', default: 50, maximum: 500 }, description: 'Page size. Defaults to 50, capped at 500.' },

@@ -139,7 +139,7 @@ test('Inference lists a batch to a row, the running one first, with how far it h
 
     // 84 runs: one running, one with issues, 40 queued, 40 cancelled, and two single pieces.
     assert.equal(text(document.querySelector('.inference-recent .panel-hd h2')), 'Recent inference jobs (84)');
-    assert.equal(rows.length, 18, 'one page of rows, each a run, not 600 pieces');
+    assert.equal(rows.length, 18, 'one page of rows, each a run, not 600 sections');
 
     assert.equal(first.dataset.batchRow, 'b-1', 'the running batch leads, though eighty batches are newer');
     const status = text(first.querySelector('.jstatus'));
@@ -150,7 +150,7 @@ test('Inference lists a batch to a row, the running one first, with how far it h
     assert.match(status, /3 done/);
     assert.match(status, /28k \/ 49k frames/, 'frames done: three whole pieces and two halves');
     assert.equal(first.querySelector('.jstatus .bar').getAttribute('aria-valuenow'), '57');
-    assert.equal(text(first.querySelector('.jname .b')), '7 pieces');
+    assert.equal(text(first.querySelector('.jname .b')), '7 sections');
     assert.match(text(first.querySelector('.jscope')), /Dive 60 · Line EXP_9/);
 
     /* Started an hour ago, 28,000 frames done and 21,000 left: 45 minutes at that pace. */
@@ -194,7 +194,7 @@ test('opening a batch on Inference lists its pieces, and a piece opens onto what
     await settle();
     assert.equal(detail.hidden, false);
     assert.equal(detail.querySelector('[data-inference-findings]').dataset.inferenceFindings, '103');
-    assert.match(text(detail), /This piece/);
+    assert.match(text(detail), /This section/);
 
     // Closing the batch takes its pieces away.
     row.querySelector('[data-batch-open]').click();

@@ -253,6 +253,33 @@ describe('one row per survey by model', () => {
         expect(places.waiting.lines).toBeLessThanOrEqual(places.waiting.pieces);
     });
 
+    test('places count finished, failed and cancelled lines over the range asked for', async () => {
+        /* Isaac, 2026-12-27: "dives, lines, and then sections should be the unit everywhere."
+           Over 90 minutes this file's finished lines are dive 2 line 10 (four pieces, two
+           models) and dive 10 line 5 (one piece), and dive 10 line 5 also failed one. Dive 2
+           line 20 succeeded nothing. Over every run again, so these are lower bounds. */
+        const after = new Date(Date.now() - 90 * 60000).toISOString();
+        const response = await list({ places_after: after });
+        expect(response.status).toBe(200);
+        const { places } = response.body;
+
+        expect(Object.keys(places.finished).sort()).toEqual(['dives', 'frames', 'lines', 'pieces', 'surveys']);
+        for (const state of ['attention', 'cancelled']) {
+            expect(Object.keys(places[state]).sort()).toEqual(['dives', 'lines', 'pieces', 'surveys']);
+        }
+        expect(places.since).toBe(after);
+        expect(places.finished.lines).toBeGreaterThanOrEqual(2);
+        expect(places.finished.dives).toBeGreaterThanOrEqual(2);
+        expect(places.finished.pieces).toBeGreaterThanOrEqual(5);
+        expect(places.finished.frames).toBeGreaterThanOrEqual(5000);
+        expect(places.attention.lines).toBeGreaterThanOrEqual(1);
+        expect(places.attention.pieces).toBeGreaterThanOrEqual(1);
+    });
+
+    test('a malformed places_after is a 400', async () => {
+        expect((await list({ places_after: 'yesterday-ish' })).status).toBe(400);
+    });
+
     test('a dive with nothing finished has no pace to offer', async () => {
         const dives = (await global.api.get('/api/v2/gpu/runs/dives').query({ run: runA() })).body.dives;
         expect(dives.find((one) => one.dive === '4B').pace).toBeNull();

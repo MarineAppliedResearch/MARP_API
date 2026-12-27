@@ -2636,7 +2636,10 @@ class GpuService {
 
         await this.expireStaleLeases();
 
-        const [result, places] = await Promise.all([gpuRepository.listRuns(filters), gpuRepository.countRunPlaces()]);
+        // `places_after`: where the finished and attention counts start, the cards' range (#268).
+        const placesAfter = optionalInstant(query.places_after, 'places_after') || undefined;
+
+        const [result, places] = await Promise.all([gpuRepository.listRuns(filters), gpuRepository.countRunPlaces(placesAfter)]);
 
         // `places`: what is waiting and running in dives and lines, over every run (#268).
         return { ...result, places, limit: filters.limit, offset: filters.offset };

@@ -3128,16 +3128,17 @@ const buildOpenApiSpec = () => {
                             finished_total: { type: 'integer', example: 16, description: 'Of the listed runs, how many have none.' },
                             places: {
                                 type: 'object',
-                                description: 'Inference waiting and running over every run, whatever the filters, counted in the places a person counts: each dive and line once however many models and pieces are on it. `waiting` has a piece queued, `running` one on a GPU; a line can be both.',
-                                properties: Object.fromEntries(['waiting', 'running'].map((state) => [state, {
+                                description: 'Inference waiting and running over every run, whatever the filters, counted in the places a person counts: each dive and line once however many models and pieces are on it. `waiting` has a piece queued, `running` one on a GPU; a line can be both. `finished` is a line with a piece that succeeded since `since` and nothing left queued or running; `attention` a line with a piece that failed since then, `cancelled` one with a piece cancelled since then.',
+                                properties: Object.fromEntries(['waiting', 'running', 'finished', 'attention', 'cancelled'].map((state) => [state, {
                                     type: 'object',
                                     properties: {
                                         surveys: { type: 'integer', example: 2 },
                                         dives: { type: 'integer', example: 72 },
                                         lines: { type: 'integer', example: 369 },
                                         pieces: { type: 'integer', example: 2750 },
+                                        frames: { type: 'integer', example: 8800000, description: 'On `finished` only: the frames its pieces covered.' },
                                     },
-                                }])),
+                                }]).concat([['since', { type: 'string', format: 'date-time', description: 'Where `finished` and `attention` start counting.' }]])),
                             },
                             limit: { type: 'integer', example: 50 },
                             offset: { type: 'integer', example: 0 },

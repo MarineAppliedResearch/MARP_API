@@ -57,8 +57,8 @@ test('Jobs counts lines running and dives waiting, pieces and training beneath',
   try {
     await settle();
     const card = (priority) => document.querySelector(`.stat[data-job-priority="${priority}"]`);
-    assert.deepEqual(read(card('running')), ['Lines running', '2', '10 pieces 0 training']);
-    assert.deepEqual(read(card('queued')), ['Dives waiting', '70', '359 lines 2,735 pieces 0 training']);
+    assert.deepEqual(read(card('running')), ['Lines running', '2', '10 sections 0 training']);
+    assert.deepEqual(read(card('queued')), ['Dives waiting', '70', '359 lines 2,735 sections 0 training']);
   } finally {
     close();
   }
@@ -69,7 +69,7 @@ test('the Dashboard counts inference in lines and dives, pieces beneath', async 
   try {
     await settle();
     const byLabel = (label) => [...document.querySelectorAll('.stat')].find((one) => text(one.querySelector('.stat-lab')) === label);
-    assert.deepEqual(read(byLabel('Inference')), ['Inference', '2', 'lines running 10 pieces 70 dives waiting']);
+    assert.deepEqual(read(byLabel('Inference')), ['Inference', '2', 'lines running 10 sections 70 dives waiting']);
     assert.deepEqual(read(byLabel('Jobs')), ['Jobs', '2', '2 lines 0 training 70 dives waiting']);
   } finally {
     close();
@@ -81,12 +81,12 @@ test('Workers counts lines running and dives waiting, pieces beneath', async () 
   try {
     await settle();
     const cards = document.querySelectorAll('.workers-stats .stat');
-    assert.deepEqual(read(cards[2]), ['Lines running', '2', '10 pieces 0 training']);
+    assert.deepEqual(read(cards[2]), ['Lines running', '2', '10 sections 0 training']);
 
     const [label, num, sub] = read(cards[3]);
     assert.equal(label, 'Dives waiting');
     assert.equal(num, '70');
-    assert.match(sub, /^359 lines 2,735 pieces longest waiting 1h 00m$/, 'the wait in hours, not 60m or 4313m');
+    assert.match(sub, /^359 lines 2,735 sections longest waiting 1h 00m$/, 'the wait in hours, not 60m or 4313m');
   } finally {
     close();
   }
