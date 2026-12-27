@@ -1924,6 +1924,32 @@ const QUEUE_COUNT_KINDS = ['inference', 'tracking', 'training', 'diagnostic'];
 let queuedTotals = null;
 
 /**
+ * Inference waiting and running in dives and lines (#268): `places` from `GET /gpu/runs`,
+ * the last read, or null before one has and where MARP has no run grouping.
+ *
+ * Isaac: *"I'm just irritated that there is 2700 queued sections -- maybe if we showed how
+ * many dives and lines are queued instead."* Every card that counts inference reads these:
+ * dives waiting and lines running as the number, the pieces as the small text under it.
+ */
+let runPlaces = null;
+
+/** Ask MARP for the places, or null: a fixture or an older server has no runs to count. */
+async function readRunPlaces() {
+  if (!window.MarpApi || !window.MarpApi.listRuns) return null;
+  try {
+    const answer = await window.MarpApi.listRuns({ active: true, limit: 1 });
+    return answer && answer.places ? answer.places : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `1 line`, `359 lines`: a count and its noun. */
+function countOf(n, one, many) {
+  return `${Number(n || 0).toLocaleString()} ${Number(n) === 1 ? one : many}`;
+}
+
+/**
  * The newest 500 jobs, plus every running job, plus exact queued counts.
  *
  * The newest 500 alone said 0 running while ten ran: 3,280 queued and a batch of
@@ -1937,11 +1963,14 @@ async function listJobWindow(ask = {}) {
   const wants = (state) => !ask.state || ask.state === state;
   const kinds = ask.kind ? [ask.kind] : QUEUE_COUNT_KINDS;
 
-  const [page, leased, ...queued] = await Promise.all([
+  const [page, leased, places, ...queued] = await Promise.all([
     window.MarpApi.listJobs({ ...ask, limit: 500 }),
     wants('leased') ? window.MarpApi.listJobs({ ...ask, state: 'leased', limit: 500 }) : null,
+    // Dives and lines, for every card that counts inference (#268); null where MARP has no runs.
+    readRunPlaces(),
     ...(wants('queued') ? kinds.map((kind) => window.MarpApi.listJobs({ kind, state: 'queued', limit: 1 })) : []),
   ]);
+  if (places) runPlaces = places;
 
   queuedTotals = wants('queued')
     ? Object.fromEntries(kinds.map((kind, i) => [kind, queued[i].total || 0]))
@@ -2051,12 +2080,30 @@ function renderJobsSummary(jobs) {
     attention: [attention.length, [[attention.filter((j) => !isIssue(j)).length, 'failed or expired'], [attention.filter(isIssue).length, 'with issues']]],
   };
 
+  /* **Inference in dives and lines** (#268): the number is lines on a GPU and dives
+     waiting, the pieces and any training under it -- training is a job a person counts
+     as one, and stays so. Pieces until the runs have been read. */
+  const labels = { running: 'Running jobs', queued: 'Queued jobs' };
+  if (runPlaces) {
+    cards.running = [runPlaces.running.lines,
+      [[runPlaces.running.pieces.toLocaleString(), 'pieces'], [byKind(running, 'training'), 'training']]];
+    cards.queued = [runPlaces.waiting.dives,
+      [[runPlaces.waiting.lines.toLocaleString(), 'lines'], [runPlaces.waiting.pieces.toLocaleString(), 'pieces'],
+        [queuedCount(jobs, ['training']), 'training']]];
+    labels.running = 'Lines running';
+    labels.queued = 'Dives waiting';
+  }
+  for (const [priority, label] of Object.entries(labels)) {
+    const lab = $(`.stat[data-job-priority="${priority}"] .stat-lab`);
+    if (lab) lab.textContent = label;
+  }
+
   for (const [priority, [total, parts]] of Object.entries(cards)) {
     const card = $(`.stat[data-job-priority="${priority}"]`);
     if (!card) continue;
 
     const num = $('.stat-num', card);
-    if (num) num.textContent = String(total);
+    if (num) num.textContent = Number(total).toLocaleString();
 
     /* The breakdown is rebuilt rather than patched. A card keeping a stale
        "3 builds" beside a fresh total would be the most believable kind of
@@ -6312,9 +6359,6 @@ function wireDropdown(menu, noun) {
   return narrow;
 }
 
-/** `places` from `GET /gpu/runs`, the last the run drill read, or null before one has. */
-let runPlaces = null;
-
 /**
  * **Queued and running in dives and lines, not pieces** (#268).
  *
@@ -8771,12 +8815,23 @@ function renderDashboard(data) {
   };
 
   const waiting = queuedCount(jobs, null);
-  set('Jobs', running.length + waiting, [`${running.length} running`, `${waiting} queued`]);
+  if (runPlaces) {
+    /* **Dives and lines, the pieces under them** (#268). Jobs is what is on a GPU now --
+       lines of inference and training jobs, each one thing -- with what waits under it. */
+    const { running: on, waiting: off } = runPlaces;
+    const training = kindOf(running, 'training');
+    set('Jobs', on.lines + training, [countOf(on.lines, 'line', 'lines'), countOf(training, 'training', 'training'),
+      `${countOf(off.dives, 'dive', 'dives')} waiting`]);
+    set('Inference', on.lines, [on.lines === 1 ? 'line running' : 'lines running', countOf(on.pieces, 'piece', 'pieces'),
+      `${countOf(off.dives, 'dive', 'dives')} waiting`]);
+  } else {
+    set('Jobs', running.length + waiting, [`${running.length} running`, `${waiting} queued`]);
 
-  set('Inference', kindOf(running, 'inference') + kindOf(running, 'tracking'), [
-    'running now',
-    `${queuedCount(jobs, ['inference', 'tracking'])} queued`,
-  ]);
+    set('Inference', kindOf(running, 'inference') + kindOf(running, 'tracking'), [
+      'running now',
+      `${queuedCount(jobs, ['inference', 'tracking'])} queued`,
+    ]);
+  }
 
   set('Training', kindOf(running, 'training'), ['running now', `${queuedCount(jobs, ['training'])} queued`]);
 
@@ -10113,13 +10168,35 @@ function renderWorkersSummary(workers, jobs) {
   const inferenceish = running.filter((j) => j.kind === 'inference' || j.kind === 'tracking').length;
   const trainingish = running.filter((j) => j.kind === 'training').length;
   const others = running.length - inferenceish - trainingish;
-  set(cards[2], String(running.length), [
-    `${inferenceish} inference`,
-    `${trainingish} training`,
-    ...(others ? [`${others} diagnostic`] : []),
-  ]);
+  if (runPlaces) {
+    // Lines on a GPU, the pieces filling the slots under them (#268).
+    const lab = $('.stat-lab', cards[2]);
+    if (lab) lab.textContent = 'Lines running';
+    set(cards[2], runPlaces.running.lines.toLocaleString(), [
+      countOf(runPlaces.running.pieces, 'piece', 'pieces'),
+      `${trainingish} training`,
+      ...(others ? [`${others} diagnostic`] : []),
+    ]);
+  } else {
+    set(cards[2], String(running.length), [
+      `${inferenceish} inference`,
+      `${trainingish} training`,
+      ...(others ? [`${others} diagnostic`] : []),
+    ]);
+  }
   const waiting = queuedCount(jobs, null);
-  set(cards[3], String(waiting), [waiting ? `longest waiting ${waitingMinutes}m` : 'nothing waiting']);
+  if (runPlaces) {
+    // Dives waiting, the lines and pieces under them (#268); training queued as jobs.
+    const { waiting: off } = runPlaces;
+    const training = queuedCount(jobs, ['training']);
+    const lab = $('.stat-lab', cards[3]);
+    if (lab) lab.textContent = 'Dives waiting';
+    set(cards[3], off.dives.toLocaleString(), [countOf(off.lines, 'line', 'lines'), countOf(off.pieces, 'piece', 'pieces'),
+      ...(training ? [countOf(training, 'training', 'training')] : []),
+      ...(waiting ? [`longest waiting ${tookText(waitingMinutes * 60000)}`] : [])]);
+  } else {
+    set(cards[3], String(waiting), [waiting ? `longest waiting ${waitingMinutes}m` : 'nothing waiting']);
+  }
 
   /* The donut's `pathLength` is the total, so each arc's dash is simply its own
      count and nothing has to be converted into a percentage first. */

@@ -3532,13 +3532,20 @@ td.whb.quiet { color: var(--amber-300); }
   /* The top is small: the cards become one thin strip of numbers, the job buttons shrink. */
   .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .stats .stat {
-    grid-template-columns: minmax(0, 1fr); grid-template-areas: "num" "lab";
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: "num" "lab" "sub";
     padding: 6px 8px; row-gap: 0; column-gap: 0; min-width: 0;
     border-left: 3px solid var(--s); box-shadow: none;
   }
   .stats .stat-link { padding-right: 8px; }
   .stats .stat.span2 { grid-column: auto; }
-  .stats .stat-ico, .stats .stat-sub, .stats .stat-go { display: none; }
+  .stats .stat-ico, .stats .stat-go { display: none; }
+  /* The small text stays, smaller: "2,735 pieces" under "70 dives waiting" is what was asked
+     for, and hiding it left the phone a number with no breakdown. */
+  .stats .stat-sub {
+    margin-top: 2px; font-size: 9px; line-height: 1.25; color: var(--faint);
+    flex-wrap: wrap; gap: 0 6px; min-width: 0;
+  }
+  .stats .stat-sub b { font-weight: 600; }
   .stats .stat-num { font-size: 16px; line-height: 1.2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stats .stat-num .of { font-size: 11px; margin-left: 2px; }
   /* Two lines of label rather than one cut short: "Running i…" said nothing. */
