@@ -2636,9 +2636,10 @@ class GpuService {
 
         await this.expireStaleLeases();
 
-        const result = await gpuRepository.listRuns(filters);
+        const [result, places] = await Promise.all([gpuRepository.listRuns(filters), gpuRepository.countRunPlaces()]);
 
-        return { ...result, limit: filters.limit, offset: filters.offset };
+        // `places`: what is waiting and running in dives and lines, over every run (#268).
+        return { ...result, places, limit: filters.limit, offset: filters.offset };
     }
 
     /**

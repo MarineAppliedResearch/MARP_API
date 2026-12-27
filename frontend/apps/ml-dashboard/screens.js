@@ -6312,6 +6312,43 @@ function wireDropdown(menu, noun) {
   return narrow;
 }
 
+/** `places` from `GET /gpu/runs`, the last the run drill read, or null before one has. */
+let runPlaces = null;
+
+/**
+ * **Queued and running in dives and lines, not pieces** (#268).
+ *
+ * Isaac: *"I'm just irritated that there is 2700 queued sections -- maybe if we showed how
+ * many dives and lines are queued instead."* Pieces are how the work is cut; a person
+ * counts dives and lines. So the Queued card reads dives waiting, with the lines and the
+ * pieces under it, and the Running card lines on a GPU, with the pieces under it. Until
+ * the runs have been read -- and on a server that has no run grouping -- the cards keep
+ * counting pieces, as `renderInference` fills them.
+ *
+ * @returns {void}
+ */
+function drawPlaceCards() {
+  if (!runPlaces) return;
+  const { waiting, running } = runPlaces;
+  const count = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
+  const fill = (state, label, num, parts, title) => {
+    const card = $(`.inference-stats .stat[data-state="${state}"]`);
+    if (!card) return;
+    $('.stat-lab', card).textContent = label;
+    $('.stat-num', card).textContent = Number(num).toLocaleString();
+    const sub = $('.stat-sub', card);
+    if (sub) sub.innerHTML = parts.map((p) => `<span>${p}</span>`).join('');
+    card.title = title;
+  };
+
+  fill('running', 'Lines running', running.lines,
+    [count(running.dives, 'dive', 'dives'), count(running.pieces, 'piece', 'pieces')],
+    `${count(running.lines, 'line', 'lines')} on a GPU now, in ${count(running.pieces, 'piece', 'pieces')} -- open them on Jobs`);
+  fill('queued', 'Dives waiting', waiting.dives,
+    [count(waiting.lines, 'line', 'lines'), count(waiting.pieces, 'piece', 'pieces')],
+    `${count(waiting.dives, 'dive', 'dives')} and ${count(waiting.lines, 'line', 'lines')} waiting, in ${count(waiting.pieces, 'piece', 'pieces')} -- open them on Jobs`);
+}
+
 /**
  * Draws the Inference overview and its recent jobs.
  *
@@ -6386,6 +6423,7 @@ function renderInference(jobs) {
     `${attention.filter((v) => v.state === 'failed').length} failed`,
     `${attention.filter((v) => v.state === 'issues').length} with issues`,
   ]);
+  drawPlaceCards();
 
   /* **The ring's own class names** (#298): a legend dot takes its colour from the
      class, and `running` and `failed` had none, so two entries showed no dot. */
@@ -7626,6 +7664,9 @@ function drawRunLevel(panel, place, data, fresh) {
 
   if (data.level === 'runs') {
     const { active, done, running } = data;
+
+    runPlaces = active.places || null;
+    drawPlaceCards();
 
     const surveys = new Map([...(active.runs || []), ...(done.runs || [])]
       .filter((one) => one.is_run && one.survey).map((one) => [one.project_id || 0, one.survey]));
@@ -15375,6 +15416,8 @@ const TIPS = {
   'Job activity': 'How many jobs started, completed or remained queued during the selected time window',
   'Running inference': 'Inference jobs actively processing MARP frames now',
   'Queued inference': 'Inference jobs submitted and waiting for eligible GPU capacity',
+  'Dives waiting': 'Dives with inference waiting for a GPU, each counted once however many models and pieces are on it',
+  'Lines running': 'Lines with a piece on a GPU now, each counted once however many models are on it',
   'Running training': 'Training jobs actively updating model weights now',
   'Need attention': 'Jobs that failed or completed with some work unresolved',
   'Design preview': 'Illustrative changing data used to review this design before live metrics are connected',

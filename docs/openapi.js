@@ -3126,6 +3126,19 @@ const buildOpenApiSpec = () => {
                             total: { type: 'integer', example: 20, description: 'How many runs matched, not how many were returned.' },
                             active_total: { type: 'integer', example: 4, description: 'Of the listed runs, how many have work queued or running.' },
                             finished_total: { type: 'integer', example: 16, description: 'Of the listed runs, how many have none.' },
+                            places: {
+                                type: 'object',
+                                description: 'Inference waiting and running over every run, whatever the filters, counted in the places a person counts: each dive and line once however many models and pieces are on it. `waiting` has a piece queued, `running` one on a GPU; a line can be both.',
+                                properties: Object.fromEntries(['waiting', 'running'].map((state) => [state, {
+                                    type: 'object',
+                                    properties: {
+                                        surveys: { type: 'integer', example: 2 },
+                                        dives: { type: 'integer', example: 72 },
+                                        lines: { type: 'integer', example: 369 },
+                                        pieces: { type: 'integer', example: 2750 },
+                                    },
+                                }])),
+                            },
                             limit: { type: 'integer', example: 50 },
                             offset: { type: 'integer', example: 0 },
                         },

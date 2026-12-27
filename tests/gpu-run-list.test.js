@@ -234,8 +234,26 @@ describe('one row per survey by model', () => {
            frames each. The failed piece and the two hours since the run was queued are not
            in it -- the run's age is what made a fast run read hundreds of hours. */
         expect(a.pace).toEqual({ frames: 3000, seconds: 75 * 60, pieces: 3 });
+    });
 
-        // A run with nothing finished yet has no pace to offer.
+    test('places count what waits and runs in dives and lines, each once', async () => {
+        const { places } = (await list()).body;
+
+        /* Over every run, so this file's rows are only part of it while real work is queued:
+           at least its two waiting lines (dive 2 line 20, dive 4B line 1) on two dives, in
+           three pieces, and its one running line. */
+        for (const state of ['waiting', 'running']) {
+            expect(Object.keys(places[state]).sort()).toEqual(['dives', 'lines', 'pieces', 'surveys']);
+        }
+        expect(places.waiting.dives).toBeGreaterThanOrEqual(2);
+        expect(places.waiting.lines).toBeGreaterThanOrEqual(2);
+        expect(places.waiting.pieces).toBeGreaterThanOrEqual(3);
+        expect(places.running.lines).toBeGreaterThanOrEqual(1);
+        // A line is counted once however many pieces are on it.
+        expect(places.waiting.lines).toBeLessThanOrEqual(places.waiting.pieces);
+    });
+
+    test('a dive with nothing finished has no pace to offer', async () => {
         const dives = (await global.api.get('/api/v2/gpu/runs/dives').query({ run: runA() })).body.dives;
         expect(dives.find((one) => one.dive === '4B').pace).toBeNull();
     });

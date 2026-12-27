@@ -2103,6 +2103,48 @@ class GpuRepository {
     }
 
     /**
+     * **How much inference is waiting and running, in dives and lines** (#268).
+     *
+     * Isaac: *"I'm just irritated that there is 2700 queued sections -- maybe if we showed
+     * how many dives and lines are queued instead."* Pieces are how the work is cut, not how
+     * a person counts it. A dive or line is counted once however many models and pieces
+     * are on it, read from the session each piece names. *Waiting* is a place with a
+     * piece queued, *running* one with a piece on a GPU; a line can be both.
+     *
+     * @async
+     * @returns {Promise<{waiting: Object, running: Object}>} Each `{surveys, dives, lines, pieces}`.
+     * @throws {Error} Re-throws any database failure.
+     */
+    async countRunPlaces() {
+        try {
+            const rows = await this.db.sequelize.query(
+                `SELECT j.state,
+                        count(DISTINCT s.project_id)::int AS surveys,
+                        count(DISTINCT (s.project_id, s.dive))::int AS dives,
+                        count(DISTINCT (s.project_id, s.dive, s.line))::int AS lines,
+                        count(*)::int AS pieces
+                   FROM gpu_jobs j
+                   LEFT JOIN sessions s
+                          ON s.session_id = CASE WHEN j.spec->'session'->>'session_id' ~ '^[0-9]+$'
+                                                 THEN (j.spec->'session'->>'session_id')::int END
+                  WHERE j.kind IN ('inference', 'tracking') AND j.state IN ('queued', 'leased')
+                  GROUP BY j.state`,
+                { type: QueryTypes.SELECT }
+            );
+            const of = (state) => {
+                const row = rows.find((one) => one.state === state);
+                return row
+                    ? { surveys: row.surveys, dives: row.dives, lines: row.lines, pieces: row.pieces }
+                    : { surveys: 0, dives: 0, lines: 0, pieces: 0 };
+            };
+            return { waiting: of('queued'), running: of('leased') };
+        } catch (error) {
+            logger.error('Error::' + error);
+            throw error;
+        }
+    }
+
+    /**
      * Inference grouped into runs -- one survey by one model -- a page at a time (#268).
      *
      * Isaac: *"Queuing up a job and having 2,360 things to look at is ridiculously too

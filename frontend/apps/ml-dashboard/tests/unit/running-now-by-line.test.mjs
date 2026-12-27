@@ -55,7 +55,10 @@ const run = (model) => ({
 const ANSWERS = {
   listRuns: async ({ active } = {}) => {
     const runs = active === false ? [] : [run(244), run(247)];
-    return { runs, total: runs.length, active_total: 2, finished_total: 0, limit: 50, offset: 0 };
+    return {
+      runs, total: runs.length, active_total: 2, finished_total: 0, limit: 50, offset: 0,
+      places: { waiting: { surveys: 2, dives: 72, lines: 369, pieces: 2750 }, running: { surveys: 1, dives: 1, lines: 1, pieces: 10 } },
+    };
   },
   runPart: async () => ({ run: run(244), dives: [] }),
   listJobs: async ({ state } = {}) => {
@@ -92,6 +95,22 @@ test('ten pieces of two models on one line read as two rows under their survey',
     assert.equal(words(rows[1].querySelector('.l2')), '16% 5 pieces ABYSS');
     assert.equal(words(rows[0].querySelector('.l2')), '57% 5 pieces ABYSS');
     assert.equal(rows[0].getAttribute('href'), '#run=75%3A247&dive=77&line=940', 'a row opens its line');
+  } finally {
+    close();
+  }
+});
+
+/* Isaac: "I'm just irritated that there is 2700 queued sections -- maybe if we showed how
+   many dives and lines are queued instead." */
+test('the cards count dives and lines, with the pieces underneath', async () => {
+  const { document, close } = await drawScreen('inference.html', ANSWERS);
+  try {
+    await settle();
+    const card = (state) => document.querySelector(`.inference-stats .stat[data-state="${state}"]`);
+    const read = (state) => [card(state).querySelector('.stat-lab'), card(state).querySelector('.stat-num'), card(state).querySelector('.stat-sub')].map(text);
+
+    assert.deepEqual(read('queued'), ['Dives waiting', '72', '369 lines2,750 pieces']);
+    assert.deepEqual(read('running'), ['Lines running', '1', '1 dive10 pieces']);
   } finally {
     close();
   }
