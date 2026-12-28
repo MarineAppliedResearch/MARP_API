@@ -159,6 +159,24 @@ describe('a site or a project opened on the Dive map', () => {
         expect(res.body.transects.map((t) => t.siteCode).sort()).toEqual([here, there].sort());
     });
 
+    test('each transect says how many of its records name no video, so the map can mark it', async () => {
+        const before = (await global.api.get(`/api/v2/position/transects/track?project=${a}`)).body.transects;
+        const recorded = before.filter((t) => t.videoRecords > 0);
+        expect(recorded.length).toBeGreaterThan(0);
+        // The seeded records name no video, so every one is missing.
+        for (const t of recorded) expect(t.videoMissing).toBe(t.videoRecords);
+
+        const [one] = await q(`SELECT o.observation_id AS id FROM observations o JOIN sessions s ON s.session_id = o.session_id
+                                WHERE s.transect_id = :id LIMIT 1`, { id: recorded[0].id });
+        await q("UPDATE observations SET video_source = '20260101_000000_Fwd.mp4' WHERE observation_id = :id", { id: one.id });
+        try {
+            const after = (await global.api.get(`/api/v2/position/transects/track?project=${a}`)).body.transects;
+            expect(after.find((t) => t.id === recorded[0].id).videoMissing).toBe(recorded[0].videoRecords - 1);
+        } finally {
+            await q('UPDATE observations SET video_source = NULL WHERE observation_id = :id', { id: one.id });
+        }
+    });
+
     test('observations come from the transects in the box, and only those placed inside it', async () => {
         // A box around the first 30 seconds of HERE: the early fish of both years, not the late one, not THERE's.
         const bbox = '-120.001,33.9995,-119.999,34.0030';

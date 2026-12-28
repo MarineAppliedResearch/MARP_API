@@ -35,6 +35,8 @@
     .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
     .transect:hover { color: var(--accent); }
     .badge-kind { font-size: .7rem; }
+    .badge-video { font-size: .7rem; background: #b91c1c; }
+    .badge-video.part { background: #b45309; }
     .key-panel { padding: 0; }
     .key-panel .key-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 4px 6px 4px 10px; border-bottom: 1px solid rgba(255,255,255,.12); }
     .key-panel .key-drag { cursor: move; user-select: none; touch-action: none; }
@@ -271,6 +273,20 @@
     // A popup opened near the bottom would sit under the sheet's handle: pan it clear of it.
     if (phone.matches) L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, 10], autoPanPaddingBottomRight: [10, 72] });
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    /* Lines and dives whose records name no video, so it is plain where the Mosaic has no picture.
+       'none' when no record names one, 'part' when some do not; nothing for all, or no records yet. */
+    const videoState = (missing, records) => (!records ? null : missing === records ? 'none' : missing ? 'part' : null);
+    const lineVideo = (t) => videoState(t.videoMissing || 0, t.videoRecords || 0);
+    const diveVideo = (d) => videoState(d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0),
+      d.transects.reduce((n, t) => n + (t.videoRecords || 0), 0));
+    // Beads for no video, dash-dot for part: transit already has the plain dash.
+    const VIDEO_DASH = { none: '1 8', part: '12 4 1 4' };
+    const videoBadge = (state, missing) => (state === 'none'
+      ? '<span class="badge badge-video" title="No record here names a video: no pictures in the Mosaic"><i class="bi bi-camera-video-off"></i> no video</span>'
+      : state === 'part'
+        ? `<span class="badge badge-video part" title="${Number(missing).toLocaleString()} record(s) here name no video"><i class="bi bi-camera-video-off"></i> part video</span>`
+        : '');
     const utc = (t) => (t ? new Date(t).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—');
     const mins = (a, b) => (a && b ? Math.round((new Date(b) - new Date(a)) / 60000) + ' min' : '');
     const num = (v, unit, dp = 1) => (v === null || v === undefined ? '—' : `${Number(v).toFixed(dp)}${unit}`);
@@ -681,8 +697,25 @@
             + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o);
     }
+    /* An invert is a triangle and everything else a circle, so the two read apart at a glance.
+       Drawn on the map's canvas as a circle marker is, so it hits, hovers and pops up the same. */
+    const TriangleMarker = L.CircleMarker.extend({
+      _updatePath() {
+        const r = this._renderer;
+        if (!r._ctx) return L.CircleMarker.prototype._updatePath.call(this);
+        if (!r._drawing || this._empty()) return;
+        const p = this._point, ctx = r._ctx, h = Math.max(this._radius, 1) * 1.6;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - h);
+        ctx.lineTo(p.x + h * 0.866, p.y + h * 0.5);
+        ctx.lineTo(p.x - h * 0.866, p.y + h * 0.5);
+        ctx.closePath();
+        r._fillStroke(ctx, this);
+      },
+    });
     function drawSpot(o, layer) {
-      return L.circleMarker([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) })
+      const Shape = /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
+      return new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) })
         .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
           + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
@@ -788,6 +821,8 @@
         + '<div><i style="background:#fde047"></i>survey transect</div>'
         + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 4px,transparent 4px 7px)"></i>transit</div>'
         + '<div><i style="background:#94a3b8"></i>do not process</div>'
+        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 2px,transparent 2px 8px)"></i><i class="bi bi-camera-video-off" style="background:none;width:auto;height:auto"></i> no video</div>'
+        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 10px,transparent 10px 13px,#fde047 13px 14px,transparent 14px 17px)"></i>part video</div>'
         + '<div><i style="background:#c084fc;opacity:.5;height:8px"></i>line (transects sit inside it)</div>'
         + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%"></span>MPA site '
         + '<span class="swatch ms-2" style="background:#fbbf24;border-radius:50%"></span>reference '
@@ -799,7 +834,7 @@
         + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
         + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
         + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
-        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));border-radius:50%"></span>inverts (a hue per species)</div>'
+        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species)</div>'
         + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>');
     legend.addTo(map);
 
@@ -917,10 +952,12 @@
           const p = f.properties;
           if (p.kind === 'dive') {
             const d = projectDives.find((x) => x.id === p.diveId);
-            const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`;
+            const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`
+              + (d && diveVideo(d) ? ` ${videoBadge(diveVideo(d), d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0))}` : '');
             // Built when opened: which cruises are set up for positional processing may arrive after the tracks.
             const open = () => `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a>${positionalLink(id)}</div>`;
-            L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85 } })
+            const video = d ? diveVideo(d) : null;
+            L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85, dashArray: VIDEO_DASH[video] || null, lineCap: 'round' } })
               .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
                 `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}`).openOn(map))
               .addTo(diveLayer);
@@ -958,6 +995,7 @@
           + projectData.get(id).dives.map((d) => `
           <div class="dive" data-dive="${d.id}">
             <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
+              ${videoBadge(diveVideo(d), d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0))}
               <span class="muted">${d.vehicle ? esc(d.vehicle) : ''} · ${d.startUtc ? utc(d.startUtc).slice(0, 10) : 'no time'} · ${d.transects.length} transect(s)</span></div>
             <div class="transects" hidden></div>
           </div>`).join('');
@@ -999,16 +1037,18 @@
         // A line is the longer pass a set of transects sits inside (NOAA Express, OCNMS): a wide, faint band under them.
         const isLine = p.transectKind === 'line';
         const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : '#fde047');
+        const video = isDive ? null : lineVideo(p);
         const layer = L.geoJSON(f, { style: {
           color: colour, weight: isDive ? 2 : isLine ? 14 : 5, opacity: isDive ? 0.7 : isLine ? 0.3 : 0.95,
-          dashArray: p.transectKind === 'transit' ? '6 6' : null,
+          dashArray: VIDEO_DASH[video] || (p.transectKind === 'transit' ? '6 6' : null), lineCap: 'round',
         } }).on('click', (e) => {
           const head = isDive
             ? `<strong>Dive ${esc(p.diveNumber)}</strong>`
             : (named ? `<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>` : '')
               + `<strong>${isLine ? 'Line' : 'Transect'} ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}${p.siteName && p.siteName !== p.siteCode ? ' (' + esc(p.siteName) + ')' : ''}`
               + `<div class="muted">${esc(p.designation || '')} ${p.transectKind === 'transit' ? 'transit' : ''} ${p.doNotProcess ? '· do not process' : ''}</div>`
-              + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
+              + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
+              + (video ? `<div>${videoBadge(video, p.videoMissing)}</div>` : '');
           L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
             + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)).openOn(map);
         });
@@ -1019,7 +1059,7 @@
             const text = [p.projectName || context.projectName, (p.diveNumber || context.diveNumber) && `dive ${p.diveNumber || context.diveNumber}`,
               `line ${p.label}`].filter(Boolean).join(' · ');
             const tag = L.tooltip({ permanent: true, direction: 'right', offset: [8, 0], className: 'line-label', interactive: false })
-              .setLatLng([mid[1], mid[0]]).setContent(esc(text));
+              .setLatLng([mid[1], mid[0]]).setContent((video ? '<i class="bi bi-camera-video-off"></i> ' : '') + esc(text));
             lineLabels.set(p.transectId, tag);
             if (!hiddenLines.has(p.transectId)) tag.addTo(labelLayer);
           }
@@ -1109,6 +1149,7 @@
                 ${lineToggle(t.id)}${esc(t.label)} · ${esc(t.siteCode || 'no site')}
                 ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
                 ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
+                ${videoBadge(lineVideo(t), t.videoMissing)}
                 <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `${t.hits.toLocaleString()} match(es)` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
           <div class="muted mt-1" id="obsHint"></div></div>`);
       const box = document.getElementById('scopeBox');
@@ -1420,6 +1461,7 @@
             ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
             ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
             ${t.doNotProcess ? '<span class="badge bg-secondary badge-kind">do not process</span>' : ''}
+            ${videoBadge(lineVideo(t), t.videoMissing)}
             <span class="muted">${mins(t.startUtc, t.endUtc)} · ${t.sessions} session(s)</span></div>`).join('')
         : `<div class="muted ps-3">No transects. ${d.siteCode ? 'Site ' + esc(d.siteCode) + '.' : ''} ${esc(d.notes || '')}</div>`;
       box.insertAdjacentHTML('beforeend', '<div class="muted ps-3 mt-1" id="obsHint"></div>');
