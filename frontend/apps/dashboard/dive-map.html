@@ -444,6 +444,28 @@
     const obsLayer = L.featureGroup().addTo(map);
     // A query's matches per transect, drawn while zoomed out; the observations replace them close in.
     const hitLayer = L.featureGroup().addTo(map);
+    /* Lines the reader has unticked in the side panel: left off the map, with their matches and
+       observations, until ticked again. By transect id, so it holds across a dive, a site and a query. */
+    const hiddenLines = new Set();
+    const lineLayers = new Map();   // transect id -> its drawn line
+    const hitMarkers = new Map();   // transect id -> its matches circle
+    function setLineShown(id, shown) {
+      if (shown) hiddenLines.delete(id); else hiddenLines.add(id);
+      const line = lineLayers.get(id); const hit = hitMarkers.get(id);
+      if (line) { if (shown) line.addTo(transectLayer); else transectLayer.removeLayer(line); }
+      if (hit) { if (shown) { hit.addTo(hitLayer); showHitsAtZoom(); } else hitLayer.removeLayer(hit); }
+      document.querySelectorAll(`[data-line-toggle="${id}"]`).forEach((cb) => { cb.checked = shown; });
+      renderObservations(true);
+    }
+    /** The checkbox at the start of a line's row in the side panel. */
+    const lineToggle = (id) => `<input type="checkbox" class="form-check-input me-1 line-toggle" data-line-toggle="${id}"`
+      + ` title="Show this line on the map" aria-label="Show this line on the map"${hiddenLines.has(id) ? '' : ' checked'}>`;
+    // Ticking a line's box shows or hides it; it does not zoom to the line as a click on its row does.
+    document.addEventListener('click', (e) => { if (e.target.matches?.('[data-line-toggle]')) e.stopPropagation(); }, true);
+    document.addEventListener('change', (e) => {
+      const cb = e.target.closest?.('[data-line-toggle]');
+      if (cb) setLineShown(Number(cb.dataset.lineToggle), cb.checked);
+    });
     const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
     /**
      * A spot observation's colour: inverts in the pink family, each species its own hue in it, so
@@ -547,7 +569,7 @@
     const obsMarkers = new Map();   // observation id -> its layer, while drawn
     function renderObservations(force = false) {
       const hint = document.getElementById('obsHint');
-      const placed = diveObservations.filter((o) => o.lat !== null && !hiddenAt(o.observedUtc));
+      const placed = diveObservations.filter((o) => o.lat !== null && !hiddenAt(o.observedUtc) && !hiddenLines.has(o.transectId));
       const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
       if (!want) {
         obsLayer.clearLayers(); obsDrawn = false;
@@ -798,7 +820,7 @@
     }
 
     function render(ids) {
-      diveLayer.clearLayers(); transectLayer.clearLayers(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      diveLayer.clearLayers(); transectLayer.clearLayers(); lineLayers.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
       depthLines.length = 0; scope = null; shownIds = ids;
       dives = [];
@@ -912,8 +934,9 @@
               + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`;
           L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
             + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)).openOn(map);
-        }).addTo(transectLayer);
-        if (!isDive) byId.set(p.transectId, layer);
+        });
+        if (!isDive) { byId.set(p.transectId, layer); lineLayers.set(p.transectId, layer); }
+        if (isDive || !hiddenLines.has(p.transectId)) layer.addTo(transectLayer);
       }
       return byId;
     }
@@ -938,7 +961,7 @@
       activeDiveTrack = null;
       activeTransects = new Map();
       scope = null;
-      hitLayer.clearLayers();
+      hitLayer.clearLayers(); hitMarkers.clear();
       document.getElementById('scopeBox')?.remove();
       setSheetSummary(baseSummary);
     }
@@ -962,7 +985,7 @@
       activeDiveId = null;
       document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
-      transectLayer.clearLayers();
+      transectLayer.clearLayers(); lineLayers.clear();
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
       const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
@@ -995,7 +1018,7 @@
           <div class="muted">${fc.transects.length.toLocaleString()} transect(s) in ${groups.size} dive(s) of ${projectsIn} project(s)${fc.step > 5 ? ` · tracks drawn every ${fc.step} s` : ''}</div>
           ${[...groups].map(([k, ts]) => `<div class="mt-1 small"><strong>${esc(k)}</strong></div>`
             + ts.map((t) => `<div class="transect" data-scope-transect="${t.id}">
-                <i class="bi bi-arrow-right-short"></i>${esc(t.label)} · ${esc(t.siteCode || 'no site')}
+                ${lineToggle(t.id)}${esc(t.label)} · ${esc(t.siteCode || 'no site')}
                 ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
                 ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
                 <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `${t.hits.toLocaleString()} match(es)` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
@@ -1043,7 +1066,7 @@
 
     /** Close the open site, project or query, and bring the dive tracks back up. */
     function closeScope() {
-      closeOpen(); live.follow(); transectLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      closeOpen(); live.follow(); transectLayer.clearLayers(); lineLayers.clear(); diveObservations = []; obsLayer.clearLayers();
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
     }
@@ -1054,15 +1077,16 @@
         const p = f.properties;
         if (!p.hits) continue;
         const c = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
-        L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
+        const marker = L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
           .bindTooltip(`${p.hits.toLocaleString()} match(es) · ${esc(p.projectName)} · transect ${esc(p.label)}`)
           .bindPopup(`<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>`
             + `<strong>Transect ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}`
             + `<div>${p.hits.toLocaleString()} matching observation(s), ${p.individuals.toLocaleString()} counted</div>`
             + `<div class="muted">${utc(p.startUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
             + `<div class="mt-1"><a href="#" data-zoom-hits="${c[1]},${c[0]}">Zoom in to see them</a>`
-            + ` · <a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`)
-          .addTo(hitLayer);
+            + ` · <a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`);
+        hitMarkers.set(p.transectId, marker);
+        if (!hiddenLines.has(p.transectId)) marker.addTo(hitLayer);
       }
       showHitsAtZoom();
     }
@@ -1275,7 +1299,7 @@
         el.querySelector('.transects').hidden = !on;
       });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
-      transectLayer.clearLayers();
+      transectLayer.clearLayers(); lineLayers.clear();
 
       const d = dives.find((x) => x.id === diveId);
       sheetShowsMap();
@@ -1304,7 +1328,7 @@
       const box = document.querySelector(`.dive[data-dive="${diveId}"] .transects`);
       box.innerHTML = d.transects.length
         ? d.transects.map((t) => `<div class="transect" data-transect="${t.id}">
-            <i class="bi bi-arrow-right-short"></i>${esc(t.label)} · ${esc(t.siteCode || 'no site')}
+            ${lineToggle(t.id)}${esc(t.label)} · ${esc(t.siteCode || 'no site')}
             ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
             ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
             ${t.doNotProcess ? '<span class="badge bg-secondary badge-kind">do not process</span>' : ''}
