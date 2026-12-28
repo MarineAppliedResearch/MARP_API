@@ -440,6 +440,34 @@
     const remembered = (key) => { try { return localStorage.getItem(key) !== 'off'; } catch (e) { return true; } };
     if (remembered('marp.diveMap.segments')) segLayer.addTo(map);
     if (remembered('marp.diveMap.between')) betweenLayer.addTo(map);
+    // The boat's own track while the open dive ran, from the ship GPS in its SM logs, as on the cleaning map.
+    const boatLayer = L.featureGroup();
+    if (remembered('marp.diveMap.boat')) boatLayer.addTo(map);
+    map.on('overlayadd overlayremove', (e) => {
+      if (e.layer !== boatLayer) return;
+      try { localStorage.setItem('marp.diveMap.boat', e.type === 'overlayadd' ? 'on' : 'off'); } catch (err) { /* not kept */ }
+    });
+    /** The boat during a dive; nothing when its files were read without the ship's columns. */
+    async function drawBoat(diveId) {
+      const pts = await getJson(`/api/v2/positional/dives/${diveId}/ship`).catch(() => []);
+      if (activeDiveId !== diveId || !pts.length) return;
+      // A gap of more than a minute is a break in the line, not a straight jump across it.
+      const runs = [[]];
+      pts.forEach((p, i) => {
+        if (i && p.second - pts[i - 1].second > 60) runs.push([]);
+        runs[runs.length - 1].push([p.lat, p.lon]);
+      });
+      L.polyline(runs, { color: '#f8fafc', weight: 1.5, opacity: 0.9, dashArray: '5 5' })
+        .bindTooltip('Boat (ship GPS)', { sticky: true })
+        .on('click', (e) => {
+          let best = pts[0], d = Infinity;
+          for (const p of pts) { const x = map.distance(e.latlng, [p.lat, p.lon]); if (x < d) { d = x; best = p; } }
+          L.popup().setLatLng([best.lat, best.lon]).setContent('<strong>Boat</strong> <span class="muted">ship GPS</span>'
+            + `<div class="muted">${utc(new Date(Date.UTC(2000, 0, 1) + best.second * 1000).toISOString())}</div>`
+            + (best.heading !== null ? `<div>heading ${Math.round(best.heading)}°</div>` : '')).openOn(map);
+        })
+        .addTo(boatLayer);
+    }
     function hiddenAt(t) {
       if (!activeDiveId) return false;
       const ms = new Date(t).getTime();
@@ -713,17 +741,35 @@
         r._fillStroke(ctx, this);
       },
     });
-    function drawSpot(o, layer) {
-      const Shape = /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
-      return new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) })
-        .bindPopup(() => `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
+    /** One fish's or invert's details. */
+    function spotHtml(o) {
+      return `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
           + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
           + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
-          + thumbnail(o))
-        .addTo(layer);
+          + thumbnail(o);
+    }
+    /* Every fish and invert at the same second of the same dive, the clicked one first: an invert is
+       drawn over a fish, so without this the one underneath could not be reached. */
+    function spotsAt(clicked) {
+      const at = new Date(clicked.observedUtc).getTime();
+      const here = [...obsMarkers.values()].map((l) => l.spot).filter((o) => o && o !== clicked && o.diveId === clicked.diveId
+        && new Date(o.observedUtc).getTime() === at);
+      return [clicked, ...here];
+    }
+    function drawSpot(o, layer) {
+      const Shape = /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
+      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) });
+      marker.spot = o;
+      return marker.bindPopup(() => {
+        const all = spotsAt(o);
+        if (all.length === 1) return spotHtml(o);
+        return `<div class="muted small mb-1">${all.length} records at ${utc(o.observedUtc).slice(11)} · scroll for more</div>`
+          + `<div style="max-height:${Math.max(220, Math.round(map.getSize().y * 0.5))}px;overflow-y:auto;padding-right:6px">`
+          + all.map(spotHtml).join('<hr style="margin:8px 0;opacity:.3">') + '</div>';
+      }).addTo(layer);
     }
     /* Who an observation came from: the model that found it, with its confidence, or the person
        who recorded it. A model's run also records whoever submitted it, so the model comes first. */
@@ -763,7 +809,7 @@
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
         'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Line labels (project · dive · line)': labelLayer, 'Sites': siteLayer,
         'Observations (zoom in)': obsLayer, 'Query matches': hitLayer,
-        'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer,
+        'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer, 'Boat position (open dive)': boatLayer,
         'Key: map symbols': keyLayer, 'Key: habitat ranges': habitatKeyLayer },
       // Folded into a button: it opens on hover or a tap, and closes when the pointer leaves, the map
       // is clicked, or its own Close is pressed.
@@ -824,6 +870,7 @@
         + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 2px,transparent 2px 8px)"></i><i class="bi bi-camera-video-off" style="background:none;width:auto;height:auto"></i> no video</div>'
         + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 10px,transparent 10px 13px,#fde047 13px 14px,transparent 14px 17px)"></i>part video</div>'
         + '<div><i style="background:#c084fc;opacity:.5;height:8px"></i>line (transects sit inside it)</div>'
+        + '<div><i style="background:repeating-linear-gradient(90deg,#f8fafc 0 5px,transparent 5px 10px);height:2px"></i>boat (ship GPS, open dive)</div>'
         + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%"></span>MPA site '
         + '<span class="swatch ms-2" style="background:#fbbf24;border-radius:50%"></span>reference '
         + '<span class="swatch ms-2" style="background:#94a3b8;border-radius:50%"></span>other</div>'
@@ -932,7 +979,7 @@
     }
 
     function render(ids) {
-      diveLayer.clearLayers(); transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      diveLayer.clearLayers(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
       depthLines.length = 0; scope = null; shownIds = ids;
       dives = [];
@@ -1113,7 +1160,7 @@
       activeDiveId = null;
       document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
-      transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
+      transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
       const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
@@ -1195,7 +1242,7 @@
 
     /** Close the open site, project or query, and bring the dive tracks back up. */
     function closeScope() {
-      closeOpen(); live.follow(); transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; obsLayer.clearLayers();
+      closeOpen(); live.follow(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; obsLayer.clearLayers();
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
     }
@@ -1428,7 +1475,7 @@
         el.querySelector('.transects').hidden = !on;
       });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
-      transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
+      transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
 
       const d = dives.find((x) => x.id === diveId);
       sheetShowsMap();
@@ -1440,6 +1487,7 @@
       ]);
       diveObservations = observations;
       activeSegments = fc.segments || [];
+      drawBoat(diveId);
       obsDrawn = false;
       closeOpen();
       setSheetSummary(`Dive ${d.diveNumber} · ${d.projectName}`);
