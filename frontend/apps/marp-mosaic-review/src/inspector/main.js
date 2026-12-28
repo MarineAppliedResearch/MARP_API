@@ -1391,15 +1391,20 @@ if (typeof BroadcastChannel !== 'undefined') {
   });
 }
 
-/* The first request arrives in the hash, because the window was not listening yet. */
-try {
-  const first = JSON.parse(decodeURIComponent(window.location.hash.slice(1)) || 'null');
-  if (first && first.type === 'show') show(first);
-  // The Dive map's video window at a second of a dive (#393).
-  if (first && first.type === 'dive') { diveSync = { diveId: Number(first.diveId) }; goToSecond(diveSync.diveId, Number(first.second), first.filters || {}); }
-} catch {
-  status('Open a video from the Mosaic.');
+/* The first request arrives in the hash, because the window was not listening yet; a later one
+   can too, when a link is followed into this window by name, which changes only the hash. */
+function fromHash() {
+  try {
+    const request = JSON.parse(decodeURIComponent(window.location.hash.slice(1)) || 'null');
+    if (request && request.type === 'show') show(request);
+    // The Dive map's video window at a second of a dive (#393).
+    if (request && request.type === 'dive') { diveSync = { diveId: Number(request.diveId) }; goToSecond(diveSync.diveId, Number(request.second), request.filters || {}); }
+  } catch {
+    status('Open a video from the Mosaic.');
+  }
 }
+fromHash();
+window.addEventListener('hashchange', fromHash);
 
 /* ---------------------------------------------------------------- the panel moves (#364) */
 

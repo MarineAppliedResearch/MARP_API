@@ -502,6 +502,10 @@ async function sweepBackfill(limit = SWEEP_BATCH_SIZE, transaction) {
                     SELECT 1 FROM observation_thumbnails t
                      WHERE t.observation_id = o.observation_id
                 )
+            -- One naming no video has nothing to read: queued, it only fails (CIAP 2015D and 2016E,
+            -- whose recordings are not on the video server, failed 200 every pass). Linking its
+            -- video later re-offers it (scripts/link-observation-videos.js).
+            AND COALESCE(o.video_source, '') <> ''
           ORDER BY o.observation_id
           LIMIT :limit
          ON CONFLICT (observation_id) DO NOTHING

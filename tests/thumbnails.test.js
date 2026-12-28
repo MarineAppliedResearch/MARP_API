@@ -2586,6 +2586,20 @@ describe('observation thumbnails (#118)', () => {
                 });
             });
 
+            it('leaves out an observation that names no video: it has nothing to read (#393)', async () => {
+                await inRollback(async (transaction, write) => {
+                    const [observation] = await write(
+                        `INSERT INTO observations (session_id, project_id, "obsID", confidence, comname, tc,
+                                                   video_source, "mediaPosition", "createdAt", "updatedAt")
+                         VALUES (:sessionId, :projectId, 975003, 0.5, :comname, '10:00:00', NULL, NULL, NOW(), NOW())
+                         RETURNING observation_id`,
+                        { sessionId: seeded.sessionId, projectId: seeded.projectId, comname: `Jest Sweep No Video ${runId}` }
+                    );
+                    expect(await thumbnailRepository.sweepBackfill(500, transaction)).not.toContain(observation.observation_id);
+                    expect(await rowFor(write, observation.observation_id)).toBeUndefined();
+                });
+            });
+
             it('finds nothing to backfill, and that is not a failure', async () => {
                 await inRollback(async (transaction, write) => {
                     // Every observation in the development corpus already has a row

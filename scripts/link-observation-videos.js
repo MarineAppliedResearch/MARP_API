@@ -13,6 +13,7 @@
  *
  * An observation that already names a video is left alone, and so is a clock MARP already has
  * (entered or synced is better than the name). A second no recording covers is counted, not guessed.
+ * A picture that failed for want of a video is queued again for every observation linked.
  *
  * **Dry by default**: without `--apply` it reports what it would link and changes nothing.
  * Run it after the import, on the same server: it is how the rollout links production.
@@ -107,6 +108,14 @@ async function main() {
                    FROM unnest($1::int[], $2::varchar[], $3::varchar[]) AS x(i, f, m)
                   WHERE o.observation_id = x.i AND coalesce(o.video_source, '') = ''`,
                 { bind: [ids, files, positions] });
+            // A picture refused for having no video gets its chance now it has one.
+            const [, requeued] = await db.sequelize.query(
+                `UPDATE observation_thumbnails SET status = 'queued', permanent = false, attempts = 0, last_error = NULL,
+                        claimed_at = NULL, completed_at = NULL, requested_at = NOW(), updated_at = NOW()
+                  WHERE observation_id = ANY($1::int[]) AND status = 'failed'
+                    AND (last_error LIKE 'No Jellyfin video matched%' OR last_error LIKE 'Best Jellyfin match%')`,
+                { bind: [ids], type: QueryTypes.UPDATE });
+            totals.picturesRequeued = (totals.picturesRequeued || 0) + requeued;
         }
         console.log(`dive ${d.dive}: ${list.length} recordings, ${ids.length} observations linked`);
     }

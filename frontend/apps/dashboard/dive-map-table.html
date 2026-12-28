@@ -145,8 +145,8 @@
       $('now').textContent = clock(m.second).slice(11) + ' UTC';
       light(m.second, $('follow').checked);
     }
-    // A record clicked on the map, or "show this moment" in the video.
-    if (m.type === 'select' && m.seconds.length) light(Math.min(...m.seconds), true);
+    // A record clicked on the map (`mark`), or a second sent to the video (`select`).
+    if ((m.type === 'select' || m.type === 'mark') && m.seconds.length) light(Math.min(...m.seconds), true);
   };
   // The map window keeps the name it was opened with.
   $('toMap').onclick = () => { if (window.opener && !window.opener.closed) window.opener.focus(); else window.open('/apps/dashboard/dive-map.html', 'marp-dive-map'); };
