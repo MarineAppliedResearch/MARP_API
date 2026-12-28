@@ -6,10 +6,10 @@
  *       [--host 127.0.0.1] [--port 5432] [--user <user>] [--psql <path to psql>]
  *
  * `--db` is a database the dump has been restored into (`pg_restore -d <db> -t fish1sec -t invert1sec
- * -t habitat -t invertseg_1sec -t rovanalysis -t stereosize <dump>`). `--dump` is only read to name the
+ * -t habitat -t rovanalysis -t stereosize <dump>`). `--dump` is only read to name the
  * source and to checksum it, so every loaded row can be traced back to the file it came from.
  *
- * Each project gets `<out>/mpa_database <Project>/` holding the six tables' rows for that project
+ * Each project gets `<out>/mpa_database <Project>/` holding the five tables' rows for that project
  * as CSV, and a `source.json` naming the dump and the project. The rows with no project are written
  * to `mpa_database (no project)/` for review; the manifest does not load that folder.
  *
@@ -24,7 +24,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
-const TABLES = ['rovanalysis', 'fish1sec', 'invert1sec', 'habitat', 'invertseg_1sec', 'stereosize'];
+const TABLES = ['rovanalysis', 'fish1sec', 'invert1sec', 'habitat', 'stereosize'];
 
 function args(argv) {
     const a = {};

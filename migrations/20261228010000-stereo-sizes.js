@@ -10,7 +10,7 @@
  * One row per measurement, kept apart from the observation it measures, because a measurement is
  * its own record (made by its own processor, from the stereo pair rather than the forward video)
  * and some match no counted fish. `observation_id` is the fish observation it measures when one
- * matches: the same project, dive and line, the same second and the same species.
+ * matches: the same project and dive, the same second (or one either side) and the same species.
  *
  * Every row names its import and source row, as an imported observation does, so a length can be
  * traced back to the file it came from; (import_id, source_id) keeps a second load from adding it twice.

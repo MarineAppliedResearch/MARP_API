@@ -1731,8 +1731,8 @@ async function loadArchive(t, dir, entry, source, lookup, aliases) {
  * The biologists' processed MPA survey database (PostgreSQL `mpa_database`), one project per
  * export folder (`scripts/export-mpa-database.js`). Positions per second from `rovanalysis`, with
  * the lines and their stops, pulls and offs worked out from it; fish (`fish1sec`), invertebrates
- * (`invert1sec`), habitat stretches (`habitat`) and invertebrate patches (`invertseg_1sec`) as
- * observations. Time is `Sec`, UTC seconds since 2000, as in the CAMPA files.
+ * (`invert1sec`) and habitat stretches (`habitat`) as observations. Invertebrate patches
+ * (`invertseg_1sec`) are not loaded: they were not asked for (2026-12-28). Time is `Sec`, UTC seconds since 2000, as in the CAMPA files.
  *
  * **What MARP already has is kept** (decided 2026-12-28): a dive, a line or a second MARP has is
  * left as it is, and an observation is added only when MARP has none of the same kind on the same
@@ -1850,8 +1850,6 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
                 extra: { file_speciesname: text(r.speciesname), unusable_data: text(r.unusable_data), transect_id: text(r.transect_id) } }) },
             { csv: 'habitat', type: 'Habitat', row: (r) => ({ taxserial: null, comname: text(r.substrate), count: 1, etc: utcClock(fromSec(r.esec)),
                 extra: { unusable_data: text(r.unusable_data) } }) },
-            { csv: 'invertseg_1sec', type: 'Habitat', row: (r) => ({ taxserial: num(r.taxserial), comname: text(r.commonname), count: 1,
-                coarsesize: num(r.invert_patch_cover), extra: { file_speciesname: text(r.speciesname), patch: true, invert_area: text(r.invertarea) } }) },
         ];
         for (const spec of tables) {
             const f = csv(spec.csv);
