@@ -1860,9 +1860,54 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
             }
         }
         await obs.finish();
+        await loadStereoSizes(t, csv('stereosize'), project, imp, obs, transects);
     }
     await fillDiveSpans(t, project);
     return [project];
+}
+
+/**
+ * The stereo cameras' fish lengths (`stereosize`), into `stereo_sizes`: one row per measurement,
+ * linked to the fish observation it measures when one matches -- the same dive and line, the same
+ * second and the same species. A row already loaded (same import and source row) is skipped.
+ */
+async function loadStereoSizes(t, file, project, imp, obs, transects) {
+    if (!file) return;
+    const fish = new Map();   // "dive|line|second" -> [{ id, code, name }]
+    for (const o of await q(t,
+        `SELECT o.observation_id AS id, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial AS code, o.comname AS name
+           FROM observations o JOIN sessions s ON s.session_id = o.session_id
+          WHERE o.project_id = :project AND s.type = 'Fish' AND o.observed_at IS NOT NULL`, { project })) {
+        const k = `${o.dive}|${o.line}|${o.at}`;
+        if (!fish.has(k)) fish.set(k, []);
+        fish.get(k).push({ id: o.id, code: o.code, name: loose(o.name || '') });
+    }
+    const done = new Set((await q(t, 'SELECT source_id FROM stereo_sizes WHERE import_id = :imp', { imp })).map((r) => r.source_id));
+    for await (const r of readCsv(file)) {
+        report.add('stereo sizes read');
+        const sourceId = text(r.id);
+        if (done.has(sourceId)) { report.add('stereo sizes already present'); continue; }
+        done.add(sourceId);
+        const dive = text(r.dive), line = text(r.line), at = fromSec(r.sec), code = num(r.taxserial), name = text(r.commonname);
+        const species = obs.match('Fish', code, name);
+        const here = at ? fish.get(`${dive}|${line}|${Math.floor(at.getTime() / 1000)}`) : null;
+        const hit = here?.find((f) => (species && f.code === species.taxserial) || (code !== null && f.code === code) || (name && f.name === loose(name)));
+        report.add(hit ? 'stereo sizes matched to a fish observation' : 'stereo sizes with no matching fish observation');
+        const length = num(r.stereosize);
+        const extra = {};
+        if (text(r.stereosize) && length === null) extra.file_stereosize = text(r.stereosize);
+        for (const k of ['unusable_data', 'habitat_type', 'transect_id']) if (text(r[k])) extra[k] = text(r[k]);
+        await q(t,
+            `INSERT INTO stereo_sizes (project_id, observation_id, transect_id, dive, line, observed_at, species_id, taxserial, comname,
+                                       count, sex, length_cm, processor, note, import_id, source_id, extra)
+             VALUES (:project, :obs, :transect, :dive, :line, :at, :species, :code, :name, :count, :sex, :length, :processor, :note, :imp, :source, :extra)
+             ON CONFLICT (import_id, source_id) DO NOTHING RETURNING id`,
+            { project, obs: hit?.id ?? null, transect: transects.get(`${dive}|${line}`) ?? null, dive, line, at,
+                species: species?.id ?? null, code: species ? species.taxserial : code, name: species ? species.comname : name,
+                count: num(r.count) === null ? null : Math.round(num(r.count)), sex: text(r.sex), length, processor: personName(r.processor) || null,
+                note: text(r.note), imp, source: sourceId, extra: Object.keys(extra).length ? JSON.stringify(extra) : null });
+        report.add('stereo sizes added');
+    }
 }
 
 /**
