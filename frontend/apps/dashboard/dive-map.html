@@ -35,6 +35,9 @@
     .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
     .transect:hover { color: var(--accent); }
     .badge-kind { font-size: .7rem; }
+    .line-label { background: rgba(10,20,35,.85); color: #f8fafc; border: 1px solid rgba(253,224,71,.6); border-radius: 4px;
+      font-size: .72rem; font-weight: 600; padding: 1px 6px; box-shadow: none; white-space: nowrap; }
+    .line-label::before { display: none; }
     .legend { background: rgba(10,20,35,.85); color: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-size: .8rem; line-height: 1.5; }
     .legend i { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
     .leaflet-popup-content { font-size: .85rem; }
@@ -449,10 +452,15 @@
     const hiddenLines = new Set();
     const lineLayers = new Map();   // transect id -> its drawn line
     const hitMarkers = new Map();   // transect id -> its matches circle
+    // Project · dive · line at the middle of every line drawn, switched on in the layer list.
+    const labelLayer = L.layerGroup();
+    const lineLabels = new Map();   // transect id -> its label
     function setLineShown(id, shown) {
       if (shown) hiddenLines.delete(id); else hiddenLines.add(id);
       const line = lineLayers.get(id); const hit = hitMarkers.get(id);
       if (line) { if (shown) line.addTo(transectLayer); else transectLayer.removeLayer(line); }
+      const tag = lineLabels.get(id);
+      if (tag) { if (shown) tag.addTo(labelLayer); else labelLayer.removeLayer(tag); }
       if (hit) { if (shown) { hit.addTo(hitLayer); showHitsAtZoom(); } else hitLayer.removeLayer(hit); }
       document.querySelectorAll(`[data-line-toggle="${id}"]`).forEach((cb) => { cb.checked = shown; });
       renderObservations(true);
@@ -698,7 +706,7 @@
     L.control.layers(
       BASEMAPS,
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
-        'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Sites': siteLayer,
+        'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Line labels (project · dive · line)': labelLayer, 'Sites': siteLayer,
         'Observations (zoom in)': obsLayer, 'Query matches': hitLayer,
         'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer },
       // Folded into a button on a phone, where the open list would cover most of the map.
@@ -820,7 +828,7 @@
     }
 
     function render(ids) {
-      diveLayer.clearLayers(); transectLayer.clearLayers(); lineLayers.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      diveLayer.clearLayers(); transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
       depthLines.length = 0; scope = null; shownIds = ids;
       dives = [];
@@ -914,7 +922,7 @@
      *
      * @returns {Map<number, Object>} transect id -> its layer.
      */
-    function drawTransectFeatures(features, named = false) {
+    function drawTransectFeatures(features, named = false, context = {}) {
       const byId = new Map();
       for (const f of features) {
         const p = f.properties;
@@ -935,7 +943,18 @@
           L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
             + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)).openOn(map);
         });
-        if (!isDive) { byId.set(p.transectId, layer); lineLayers.set(p.transectId, layer); }
+        if (!isDive) {
+          byId.set(p.transectId, layer); lineLayers.set(p.transectId, layer);
+          const mid = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
+          if (mid) {
+            const text = [p.projectName || context.projectName, (p.diveNumber || context.diveNumber) && `dive ${p.diveNumber || context.diveNumber}`,
+              `line ${p.label}`].filter(Boolean).join(' · ');
+            const tag = L.tooltip({ permanent: true, direction: 'right', offset: [8, 0], className: 'line-label', interactive: false })
+              .setLatLng([mid[1], mid[0]]).setContent(esc(text));
+            lineLabels.set(p.transectId, tag);
+            if (!hiddenLines.has(p.transectId)) tag.addTo(labelLayer);
+          }
+        }
         if (isDive || !hiddenLines.has(p.transectId)) layer.addTo(transectLayer);
       }
       return byId;
@@ -985,7 +1004,7 @@
       activeDiveId = null;
       document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
-      transectLayer.clearLayers(); lineLayers.clear();
+      transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
       const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
@@ -1066,7 +1085,7 @@
 
     /** Close the open site, project or query, and bring the dive tracks back up. */
     function closeScope() {
-      closeOpen(); live.follow(); transectLayer.clearLayers(); lineLayers.clear(); diveObservations = []; obsLayer.clearLayers();
+      closeOpen(); live.follow(); transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; obsLayer.clearLayers();
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
     }
@@ -1299,7 +1318,7 @@
         el.querySelector('.transects').hidden = !on;
       });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
-      transectLayer.clearLayers(); lineLayers.clear();
+      transectLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
 
       const d = dives.find((x) => x.id === diveId);
       sheetShowsMap();
@@ -1320,7 +1339,7 @@
       if (diveFeature) addDepthLine(diveFeature, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
         .setContent(`<strong>Dive ${esc(d.diveNumber)}</strong>${readingAt(diveFeature, e.latlng)}`).openOn(map));
       refreshDepthRange();
-      const byId = drawTransectFeatures(fc.features);
+      const byId = drawTransectFeatures(fc.features, false, { projectName: d.projectName, diveNumber: d.diveNumber });
       activeTransects = new Map(fc.features.filter((f) => f.properties.kind !== 'dive').map((f) => [f.properties.transectId, f]));
       const b = transectLayer.getBounds();
       if (b.isValid()) map.fitBounds(b.pad(0.15));
