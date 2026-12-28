@@ -80,7 +80,15 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const me = Math.random().toString(36).slice(2);
-  const channel = new BroadcastChannel('marp-cleaning');
+  // The Dive map opens this window too, with its own channel so its windows and the cleaning map's stay apart.
+  const DIVE_MAP = params.get('channel') === 'marp-dive-map';
+  const channel = new BroadcastChannel(DIVE_MAP ? 'marp-dive-map' : 'marp-cleaning');
+  if (DIVE_MAP) {
+    document.title = 'MARP Dive video';
+    $('pageTitle').textContent = 'Dive video';
+    $('toMap').title = 'Go to the second on screen on the Dive map and in its data table';
+    document.querySelector('.follow').title = 'When on, a record clicked on the map or a row viewed in the table moves the video there';
+  }
   const status = (text) => { $('status').textContent = text || ''; };
 
   const { player, budgets, quality } = createInspectorPlayer($('player'));
@@ -188,7 +196,7 @@
   };
 
   const first = Number(params.get('second'));
-  if (!Number.isInteger(diveId) || diveId < 1 || !Number.isInteger(first)) status('Open this window from the cleaning map: it needs a dive and a moment.');
+  if (!Number.isInteger(diveId) || diveId < 1 || !Number.isInteger(first)) status(`Open this window from the ${DIVE_MAP ? 'Dive map' : 'cleaning map'}: it needs a dive and a moment.`);
   else showSecond(first);
   </script>
 </body>

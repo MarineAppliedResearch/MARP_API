@@ -580,7 +580,6 @@
      * (`marp-mosaic-review/src/ui/video-window.js`): a page already showing the player is told
      * the next observation over the channel, so it seeks rather than reloads.
      */
-    const VIDEO_WINDOW = 'marp-mosaic-video';
     /*
      * The Mosaic, at one observation or at the query the map is showing (#393). Every review
      * status, so it shows what the map shows rather than only what is left to review. A query
@@ -607,24 +606,72 @@
       return `${MOSAIC}?map=${encodeURIComponent(q.toString())}&${EVERY_STATUS}`;
     }
     const mosaicQueryUrl = (s) => (s.back !== null ? `${MOSAIC}${s.back}` : `${MOSAIC}?map=${encodeURIComponent(s.q)}&${EVERY_STATUS}`);
-    const videoUrl = (observationId) => '/apps/marp-mosaic-review/inspect.html#'
-      + encodeURIComponent(JSON.stringify({ type: 'show', observationId, filters: {} }));
-
-    /**
-     * A link click: when the video window is already showing the player, tell it the next
-     * observation so it seeks, and stay here. Otherwise let the link open the page itself --
-     * an ordinary link, so it works wherever links do, a new tab included.
-     */
-    function openVideo(event, observationId) {
-      if (typeof BroadcastChannel === 'undefined') return;
+    /* The video and the data table, each in its own window beside the map, as the cleaning map has
+       them: they talk on one channel. The video says which second is on screen, and the map marks it
+       and keeps it in view; a record clicked here, or a row's View in the table, moves the others. */
+    const SYNC = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('marp-dive-map');
+    const syncMe = Math.random().toString(36).slice(2);
+    const tell = (m) => SYNC?.postMessage({ ...m, from: syncMe });
+    const secondOfUtc = (t) => Math.floor(new Date(t).getTime() / 1000) - 946684800;
+    /** The video window at a second of a dive: one already showing that dive seeks, otherwise it is sent there. */
+    function openDiveVideo(diveId, second) {
       let win = null;
-      try { win = window.open('', VIDEO_WINDOW); } catch (e) { win = null; }
-      let showingPlayer = false;
-      try { showingPlayer = Boolean(win) && win.location.pathname.endsWith('/inspect.html'); } catch (e) { showingPlayer = false; }
-      if (!showingPlayer) return;
-      event.preventDefault();
-      new BroadcastChannel(VIDEO_WINDOW).postMessage({ type: 'show', observationId, filters: {} });
+      try { win = window.open('', 'marp-dive-video', 'popup,width=1100,height=720'); } catch (e) { win = null; }
+      if (!win) { showError(new Error('The browser blocked the video window. Allow pop-ups for MARP, then press the button again.')); return; }
+      let showing = false;
+      try { showing = win.location.pathname.endsWith('/positional-video.html') && new URLSearchParams(win.location.search).get('dive') === String(diveId); } catch (e) { showing = false; }
+      if (showing) tell({ type: 'video', diveId, second });
+      else win.location.href = `/apps/dashboard/positional-video.html?dive=${diveId}&second=${second}&channel=marp-dive-map`;
+      tell({ type: 'select', diveId, seconds: [second] });
       win.focus();
+    }
+    function openDiveTable(diveId) {
+      window.open(`/apps/dashboard/dive-map-table.html?dive=${diveId}`, 'marp-dive-table', 'popup,width=1100,height=900');
+    }
+    /* A dive's track with a time on every point, to place a second on: the open dive's own, or
+       fetched once for a dive shown some other way (a site, a project, a query). */
+    const trackCache = new Map();
+    async function trackOf(diveId) {
+      if (activeDiveTrack?.properties.diveId === diveId) return activeDiveTrack;
+      if (!trackCache.has(diveId)) trackCache.set(diveId, getJson(`/api/v2/position/dives/${diveId}/track?step=5`)
+        .then((fc) => fc.features.find((f) => f.properties.kind === 'dive') || null).catch(() => null));
+      return trackCache.get(diveId);
+    }
+    /** Where the ROV was at a second: between the two track points either side of it. */
+    function placeOn(track, second) {
+      const times = track.properties.times.map(secondOfUtc), c = track.geometry.coordinates;
+      if (second < times[0] - 10 || second > times[times.length - 1] + 10) return null;
+      let lo = 0, hi = times.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (times[mid] <= second) lo = mid; else hi = mid; }
+      const f = times[hi] === times[lo] ? 0 : Math.min(1, Math.max(0, (second - times[lo]) / (times[hi] - times[lo])));
+      return [c[lo][1] + f * (c[hi][1] - c[lo][1]), c[lo][0] + f * (c[hi][0] - c[lo][0])];
+    }
+    // Where the video is: a ringed camera, as on the cleaning map.
+    const videoLayer = L.layerGroup().addTo(map);
+    let videoMarker = null;
+    async function showVideoAt(diveId, second, { centre = false } = {}) {
+      const track = await trackOf(diveId);
+      const at = track && placeOn(track, second);
+      if (!at) return;
+      const label = `<i class="bi bi-camera-video"></i> Video ${utc(new Date((second + 946684800) * 1000).toISOString()).slice(11)}`;
+      if (!videoMarker) {
+        videoMarker = L.circleMarker(at, { radius: 9, color: '#0b1220', weight: 5, fill: false, interactive: false }).addTo(videoLayer);
+        videoMarker.ring = L.circleMarker(at, { radius: 9, color: '#f8fafc', weight: 2.5, fill: false, interactive: false }).addTo(videoLayer)
+          .bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -10], className: 'line-label' });
+      }
+      videoMarker.setLatLng(at); videoMarker.ring.setLatLng(at); videoMarker.ring.setTooltipContent(label);
+      // Keep it in view while the video plays; a row viewed or a moment sent from the video is centred.
+      if (centre) map.panTo(at, { animate: true });
+      else if (!map.getBounds().pad(-0.1).contains(at)) map.panTo(at, { animate: true });
+    }
+    SYNC?.addEventListener('message', (e) => {
+      const m = e.data; if (!m || m.from === syncMe || !m.diveId) return;
+      if (m.type === 'playhead') showVideoAt(m.diveId, m.second);
+      if (m.type === 'focus') showVideoAt(m.diveId, m.second, { centre: true });
+    });
+    /** A record clicked on the map: the table and the video go to its second. */
+    function tellRecord(o) {
+      if (o?.observedUtc && o.diveId) tell({ type: 'select', diveId: o.diveId, seconds: [secondOfUtc(o.observedUtc)] });
     }
 
     /* Drawn once when the zoom crosses OBS_ZOOM, not on every pan: opening a popup pans the
@@ -703,6 +750,7 @@
       if (isHabitat(o) && o.endUtc && o.endLat !== null) {
         const range = L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: 0.5, lineCap: 'butt' });
         range.habitat = o;
+        range.on('click', () => tellRecord(o));
         return range.bindPopup((l) => {
           const { moment, all } = habitatsAt(l.getPopup().getLatLng() || l.getCenter(), o);
           if (all.length === 1) return habitatHtml(o);
@@ -722,7 +770,7 @@
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
+            + `<div class="mt-1"><a href="#" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="#" data-open-table="${o.diveId}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o);
     }
     /* An invert is a triangle and everything else a circle, so the two read apart at a glance.
@@ -748,7 +796,7 @@
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
-          + `<div class="mt-1"><a href="${videoUrl(o.observationId)}" target="${VIDEO_WINDOW}" data-open-video="${o.observationId}"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
+          + `<div class="mt-1"><a href="#" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="#" data-open-table="${o.diveId}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
           + thumbnail(o);
     }
     /* Every fish and invert at the same second of the same dive, the clicked one first: an invert is
@@ -763,6 +811,7 @@
       const Shape = /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
       const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) });
       marker.spot = o;
+      marker.on('click', () => tellRecord(o));
       return marker.bindPopup(() => {
         const all = spotsAt(o);
         if (all.length === 1) return spotHtml(o);
@@ -1513,6 +1562,13 @@
             <span class="muted">${mins(t.startUtc, t.endUtc)} · ${t.sessions} session(s)</span></div>`).join('')
         : `<div class="muted ps-3">No transects. ${d.siteCode ? 'Site ' + esc(d.siteCode) + '.' : ''} ${esc(d.notes || '')}</div>`;
       box.insertAdjacentHTML('beforeend', '<div class="muted ps-3 mt-1" id="obsHint"></div>');
+      // The video and the data table, each in its own window, in step with this map.
+      const firstSecond = [d.transects.find((t) => t.startUtc)?.startUtc, d.startUtc].filter(Boolean).map(secondOfUtc)[0];
+      box.insertAdjacentHTML('afterbegin', `<div class="ps-3 small mb-1">
+          ${firstSecond !== undefined ? '<a href="#" data-dive-video title="The video in its own window; the map follows it"><i class="bi bi-play-circle"></i> Video</a> · ' : ''}
+          <a href="#" data-dive-table title="Every second of this dive, in its own window"><i class="bi bi-table"></i> Data table</a></div>`);
+      box.querySelector('[data-dive-video]')?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openDiveVideo(diveId, firstSecond); });
+      box.querySelector('[data-dive-table]').addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openDiveTable(diveId); });
       renderObservations();
       box.querySelectorAll('.transect').forEach((el) => el.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1539,8 +1595,15 @@
           ? mosaicNarrowedUrl({ transect: a.dataset.mosaicTransect })
           : mosaicNarrowedUrl({ project: a.dataset.mosaicProject, site: a.dataset.mosaicSite });
       }
-      const v = e.popup.getElement().querySelector('[data-open-video]');
-      if (v) v.addEventListener('click', (ev) => openVideo(ev, Number(v.dataset.openVideo)));
+      // Every record in a popup has its own (several at one second are listed together).
+      for (const v of e.popup.getElement().querySelectorAll('[data-open-video]')) v.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (v.dataset.second === '') { showError(new Error('This record has no time, so there is no moment of the video to open.')); return; }
+        openDiveVideo(Number(v.dataset.dive), Number(v.dataset.second));
+      });
+      for (const t of e.popup.getElement().querySelectorAll('[data-open-table]')) t.addEventListener('click', (ev) => {
+        ev.preventDefault(); openDiveTable(Number(t.dataset.openTable));
+      });
       const a = e.popup.getElement().querySelector('[data-open-dive]');
       if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup(); openDive(a.dataset.openDive).catch(showError); });
       // A query's circle: close enough in to draw the matching observations.

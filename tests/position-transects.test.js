@@ -177,6 +177,23 @@ describe('a site or a project opened on the Dive map', () => {
         }
     });
 
+    test("a dive's seconds, for the data table: in time order, each with its transect and what was recorded then", async () => {
+        const { transects } = (await global.api.get(`/api/v2/position/transects/track?project=${a}`)).body;
+        const res = await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/seconds`);
+        expect(res.status).toBe(200);
+        const { rows } = res.body;
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows.map((r) => r.second)).toEqual([...rows.map((r) => r.second)].sort((x, y) => x - y));
+        // A recorded observation appears at its own second, on its transect.
+        const placed = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/observations`)).body.filter((o) => o.lat !== null);
+        expect(placed.length).toBeGreaterThan(0);
+        const o = placed[0];
+        const row = rows.find((r) => r.second === Math.floor(new Date(o.observedUtc).getTime() / 1000) - 946684800);
+        expect(row.records.map((r) => r.id)).toContain(o.observationId);
+        expect(row.line).toBe(o.transect);
+        expect((await global.api.get('/api/v2/position/dives/999999999/seconds')).status).toBe(404);
+    });
+
     test('observations come from the transects in the box, and only those placed inside it', async () => {
         // A box around the first 30 seconds of HERE: the early fish of both years, not the late one, not THERE's.
         const bbox = '-120.001,33.9995,-119.999,34.0030';

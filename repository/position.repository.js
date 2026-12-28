@@ -342,6 +342,48 @@ async function placedObservation(observationId) {
 
 const and = (conds) => conds.map((c) => ` AND ${c}`).join('');
 
+/** Seconds since 2000-01-01 UTC, as the positional pages and the video window count a dive. */
+const EPOCH_2000_S = 946684800;
+const secondOf = (t) => Math.floor(new Date(t).getTime() / 1000) - EPOCH_2000_S;
+
+/**
+ * Every second of a dive with a position, for the Dive map's data table: where the ROV was, the
+ * transect it was on, and the fish, inverts and habitat recorded at that second.
+ *
+ * @param {number} diveId
+ * @returns {Promise<Object|null>} `{ dive, project, rows }`, or null for an unknown dive.
+ */
+async function diveSeconds(diveId) {
+    const [dive] = await select(`SELECT d.id, d.dive_number AS dive, p.name AS project FROM dives d
+                                   JOIN projects p ON p.project_id = d.project_id WHERE d.id = :diveId`, { diveId });
+    if (!dive) return null;
+    const [samples, transects, observations] = await Promise.all([
+        select(`SELECT recorded_at AS t, latitude AS lat, longitude AS lon, depth_m AS depth, altitude_m AS altitude, temperature
+                  FROM position_samples WHERE dive_id = :diveId ORDER BY recorded_at`, { diveId }),
+        select(`SELECT label, kind, start_utc AS "startUtc", end_utc AS "endUtc" FROM transects
+                 WHERE dive_id = :diveId AND start_utc IS NOT NULL AND end_utc IS NOT NULL ORDER BY kind = 'line', start_utc`, { diveId }),
+        diveObservations(diveId),
+    ]);
+    // What was recorded, by second: "Fish: Painted Greenling ×1".
+    const recorded = new Map();
+    for (const o of observations || []) {
+        if (!o.observedUtc) continue;
+        const s = secondOf(o.observedUtc);
+        if (!recorded.has(s)) recorded.set(s, []);
+        recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count });
+    }
+    // A transect before the longer line it sits inside, so a second names the narrower one.
+    const spans = transects.map((x) => ({ label: x.label, from: secondOf(x.startUtc), to: secondOf(x.endUtc) }));
+    return {
+        dive: dive.dive, project: dive.project,
+        rows: samples.map((p) => {
+            const second = secondOf(p.t);
+            return { second, lat: p.lat, lon: p.lon, depth: p.depth, altitude: p.altitude, temperature: p.temperature,
+                line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, records: recorded.get(second) || [] };
+        }),
+    };
+}
+
 /**
  * The SQL placing the observations on some transects, as {@link diveObservations} places them.
  *
@@ -644,7 +686,7 @@ async function queryOptions() {
 }
 
 module.exports = {
-    listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions,
+    listProjects, listDives, diveTrack, projectTracks, diveObservations, diveSeconds, scopeTransects, scopeTrack, scopeObservations, queryOptions,
     observationsAmong, runningPieces, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
     placedObservation, mapQuerySql,
 };
