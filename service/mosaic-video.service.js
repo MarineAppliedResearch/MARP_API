@@ -90,13 +90,16 @@ async function videoOf(source) {
  * @throws {ApiError} 400 for a malformed request, 404 for an observation that does not exist.
  */
 async function videoObservations(body = {}) {
-    const id = body.observation_id;
-    if (!Number.isInteger(id)) {
-        throw invalid('observation_id must be an integer.');
-    }
     const filters = body.filters == null ? {} : body.filters;
     if (typeof filters !== 'object' || Array.isArray(filters)) {
         throw invalid('filters must be the Mosaic\'s filters object.');
+    }
+    // Or a recording and a moment in it, with no observation: the Dive map opens the video at a
+    // second, which need not be one anything was recorded at (#393).
+    if (body.observation_id == null && body.video_source != null) return recordingObservations(body, filters);
+    const id = body.observation_id;
+    if (!Number.isInteger(id)) {
+        throw invalid('observation_id must be an integer.');
     }
 
     const [opened] = await db.sequelize.query(
@@ -146,6 +149,39 @@ async function videoObservations(body = {}) {
             row.session_type !== HABITAT_SESSION_TYPE || row.session_id === opened.session_id)
         : rows.slice(0, MAX_VIDEO_OBSERVATIONS);
     answer.observations = drawn.map((row) => pageRow(row, nominal));
+    return answer;
+}
+
+/**
+ * Every observation in a recording that the query matches, opened at a moment rather than at an
+ * observation: `{ video_source, moment_s, filters }`. Answers as {@link videoObservations} does,
+ * with `opened.observation_id` null and no habitat stretch to open on.
+ */
+async function recordingObservations(body, filters) {
+    const source = body.video_source;
+    if (typeof source !== 'string' || !source.trim() || source.length > 500) throw invalid('video_source must be a recording\'s file name.');
+    const moment = body.moment_s == null ? 0 : Number(body.moment_s);
+    if (!Number.isFinite(moment) || moment < 0) throw invalid('moment_s must be a number of seconds into the recording.');
+    const { video, nominal } = await videoOf(source);
+    const answer = {
+        jellyfin_server: jellyfinRepository.baseUrl ? PROXY_PATH : null,
+        video,
+        opened: { observation_id: null, session_id: null, moment_s: moment },
+        observations: [],
+        truncated: false,
+        sessions: await sessionsInVideo(source),
+        habitat: null,
+    };
+    let rows;
+    try {
+        const { sql, bind } = mosaicRepository.buildVideoObservationsQuery({ filters, videoSource: source, include: null, limit: MAX_VIDEO_OBSERVATIONS });
+        rows = await db.sequelize.query(sql, { bind, type: QueryTypes.SELECT });
+    } catch (error) {
+        if (error instanceof mosaicRepository.MosaicRequestError) throw invalid(error.message);
+        throw error;
+    }
+    answer.truncated = rows.length > MAX_VIDEO_OBSERVATIONS;
+    answer.observations = rows.slice(0, MAX_VIDEO_OBSERVATIONS).map((row) => pageRow(row, nominal));
     return answer;
 }
 

@@ -455,9 +455,10 @@ function registerMosaicRoutes(app) {
                 'application/json': {
                     schema: {
                         type: 'object',
-                        required: ['observation_id'],
                         properties: {
-                            observation_id: { type: 'integer', example: 33236 },
+                            observation_id: { type: 'integer', example: 33236, description: 'The observation opened. Or, instead, `video_source` and `moment_s`.' },
+                            video_source: { type: 'string', example: '20190814_214324_Fwd.mp4', description: 'A recording, opened at `moment_s` rather than at an observation: the Dive map opens the video at a second (#393).' },
+                            moment_s: { type: 'number', example: 277, description: 'Seconds into `video_source`.' },
                             filters: { type: 'object', description: 'The Mosaic\'s filters body.' },
                         },
                     },

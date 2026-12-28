@@ -208,9 +208,9 @@ export const MarpApi = {
   },
 
   /* The video page (#181): every observation in a video the query matches, once. */
-  async videoObservations({ observationId, filters }, { signal } = {}) {
+  async videoObservations({ observationId, videoSource, moment, filters }, { signal } = {}) {
     return request('/mosaic/video/observations', {
-      method: 'POST', body: videoObservationsBody({ observationId, filters }), signal
+      method: 'POST', body: videoObservationsBody({ observationId, videoSource, moment, filters }), signal
     });
   },
 

@@ -283,7 +283,50 @@ function sayFrameClock(t) {
   // The time in the controls, the day on hover: the readout is beside the play time now (#367).
   $('clockNow').textContent = now ? now.slice(11) : '';
   $('clockNow').title = now ? `This frame: ${now}` : '';
+  sayDiveSecond(t);
 }
+
+/* ---------------------------------------------------------------- the Dive map (#393) */
+
+/* Opened from the Dive map, this page is its video window, as the cleaning video is the cleaning
+   map's: it tells the map and the dive's data table which second is on screen, by the video's
+   clock, and goes to a second either of them sends -- a record clicked, a row's View. */
+let diveSync = null;
+const diveChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-dive-map') : null;
+const diveMe = Math.random().toString(36).slice(2);
+let diveSecondSent = null;
+function sayDiveSecond(t) {
+  if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
+  const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
+  if (second === diveSecondSent) return;
+  diveSecondSent = second;
+  diveChannel.postMessage({ type: 'playhead', diveId: diveSync.diveId, second, from: diveMe });
+}
+/* The recording running at a second of the dive, found by its clock, opened there. */
+async function goToSecond(diveId, second, filters) {
+  status('Finding the video…', { stay: true });
+  let found;
+  try {
+    const r = await fetch(`/api/v2/positional/dives/${diveId}/video?second=${second}`, { credentials: 'same-origin' });
+    found = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(found?.error?.message || `The server answered ${r.status}.`);
+  } catch (error) { status(`The video could not be looked up: ${error.message}`); return; }
+  if (!found.videos?.length) { status(found.message || 'No recording covers that second.'); return; }
+  // Stay on the recording open when it covers the second too: a seek, not a reload.
+  const here = showing && found.videos.find((v) => v.videoSource === showing.video.video_source);
+  const v = here || found.videos[0];
+  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId } });
+}
+diveChannel?.addEventListener('message', (event) => {
+  const m = event.data;
+  if (!m || !diveSync || m.from === diveMe) return;
+  // Sent to this window by name: another dive is a new video, a record is opened as one.
+  if (m.type === 'video') {
+    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId } });
+    else goToSecond(m.diveId, m.second, m.filters);
+  }
+  if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
+});
 
 /* The held windows' keyframes, gathered per observation. A keyframe held by two windows
    -- a neighbour either side of one is inside the next -- is drawn once. */
@@ -376,9 +419,15 @@ function watch(engine) {
   engine.requestVideoFrameCallback(onFrame);
 }
 
+/* What a read is opened on: an observation, or a recording at a moment (the Dive map, #393). */
+function targetOf(x) {
+  if (x.observationId != null) return { observationId: x.observationId };
+  return { videoSource: x.videoSource ?? x.video?.video_source, moment: x.moment ?? 0 };
+}
+
 /* The observations the query matches in the opened one's video. */
-async function readObservations(observationId, filters) {
-  const answer = await MarpApi.videoObservations({ observationId, filters });
+async function readObservations(target, filters) {
+  const answer = await MarpApi.videoObservations({ ...targetOf(target), filters });
   // On a habitat video, the whole session as well: the boxes and the timeline agree (A7).
   answer.observations = withSession(answer.observations, answer.habitat);
   return {
@@ -394,7 +443,7 @@ async function show(request) {
 
   let read;
   try {
-    read = await readObservations(request.observationId, request.filters || {});
+    read = await readObservations(request, request.filters || {});
   } catch (error) {
     status(`The video could not be looked up: ${error.message}`);
     return;
@@ -404,8 +453,11 @@ async function show(request) {
   const { answer, rows } = read;
   const { video } = answer;
   strip.set(answer.habitat);
+  if (request.sync?.diveId) diveSync = { diveId: Number(request.sync.diveId) };
   const comname = rows.has(request.observationId) ? rows.get(request.observationId).comname : null;
-  $('inspectTitle').textContent = `${comname || 'Observation'} · ${request.observationId}`;
+  $('inspectTitle').textContent = request.observationId == null
+    ? (video.video_source || 'Video')
+    : `${comname || 'Observation'} · ${request.observationId}`;
   openedTitle = $('inspectTitle').textContent;
   $('inspectDetail').textContent = video.video_source || '';
   showClock(video.video_source, mine);
@@ -422,14 +474,14 @@ async function show(request) {
   // Nothing is laid over the player while it loads or seeks: its own spinner and controls
   // are what the reviewer should see.
   showing = {
-    observationId: request.observationId,
+    observationId: request.observationId ?? null,
     filters: request.filters || {},
     video,
     observations: answer.observations,
     rows,
     // A picture of a dataset opens at its own frame (#271), to fix the box there.
     moment: Number.isInteger(request.frame) && video.frame_rate ? request.frame / video.frame_rate : answer.opened.moment_s,
-    selectOpened: true,
+    selectOpened: request.observationId != null,
     sessions: answer.sessions || [],
     openedSession: answer.opened.session_id,
     server
@@ -480,7 +532,7 @@ async function followQuery(filters) {
   const mine = latest;
   let read;
   try {
-    read = await readObservations(showing.observationId, filters || {});
+    read = await readObservations(showing, filters || {});
   } catch (error) {
     status(`The boxes could not follow the Mosaic: ${error.message}`);
     return;
@@ -503,7 +555,7 @@ async function rereadRows() {
   const mine = latest;
   let read;
   try {
-    read = await readObservations(showing.observationId, showing.filters);
+    read = await readObservations(showing, showing.filters);
   } catch {
     // The clock is still set; the next edit says to reopen, as it did before this read.
     return;
@@ -1303,6 +1355,8 @@ if (typeof BroadcastChannel !== 'undefined') {
 try {
   const first = JSON.parse(decodeURIComponent(window.location.hash.slice(1)) || 'null');
   if (first && first.type === 'show') show(first);
+  // The Dive map's video window at a second of a dive (#393).
+  if (first && first.type === 'dive') { diveSync = { diveId: Number(first.diveId) }; goToSecond(diveSync.diveId, Number(first.second), first.filters || {}); }
 } catch {
   status('Open a video from the Mosaic.');
 }

@@ -614,18 +614,23 @@
     const tell = (m) => SYNC?.postMessage({ ...m, from: syncMe });
     const secondOfUtc = (t) => Math.floor(new Date(t).getTime() / 1000) - 946684800;
     // Real addresses, so a link opened in a new tab or window works too; a plain click reuses the windows.
-    const diveVideoUrl = (diveId, second) => `/apps/dashboard/positional-video.html?dive=${diveId}&second=${second}&channel=marp-dive-map`;
+    /* The video is the Mosaic's own video page, so the boxes are drawn: every observation in the
+       recording that the map's query matches, or every one with no query. Opened on a record, it is
+       highlighted; opened at a second, the recording running then. */
+    const mapFilters = () => (scope?.filtered ? { map: [scope.q] } : {});
+    const diveVideoUrl = (diveId, second, observationId = null) => '/apps/marp-mosaic-review/inspect.html#' + encodeURIComponent(JSON.stringify(
+      observationId ? { type: 'show', observationId, filters: mapFilters(), sync: { diveId } } : { type: 'dive', diveId, second, filters: mapFilters() }));
     const diveTableUrl = (diveId, second) => `/apps/dashboard/dive-map-table.html?dive=${diveId}${Number.isInteger(second) ? `&second=${second}` : ''}`;
     const plainClick = (ev) => ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
     /** The video window at a second of a dive: one already showing that dive seeks, otherwise it is sent there. */
-    function openDiveVideo(diveId, second) {
+    function openDiveVideo(diveId, second, observationId = null) {
       let win = null;
       try { win = window.open('', 'marp-dive-video', 'popup,width=1100,height=720'); } catch (e) { win = null; }
       if (!win) { showError(new Error('The browser blocked the video window. Allow pop-ups for MARP, then press the button again.')); return; }
       let showing = false;
-      try { showing = win.location.pathname.endsWith('/positional-video.html') && new URLSearchParams(win.location.search).get('dive') === String(diveId); } catch (e) { showing = false; }
-      if (showing) tell({ type: 'video', diveId, second });
-      else win.location.href = diveVideoUrl(diveId, second);
+      try { showing = win.location.pathname.endsWith('/inspect.html'); } catch (e) { showing = false; }
+      if (showing) tell({ type: 'video', diveId, second, observationId, filters: mapFilters() });
+      else win.location.href = diveVideoUrl(diveId, second, observationId);
       tell({ type: 'select', diveId, seconds: [second] });
       win.focus();
     }
@@ -782,7 +787,7 @@
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${o.observedUtc ? diveVideoUrl(o.diveId, secondOfUtc(o.observedUtc)) : '#'}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
+            + `<div class="mt-1"><a href="${diveVideoUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null, o.observationId)}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o);
     }
     /* An invert is a triangle and everything else a circle, so the two read apart at a glance.
@@ -808,7 +813,7 @@
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
-          + `<div class="mt-1"><a href="${o.observedUtc ? diveVideoUrl(o.diveId, secondOfUtc(o.observedUtc)) : '#'}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
+          + `<div class="mt-1"><a href="${diveVideoUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null, o.observationId)}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
           + thumbnail(o);
     }
     /* Every fish and invert at the same second of the same dive, the clicked one first: an invert is
@@ -1611,8 +1616,7 @@
       for (const v of e.popup.getElement().querySelectorAll('[data-open-video]')) v.addEventListener('click', (ev) => {
         if (!plainClick(ev)) return;   // a new tab or window: the link's own address
         ev.preventDefault();
-        if (v.dataset.second === '') { showError(new Error('This record has no time, so there is no moment of the video to open.')); return; }
-        openDiveVideo(Number(v.dataset.dive), Number(v.dataset.second));
+        openDiveVideo(Number(v.dataset.dive), v.dataset.second === '' ? null : Number(v.dataset.second), Number(v.dataset.openVideo));
       });
       for (const t of e.popup.getElement().querySelectorAll('[data-open-table]')) t.addEventListener('click', (ev) => {
         if (!plainClick(ev)) return;
