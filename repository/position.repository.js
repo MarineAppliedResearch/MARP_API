@@ -348,7 +348,7 @@ const secondOf = (t) => Math.floor(new Date(t).getTime() / 1000) - EPOCH_2000_S;
 
 /**
  * Every second of a dive with a position, for the Dive map's data table: where the ROV was, the
- * transect it was on, and the fish, inverts and habitat recorded at that second.
+ * transect it was on, the habitat ranges covering it, and the fish and inverts recorded at that second.
  *
  * @param {number} diveId
  * @returns {Promise<Object|null>} `{ dive, project, rows }`, or null for an unknown dive.
@@ -364,10 +364,16 @@ async function diveSeconds(diveId) {
                  WHERE dive_id = :diveId AND start_utc IS NOT NULL AND end_utc IS NOT NULL ORDER BY kind = 'line', start_utc`, { diveId }),
         diveObservations(diveId),
     ]);
-    // What was recorded, by second: "Fish: Painted Greenling ×1".
+    // What was recorded, by second: "Fish: Painted Greenling ×1". A habitat range is not a moment:
+    // it goes in the habitat column, on every second it covers.
     const recorded = new Map();
+    const ranges = [];
     for (const o of observations || []) {
         if (!o.observedUtc) continue;
+        if (/habitat/i.test(o.sessionType || '') && o.endUtc) {
+            ranges.push({ from: secondOf(o.observedUtc), to: secondOf(o.endUtc), name: o.comname || 'habitat' });
+            continue;
+        }
         const s = secondOf(o.observedUtc);
         if (!recorded.has(s)) recorded.set(s, []);
         recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count });
@@ -378,8 +384,9 @@ async function diveSeconds(diveId) {
         dive: dive.dive, project: dive.project,
         rows: samples.map((p) => {
             const second = secondOf(p.t);
+            const habitat = [...new Set(ranges.filter((h) => second >= h.from && second <= h.to).map((h) => h.name))];
             return { second, lat: p.lat, lon: p.lon, depth: p.depth, altitude: p.altitude, temperature: p.temperature,
-                line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, records: recorded.get(second) || [] };
+                line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, habitat, records: recorded.get(second) || [] };
         }),
     };
 }

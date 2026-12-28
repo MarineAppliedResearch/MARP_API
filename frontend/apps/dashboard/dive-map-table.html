@@ -104,6 +104,7 @@
           cellClick: (e, cell) => go(cell.getRow().getData().second) },
         { title: 'Time (UTC)', field: 'at', width: 170, headerFilter: 'input' },
         { title: 'Line', field: 'line', width: 90, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } },
+        { title: 'Habitat', field: 'habitatText', width: 140, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true }, tooltip: true },
         { title: 'Recorded at this second', field: 'recordedText', minWidth: 260, headerFilter: 'input', tooltip: true,
           formatter: (c) => c.getRow().getData().records.map((r) => `<span class="rec-${esc(String(r.type || '').toLowerCase().replace(/[^a-z]/g, ''))}">${esc(r.name || '—')}${r.count > 1 ? ' ×' + esc(r.count) : ''}</span>`).join(' · ') },
         { title: 'Depth (m)', field: 'depth', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(1) },
@@ -121,7 +122,7 @@
     const body = await r.json().catch(() => ({}));
     if (r.status === 401) throw new Error('Sign in first, in the dashboard.');
     if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
-    rows = body.rows.map((x) => ({ ...x, at: clock(x.second), line: x.line || '',
+    rows = body.rows.map((x) => ({ ...x, at: clock(x.second), line: x.line || '', habitatText: (x.habitat || []).join(' / '),
       recordedText: x.records.map((rec) => `${rec.type}: ${rec.name}`).join('; ') }));
     document.title = `MARP Dive table · dive ${body.dive}`;
     $('pageTitle').textContent = `Seconds of dive ${body.dive}`;

@@ -185,7 +185,8 @@ describe('a site or a project opened on the Dive map', () => {
         expect(rows.length).toBeGreaterThan(0);
         expect(rows.map((r) => r.second)).toEqual([...rows.map((r) => r.second)].sort((x, y) => x - y));
         // A recorded observation appears at its own second, on its transect.
-        const placed = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/observations`)).body.filter((o) => o.lat !== null);
+        const placed = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/observations`)).body
+            .filter((o) => o.lat !== null && !(o.endUtc && /habitat/i.test(o.sessionType || '')));
         expect(placed.length).toBeGreaterThan(0);
         const o = placed[0];
         const row = rows.find((r) => r.second === Math.floor(new Date(o.observedUtc).getTime() / 1000) - 946684800);
