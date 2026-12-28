@@ -51,6 +51,12 @@ the report from MARP's data without anyone rewriting the prompts.
 - [x] **A9 · database/schema · blocking** — answered 2026-12-27 (Isaac: "I don't know"; his
   earlier answer was to compute rather than store): a line's kind is worked out from its
   label in one shared function in the report service. No column, no migration.
+  **Changed 2026-12-27** (Isaac: "if we have more information about the lines from these
+  reports for our specific sites, add a column to keep track of the type"): `transects.line_kind`
+  (index_site, rocky_reef, soft_bottom, canyon; null when nobody has said) with
+  `line_kind_source`, filled for NCMPA 2014 and 2015 from the labels by migration
+  `20261227010000-transect-line-kind`. Reports use the stored kind first and a query's `kinds`
+  patterns only for lines with none stored.
 - [x] **A10 · product/UI · blocking** — answered 2026-12-27: the published report's slips
   (Table 6 called Table 7, wrong appendix numbers) are corrected, not copied; the side-by-side
   notes each difference.

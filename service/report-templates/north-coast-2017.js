@@ -23,7 +23,11 @@
  * @module service/report-templates/north-coast-2017
  */
 
-/** How the North Coast survey named its lines (Methods, p. 22–24; settled in the task spec, A8). */
+/**
+ * How the North Coast survey named its lines (Methods, p. 22–24; settled in the task spec, A8).
+ * The North Coast lines carry these kinds in MARP now (`transects.line_kind`); the rule stays
+ * here for any of the template's cruises whose lines have none stored.
+ */
 const KINDS = [
     ['Index site', '^[0-9]+$'],
     ['Rocky reef', '^[RT][0-9]+$'],

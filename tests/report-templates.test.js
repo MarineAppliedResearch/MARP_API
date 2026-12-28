@@ -26,11 +26,13 @@ beforeAll(async () => {
     [{ project_id: made.project }] = await query(
         'INSERT INTO projects (name, "createdAt", "updatedAt") VALUES (:name, NOW(), NOW()) RETURNING project_id', { name: marker });
     [{ id: made.dive }] = await query("INSERT INTO dives (project_id, dive_number) VALUES (:project, '1') RETURNING id", made);
-    // Two index lines, a reef edge, a soft-bottom line, and one no kind names.
-    for (const [i, label] of ['3', '12', 'T2', 'S1', 'X9'].entries()) {
-        await query(`INSERT INTO transects (dive_id, label, kind, start_utc, end_utc)
-                     VALUES (:dive, :label, 'survey', :start, :end)`, {
-            dive: made.dive, label,
+    // Two index lines, a reef edge, a soft-bottom line, one no kind names, and two with a kind
+    // stored on them: a canyon line no pattern knows, and "S7" stored as rocky reef, which the
+    // stored kind wins over its label.
+    for (const [i, [label, stored]] of [['3'], ['12'], ['T2'], ['S1'], ['X9'], ['Q4', 'canyon'], ['S7', 'rocky_reef']].entries()) {
+        await query(`INSERT INTO transects (dive_id, label, kind, start_utc, end_utc, line_kind)
+                     VALUES (:dive, :label, 'survey', :start, :end, :stored)`, {
+            dive: made.dive, label, stored: stored || null,
             start: new Date(Date.UTC(2026, 5, 1, 10, i * 10)), end: new Date(Date.UTC(2026, 5, 1, 10, i * 10 + 5)),
         });
     }
@@ -47,19 +49,25 @@ describe('line kinds handed to a query', () => {
         const response = await effort({});
         expect(response.status).toBe(200);
         const lines = Object.fromEntries(response.body.rows.map((r) => [r.g0, r.lines]));
-        expect(lines).toEqual({ 'Index site': 2, 'Rocky reef': 1, 'Soft bottom': 1, '(no kind)': 1 });
+        expect(lines).toEqual({ 'Index site': 2, 'Rocky reef': 2, 'Soft bottom': 1, Canyon: 1, '(no kind)': 1 });
+    });
+
+    test('with no kinds given, only the kinds stored on lines count', async () => {
+        const response = await effort({ kinds: undefined });
+        expect(response.status).toBe(200);
+        const lines = Object.fromEntries(response.body.rows.map((r) => [r.g0, r.lines]));
+        expect(lines).toEqual({ 'Rocky reef': 1, Canyon: 1, '(no kind)': 5 });
     });
 
     test('onlyKinds keeps the lines of those kinds', async () => {
         const response = await effort({ groupBy: [], onlyKinds: ['Index site', 'Rocky reef'] });
         expect(response.status).toBe(200);
-        expect(response.body.rows[0].lines).toBe(3);
+        expect(response.body.rows[0].lines).toBe(4);
     });
 
-    test('a pattern that is not a plain regular expression, an unknown kind, or kinds missing are 400s', async () => {
+    test('a pattern that is not a plain regular expression, or a kind nobody names, is a 400', async () => {
         expect((await effort({ kinds: [['Bad', "'; DROP TABLE x; --"]] })).status).toBe(400);
-        expect((await effort({ onlyKinds: ['Canyon'] })).status).toBe(400);
-        expect((await effort({ kinds: undefined })).status).toBe(400);
+        expect((await effort({ onlyKinds: ['Lagoon'] })).status).toBe(400);
     });
 });
 

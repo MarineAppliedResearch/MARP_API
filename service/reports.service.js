@@ -70,9 +70,13 @@ const GROUPS = {
     protection: { label: 'Protection (site table)', sql: 'l.protection' },
     dive: { label: 'Dive', sql: "l.cruise || ' · dive ' || l.dive" },
     line: { label: 'Line', sql: "l.cruise || ' · dive ' || l.dive || ' · line ' || l.line" },
-    // The kind the query's `kinds` give a line from its label (index site, rocky reef...): a report's own rule.
+    // The line's kind (index site, rocky reef...): the one stored on it, else what the query's `kinds` make of its label.
     linekind: { label: 'Line kind', sql: "coalesce(l.linekind, '(no kind)')" },
 };
+
+/** The kinds a line can have stored on it (`transects.line_kind`), by the names reports show. */
+const STORED_KINDS = { index_site: 'Index site', rocky_reef: 'Rocky reef', soft_bottom: 'Soft bottom', canyon: 'Canyon' };
+const STORED_KIND_SQL = `CASE t.line_kind ${Object.entries(STORED_KINDS).map(([k, name]) => `WHEN '${k}' THEN '${name}'`).join(' ')} END`;
 
 const HAB = { 1: 'Hard', 2: 'Mixed', 3: 'Soft' };
 const SUBSTRATES = { rock: 1, boulder: 2, cobble: 4, gravel: 8, sand: 16, mud: 32 };
@@ -377,7 +381,8 @@ const PARAMS = {
     // Every line, or only lines a model has written this kind of record on: a cruise part-way through its runs (#408).
     lines: (v) => (v === undefined ? 'all' : ['all', 'modelled'].includes(v) ? v : bad('Lines are all or modelled.')),
     // Kinds of line by label, first match wins: [["Index site", "^[0-9]+$"], ["Soft bottom", "^S[0-9]+$"]].
-    // Each cruise names its lines its own way, so the rule comes with the query, never built in.
+    // For lines with no kind stored on them: each cruise names its lines its own way, so the rule
+    // comes with the query, never built in.
     kinds: (v) => lineKinds(v),
     // Only lines of these kinds, by the names `kinds` gives.
     onlyKinds: (v) => (v === undefined || v === null || v === '' ? [] : (Array.isArray(v) ? v : [v]).map(String)),
@@ -416,11 +421,9 @@ function checked(key, body) {
     if (groupBy.length > 3) bad('Group by three things at most.');
     const p = { key, projects, groupBy };
     for (const [k, f] of Object.entries(PARAMS)) p[k] = f(body?.[k]);
-    if (p.onlyKinds.length && !p.kinds.length) bad('Only kinds needs the kinds that name them.');
-    const named = new Set(p.kinds.map(([name]) => name));
+    const named = new Set([...Object.values(STORED_KINDS), ...p.kinds.map(([name]) => name)]);
     const strange = p.onlyKinds.filter((k) => !named.has(k));
     if (strange.length) bad(`No kind is called ${strange.join(', ')}.`);
-    if (groupBy.includes('linekind') && !p.kinds.length) bad('Grouping by line kind needs the kinds.');
     p.onlySites = p.sites.filter((s) => !s.startsWith('-'));
     p.skipSites = p.sites.filter((s) => s.startsWith('-')).map((s) => s.slice(1));
     return p;
@@ -449,7 +452,7 @@ function linesSql(p) {
                  nullif(regexp_replace(coalesce(s.code, ''), '[-_ ]?[0-9]+[A-Za-z_]*$', ''), '') AS sitegroup,
                  s.protection_type AS protection, ${side} AS side,
                  rl.mpa_name, rl.mpa_type, rl.mpa_region, rl.mpa_year, rl.lat, rl.lon, rl.start_lat, rl.start_lon, rl.end_lat, rl.end_lon,
-                 (SELECT k.name FROM line_kinds k WHERE t.label ~ k.pattern ORDER BY k.ord LIMIT 1) AS linekind
+                 coalesce(${STORED_KIND_SQL}, (SELECT k.name FROM line_kinds k WHERE t.label ~ k.pattern ORDER BY k.ord LIMIT 1)) AS linekind
             FROM transects t JOIN dives d ON d.id = t.dive_id JOIN projects p ON p.project_id = d.project_id
             LEFT JOIN sites s ON s.id = t.site_id
             LEFT JOIN report_lines rl ON rl.line_id = t.id
