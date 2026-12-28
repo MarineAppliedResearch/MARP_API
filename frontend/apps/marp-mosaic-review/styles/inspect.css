@@ -726,3 +726,9 @@ body {
   border-radius: 10px; cursor: pointer; background: transparent; color: var(--text-muted, #94a3b8);
   border: 1px solid rgba(255, 255, 255, .25); text-decoration: line-through; }
 .marp-player .marp-controls-bar .marp-controls-row .inspect-box-kinds button[aria-pressed="true"] { color: #fff; border-color: var(--cyan-400, #22d3ee); text-decoration: none; }
+
+/* #393: a new box can be an observation already in the database, by its id. */
+.annotate-link { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; font-size: 12px; }
+.annotate-link-label { width: 100%; color: var(--text-muted, #94a3b8); }
+.annotate-link input { width: 9em; }
+.annotate-link-note { color: var(--red-400, #f87171); }

@@ -64,7 +64,7 @@ export function rememberSpecies(list, species) {
  * @param {Function} options.onCancel
  * @param {Function} [options.restoreFocus] - Called once it closes, to give the keyboard back.
  */
-export function openSpeciesPopup({ popup, at, title, sessions = [], sessionId, list, extendLabel, onPick, onExtend, onCancel, restoreFocus }) {
+export function openSpeciesPopup({ popup, at, title, sessions = [], sessionId, list, extendLabel, onPick, onExtend, onLink, onCancel, restoreFocus }) {
   let chosenSession = sessionId;
   let results = [];
   let searchToken = 0;
@@ -108,6 +108,30 @@ export function openSpeciesPopup({ popup, at, title, sessions = [], sessionId, l
     extend.dataset.action = 'extend';
     extend.addEventListener('click', () => { close(); onExtend(); });
     popup.append(extend);
+  }
+
+  /* Or the box is an observation already in the database that has none -- an octopus the
+     annotators recorded without drawing it: its id here, and the box becomes its (#393). */
+  if (onLink) {
+    const row = element('form', 'annotate-link');
+    const idInput = document.createElement('input');
+    idInput.type = 'text';
+    idInput.inputMode = 'numeric';
+    idInput.placeholder = 'Observation id';
+    idInput.autocomplete = 'off';
+    idInput.setAttribute('aria-label', 'Link to an existing observation by its id');
+    const go = element('button', 'annotate-link-go', 'Link');
+    go.type = 'submit';
+    const note = element('span', 'annotate-link-note', '');
+    row.append(element('span', 'annotate-link-label', 'Or link to an existing observation'), idInput, go, note);
+    row.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const id = Number(idInput.value.trim());
+      if (!Number.isInteger(id) || id < 1) { note.textContent = 'Type the observation\'s id.'; idInput.focus(); return; }
+      close();
+      onLink(id);
+    });
+    popup.append(row);
   }
 
   if (sessions.length > 1) {

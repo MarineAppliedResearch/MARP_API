@@ -241,9 +241,9 @@ export const MarpApi = {
 
   /* Annotating from the video page (#181): add, count, merge, the Mosaic picture. A rename is
      `setSpecies`, the Mosaic's own correction, which renames fully. */
-  async createObservation({ openedId, sessionId, speciesId, t, box }, { signal } = {}) {
+  async createObservation({ openedId, videoSource, linkId, sessionId, speciesId, t, box }, { signal } = {}) {
     return request('/mosaic/video/observation', {
-      method: 'POST', body: createObservationBody({ openedId, sessionId, speciesId, t, box }), signal
+      method: 'POST', body: createObservationBody({ openedId, videoSource, linkId, sessionId, speciesId, t, box }), signal
     });
   },
 

@@ -761,12 +761,14 @@ function registerMosaicRoutes(app) {
             + 'the video; `session_id` must be one with observations in that video. Frames count at 25, as every row without a GPU job.',
         tags: [TAG],
         requestBody: json({
-            observation_id: { type: 'integer', description: 'The observation the page was opened on.' },
+            observation_id: { type: 'integer', description: 'The observation the page was opened on. Or, instead, `video_source`.' },
+            video_source: { type: 'string', description: 'The recording, when the page was opened at a moment rather than on an observation (#393).' },
+            link_observation_id: { type: 'integer', description: 'An observation already in the database with no box: the box becomes its track\'s start instead of a new observation being made (#393). It keeps its id, species, count and times; `session_id` and `species_id` are then not needed. Refused when it has a box already, was found by a model, or is in another video.' },
             session_id: { type: 'integer' },
             species_id: { type: 'integer' },
             t: { type: 'number', description: 'Seconds into the video.' },
             ...BOX,
-        }, ['observation_id', 'session_id', 'species_id', 't', 'x', 'y', 'width', 'height']),
+        }, ['t', 'x', 'y', 'width', 'height']),
         responses: answered('The new observation, as the video page reads one, and its keyframe.', {
             observation: { type: 'object' },
             keyframes: { type: 'array', items: KEYFRAME_IN_SECONDS },

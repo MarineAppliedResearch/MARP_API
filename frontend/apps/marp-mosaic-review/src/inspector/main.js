@@ -988,6 +988,22 @@ async function keepNoDraft(work) {
   }
 }
 
+/* What names the video to a new box: the observation opened, or the recording (the Dive map). */
+const openedVideo = () => (showing.observationId != null
+  ? { openedId: showing.observationId }
+  : { openedId: null, videoSource: showing.video.video_source });
+
+/* A box that made, or linked, an observation: drawn as one of this video's, and selected. */
+function placeNew(answer, said) {
+  const row = answer.observation;
+  if (!showing.rows.has(row.observation_id)) showing.observations.push(row);
+  showing.rows.set(row.observation_id, row);
+  editor.clearDraft();
+  status(said);
+  setTimeout(() => editor.select(`${row.observation_id}_${answer.keyframes[0].subset}`), 0);
+  return { observation_id: row.observation_id, changed: answer.keyframes, deleted: [] };
+}
+
 /* The box drawn on empty picture: a species makes it a new observation, or it joins the
    selected one (R1, R2). */
 function openAdd({ rect, box, selectedKey }) {
@@ -1011,14 +1027,13 @@ function openAdd({ rect, box, selectedKey }) {
       return answer;
     }),
     onPick: ({ species, sessionId: chosen }) => editor.save(async () => {
-      const answer = await keepNoDraft(() => MarpApi.createObservation({ openedId: showing.observationId, sessionId: chosen, speciesId: species.id, t, box }));
-      const row = answer.observation;
-      showing.observations.push(row);
-      showing.rows.set(row.observation_id, row);
-      editor.clearDraft();
-      status(`Added ${row.comname || 'an observation'}, obs ID ${row.obs_id}.`);
-      setTimeout(() => editor.select(`${row.observation_id}_${answer.keyframes[0].subset}`), 0);
-      return { observation_id: row.observation_id, changed: answer.keyframes, deleted: [] };
+      const answer = await keepNoDraft(() => MarpApi.createObservation({ ...openedVideo(), sessionId: chosen, speciesId: species.id, t, box }));
+      return placeNew(answer, `Added ${answer.observation.comname || 'an observation'}, obs ID ${answer.observation.obs_id}.`);
+    }),
+    // The box onto an observation already in the database that has none (#393).
+    onLink: (linkId) => editor.save(async () => {
+      const answer = await keepNoDraft(() => MarpApi.createObservation({ ...openedVideo(), linkId, t, box }));
+      return placeNew(answer, `Linked to observation ${linkId}, ${answer.observation.comname || 'no name'}: this box is its start.`);
     }),
     onCancel: () => editor.clearDraft(),
     restoreFocus: returnKeyboard

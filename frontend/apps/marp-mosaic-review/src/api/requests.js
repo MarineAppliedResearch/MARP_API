@@ -144,12 +144,22 @@ export function keyframeBoxBody(box) {
 }
 
 /** `POST /api/v2/mosaic/video/observation` (#181 R1): a new observation from a drawn box. */
-export function createObservationBody({ openedId, sessionId, speciesId, t, box }) {
-  for (const [name, value] of [['openedId', openedId], ['sessionId', sessionId], ['speciesId', speciesId]]) {
+export function createObservationBody({ openedId, videoSource, linkId, sessionId, speciesId, t, box }) {
+  if (!Number.isFinite(t)) throw new TypeError(`t must be a time in seconds, not ${JSON.stringify(t)}`);
+  // The video: the observation the page was opened on, or the recording when it was opened at a
+  // moment (the Dive map, #393).
+  const video = openedId == null && typeof videoSource === 'string' && videoSource ? { video_source: videoSource } : null;
+  if (!video && !Number.isInteger(openedId)) throw new TypeError(`openedId must be an integer, not ${JSON.stringify(openedId)}`);
+  const where = video || { observation_id: openedId };
+  // Onto an observation already in the database with no box: no session or species to send (#393).
+  if (linkId != null) {
+    if (!Number.isInteger(linkId)) throw new TypeError(`linkId must be an integer, not ${JSON.stringify(linkId)}`);
+    return { ...where, link_observation_id: linkId, t, ...keyframeBoxBody(box) };
+  }
+  for (const [name, value] of [['sessionId', sessionId], ['speciesId', speciesId]]) {
     if (!Number.isInteger(value)) throw new TypeError(`${name} must be an integer, not ${JSON.stringify(value)}`);
   }
-  if (!Number.isFinite(t)) throw new TypeError(`t must be a time in seconds, not ${JSON.stringify(t)}`);
-  return { observation_id: openedId, session_id: sessionId, species_id: speciesId, t, ...keyframeBoxBody(box) };
+  return { ...where, session_id: sessionId, species_id: speciesId, t, ...keyframeBoxBody(box) };
 }
 
 /** `PUT .../observation/:id/count` (#181 R5): a whole number of at least 1. */
