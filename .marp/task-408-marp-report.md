@@ -66,15 +66,21 @@ the report from MARP's data without anyone rewriting the prompts.
 
 - **2026-12-27** — Line kind from the label (A8, A9); statistics computed, groupings in the
   template (A11); text local only (A5).
-- **2026-12-27** — Branch `408-marp-report` off develop, in its own worktree, so the 3001
-  server keeps serving the dashboard branch.
+- **2026-12-27** — One branch for the work stream (Isaac): `408-reports-and-dashboard`, which
+  also carries the ML dashboard units and the Corrected count fix.
+- **2026-12-27** — Line kinds are a query parameter (`kinds`, `onlyKinds`, group `linekind`),
+  not built in: Hawaii and NOAA cruises also use "T" lines, meaning something else.
+- **2026-12-27** — `GET /api/v2/reports/templates/:key/sections/:id/prompt` hands over a
+  section's brief, prompt and already-run inputs: what a hand writer reads now and what the
+  Claude API would be given later.
 
 ## Plan
 
 1. Done: inventory in `.marp/local/report-research/north-coast-2017-inventory.md` (96 tables
    and figures: 11 ready, 66 close, 4 new query, 5 split, 7 impossible, 3 photos).
 2. Done: A5–A11 settled.
-3. Template format and report page (R1, R2), with two sections end to end.
+3. Done: template format, report page (`report-document.html?t=north-coast-2017`) and the
+   prompt route, with Results 3.1 (Table 1) and 3.2 (Table 2) end to end.
 4. Every table and figure (R3), new queries as the inventory lists them.
 5. Prompts and text for every prose section (R4).
 6. Side-by-side against the published report (R5).
@@ -90,7 +96,7 @@ Filled in at G3.
 
 ## Status
 
-- **Gate:** design
+- **Gate:** implementing
 - **Notes:** design settled 2026-12-27; implementing from step 3. Defects the inventory found
   in the existing reports and fixed as part of this task: "% at or over maturity" counts only
   bins starting at the maturity length; the Figure 5 preset leaves out gravel; the Figure 7

@@ -346,6 +346,8 @@ const SUBSYSTEMS = {
             'report-units',
             // #408: the review report counts a renamed record as corrected, from the review history.
             'report-review-corrections',
+            // #408: whole reports from a template, and line kinds handed to a query.
+            'report-templates',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

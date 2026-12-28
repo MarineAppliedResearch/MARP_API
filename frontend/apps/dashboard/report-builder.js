@@ -757,5 +757,15 @@
     });
   }
 
-  window.ReportBuilder = { render, defaultView, dashboard };
+  /** A table or figure as it goes in a written report, with no controls: the report page's (#408). */
+  function paper(out, view, report) {
+    TH = PAPER;
+    const sets = datasets(out);
+    const v = prepare(out, view || defaultView(out, report), sets);
+    const s = sets[v.data] || sets[0];
+    return v.type === 'table' ? drawTable(s, v) : v.type === 'pivot' ? drawPivot(s, v) : v.type === 'bubble' ? figBubbles(s, v)
+      : v.type === 'interval' ? figInterval(s, v) : v.type === 'tree' ? figTree(out, v) : figBars(s, v);
+  }
+
+  window.ReportBuilder = { render, defaultView, dashboard, paper };
 }());
