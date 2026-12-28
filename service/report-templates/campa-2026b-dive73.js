@@ -68,7 +68,8 @@ Point the reader to Figure 1.`,
                 ],
             },
             blocks: [
-                { id: 'F1', kind: 'figure', report: 'habitat', body: { groupBy: ['line'] }, caption: 'Substrate along each line, from the habitat model.' },
+                { id: 'F1', kind: 'figure', report: 'habitat', body: { groupBy: ['line'] },
+                    view: { type: 'bar', x: 'g0', values: ['hard', 'mixed', 'soft'], yTitle: '% of the line' }, caption: 'Substrate along each line, from the habitat model.' },
             ],
         },
         {
