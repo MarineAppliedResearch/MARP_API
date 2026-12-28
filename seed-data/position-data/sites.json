@@ -1,5 +1,5 @@
 {
- "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs. Added 2026-12-16: Dudek 2022, DSC A 2018, NOAA SK 2014 (program noaask), WSCA 2018, PRNS 2009 and OCEANA 2016. PRNS's TP-1 and DP-1 are TP1 and DP1 (0.1 and 1.2 km). NOAA SK's PL and CB are MB-PL and MB-CB: PL is Point Lobos in MBNMS 2013, 24 km away, and CB is Cordell Bank. Kept separate though near an existing site under another name: Anacapa SMR (by AI3), South Santa Rosa (by SoStRosa), PL (by PRL2), PJ (by OP20). Added 2026-12-16: Hawaii 2021's and BVI 2021's sites, each its own (nothing else in MARP is near them). Added 2026-12-18: BAJA 2026's sites, lettered A to J until they have names (Isaac): one letter a place, dives within about 500 m of each other sharing one, and a letter each for the dives with no position.",
+ "about": "Reviewed site list for MARP_API#393, from site-review.xlsx (decided 2026-12-15). Every site and label spelling found in the CAMPA 2024, CAMPA 2025 and SALT_MERCI files maps to one site code, or to none where one name covers two sites. Added 2026-12-15: the sites of MBNMS 2013, NOAA Express 2018 and OCNMS 2019, which name a site without a code (NOAA, OCNMS: the name is the code) or a code without a name (MBNMS 2013: AA, DV, PL, PP, PS, names not yet known). Added 2026-12-16: the archived surveys (CCMPA 2007-2009, CIAP 2014A-2016E, NCMPA 2014-15). Their codes are CAMPA's where they are the same place (checked by position: every shared code within 1.5 km), written with or without a hyphen; BF1 and SR1 are California sites that share a code with Gulf sites, and are CA-BF1 and CA-SR1. A combined name such as AS-2/AS-3 names no one site; the line's own site is used. Added 2026-12-16: CIMPA 2005-2015, NCCMPA 2011 and PGE 2012. AI-1, AI-3, BB-1 to BB-3, FI-1, FI-3, PA-1 and PA-2 are AI1 ... PA2 (checked by position: within 1 km). The Channel Islands sites SCI-2, SMI-1, SMI-2 and SRI-2 to SRI-8 are new; so are PGE 2012's PSD and PSE, 2-3 km from any other Point Sur site. Added 2026-12-16: the position-only surveys (layout tracks: CINMS 2013-2019, GFNMS 2012-2021, MBNMS 2012, NOAA Express 2022, SCI 2012, SCMPA 2011-2012, SCIMPA 2013, Trawl 2015, Gulf Stream 2022; and OSUWE 2011-2012 under program osuwe). Each spelling is its own site except: FP, PB and NorthPt are Footprint, PiggyBank and North Point (same place, within 1 km); CINMS 2016's AI-1 is AI1, as in CIMPA; Santa Cruz Island and Heceta Bank are the sites NOAA Express 2018 names. Codes another place already has are renamed: Anacapa's AN1 is CI-AN1 (AN1 is Año Nuevo), GFNMS's RB and CB are CA-RB and CA-CB (Gulf codes), OSUWE's Oregon SC is OR-SC (SC is San Clemente in SCI 2012). Sites within 1 km of an existing site under another name (IP01 by PP; DLF, DLG by AI1; AN1 by AI4; SCC1, SCC2 by SCI-2; Catalina Island and CA by CI4) are kept separate until someone who knows them says otherwise. Added 2026-12-16: Project Recover 2022's sites, each its own: North Tinian, Tinian and four target IDs. Added 2026-12-16: Dudek 2022, DSC A 2018, NOAA SK 2014 (program noaask), WSCA 2018, PRNS 2009 and OCEANA 2016. PRNS's TP-1 and DP-1 are TP1 and DP1 (0.1 and 1.2 km). NOAA SK's PL and CB are MB-PL and MB-CB: PL is Point Lobos in MBNMS 2013, 24 km away, and CB is Cordell Bank. Kept separate though near an existing site under another name: Anacapa SMR (by AI3), South Santa Rosa (by SoStRosa), PL (by PRL2), PJ (by OP20). Added 2026-12-16: Hawaii 2021's and BVI 2021's sites, each its own (nothing else in MARP is near them). Added 2026-12-18: BAJA 2026's sites, lettered A to J until they have names (Isaac): one letter a place, dives within about 500 m of each other sharing one, and a letter each for the dives with no position. Added 2026-12-28: the CAMPA 2019-2021 sites the list did not have, with their location, MPA group, designation and regions as the biologists' MPA survey database (mpa_database) records them, and the name MARP already gives each code.",
  "sites": [
   {
    "program": "campa",
@@ -3648,6 +3648,666 @@
    "locality": null,
    "designation": null,
    "protection_type": null
+  },
+  {
+   "program": "campa",
+   "code": "AI1",
+   "name": "Anacapa Island SMCA",
+   "locality": "Anacapa Island",
+   "designation": "MPA/Outside",
+   "protection_type": "SMCA/Outside",
+   "long_term_region": "South",
+   "mpa_group": "Anacapa Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "AI3",
+   "name": "Anacapa Island SMR",
+   "locality": "Anacapa Island",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Anacapa Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "BC1",
+   "name": "Big Creek",
+   "locality": "Big Creek",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Big Creek",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "BC4",
+   "name": "Big Creek",
+   "locality": "Big Creek",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Big Creek",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "CI1",
+   "name": "Catalina Island",
+   "locality": "Catalina Island",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Farnsworth",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CI2",
+   "name": "Catalina Island",
+   "locality": "Catalina Island",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Farnsworth",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CI3",
+   "name": "Catalina Island",
+   "locality": "Catalina Island",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "South",
+   "mpa_group": "Farnsworth",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CI4",
+   "name": "Catalina Island",
+   "locality": "Catalina Island",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "South",
+   "mpa_group": "Farnsworth",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CI5",
+   "name": "Catalina Island",
+   "locality": "Catalina Island",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Farnsworth",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CP2",
+   "name": "Campus Point & Naples Reef",
+   "locality": "Campus Point",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "South",
+   "mpa_group": "Campus Point",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CP3",
+   "name": "Campus Point & Naples Reef",
+   "locality": "Campus Point",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "South",
+   "mpa_group": "Campus Point",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "CP4",
+   "name": "Campus Point & Naples Reef",
+   "locality": "Campus Point",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Campus Point",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "FI10",
+   "name": "N Farallon Islands Reference",
+   "locality": "N Farallon Islands",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "North",
+   "mpa_group": "N Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "FI9",
+   "name": "N Farallon Islands SMR",
+   "locality": "N Farallon Islands",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "N Farallon Islands",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "PB2",
+   "name": "Point Buchon",
+   "locality": "Point Buchon",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Point Buchon",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PB5",
+   "name": "Point Buchon",
+   "locality": "Point Buchon",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Point Buchon",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PC3",
+   "name": "Point Conception",
+   "locality": "Point Conception",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Point Conception",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PC5",
+   "name": "Point Conception",
+   "locality": "Point Conception",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Point Conception",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PC6",
+   "name": "Point Conception",
+   "locality": "Point Conception",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Point Conception",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PC7",
+   "name": "Point Conception",
+   "locality": "Point Conception",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Point Conception",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PC8",
+   "name": "Point Conception",
+   "locality": "Point Conception",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Point Conception",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PC9",
+   "name": "Point Conception",
+   "locality": "Point Conception",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Point Conception",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "PIE1",
+   "name": "Piedras Blancas",
+   "locality": "Piedras Blancas",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Piedras Blancas",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PIE2",
+   "name": "Piedras Blancas",
+   "locality": "Piedras Blancas",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "Central",
+   "mpa_group": "Piedras Blancas",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PIE3",
+   "name": "Piedras Blancas Reference",
+   "locality": "Piedras Blancas",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Piedras Blancas",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PIE4",
+   "name": "Piedras Blancas Reference",
+   "locality": "Piedras Blancas",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Piedras Blancas",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "PL1",
+   "name": "Point Lobos",
+   "locality": "Point Lobos",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "Central",
+   "mpa_group": "Point Lobos",
+   "implementation_region": "Central",
+   "implementation_year": 2007
+  },
+  {
+   "program": "campa",
+   "code": "RS1",
+   "name": "Sea Lion Gulch Reference",
+   "locality": "Sea Lion Gulch",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "North",
+   "mpa_group": "Sea Lion Gulch",
+   "implementation_region": "North",
+   "implementation_year": 2013
+  },
+  {
+   "program": "campa",
+   "code": "RS11",
+   "name": "Castle Rock Reference",
+   "locality": "Castle Rock",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Harris Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS13",
+   "name": "Harris Point SMR",
+   "locality": "Harris Point",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Harris Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS14",
+   "name": "South Point SMR",
+   "locality": "South Point",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "South Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS15",
+   "name": "Carrington Point CINMS_SMR",
+   "locality": "Carrington Point",
+   "designation": "MPA",
+   "protection_type": "CINMS_SMR",
+   "long_term_region": "South",
+   "mpa_group": "Carrington Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS16",
+   "name": "Carrington Point SMR",
+   "locality": "Carrington Point",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Carrington Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS17",
+   "name": "Gull Island SMR",
+   "locality": "Gull Island",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Gull Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS19",
+   "name": "Anacapa Island Reference",
+   "locality": "Anacapa Island",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Anacapa Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS2",
+   "name": "Sea Lion Gulch SMR",
+   "locality": "Sea Lion Gulch",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "North",
+   "mpa_group": "Sea Lion Gulch",
+   "implementation_region": "North",
+   "implementation_year": 2013
+  },
+  {
+   "program": "campa",
+   "code": "RS20",
+   "name": "Anacapa Island Reference",
+   "locality": "Anacapa Island",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Anacapa Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "RS4",
+   "name": "Half Moon Bay Reference",
+   "locality": "Half Moon Bay",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Montara/Pillar Point",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "RS5",
+   "name": "Half Moon Bay Reference",
+   "locality": "Half Moon Bay",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "Central",
+   "mpa_group": "Montara/Pillar Point",
+   "implementation_region": "North Central",
+   "implementation_year": 2010
+  },
+  {
+   "program": "campa",
+   "code": "SCI2",
+   "name": "Gull Island SMR",
+   "locality": "Gull Island",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Gull Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SLJ1",
+   "name": "San Diego",
+   "locality": "South La Jolla",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "South La Jolla",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SLJ2",
+   "name": "San Diego",
+   "locality": "South La Jolla",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "South La Jolla",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SLJ3",
+   "name": "San Diego",
+   "locality": "South La Jolla",
+   "designation": "MPA",
+   "protection_type": "SMR/SMCA",
+   "long_term_region": "South",
+   "mpa_group": "South La Jolla",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SLJ4",
+   "name": "San Diego",
+   "locality": "South La Jolla",
+   "designation": "MPA",
+   "protection_type": "SMR/SMCA",
+   "long_term_region": "South",
+   "mpa_group": "South La Jolla",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SLJ5",
+   "name": "San Diego",
+   "locality": "South La Jolla",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "South La Jolla",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SMI1",
+   "name": "Harris Point SMR",
+   "locality": "Harris Point",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Harris Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SMI2",
+   "name": "Castle Rock Reference",
+   "locality": "Castle Rock",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Harris Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SRI2",
+   "name": "Carrington Point SMR",
+   "locality": "Carrington Point",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "Carrington Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SRI3",
+   "name": "Rodes Reef Reference",
+   "locality": "Rodes Reef",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Carrington Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SRI6",
+   "name": "East Point Reference",
+   "locality": "East Point",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Gull Island",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SRI7",
+   "name": "Cluster Point Reference",
+   "locality": "Cluster Point",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "South Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SRI8",
+   "name": "South Point SMR",
+   "locality": "South Point",
+   "designation": "MPA",
+   "protection_type": "SMR",
+   "long_term_region": "South",
+   "mpa_group": "South Point",
+   "implementation_region": "CINMS",
+   "implementation_year": 2003
+  },
+  {
+   "program": "campa",
+   "code": "SW3",
+   "name": "San Diego",
+   "locality": "Swami's",
+   "designation": "MPA",
+   "protection_type": "SMCA",
+   "long_term_region": "South",
+   "mpa_group": "Swami's",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SW4",
+   "name": "San Diego",
+   "locality": "Swami's",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Swami's",
+   "implementation_region": "South",
+   "implementation_year": 2012
+  },
+  {
+   "program": "campa",
+   "code": "SW6",
+   "name": "San Diego",
+   "locality": "Swami's",
+   "designation": "Reference",
+   "protection_type": null,
+   "long_term_region": "South",
+   "mpa_group": "Swami's",
+   "implementation_region": "South",
+   "implementation_year": 2012
   }
  ],
  "spellings": [
@@ -7632,6 +8292,391 @@
    "site": "J",
    "label": "",
    "code": "BAJA-J",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "AI1",
+   "label": null,
+   "code": "AI1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "AI3",
+   "label": null,
+   "code": "AI3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BC1",
+   "label": null,
+   "code": "BC1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "BC4",
+   "label": null,
+   "code": "BC4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CI1",
+   "label": null,
+   "code": "CI1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CI2",
+   "label": null,
+   "code": "CI2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CI3",
+   "label": null,
+   "code": "CI3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CI4",
+   "label": null,
+   "code": "CI4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CI5",
+   "label": null,
+   "code": "CI5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CP2",
+   "label": null,
+   "code": "CP2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CP3",
+   "label": null,
+   "code": "CP3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "CP4",
+   "label": null,
+   "code": "CP4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI10",
+   "label": null,
+   "code": "FI10",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "FI9",
+   "label": null,
+   "code": "FI9",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PB2",
+   "label": null,
+   "code": "PB2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PB5",
+   "label": null,
+   "code": "PB5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PC3",
+   "label": null,
+   "code": "PC3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PC5",
+   "label": null,
+   "code": "PC5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PC6",
+   "label": null,
+   "code": "PC6",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PC7",
+   "label": null,
+   "code": "PC7",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PC8",
+   "label": null,
+   "code": "PC8",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PC9",
+   "label": null,
+   "code": "PC9",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PIE1",
+   "label": null,
+   "code": "PIE1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PIE2",
+   "label": null,
+   "code": "PIE2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PIE3",
+   "label": null,
+   "code": "PIE3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PIE4",
+   "label": null,
+   "code": "PIE4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "PL1",
+   "label": null,
+   "code": "PL1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS1",
+   "label": null,
+   "code": "RS1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS11",
+   "label": null,
+   "code": "RS11",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS13",
+   "label": null,
+   "code": "RS13",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS14",
+   "label": null,
+   "code": "RS14",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS15",
+   "label": null,
+   "code": "RS15",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS16",
+   "label": null,
+   "code": "RS16",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS17",
+   "label": null,
+   "code": "RS17",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS19",
+   "label": null,
+   "code": "RS19",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS2",
+   "label": null,
+   "code": "RS2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS20",
+   "label": null,
+   "code": "RS20",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS4",
+   "label": null,
+   "code": "RS4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "RS5",
+   "label": null,
+   "code": "RS5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SCI2",
+   "label": null,
+   "code": "SCI2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SLJ1",
+   "label": null,
+   "code": "SLJ1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SLJ2",
+   "label": null,
+   "code": "SLJ2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SLJ3",
+   "label": null,
+   "code": "SLJ3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SLJ4",
+   "label": null,
+   "code": "SLJ4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SLJ5",
+   "label": null,
+   "code": "SLJ5",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SMI1",
+   "label": null,
+   "code": "SMI1",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SMI2",
+   "label": null,
+   "code": "SMI2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SRI2",
+   "label": null,
+   "code": "SRI2",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SRI3",
+   "label": null,
+   "code": "SRI3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SRI6",
+   "label": null,
+   "code": "SRI6",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SRI7",
+   "label": null,
+   "code": "SRI7",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SRI8",
+   "label": null,
+   "code": "SRI8",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SW3",
+   "label": null,
+   "code": "SW3",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SW4",
+   "label": null,
+   "code": "SW4",
+   "relation": "same"
+  },
+  {
+   "program": "campa",
+   "site": "SW6",
+   "label": null,
+   "code": "SW6",
    "relation": "same"
   }
  ]

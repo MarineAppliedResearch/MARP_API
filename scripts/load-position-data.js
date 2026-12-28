@@ -1725,6 +1725,146 @@ async function loadArchive(t, dir, entry, source, lookup, aliases) {
     return [...new Set(projectIds.values())].filter(Boolean);
 }
 
+// ----------------------------------------------------------------------------- the MPA survey database
+
+/**
+ * The biologists' processed MPA survey database (PostgreSQL `mpa_database`), one project per
+ * export folder (`scripts/export-mpa-database.js`). Positions per second from `rovanalysis`, with
+ * the lines and their stops, pulls and offs worked out from it; fish (`fish1sec`), invertebrates
+ * (`invert1sec`), habitat stretches (`habitat`) and invertebrate patches (`invertseg_1sec`) as
+ * observations. Time is `Sec`, UTC seconds since 2000, as in the CAMPA files.
+ *
+ * **What MARP already has is kept** (decided 2026-12-28): a dive, a line or a second MARP has is
+ * left as it is, and an observation is added only when MARP has none of the same kind on the same
+ * dive and line, at the same second, of the same species or substrate. So a project the Access
+ * archives already loaded gains only what they lacked.
+ *
+ * `entry.project` is the MARP project; the folder holds only that project's rows.
+ */
+async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
+    const project = await projectOrCreate(t, entry.project);
+    const imp = await importId(t, source, 'mpadb');
+    const vehicle = await vehicleId(t, entry.vehicle ?? null);
+    const program = entry.program ?? 'campa';
+    const csv = (name) => { const f = path.join(dir, `${name}.csv`); return fs.existsSync(f) ? f : null; };
+
+    // Dives and lines: added where missing, never changed.
+    const dives = new Map();
+    const dive = async (n) => {
+        const k = text(n);
+        if (!k) return null;
+        if (dives.has(k)) return dives.get(k);
+        let [row] = await q(t, 'SELECT id FROM dives WHERE project_id = :project AND dive_number = :dive', { project, dive: k });
+        if (row) report.add('dives already present');
+        else {
+            [row] = await q(t, `INSERT INTO dives (project_id, dive_number, vehicle_id, import_id) VALUES (:project, :dive, :vehicle, :imp) RETURNING id`,
+                { project, dive: k, vehicle, imp });
+            report.add('dives added');
+        }
+        dives.set(k, row.id);
+        return row.id;
+    };
+
+    // First pass over the seconds: each line's span and site, and its runs of stop, pull and off.
+    const posCsv = csv('rovanalysis');
+    const lines = new Map();   // "dive|line" -> { dive, label, start, end, site, runs: [{type, start, end}] }
+    if (posCsv) {
+        for await (const r of readCsv(posCsv)) {
+            const d = text(r.dive), label = text(r.line), at = fromSec(r.sec);
+            if (!d || !label || !at) continue;
+            const k = `${d}|${label}`;
+            let l = lines.get(k);
+            if (!l) { l = { dive: d, label, start: at, end: at, site: text(r.site), runs: [], open: null }; lines.set(k, l); }
+            if (at < l.start) l.start = at;
+            if (at > l.end) l.end = at;
+            const type = text(r.stoppulloff);
+            if (l.open && (l.open.type !== type || at - l.open.end > 1000)) { l.runs.push(l.open); l.open = null; }
+            if (type) l.open = l.open ? { ...l.open, end: at } : { type, start: at, end: at };
+        }
+    }
+    const transects = new Map();   // "dive|line" -> transect id
+    for (const [k, l] of lines) {
+        if (l.open) l.runs.push(l.open);
+        const diveId = await dive(l.dive);
+        let [row] = await q(t, `SELECT id FROM transects WHERE dive_id = :dive AND label = :label AND kind <> 'line' ORDER BY id LIMIT 1`, { dive: diveId, label: l.label });
+        if (row) report.add('transects already present');
+        else {
+            [row] = await q(t,
+                `INSERT INTO transects (dive_id, label, kind, site_id, start_utc, end_utc, notes, import_id)
+                 VALUES (:dive, :label, 'survey', :site, :start, :end, :notes, :imp) RETURNING id`,
+                { dive: diveId, label: l.label, site: resolveSite(lookup, program, l.site, null), start: l.start, end: l.end,
+                    notes: FROM_POSITIONS, imp });
+            report.add('transects added');
+            for (const run of l.runs) await insertSegments(t, row.id, segmentTypes(run.type), { start: run.start, end: run.end, notes: null, import: imp, source: null });
+        }
+        transects.set(k, row.id);
+    }
+
+    // Second pass: the seconds MARP does not have.
+    if (posCsv) {
+        const writer = new PositionWriter(t);
+        for await (const r of readCsv(posCsv)) {
+            report.add('position rows read');
+            const lon = num(r.lon);
+            await writer.add({
+                dive_id: await dive(r.dive), recorded_at: fromSec(r.sec), latitude: num(r.lat), longitude: lon,
+                utm_zone: utmZoneOf(num(r.x), num(r.y), num(r.lat), lon), easting: num(r.x), northing: num(r.y), depth_m: num(r.depth),
+                heading: num(r.heading), altitude_m: num(r.down_range), forward_range_m: num(r.forward_range), temperature: num(r.temperature),
+                import_id: imp, source_id: num(r.id),
+            });
+        }
+        await writer.flush();
+    }
+
+    // What MARP already has, by kind, dive, line and second: a source row matching one by code or name is not added.
+    const have = new Map();
+    for (const o of await q(t,
+        `SELECT s.type, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial, o.comname
+           FROM observations o JOIN sessions s ON s.session_id = o.session_id
+          WHERE o.project_id = :project AND o.ml_model_id IS NULL AND o.observed_at IS NOT NULL`, { project })) {
+        const k = `${o.type}|${o.dive}|${o.line}|${o.at}`;
+        if (!have.has(k)) have.set(k, []);
+        have.get(k).push({ code: o.taxserial, name: loose(o.comname || '') });
+    }
+    const alreadyHave = (type, o) => {
+        const at = o.observedAt ? Math.floor(o.observedAt.getTime() / 1000) : null;
+        const list = at === null ? null : have.get(`${type}|${o.dive}|${o.line}|${at}`);
+        const i = list ? list.findIndex((h) => (o.taxserial !== null && o.taxserial !== undefined && h.code === o.taxserial)
+            || (o.comname && h.name === loose(o.comname))) : -1;
+        if (i < 0) return false;
+        list.splice(i, 1);   // each record MARP has stands for one source row
+        return true;
+    };
+
+    if (!await observationsBlocked(t, source)) {
+        const obs = new ObservationImporter(t, imp, aliases);
+        await obs.prepare();
+        const tables = [
+            { csv: 'fish1sec', type: 'Fish', row: (r) => ({ taxserial: num(r.taxserial), comname: text(r.commonname), count: num(r.count), sex: text(r.sex),
+                coarsesize: num(r.coarsesize), extra: { file_speciesname: text(r.speciesname), unusable_data: text(r.unusable_data), transect_id: text(r.transect_id) } }) },
+            { csv: 'invert1sec', type: 'Invert', row: (r) => ({ taxserial: num(r.taxserial), comname: text(r.commonname), count: num(r.count),
+                extra: { file_speciesname: text(r.speciesname), unusable_data: text(r.unusable_data), transect_id: text(r.transect_id) } }) },
+            { csv: 'habitat', type: 'Habitat', row: (r) => ({ taxserial: null, comname: text(r.substrate), count: 1, etc: timeOfDay(r.etc),
+                endAt: fromSec(r.esec), extra: { unusable_data: text(r.unusable_data) } }) },
+            { csv: 'invertseg_1sec', type: 'Habitat', row: (r) => ({ taxserial: num(r.taxserial), comname: text(r.commonname), count: 1,
+                coarsesize: num(r.invert_patch_cover), extra: { file_speciesname: text(r.speciesname), patch: true, invert_area: text(r.invertarea) } }) },
+        ];
+        for (const spec of tables) {
+            const f = csv(spec.csv);
+            if (!f) continue;
+            for await (const r of readCsv(f)) {
+                const o = { ...spec.row(r), table: spec.csv, sourceId: r.id, raw: r, type: spec.type, project, dive: text(r.dive), line: text(r.line),
+                    processor: r.processor, tc: timeOfDay(r.tc), observedAt: fromSec(r.sec), note: text(r.note) };
+                if (alreadyHave(spec.type, o)) { report.add(`${spec.type} rows MARP already has`); continue; }
+                await obs.add(o);
+            }
+        }
+        await obs.finish();
+    }
+    await fillDiveSpans(t, project);
+    return [project];
+}
+
 /**
  * CIMPA (R19): invertebrate video records with no positions. `CIMPAold_Invert` holds 2005 and
  * 2006, observations and patches; `CIMPA_GORGvideo` the gorgonian survey's lines and
@@ -2206,6 +2346,7 @@ async function loadOne(entry, dir, apply, seed, lookup, aliases) {
         else if (entry.layout === 'cimpa') projects = await loadCimpa(t, dir, entry, source, aliases);
         else if (entry.layout === 'tracks') projects = await loadTracks(t, dir, entry, source, lookup, aliases);
         else if (entry.layout === 'persecond') projects = await loadPerSecond(t, dir, entry, source, lookup);
+        else if (entry.layout === 'mpadb') projects = await loadMpaDb(t, dir, entry, source, lookup, aliases);
         else if (loaders[entry.layout]) {
             if (!entry.project) throw new Error(`a project is required for a ${entry.layout} file`);
             projects = await loaders[entry.layout](t, dir, entry.project, source, lookup);
