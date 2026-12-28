@@ -22,6 +22,12 @@
   <span id="clockNow" class="inspect-clock-now"></span>
   <!-- The opened observation's dive, line and session, by the timecode (#372). -->
   <span id="sessionNow" class="inspect-session-now"></span>
+  <!-- Which boxes are drawn: fish, inverts and habitat each on or off (#393). -->
+  <span id="boxKinds" class="inspect-box-kinds" role="group" aria-label="Boxes shown">
+    <button type="button" data-kind="fish" aria-pressed="true" title="Show or hide the fish boxes">Fish</button>
+    <button type="button" data-kind="invert" aria-pressed="true" title="Show or hide the invertebrate boxes">Inverts</button>
+    <button type="button" data-kind="habitat" aria-pressed="true" title="Show or hide the habitat boxes and names">Habitat</button>
+  </span>
   <button id="setClock" class="inspect-clock-button" type="button" hidden>Set clock</button>
   <form id="clockForm" class="inspect-clock-form" hidden>
     <span id="clockAt"></span>

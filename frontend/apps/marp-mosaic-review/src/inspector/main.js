@@ -63,6 +63,8 @@ const playTime = playerRoot.querySelector('.marp-time');
 if (playTime) playTime.insertAdjacentElement('afterend', $('clockNow'));
 // And which session this is, after it (#372).
 if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
+// And which kinds of box are drawn (#393).
+if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('boxKinds'));
 const videoInfo = document.createElement('section');
 videoInfo.className = 'panel-video';
 videoInfo.append($('inspectDetail'), $('clockState'), $('setClock'), $('clockForm'));
@@ -213,7 +215,7 @@ function drawBoxes(overlay, element, pictureWidth, pictureHeight, t) {
   const area = zoomedArea(whole, typeof player.getZoom === 'function' ? player.getZoom() : null, width, height);
   showHabitatsNow(overlay, area, scale, t);
   const rate = showing.video.frame_rate || 25;
-  const entries = boxesAt(drawable, t, trackTolerance(rate)).map((box) => {
+  const entries = boxesAt(drawable, t, trackTolerance(rate)).filter((box) => kindShown(box.observation_id)).map((box) => {
     const key = trackKey(box);
     const opened = box.observation_id === showing.observationId;
     const preview = editor.previewFor(key);
@@ -897,6 +899,29 @@ function habitatSlots(context, area, scale) {
 }
 
 /* Whether an observation is a habitat stretch: in a session of the habitat type. */
+/* Fish, inverts and habitat can each be turned off (#393), kept in this browser. A box is the
+   kind its session is; one of any other kind is always drawn. */
+const BOX_KINDS = 'marp-video-box-kinds';
+const hiddenKinds = new Set((() => { try { return JSON.parse(localStorage.getItem(BOX_KINDS) || '[]'); } catch { return []; } })());
+function kindOf(id) {
+  const row = showing && showing.rows.get(id);
+  const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
+  const type = String(session?.type || '');
+  return /habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null;
+}
+const kindShown = (id) => !hiddenKinds.has(kindOf(id));
+for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
+  button.setAttribute('aria-pressed', String(!hiddenKinds.has(button.dataset.kind)));
+  button.addEventListener('click', () => {
+    const kind = button.dataset.kind;
+    if (hiddenKinds.has(kind)) hiddenKinds.delete(kind); else hiddenKinds.add(kind);
+    button.setAttribute('aria-pressed', String(!hiddenKinds.has(kind)));
+    try { localStorage.setItem(BOX_KINDS, JSON.stringify([...hiddenKinds])); } catch { /* not kept */ }
+    habitatsShown = null;
+    redraw();
+  });
+}
+
 function inHabitatSession(id) {
   const row = showing && showing.rows.get(id);
   const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
@@ -910,7 +935,7 @@ function inHabitatSession(id) {
 let habitatsShown = '';
 function showHabitatsNow(overlay, area, scale, t) {
   const list = $('habitatNow');
-  const names = strip.habitatsAt(t);
+  const names = hiddenKinds.has('habitat') ? [] : strip.habitatsAt(t);
   list.hidden = !names.length;
   if (!names.length) return;
   list.style.left = `${overlay.offsetLeft + area.left + 18 * scale}px`;
