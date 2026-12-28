@@ -1816,24 +1816,28 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
         await writer.flush();
     }
 
-    // What MARP already has, by kind, dive, line and second: a source row matching one by code or name is not added.
+    // What MARP already has, by kind, dive and second: a source row matching one by code or name within a
+    // second is not added. Not by line: an Access copy sometimes splits a line the database keeps whole
+    // (NCMPA 2014's dive 16 is R1 and S4 in one, S4 in the other).
     const have = new Map();
     for (const o of await q(t,
         `SELECT s.type, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial, o.comname
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
           WHERE o.project_id = :project AND o.ml_model_id IS NULL AND o.observed_at IS NOT NULL`, { project })) {
-        const k = `${o.type}|${o.dive}|${o.line}|${o.at}`;
+        const k = `${o.type}|${o.dive}|${o.at}`;
         if (!have.has(k)) have.set(k, []);
         have.get(k).push({ code: o.taxserial, name: loose(o.comname || '') });
     }
     const alreadyHave = (type, o) => {
         const at = o.observedAt ? Math.floor(o.observedAt.getTime() / 1000) : null;
-        const list = at === null ? null : have.get(`${type}|${o.dive}|${o.line}|${at}`);
-        const i = list ? list.findIndex((h) => (o.taxserial !== null && o.taxserial !== undefined && h.code === o.taxserial)
-            || (o.comname && h.name === loose(o.comname))) : -1;
-        if (i < 0) return false;
-        list.splice(i, 1);   // each record MARP has stands for one source row
-        return true;
+        if (at === null) return false;
+        const same = (h) => (o.taxserial !== null && o.taxserial !== undefined && h.code === o.taxserial) || (o.comname && h.name === loose(o.comname));
+        for (const t of [at, at - 1, at + 1]) {   // the same second first
+            const list = have.get(`${type}|${o.dive}|${t}`);
+            const i = list ? list.findIndex(same) : -1;
+            if (i >= 0) { list.splice(i, 1); return true; }   // each record MARP has stands for one source row
+        }
+        return false;
     };
 
     if (!await observationsBlocked(t, source)) {
@@ -1844,8 +1848,8 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
                 coarsesize: num(r.coarsesize), extra: { file_speciesname: text(r.speciesname), unusable_data: text(r.unusable_data), transect_id: text(r.transect_id) } }) },
             { csv: 'invert1sec', type: 'Invert', row: (r) => ({ taxserial: num(r.taxserial), comname: text(r.commonname), count: num(r.count),
                 extra: { file_speciesname: text(r.speciesname), unusable_data: text(r.unusable_data), transect_id: text(r.transect_id) } }) },
-            { csv: 'habitat', type: 'Habitat', row: (r) => ({ taxserial: null, comname: text(r.substrate), count: 1, etc: timeOfDay(r.etc),
-                endAt: fromSec(r.esec), extra: { unusable_data: text(r.unusable_data) } }) },
+            { csv: 'habitat', type: 'Habitat', row: (r) => ({ taxserial: null, comname: text(r.substrate), count: 1, etc: utcClock(fromSec(r.esec)),
+                extra: { unusable_data: text(r.unusable_data) } }) },
             { csv: 'invertseg_1sec', type: 'Habitat', row: (r) => ({ taxserial: num(r.taxserial), comname: text(r.commonname), count: 1,
                 coarsesize: num(r.invert_patch_cover), extra: { file_speciesname: text(r.speciesname), patch: true, invert_area: text(r.invertarea) } }) },
         ];
@@ -1854,7 +1858,7 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
             if (!f) continue;
             for await (const r of readCsv(f)) {
                 const o = { ...spec.row(r), table: spec.csv, sourceId: r.id, raw: r, type: spec.type, project, dive: text(r.dive), line: text(r.line),
-                    processor: r.processor, tc: timeOfDay(r.tc), observedAt: fromSec(r.sec), note: text(r.note) };
+                    processor: r.processor, tc: utcClock(fromSec(r.sec)), observedAt: fromSec(r.sec), note: text(r.note) };
                 if (alreadyHave(spec.type, o)) { report.add(`${spec.type} rows MARP already has`); continue; }
                 await obs.add(o);
             }
@@ -1862,23 +1866,58 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
         await obs.finish();
         await loadStereoSizes(t, csv('stereosize'), project, imp, obs, transects);
     }
+    await fillMpaClocks(t, imp, csv('habitat'));
     await fillDiveSpans(t, project);
     return [project];
 }
 
+/** The UTC time of day of a moment, as `tc` holds it: the Dive map adds it to the line's UTC date. */
+function utcClock(at) {
+    return at ? at.toISOString().slice(11, 19) : null;
+}
+
+/**
+ * The time of day (`tc`) and a habitat range's end (`etc`) on this import's observations that lack
+ * them. The database writes its times as full dates with a zone (`2019-08-14 15:17:16-07`), and
+ * habitat's start as `BTC`, so the first loads left both empty and the Dive map could place no
+ * invert or habitat record. Both come from the UTC seconds instead, which every row has. Only
+ * empty fields are filled, so running it again changes nothing.
+ */
+async function fillMpaClocks(t, imp, habitatFile) {
+    const [, filled] = await sequelize.query(
+        `UPDATE observations o SET tc = to_char(o.observed_at AT TIME ZONE 'UTC', 'HH24:MI:SS')
+           FROM observation_imports oi
+          WHERE oi.observation_id = o.observation_id AND oi.import_id = $1 AND o.tc IS NULL AND o.observed_at IS NOT NULL`,
+        { bind: [imp], transaction: t, type: QueryTypes.UPDATE });
+    report.add('observations given their time of day', filled);
+    if (!habitatFile) return;
+    const ids = [], ends = [];
+    for await (const r of readCsv(habitatFile)) {
+        const end = utcClock(fromSec(r.esec));
+        if (end && r.id != null) { ids.push(String(r.id)); ends.push(end); }
+    }
+    const [, ended] = await sequelize.query(
+        `UPDATE observations o SET etc = x.e
+           FROM observation_imports oi, unnest($2::varchar[], $3::varchar[]) AS x(i, e)
+          WHERE oi.observation_id = o.observation_id AND oi.import_id = $1 AND oi.source_table = 'habitat'
+            AND split_part(oi.source_id, ':', 1) = x.i AND o.etc IS NULL`,
+        { bind: [imp, ids, ends], transaction: t, type: QueryTypes.UPDATE });
+    report.add('habitat ranges given their end', ended);
+}
+
 /**
  * The stereo cameras' fish lengths (`stereosize`), into `stereo_sizes`: one row per measurement,
- * linked to the fish observation it measures when one matches -- the same dive and line, the same
- * second and the same species. A row already loaded (same import and source row) is skipped.
+ * linked to the fish observation it measures when one matches -- the same dive, the same second
+ * (or one either side) and the same species, whatever line the copies file it under. A row already loaded (same import and source row) is skipped.
  */
 async function loadStereoSizes(t, file, project, imp, obs, transects) {
     if (!file) return;
-    const fish = new Map();   // "dive|line|second" -> [{ id, code, name }]
+    const fish = new Map();   // "dive|second" -> [{ id, code, name }]
     for (const o of await q(t,
         `SELECT o.observation_id AS id, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial AS code, o.comname AS name
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
           WHERE o.project_id = :project AND s.type = 'Fish' AND o.observed_at IS NOT NULL`, { project })) {
-        const k = `${o.dive}|${o.line}|${o.at}`;
+        const k = `${o.dive}|${o.at}`;
         if (!fish.has(k)) fish.set(k, []);
         fish.get(k).push({ id: o.id, code: o.code, name: loose(o.name || '') });
     }
@@ -1890,7 +1929,8 @@ async function loadStereoSizes(t, file, project, imp, obs, transects) {
         done.add(sourceId);
         const dive = text(r.dive), line = text(r.line), at = fromSec(r.sec), code = num(r.taxserial), name = text(r.commonname);
         const species = obs.match('Fish', code, name);
-        const here = at ? fish.get(`${dive}|${line}|${Math.floor(at.getTime() / 1000)}`) : null;
+        const sec = at ? Math.floor(at.getTime() / 1000) : null;
+        const here = sec === null ? null : [sec, sec - 1, sec + 1].flatMap((x) => fish.get(`${dive}|${x}`) || []);
         const hit = here?.find((f) => (species && f.code === species.taxserial) || (code !== null && f.code === code) || (name && f.name === loose(name)));
         report.add(hit ? 'stereo sizes matched to a fish observation' : 'stereo sizes with no matching fish observation');
         const length = num(r.stereosize);
