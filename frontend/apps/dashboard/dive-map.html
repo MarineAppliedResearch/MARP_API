@@ -35,6 +35,18 @@
     .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
     .transect:hover { color: var(--accent); }
     .badge-kind { font-size: .7rem; }
+    .key-panel { padding: 0; }
+    .key-panel .key-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 4px 6px 4px 10px; border-bottom: 1px solid rgba(255,255,255,.12); }
+    .key-panel .key-drag { cursor: move; user-select: none; touch-action: none; }
+    .key-panel .key-btns button { background: none; border: 0; color: #cbd5e1; padding: 0 3px; cursor: pointer; font-size: .8rem; }
+    .key-panel .key-btns button:hover { color: #fff; }
+    .key-panel .key-body { padding: 6px 10px; }
+    .key-panel.folded .key-body { display: none; }
+    .key-panel.folded .key-head { border-bottom: 0; }
+    .range-swatch { display: inline-block; width: 22px; height: 10px; margin-right: 6px; vertical-align: middle; border-radius: 1px; }
+    .range-key { display: grid; grid-template-columns: repeat(2, auto); column-gap: 12px; }
+    .leaflet-control-layers .layers-close { display: block; width: 100%; margin: 0 0 6px; padding: 2px 6px; font-size: .78rem; text-align: right;
+      background: none; border: 0; color: #475569; cursor: pointer; }
     .line-label { background: rgba(10,20,35,.85); color: #f8fafc; border: 1px solid rgba(253,224,71,.6); border-radius: 4px;
       font-size: .72rem; font-weight: 600; padding: 1px 6px; box-shadow: none; white-space: nowrap; }
     .line-label::before { display: none; }
@@ -703,20 +715,76 @@
       if (!thumbnailsLoaded.has(id)) { thumbnailsLoaded.add(id); openPopup?.update(); }
     };
     map.on('zoomend', () => renderObservations());
-    L.control.layers(
+    // Each key as a switch in the layer list: a stand-in layer whose being on shows the key.
+    const keyLayer = L.layerGroup().addTo(map);
+    const habitatKeyLayer = L.layerGroup().addTo(map);
+    map.on('overlayadd', (e) => { if (e.layer === keyLayer) legend.addTo(map); if (e.layer === habitatKeyLayer) habitatKey.addTo(map); });
+    map.on('overlayremove', (e) => { if (e.layer === keyLayer) legend.remove(); if (e.layer === habitatKeyLayer) habitatKey.remove(); });
+    // A key closed by its own button: the layer is removed in code, which Leaflet reports as layerremove.
+    map.on('layerremove', (e) => {
+      if (e.layer === keyLayer) { legend.getContainer()?.remove(); legend.remove(); }
+      if (e.layer === habitatKeyLayer) { habitatKey.getContainer()?.remove(); habitatKey.remove(); }
+    });
+    const layersControl = L.control.layers(
       BASEMAPS,
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
         'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Line labels (project · dive · line)': labelLayer, 'Sites': siteLayer,
         'Observations (zoom in)': obsLayer, 'Query matches': hitLayer,
-        'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer },
-      // Folded into a button on a phone, where the open list would cover most of the map.
-      { collapsed: phone.matches }).addTo(map);
+        'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer,
+        'Key: map symbols': keyLayer, 'Key: habitat ranges': habitatKeyLayer },
+      // Folded into a button: it opens on hover or a tap, and closes when the pointer leaves, the map
+      // is clicked, or its own Close is pressed.
+      { collapsed: true }).addTo(map);
+    {
+      const list = layersControl.getContainer().querySelector('.leaflet-control-layers-list');
+      const close = L.DomUtil.create('button', 'layers-close');
+      close.type = 'button';
+      close.innerHTML = 'Close <i class="bi bi-x-lg"></i>';
+      close.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); layersControl.collapse(); });
+      list.prepend(close);
+    }
     L.control.scale({ imperial: false }).addTo(map);
 
+    /**
+     * A key on the map: a title bar that collapses it to the title and closes it, which also unticks
+     * its switch in the layer list so it can be brought back there. Each is moved by dragging its title.
+     */
+    function keyPanel(title, layer, draggable, body) {
+      const d = L.DomUtil.create('div', 'legend map-key key-panel');
+      d.innerHTML = `<div class="key-head${draggable ? ' key-drag' : ''}"><b>${esc(title)}</b>`
+        + '<span class="key-btns"><button type="button" data-key-fold title="Collapse"><i class="bi bi-chevron-down"></i></button>'
+        + '<button type="button" data-key-close title="Close"><i class="bi bi-x-lg"></i></button></span></div>'
+        + `<div class="key-body">${body}</div>`;
+      L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+      d.querySelector('[data-key-fold]').addEventListener('click', () => {
+        const folded = d.classList.toggle('folded');
+        d.querySelector('[data-key-fold] i').className = folded ? 'bi bi-chevron-up' : 'bi bi-chevron-down';
+      });
+      d.querySelector('[data-key-close]').addEventListener('click', () => map.removeLayer(layer));
+      if (draggable) {
+        const head = d.querySelector('.key-head');
+        head.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('button')) return;
+          e.preventDefault();
+          const box = map.getContainer().getBoundingClientRect(); const r = d.getBoundingClientRect();
+          // Out of its corner and onto the map, where it stays wherever it is put.
+          if (d.parentElement !== map.getContainer()) {
+            map.getContainer().appendChild(d);
+            Object.assign(d.style, { position: 'absolute', zIndex: 1000, margin: 0, left: `${r.left - box.left}px`, top: `${r.top - box.top}px` });
+          }
+          const dx = e.clientX - r.left, dy = e.clientY - r.top;
+          const move = (m) => {
+            d.style.left = `${Math.max(0, Math.min(box.width - r.width, m.clientX - box.left - dx))}px`;
+            d.style.top = `${Math.max(0, Math.min(box.height - 24, m.clientY - box.top - dy))}px`;
+          };
+          const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+          window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+        });
+      }
+      return d;
+    }
     const legend = L.control({ position: 'bottomright' });
-    legend.onAdd = () => {
-      const d = L.DomUtil.create('div', 'legend map-key');
-      d.innerHTML = '<div><i style="background:#22d3ee;height:2px"></i>dive track (one colour per dive)</div>'
+    legend.onAdd = () => keyPanel('Map symbols', keyLayer, true, '<div><i style="background:#22d3ee;height:2px"></i>dive track (one colour per dive)</div>'
         + '<div><i style="background:#fde047"></i>survey transect</div>'
         + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 4px,transparent 4px 7px)"></i>transit</div>'
         + '<div><i style="background:#94a3b8"></i>do not process</div>'
@@ -732,17 +800,18 @@
         + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
         + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
         + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));border-radius:50%"></span>inverts (a hue per species)</div>'
-        + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>'
-        + '<div>Habitat ranges: <span class="swatch" style="background:#ef4444"></span>rock '
-        + '<span class="swatch ms-1" style="background:#f97316"></span>boulder '
-        + '<span class="swatch ms-1" style="background:#eab308"></span>cobble '
-        + '<span class="swatch ms-1" style="background:#fde68a"></span>sand '
-        + '<span class="swatch ms-1" style="background:#92400e"></span>mud '
-        + '<span class="swatch ms-1" style="background:#818cf8"></span>Gulf types '
-        + '<span class="swatch ms-1" style="background:#64748b"></span>off transect</div>';
-      return d;
-    };
+        + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>');
     legend.addTo(map);
+
+    /* The habitat ranges' key, on its own so it can be shown without the rest. Each swatch is drawn
+       as a range is: its colour at the range's opacity over the sea, so the two look the same. */
+    const RANGE_OPACITY = 0.5;
+    const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+    const rangeSwatch = (hex) => `<span class="range-swatch" style="background:linear-gradient(${hexA(hex, RANGE_OPACITY)},${hexA(hex, RANGE_OPACITY)}),#bcd6ea"></span>`;
+    const habitatKey = L.control({ position: 'bottomright' });
+    habitatKey.onAdd = () => keyPanel('Habitat ranges', habitatKeyLayer, true, '<div class="range-key">'
+      + ['Rock', 'Boulder', 'Cobble', 'Gravel', 'Sand', 'Mud'].map((k) => `<div>${rangeSwatch(HABITAT_COLOUR[k])}${k.toLowerCase()}</div>`).join('') + '</div>');
+    habitatKey.addTo(map);
     // On a phone the key would cover the map, so it opens from a button (hidden on a desktop).
     const keyToggle = L.control({ position: 'topright' });
     keyToggle.onAdd = () => {
