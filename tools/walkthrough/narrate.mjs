@@ -31,9 +31,13 @@ const ENGINES = [
     voice: process.env.NARRATE_VOICE || 'en-GB-RyanNeural',
     available: () => has('python', ['-c', 'import edge_tts']),
     speak(text, out) {
-      return spawnSync('python', ['-m', 'edge_tts',
-        '--voice', this.voice, '--text', text, '--write-media', out],
-        { shell: false, stdio: 'ignore' }).status === 0;
+      // The endpoint drops the odd request, and one dropped line silenced a whole film: retry.
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(8000, 1500 * attempt));
+        if (spawnSync('python', ['-m', 'edge_tts', '--voice', this.voice, '--text', text, '--write-media', out],
+          { shell: false, stdio: 'ignore' }).status === 0) return true;
+      }
+      return false;
     }
   },
   {
