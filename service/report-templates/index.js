@@ -23,7 +23,6 @@ const { QueryTypes } = db.Sequelize;
 
 const TEMPLATES = {
     'north-coast-2017': require('./north-coast-2017'),
-    'campa-2026b-dive73': require('./campa-2026b-dive73'),
 };
 
 /** Where the written text lives: beside the repository's other local, git-ignored files. */
