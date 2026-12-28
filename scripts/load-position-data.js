@@ -1878,8 +1878,8 @@ function utcClock(at) {
  * The time of day (`tc`) and a habitat range's end (`etc`) on this import's observations that lack
  * them. The database writes its times as full dates with a zone (`2019-08-14 15:17:16-07`), and
  * habitat's start as `BTC`, so the first loads left both empty and the Dive map could place no
- * invert or habitat record. Both come from the UTC seconds instead, which every row has. Only
- * empty fields are filled, so running it again changes nothing.
+ * invert or habitat record. Both come from the UTC seconds instead, which every row has. An empty
+ * time is filled, and a habitat end that is not its row's is corrected; running it again changes nothing.
  */
 async function fillMpaClocks(t, imp, habitatFile) {
     const [, filled] = await sequelize.query(
@@ -1889,18 +1889,25 @@ async function fillMpaClocks(t, imp, habitatFile) {
         { bind: [imp], transaction: t, type: QueryTypes.UPDATE });
     report.add('observations given their time of day', filled);
     if (!habitatFile) return;
+    // Matched on the importer's own key for the row (its id and a fingerprint of the whole row):
+    // the ids repeat within a project, and matching on them alone gave ranges another row's end.
     const ids = [], ends = [];
+    const seen = new Map();
     for await (const r of readCsv(habitatFile)) {
         const end = utcClock(fromSec(r.esec));
-        if (end && r.id != null) { ids.push(String(r.id)); ends.push(end); }
+        const base = `${r.id ?? ''}:${crypto.createHash('sha1').update(JSON.stringify(r)).digest('hex').slice(0, 16)}`;
+        const n = (seen.get(base) || 0) + 1;
+        seen.set(base, n);
+        if (end) { ids.push(n === 1 ? base : `${base}#${n}`); ends.push(end); }
     }
+    // Every end that differs, so ends set wrongly before are put right.
     const [, ended] = await sequelize.query(
         `UPDATE observations o SET etc = x.e
            FROM observation_imports oi, unnest($2::varchar[], $3::varchar[]) AS x(i, e)
           WHERE oi.observation_id = o.observation_id AND oi.import_id = $1 AND oi.source_table = 'habitat'
-            AND split_part(oi.source_id, ':', 1) = x.i AND o.etc IS NULL`,
+            AND oi.source_id = x.i AND o.etc IS DISTINCT FROM x.e`,
         { bind: [imp, ids, ends], transaction: t, type: QueryTypes.UPDATE });
-    report.add('habitat ranges given their end', ended);
+    report.add('habitat ranges given their end, or a corrected one', ended);
 }
 
 /**
