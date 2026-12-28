@@ -615,7 +615,7 @@
     const secondOfUtc = (t) => Math.floor(new Date(t).getTime() / 1000) - 946684800;
     // Real addresses, so a link opened in a new tab or window works too; a plain click reuses the windows.
     const diveVideoUrl = (diveId, second) => `/apps/dashboard/positional-video.html?dive=${diveId}&second=${second}&channel=marp-dive-map`;
-    const diveTableUrl = (diveId) => `/apps/dashboard/dive-map-table.html?dive=${diveId}`;
+    const diveTableUrl = (diveId, second) => `/apps/dashboard/dive-map-table.html?dive=${diveId}${Number.isInteger(second) ? `&second=${second}` : ''}`;
     const plainClick = (ev) => ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
     /** The video window at a second of a dive: one already showing that dive seeks, otherwise it is sent there. */
     function openDiveVideo(diveId, second) {
@@ -629,8 +629,16 @@
       tell({ type: 'select', diveId, seconds: [second] });
       win.focus();
     }
-    function openDiveTable(diveId) {
-      window.open(diveTableUrl(diveId), 'marp-dive-table', 'popup,width=1100,height=900');
+    /** The data table at a dive (and a second of it): one already showing the dive goes to the second, otherwise it is sent there. */
+    function openDiveTable(diveId, second) {
+      let win = null;
+      try { win = window.open('', 'marp-dive-table', 'popup,width=1100,height=900'); } catch (e) { win = null; }
+      if (!win) { showError(new Error('The browser blocked the table window. Allow pop-ups for MARP, then press the button again.')); return; }
+      let showing = false;
+      try { showing = win.location.pathname.endsWith('/dive-map-table.html') && new URLSearchParams(win.location.search).get('dive') === String(diveId); } catch (e) { showing = false; }
+      if (!showing) win.location.href = diveTableUrl(diveId, second);
+      else if (Number.isInteger(second)) tell({ type: 'select', diveId, seconds: [second] });
+      win.focus();
     }
     /* A dive's track with a time on every point, to place a second on: the open dive's own, or
        fetched once for a dive shown some other way (a site, a project, a query). */
@@ -774,7 +782,7 @@
             + `<div class="muted">depth ${num(o.depth, ' m')} → ${num(o.endDepth, ' m')}</div>`
             + foundBy(o)
             + `<div class="muted">observation ${o.observationId}</div>`
-            + `<div class="mt-1"><a href="${o.observedUtc ? diveVideoUrl(o.diveId, secondOfUtc(o.observedUtc)) : '#'}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId)}" target="marp-dive-table" data-open-table="${o.diveId}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
+            + `<div class="mt-1"><a href="${o.observedUtc ? diveVideoUrl(o.diveId, secondOfUtc(o.observedUtc)) : '#'}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o);
     }
     /* An invert is a triangle and everything else a circle, so the two read apart at a glance.
@@ -800,7 +808,7 @@
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
-          + `<div class="mt-1"><a href="${o.observedUtc ? diveVideoUrl(o.diveId, secondOfUtc(o.observedUtc)) : '#'}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId)}" target="marp-dive-table" data-open-table="${o.diveId}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
+          + `<div class="mt-1"><a href="${o.observedUtc ? diveVideoUrl(o.diveId, secondOfUtc(o.observedUtc)) : '#'}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
           + thumbnail(o);
     }
     /* Every fish and invert at the same second of the same dive, the clicked one first: an invert is
@@ -1608,7 +1616,7 @@
       });
       for (const t of e.popup.getElement().querySelectorAll('[data-open-table]')) t.addEventListener('click', (ev) => {
         if (!plainClick(ev)) return;
-        ev.preventDefault(); openDiveTable(Number(t.dataset.openTable));
+        ev.preventDefault(); openDiveTable(Number(t.dataset.openTable), t.dataset.second === '' ? null : Number(t.dataset.second));
       });
       const a = e.popup.getElement().querySelector('[data-open-dive]');
       if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup(); openDive(a.dataset.openDive).catch(showError); });

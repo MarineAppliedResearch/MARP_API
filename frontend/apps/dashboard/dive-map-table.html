@@ -59,6 +59,7 @@
   <script>
   'use strict';
   const diveId = Number(new URLSearchParams(location.search).get('dive'));
+  const openedAt = new URLSearchParams(location.search).has('second') ? Number(new URLSearchParams(location.search).get('second')) : null;
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clock = (second) => new Date((second + 946684800) * 1000).toISOString().replace('T', ' ').slice(0, 19);
@@ -114,7 +115,11 @@
         { title: 'Longitude', field: 'lon', hozAlign: 'right', sorter: 'number', formatter: fixed(6) },
       ],
     });
-    table.on('tableBuilt', () => channel.postMessage({ type: 'hello', diveId, from: me }));
+    table.on('tableBuilt', () => {
+      channel.postMessage({ type: 'hello', diveId, from: me });
+      // Opened from a record on the map: straight to its second, before any video is open.
+      if (Number.isInteger(openedAt)) light(openedAt, true);
+    });
   }
 
   async function load() {
