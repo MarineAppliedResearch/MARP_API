@@ -1013,8 +1013,10 @@
       const side = document.querySelector('.side');
       side.scrollTop += box.getBoundingClientRect().top - side.getBoundingClientRect().top - (phone.matches ? 64 : 0);
 
+      // A filter keeps the view when anything it found is in it: the reader has usually zoomed to
+      // where they want to look. It moves only when nothing found is on screen.
       const b = transectLayer.getBounds();
-      if (b.isValid()) map.fitBounds(b.pad(0.15));
+      if (b.isValid() && !(s.filtered && anyInView(transectLayer))) map.fitBounds(b.pad(0.15));
       refreshDepthRange();
       renderObservations();
       await loadScopeObservations();
@@ -1147,6 +1149,20 @@
       $('speciesChosen').innerHTML = [...chosenSpecies.values()].map((g) => `<span class="chip">${esc(g.name)}`
         + `<button type="button" data-unchoose="${esc(g.name)}" aria-label="Remove ${esc(g.name)}">&times;</button></span>`).join('');
       updateQueryCount();
+    }
+
+    /** Whether any line of a layer (or of the groups inside it) crosses the map's current view. */
+    function anyInView(layer) {
+      const view = map.getBounds();
+      let seen = false;
+      const walk = (l) => {
+        if (seen) return;
+        if (typeof l.eachLayer === 'function') l.eachLayer(walk);
+        else if (typeof l.getBounds === 'function' && l.getBounds().isValid() && view.intersects(l.getBounds())) seen = true;
+        else if (typeof l.getLatLng === 'function' && view.contains(l.getLatLng())) seen = true;
+      };
+      walk(layer);
+      return seen;
     }
 
     /** What the panel says, as the API's filters. */
