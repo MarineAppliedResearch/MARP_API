@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP report</title>
+  <!-- #408: a whole report drawn from a template: every table and figure a report query, every
+       paragraph the text its prompt produced. Prints to PDF from the browser. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <script src="/assets/js/account-menu.js" defer></script>
+  <script src="/apps/dashboard/report-builder.js"></script>
+  <link rel="stylesheet" href="/apps/dashboard/report-document.css">
+</head>
+<body class="report-document">
+  <header class="topbar doc-bar">
+    <a class="btn sm" href="/apps/dashboard/reports.html" title="Back to the test reports"><i class="bi bi-arrow-left"></i></a>
+    <h1 class="doc-title" data-doc-title>Report</h1>
+    <div class="tools">
+      <label class="doc-toggle" title="Show each section's prompt and the MARP queries it is given"><input type="checkbox" data-show-prompts> Prompts</label>
+      <button class="btn sm" type="button" data-print><i class="bi bi-printer"></i> Print</button>
+      <div data-account-menu></div>
+    </div>
+  </header>
+  <main class="doc-wrap">
+    <article class="doc" data-doc><p class="doc-loading">Reading the template&hellip;</p></article>
+  </main>
+  <script src="/apps/dashboard/report-document.js"></script>
+</body>
+</html>

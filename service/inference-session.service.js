@@ -29,6 +29,12 @@ const db = require('../model');
 const { inferenceProcessorId } = require('../db/inference-processor');
 const { sessionTypeForSpeciesList } = require('../db/species-lists');
 
+/** "Dive73", "Dive 1", "dive_07" -> "73", "1", "7"; anything else is left as given. */
+function diveNumber(dive) {
+    const m = /^dive[\s_-]*0*(\d+)$/i.exec(String(dive).trim());
+    return m ? m[1] : dive;
+}
+
 class InferenceSessionService {
     /**
      * @param {Object} [database] - Model registry; the shared one by default.
@@ -105,6 +111,9 @@ class InferenceSessionService {
      */
     async createForRun({ projectId, dive, line, type, createdBy = null }, transaction) {
         const userId = await inferenceProcessorId(this.db.sequelize, transaction);
+        // The dashboard sends the video folder's name ("Dive73", "Dive 1"); the project's dive is its
+        // number. Stored as the number, as every scripted run's session is, so it finds its transect.
+        dive = diveNumber(dive);
 
         const [rows] = await this.db.sequelize.query(
             // Linked to its transect as the position importer links sessions (R6): the project's

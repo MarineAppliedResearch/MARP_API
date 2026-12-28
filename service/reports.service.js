@@ -21,9 +21,10 @@
  *   of its five cruises.
  * - Invertebrate transects: the usable seconds cut into 30 m² of bottom-screen area.
  *
- * Records counted: people's, plus model-made ones a reviewer marked reviewed or corrected (a
- * corrected one counts under the reviewer's species). `source` can narrow that to people's
- * only, or widen it to every record.
+ * Records counted: people's, plus model-made ones whose current review is "reviewed". A species
+ * correction renames the record itself and clears its review until someone approves the new
+ * name, so a corrected record counts, under its new name, once it is reviewed again.
+ * `source` can narrow that to people's only, or widen it to every record.
  *
  * @module service/reports.service
  */
@@ -69,7 +70,13 @@ const GROUPS = {
     protection: { label: 'Protection (site table)', sql: 'l.protection' },
     dive: { label: 'Dive', sql: "l.cruise || ' · dive ' || l.dive" },
     line: { label: 'Line', sql: "l.cruise || ' · dive ' || l.dive || ' · line ' || l.line" },
+    // The line's kind (index site, rocky reef...): the one stored on it, else what the query's `kinds` make of its label.
+    linekind: { label: 'Line kind', sql: "coalesce(l.linekind, '(no kind)')" },
 };
+
+/** The kinds a line can have stored on it (`transects.line_kind`), by the names reports show. */
+const STORED_KINDS = { index_site: 'Index site', rocky_reef: 'Rocky reef', soft_bottom: 'Soft bottom', canyon: 'Canyon' };
+const STORED_KIND_SQL = `CASE t.line_kind ${Object.entries(STORED_KINDS).map(([k, name]) => `WHEN '${k}' THEN '${name}'`).join(' ')} END`;
 
 const HAB = { 1: 'Hard', 2: 'Mixed', 3: 'Soft' };
 const SUBSTRATES = { rock: 1, boulder: 2, cobble: 4, gravel: 8, sand: 16, mud: 32 };
@@ -118,7 +125,7 @@ const NC_TABLE1 = { type: 'table', sub: 'g0', grand: true, totalLabel: 'Total:',
     ['dives', 'No. of Dives', { total: 'sum' }], ['lines', 'No. of Transects', { total: 'sum' }], ['km', 'Total km', { total: 'sum' }],
     ['ha', 'Total Area (ha)', { total: 'sum', dp: 1 }], ['fish', 'Count of Fish', { total: 'sum' }], ['inverts', 'Count of Inverts', { total: 'sum' }],
     ['depth_max', 'Depth max', { dp: 0 }], ['depth_min', 'Depth min', { dp: 0 }], ['depth_mean', 'Depth avg', { dp: 0 }]]) };
-const NC_TABLE2 = { type: 'table', dp: 0, cols: cols([['taxon', 'Common Name'], ['counted', 'Total Count'], ['size_mean', 'Size avg (cm)'], ['size_max', 'Size max'],
+const NC_TABLE2 = { type: 'table', dp: 0, cols: cols([['taxon', 'Common Name'], ['scientific', 'Scientific Name'], ['counted', 'Total Count'], ['size_mean', 'Size avg (cm)'], ['size_max', 'Size max'],
     ['size_min', 'Size min'], ['depth_mean', 'Depth avg (m)'], ['depth_max', 'Depth max'], ['depth_min', 'Depth min']]) };
 const NC_TEN = 'Black Rockfish, Blue/Deacon Rockfish, Canary Rockfish, Copper Rockfish, Kelp Greenling, Lingcod, Olive/Yellowtail Rockfish complex, Quillback Rockfish, Vermilion Rockfish, Yelloweye Rockfish';
 const NC_TABLE4 = { type: 'table', onlyCol: 'taxon', only: NC_TEN, sortCol: 'taxon', cols: cols([['taxon', 'Species'], ['counted', 'Total Observations'],
@@ -373,7 +380,28 @@ const PARAMS = {
     habitat: (v) => (v === undefined ? 'people' : ['people', 'model'].includes(v) ? v : bad('Habitat is people or model.')),
     // Every line, or only lines a model has written this kind of record on: a cruise part-way through its runs (#408).
     lines: (v) => (v === undefined ? 'all' : ['all', 'modelled'].includes(v) ? v : bad('Lines are all or modelled.')),
+    // Kinds of line by label, first match wins: [["Index site", "^[0-9]+$"], ["Soft bottom", "^S[0-9]+$"]].
+    // For lines with no kind stored on them: each cruise names its lines its own way, so the rule
+    // comes with the query, never built in.
+    kinds: (v) => lineKinds(v),
+    // Only lines of these kinds, by the names `kinds` gives.
+    onlyKinds: (v) => (v === undefined || v === null || v === '' ? [] : (Array.isArray(v) ? v : [v]).map(String)),
 };
+
+/** The `kinds` param checked: up to ten [name, label pattern] pairs, each pattern a plain regex. */
+function lineKinds(v) {
+    if (v === undefined || v === null || v === '') return [];
+    if (!Array.isArray(v) || v.length > 10) bad('Kinds are up to ten [name, label pattern] pairs.');
+    return v.map((pair) => {
+        if (!Array.isArray(pair) || pair.length !== 2) bad('Each kind is a [name, label pattern] pair.');
+        const [name, pattern] = pair.map(String);
+        if (!name || name.length > 60) bad('A kind needs a name of up to 60 characters.');
+        // Letters, digits and ordinary regex marks only, so it means the same to PostgreSQL as here.
+        if (!pattern || pattern.length > 100 || !/^[\w^$|()[\]\-+*?.{}, ]+$/.test(pattern)) bad(`The pattern for ${name} is not a plain regular expression.`);
+        try { new RegExp(pattern); } catch { bad(`The pattern for ${name} is not a regular expression.`); }
+        return [name, pattern];
+    });
+}
 function bad(message) { throw new ReportError(message); }
 function num(v, dflt, lo, hi, name) {
     if (v === undefined || v === null || v === '') return dflt;
@@ -393,6 +421,9 @@ function checked(key, body) {
     if (groupBy.length > 3) bad('Group by three things at most.');
     const p = { key, projects, groupBy };
     for (const [k, f] of Object.entries(PARAMS)) p[k] = f(body?.[k]);
+    const named = new Set([...Object.values(STORED_KINDS), ...p.kinds.map(([name]) => name)]);
+    const strange = p.onlyKinds.filter((k) => !named.has(k));
+    if (strange.length) bad(`No kind is called ${strange.join(', ')}.`);
     p.onlySites = p.sites.filter((s) => !s.startsWith('-'));
     p.skipSites = p.sites.filter((s) => s.startsWith('-')).map((s) => s.slice(1));
     return p;
@@ -413,13 +444,15 @@ function linesSql(p) {
         SELECT * FROM json_to_recordset(:mpaJson::json) AS x(line_id int, mpa_name text, mpa_type text, mpa_region text, mpa_year int,
                lat float, lon float, start_lat float, start_lon float, end_lat float, end_lon float)),
         traits AS (SELECT * FROM json_to_recordset(:l50Json::json) AS x(comname text, l50_cm float)),
+        line_kinds AS (SELECT * FROM json_to_recordset(:kindsJson::json) AS x(ord int, name text, pattern text)),
         lines AS (
         SELECT l.*${keys.length ? `, ${keys.join(', ')}` : ''} FROM (
           SELECT t.id, t.dive_id, t.start_utc, t.end_utc, p.project_id, p.name AS cruise, d.dive_number AS dive, t.label AS line,
                  extract(year FROM t.start_utc)::int AS year, s.code AS site, nullif(s.name, s.code) AS site_name, s.designation AS designation,
                  nullif(regexp_replace(coalesce(s.code, ''), '[-_ ]?[0-9]+[A-Za-z_]*$', ''), '') AS sitegroup,
                  s.protection_type AS protection, ${side} AS side,
-                 rl.mpa_name, rl.mpa_type, rl.mpa_region, rl.mpa_year, rl.lat, rl.lon, rl.start_lat, rl.start_lon, rl.end_lat, rl.end_lon
+                 rl.mpa_name, rl.mpa_type, rl.mpa_region, rl.mpa_year, rl.lat, rl.lon, rl.start_lat, rl.start_lon, rl.end_lat, rl.end_lon,
+                 coalesce(${STORED_KIND_SQL}, (SELECT k.name FROM line_kinds k WHERE t.label ~ k.pattern ORDER BY k.ord LIMIT 1)) AS linekind
             FROM transects t JOIN dives d ON d.id = t.dive_id JOIN projects p ON p.project_id = d.project_id
             LEFT JOIN sites s ON s.id = t.site_id
             LEFT JOIN report_lines rl ON rl.line_id = t.id
@@ -427,7 +460,7 @@ function linesSql(p) {
              p.skipSites.length ? ' AND (s.code IS NULL OR s.code NOT IN (:skipSites))' : ''}${p.onlyLine ? ' AND t.id = :onlyLine' : ''}${p.lines === 'modelled' ? `
              AND EXISTS (SELECT 1 FROM sessions s3 JOIN observations o3 ON o3.session_id = s3.session_id
                           WHERE s3.transect_id = t.id AND s3.type = :type AND o3.ml_model_id IS NOT NULL)` : ''}) l
-        ${p.status === 'all' ? '' : 'WHERE l.side = :status'}),
+        WHERE ${p.status === 'all' ? 'true' : 'l.side = :status'}${p.onlyKinds.length ? ' AND l.linekind IN (:onlyKinds)' : ''}),
         ${SECONDS}`;
 }
 
@@ -493,13 +526,14 @@ const SECONDS = `
 function sourceSql(p) {
     if (p.source === 'people') return 'o.ml_model_id IS NULL';
     if (p.source === 'all') return 'true';
-    return `(o.ml_model_id IS NULL OR rc.decision IN ('reviewed', 'corrected'))`;
+    // Never 'corrected': the current-review view does not hold corrections, by design.
+    return `(o.ml_model_id IS NULL OR rc.decision = 'reviewed')`;
 }
 
-/** The taxon a record counts under: the reviewer's correction, then its own name or group. */
+/** The taxon a record counts under: its name or group. A correction has already renamed the record. */
 function taxonSql(p) {
-    const name = 'coalesce(csp.comname, o.comname)';
-    return p.level === 'group' ? `coalesce(coalesce(csp.report_group, sp.report_group), '(no group) ' || ${name})` : name;
+    const name = 'o.comname';
+    return p.level === 'group' ? `coalesce(sp.report_group, '(no group) ' || ${name})` : name;
 }
 
 /** The sampling unit a second falls in, and the area it counts. */
@@ -521,13 +555,12 @@ function obsSql(p, types = [p.type]) {
     // paired every session with every second of its line and checked 28 million rows for 23 thousand.
     return `obs0 AS MATERIALIZED (
         SELECT l.*, ${taxonSql(p)} AS taxon, coalesce(o.count, 1) AS n, o.coarsesize AS size, o.observation_id AS oid, se.type AS rtype, o.observed_at,
-               date_trunc('second', o.observed_at) AS sec, o.ml_model_id
+               date_trunc('second', o.observed_at) AS sec, o.ml_model_id,
+               sp.species AS sci, lower(nullif(trim(sp.taxonomic_level), '')) AS rank
           FROM lines l JOIN sessions se ON se.transect_id = l.id
           CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
           LEFT JOIN species sp ON sp.id = o.species_id
           LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
-          LEFT JOIN observation_reviews rv ON rv.review_id = rc.review_id
-          LEFT JOIN species csp ON csp.id = rv.corrected_species_id
          WHERE se.type IN (${types.map((t) => `'${t}'`).join(', ')}) AND ${sourceSql(p)}),
         obs AS (
         SELECT obs0.*, rs.depth, rs.hab, rs.subs, rs.usable, rs.dist, rs.lat AS at_lat, rs.lon AS at_lon, ${unit} AS unit
@@ -807,7 +840,9 @@ async function species(p) {
         SELECT ${gsel(p.groupBy).concat(['l.taxon', 'sum(l.n)::int AS counted', 'count(*)::int AS records', 'count(DISTINCT l.id)::int AS lines',
         'max(t.all_lines) AS all_lines', 'count(l.size)::int AS sized', 'avg(l.size) AS size_mean', 'min(l.size)::float AS size_min',
         'max(l.size)::float AS size_max', 'avg(l.depth) AS depth_mean', 'min(l.depth) AS depth_min', 'max(l.depth) AS depth_max',
-        'count(*) FILTER (WHERE l.ml_model_id IS NOT NULL)::int AS model']).join(', ')}
+        'count(*) FILTER (WHERE l.ml_model_id IS NOT NULL)::int AS model',
+        // The catalogue's scientific name and how far the taxon is identified (species, genus, complex...).
+        "CASE WHEN count(DISTINCT l.sci) = 1 THEN max(l.sci) END AS scientific", "CASE WHEN count(DISTINCT l.rank) = 1 THEN max(l.rank) END AS rank"]).join(', ')}
           FROM obs l JOIN t ON ${gjoin(p.groupBy, 'l', 't')}
          ${gby(p.groupBy, ['l.taxon'])} ${oby(p.groupBy, ['sum(l.n) DESC'])}`, p);
     for (const r of rows) {
@@ -815,8 +850,9 @@ async function species(p) {
             depth_min: r1(r.depth_min), depth_max: r1(r.depth_max) });
     }
     return {
-        columns: [...groupColumns(p.groupBy), col('taxon', p.level === 'group' ? 'Group' : 'Taxon'), ncol('counted', 'Counted'), ncol('records', 'Records'),
-            ncol('lines', 'Lines seen on'), ncol('lines_pct', '% of lines'), ncol('sized', 'Sized'),
+        columns: [...groupColumns(p.groupBy), col('taxon', p.level === 'group' ? 'Group' : 'Taxon'), col('scientific', 'Scientific name'),
+            col('rank', 'Identified to', { tip: 'The catalogue\'s taxonomic level: species, genus, family, complex...' }),
+            ncol('counted', 'Counted'), ncol('records', 'Records'), ncol('lines', 'Lines seen on'), ncol('lines_pct', '% of lines'), ncol('sized', 'Sized'),
             ncol('size_mean', 'Size mean (cm)'), ncol('size_max', 'Size max (cm)'), ncol('size_min', 'Size min (cm)'),
             ncol('depth_mean', 'Depth mean (m)'), ncol('depth_max', 'Depth max (m)'), ncol('depth_min', 'Depth min (m)'),
             ncol('model', 'From models', { tip: 'Records a model made that count here' })],
@@ -1310,7 +1346,13 @@ async function debris(p) {
 async function review(p) {
     const rows = await q(`WITH ${linesSql({ ...p, status: 'all' })},
         s AS (SELECT se.transect_id, se.type FROM sessions se WHERE se.transect_id IN (SELECT id FROM lines)),
-        o AS (SELECT se.transect_id, o.ml_model_id, rc.decision FROM lines l JOIN sessions se ON se.transect_id = l.id
+        -- Corrections live only in the review history: the current-review view never holds one.
+        -- A record the reviewer renamed counts as corrected, even once its new name is approved.
+        o AS (SELECT se.transect_id, o.ml_model_id,
+                     CASE WHEN EXISTS (SELECT 1 FROM observation_reviews cr WHERE cr.observation_id = o.observation_id
+                                          AND cr.purpose = 'scientific' AND cr.decision = 'corrected')
+                          THEN 'corrected' ELSE rc.decision END AS decision
+                FROM lines l JOIN sessions se ON se.transect_id = l.id
                CROSS JOIN LATERAL (SELECT * FROM observations o WHERE o.session_id = se.session_id) o
                LEFT JOIN observation_review_current rc ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific')
         SELECT ${gsel(p.groupBy).concat(['count(DISTINCT l.id)::int AS lines',
@@ -1410,9 +1452,10 @@ async function run(key, body) {
     const started = Date.now();
     p.mpaJson = await linePlaces(p.projects);
     p.l50Json = L50_JSON;
+    p.kindsJson = JSON.stringify(p.kinds.map(([name, pattern], ord) => ({ ord, name, pattern })));
     const out = await RUN[key](p);
-    const { mpaJson, l50Json, ...query } = p;
-    void mpaJson; void l50Json;
+    const { mpaJson, l50Json, kindsJson, ...query } = p;
+    void mpaJson; void l50Json; void kindsJson;
     return { ...out, query, seconds: Math.round((Date.now() - started) / 100) / 10 };
 }
 

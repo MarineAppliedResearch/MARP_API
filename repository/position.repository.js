@@ -236,8 +236,21 @@ function filterSql(f = {}) {
     // Dates are UTC days, as the transect times are.
     if (f.from) { transect.push("x.start_utc >= CAST(:fromDate AS timestamp) AT TIME ZONE 'UTC'"); repl.fromDate = f.from; }
     if (f.to) { transect.push("x.start_utc < (CAST(:toDate AS date) + 1)::timestamp AT TIME ZONE 'UTC'"); repl.toDate = f.to; }
-    if (f.species?.length) { obs.push('o.species_id IN (:species)'); repl.species = f.species; }
-    if (f.types?.length) { obs.push('se.type IN (:types)'); repl.types = f.types; }
+    if (f.species?.length && f.types?.length) {
+        // A species narrows the ticked types it is recorded in, and no others: Habitat with
+        // Lingcod is the habitat and the lingcod, not habitat records that are lingcod (there
+        // are none). A ticked type the species is not in is shown whole; the species is shown
+        // from its own types when none of them is ticked.
+        const speciesTypes = `SELECT DISTINCT ss.type FROM observations so JOIN sessions ss ON ss.session_id = so.session_id
+                               WHERE so.species_id IN (:species) AND ss.type IS NOT NULL`;
+        obs.push(`((se.type IN (:types) AND se.type NOT IN (${speciesTypes}))
+                   OR (o.species_id IN (:species) AND (se.type IN (:types)
+                       OR NOT EXISTS (SELECT 1 FROM (${speciesTypes}) st WHERE st.type IN (:types)))))`);
+        repl.species = f.species; repl.types = f.types;
+    } else {
+        if (f.species?.length) { obs.push('o.species_id IN (:species)'); repl.species = f.species; }
+        if (f.types?.length) { obs.push('se.type IN (:types)'); repl.types = f.types; }
+    }
     if (f.models?.length || f.noModel) {
         const found = [...(f.models?.length ? ['o.ml_model_id IN (:models)'] : []), ...(f.noModel ? ['o.ml_model_id IS NULL'] : [])];
         obs.push(found.length > 1 ? `(${found.join(' OR ')})` : found[0]);

@@ -2111,11 +2111,18 @@ class GpuRepository {
      * are on it, read from the session each piece names. *Waiting* is a place with a
      * piece queued, *running* one with a piece on a GPU; a line can be both.
      *
+     * Isaac, 2026-12-27: *"dives, lines, and then sections should be the unit everywhere."*
+     * So finished work is counted the same way. *Finished* is a line with a piece that
+     * succeeded since `finishedAfter` and nothing left queued or running on it. *Attention*
+     * is a line with a piece that failed since then, *cancelled* one with a piece cancelled since then.
+     *
      * @async
-     * @returns {Promise<{waiting: Object, running: Object}>} Each `{surveys, dives, lines, pieces}`.
+     * @param {Date} [finishedAfter] - Start of the range finished and attention count over.
+     * @returns {Promise<{waiting: Object, running: Object, finished: Object, attention: Object, cancelled: Object, since: string}>}
+     *   Each `{surveys, dives, lines, pieces}`; `finished` adds `frames`.
      * @throws {Error} Re-throws any database failure.
      */
-    async countRunPlaces() {
+    async countRunPlaces(finishedAfter = new Date(Date.now() - 24 * 3600e3)) {
         try {
             const rows = await this.db.sequelize.query(
                 `SELECT j.state,
@@ -2137,7 +2144,47 @@ class GpuRepository {
                     ? { surveys: row.surveys, dives: row.dives, lines: row.lines, pieces: row.pieces }
                     : { surveys: 0, dives: 0, lines: 0, pieces: 0 };
             };
-            return { waiting: of('queued'), running: of('leased') };
+            // A place is one line of one survey, whichever model or piece is on it.
+            const [done] = await this.db.sequelize.query(
+                `WITH p AS (
+                    SELECT j.state, j.finished_at, s.project_id, s.dive, s.line,
+                           CASE WHEN j.spec->'range'->>'end_frame' ~ '^[0-9]+$' AND j.spec->'range'->>'start_frame' ~ '^[0-9]+$'
+                                THEN (j.spec->'range'->>'end_frame')::bigint - (j.spec->'range'->>'start_frame')::bigint END AS frames
+                      FROM gpu_jobs j
+                      JOIN sessions s
+                        ON s.session_id = CASE WHEN j.spec->'session'->>'session_id' ~ '^[0-9]+$'
+                                               THEN (j.spec->'session'->>'session_id')::int END
+                     WHERE j.kind IN ('inference', 'tracking')),
+                 busy AS (SELECT DISTINCT project_id, dive, line FROM p WHERE state IN ('queued', 'leased')),
+                 fin AS (SELECT p.* FROM p
+                          WHERE p.state = 'succeeded' AND p.finished_at >= :after
+                            AND NOT EXISTS (SELECT 1 FROM busy b WHERE b.project_id = p.project_id
+                                              AND b.dive IS NOT DISTINCT FROM p.dive AND b.line IS NOT DISTINCT FROM p.line)),
+                 bad AS (SELECT * FROM p WHERE p.state IN ('failed', 'expired') AND p.finished_at >= :after),
+                 gone AS (SELECT * FROM p WHERE p.state = 'cancelled' AND p.finished_at >= :after)
+                SELECT (SELECT count(DISTINCT project_id) FROM fin)::int AS f_surveys,
+                       (SELECT count(DISTINCT (project_id, dive)) FROM fin)::int AS f_dives,
+                       (SELECT count(DISTINCT (project_id, dive, line)) FROM fin)::int AS f_lines,
+                       (SELECT count(*) FROM fin)::int AS f_pieces,
+                       (SELECT coalesce(sum(frames), 0) FROM fin)::bigint AS f_frames,
+                       (SELECT count(DISTINCT project_id) FROM bad)::int AS a_surveys,
+                       (SELECT count(DISTINCT (project_id, dive)) FROM bad)::int AS a_dives,
+                       (SELECT count(DISTINCT (project_id, dive, line)) FROM bad)::int AS a_lines,
+                       (SELECT count(*) FROM bad)::int AS a_pieces,
+                       (SELECT count(DISTINCT project_id) FROM gone)::int AS c_surveys,
+                       (SELECT count(DISTINCT (project_id, dive)) FROM gone)::int AS c_dives,
+                       (SELECT count(DISTINCT (project_id, dive, line)) FROM gone)::int AS c_lines,
+                       (SELECT count(*) FROM gone)::int AS c_pieces`,
+                { type: QueryTypes.SELECT, replacements: { after: finishedAfter } }
+            );
+            return {
+                waiting: of('queued'),
+                running: of('leased'),
+                finished: { surveys: done.f_surveys, dives: done.f_dives, lines: done.f_lines, pieces: done.f_pieces, frames: Number(done.f_frames) },
+                attention: { surveys: done.a_surveys, dives: done.a_dives, lines: done.a_lines, pieces: done.a_pieces },
+                cancelled: { surveys: done.c_surveys, dives: done.c_dives, lines: done.c_lines, pieces: done.c_pieces },
+                since: finishedAfter.toISOString(),
+            };
         } catch (error) {
             logger.error('Error::' + error);
             throw error;

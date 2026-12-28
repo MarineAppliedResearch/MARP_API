@@ -173,10 +173,11 @@ async function fillRailBadges() {
     /* `limit: 1` where only the total is wanted and the rows are the expensive part.
        The Jobs badge needs the rows: what needs attention is decided per job (#315). */
     const since = Date.now() - ATTENTION_BADGE_HOURS * 3600e3;
-    const [finished, inference, training] = await Promise.all([
+    const [finished, inference, training, places] = await Promise.all([
       listFinishedJobs({ after: new Date(since).toISOString() }),
       window.MarpApi.listJobs({ state: 'leased', kind: 'inference', limit: 1 }),
       window.MarpApi.listJobs({ state: 'leased', kind: 'training', limit: 1 }),
+      readRunPlaces(since),
     ]);
 
     /* Counted exactly as the Jobs tab's Needs attention card counts. */
@@ -184,7 +185,9 @@ async function fillRailBadges() {
     const attention = needsAttention(rows, batchesWithIssues(rows), since).length;
 
     set('jobs', attention, 'jobs need attention, last 24 hours');
-    set('inference', inference.total || 0, 'inference jobs running');
+    // Lines, the unit every inference card counts in (#268); sections where MARP has no runs.
+    if (places) set('inference', places.running.lines, places.running.lines === 1 ? 'line running' : 'lines running');
+    else set('inference', inference.total || 0, 'inference jobs running');
     set('training', training.total || 0, 'training jobs running');
   } catch {
     /* Nothing: a rail that could not count is a rail without badges. */
@@ -1019,8 +1022,8 @@ function rowFor(view, attrs = '') {
     ? `<button class="btn sm icon" type="button" data-control data-retry-job="${job.id}" aria-label="Retry job ${job.id}"`
       + ' title="Put this job back in the queue with a fresh set of attempts"><svg class="ico sm"><use href="#i-refresh"/></svg></button>'
       + (job.batch_id
-        ? `<button class="btn sm icon" type="button" data-control data-retry-run="${job.batch_id}" aria-label="Retry the failed pieces of the run job ${job.id} belongs to"`
-          + ' title="Retry every failed or expired piece of this run; finished pieces are not rerun"><svg class="ico sm"><use href="#i-refresh"/></svg><span class="vh">run</span></button>'
+        ? `<button class="btn sm icon" type="button" data-control data-retry-run="${job.batch_id}" aria-label="Retry the failed sections of the run job ${job.id} belongs to"`
+          + ' title="Retry every failed or expired section of this run; finished sections are not rerun"><svg class="ico sm"><use href="#i-refresh"/></svg><span class="vh">run</span></button>'
         : '')
     : '';
   const move = job.state === 'queued'
@@ -1046,7 +1049,7 @@ function rowFor(view, attrs = '') {
       + ' title="Cancel this job"><svg class="ico sm"><use href="#i-stop"/></svg></button>'
       + (job.batch_id
         ? `<button class="btn sm icon" type="button" data-control data-cancel-run="${job.batch_id}" aria-label="Cancel the whole run job ${job.id} belongs to"`
-          + ' title="Cancel every piece of this run that is still queued or running"><svg class="ico sm"><use href="#i-stop"/></svg><span class="vh">run</span></button>'
+          + ' title="Cancel every section of this run that is still queued or running"><svg class="ico sm"><use href="#i-stop"/></svg><span class="vh">run</span></button>'
         : '')
     : '')
     + remove;
@@ -1252,11 +1255,11 @@ function batchProgress(batch, state) {
   const left = batchTimeLeft(batch);
   const eta = left === null
     ? ''
-    : `<span class="batcheta" title="At the pace its pieces run, with those running now">&asymp; ${tookText(left)} left</span>`;
+    : `<span class="batcheta" title="At the pace its sections run, with those running now">&asymp; ${tookText(left)} left</span>`;
 
   return {
     sort: share,
-    bar: `<span class="prog" data-state="${state}" title="${(s.succeeded || 0).toLocaleString()} of ${batch.pieces.toLocaleString()} pieces done${frames ? `, ${frames}` : ''}">`
+    bar: `<span class="prog" data-state="${state}" title="${(s.succeeded || 0).toLocaleString()} of ${batch.pieces.toLocaleString()} sections done${frames ? `, ${frames}` : ''}">`
       + `<span class="bar" role="progressbar" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span>`
       + `<span class="pct">${(s.succeeded || 0).toLocaleString()} / ${batch.pieces.toLocaleString()}</span></span>`,
     frames,
@@ -1290,7 +1293,7 @@ function batchReview(view) {
 function batchStarted(batch) {
   return batch.started_at
     ? datasetStamp(batch.started_at)
-    : '<span class="dash" title="No piece has started yet">&mdash;</span>';
+    : '<span class="dash" title="No section has started yet">&mdash;</span>';
 }
 
 /**
@@ -1300,8 +1303,8 @@ function batchStarted(batch) {
  * @returns {string}
  */
 function batchOpener(view) {
-  return `<button class="exbtn" type="button" data-batch-open aria-label="Show the ${countOf(view.batch.pieces, 'piece')} of ${escapeHtml(view.title)}"`
-    + ` title="Show its pieces"><svg class="ico sm"><use href="#i-right"/></svg></button>`;
+  return `<button class="exbtn" type="button" data-batch-open aria-label="Show the ${countOf(view.batch.pieces, 'section')} of ${escapeHtml(view.title)}"`
+    + ` title="Show its sections"><svg class="ico sm"><use href="#i-right"/></svg></button>`;
 }
 
 /**
@@ -1360,14 +1363,14 @@ async function toggleBatch(row, draw, after) {
 
   const columns = row.children.length;
   row.insertAdjacentHTML('afterend', `<tr class="tblmsg piecerow" data-piece-of="${escapeHtml(batchId)}">`
-    + `<td class="loading" colspan="${columns}">Reading its pieces&hellip;</td></tr>`);
+    + `<td class="loading" colspan="${columns}">Reading its sections&hellip;</td></tr>`);
 
   let html;
   try {
     html = draw(await readBatchPieces(batchId), batchId);
   } catch (error) {
     html = `<tr class="tblmsg piecerow" data-piece-of="${escapeHtml(batchId)}"><td class="error" colspan="${columns}">`
-      + `Could not read its pieces (${error.status || 'no answer'}).</td></tr>`;
+      + `Could not read its sections (${error.status || 'no answer'}).</td></tr>`;
   }
 
   // Closed again while it was reading: the newer click wins.
@@ -1496,18 +1499,18 @@ function jobsBatchRow(batch) {
   /* The run's own buttons, the ones each piece already carries for its run: retry its
      failed pieces, cancel what is still going. */
   const retry = (s.failed || 0) + (s.expired || 0)
-    ? `<button class="btn sm icon" type="button" data-control data-retry-run="${batch.batch_id}" aria-label="Retry the failed pieces of ${escapeHtml(view.title)}"`
-      + ' title="Retry every failed or expired piece of this run; finished pieces are not rerun"><svg class="ico sm"><use href="#i-refresh"/></svg><span class="vh">run</span></button>'
+    ? `<button class="btn sm icon" type="button" data-control data-retry-run="${batch.batch_id}" aria-label="Retry the failed sections of ${escapeHtml(view.title)}"`
+      + ' title="Retry every failed or expired section of this run; finished sections are not rerun"><svg class="ico sm"><use href="#i-refresh"/></svg><span class="vh">run</span></button>'
     : '';
   const cancel = live
-    ? `<button class="btn sm icon" type="button" data-control data-cancel-run="${batch.batch_id}" aria-label="Cancel every piece of ${escapeHtml(view.title)}"`
-      + ' title="Cancel every piece of this run that is still queued or running"><svg class="ico sm"><use href="#i-stop"/></svg><span class="vh">run</span></button>'
+    ? `<button class="btn sm icon" type="button" data-control data-cancel-run="${batch.batch_id}" aria-label="Cancel every section of ${escapeHtml(view.title)}"`
+      + ' title="Cancel every section of this run that is still queued or running"><svg class="ico sm"><use href="#i-stop"/></svg><span class="vh">run</span></button>'
     : '';
 
   return `<tr class="batchrow" data-batch-row="${batch.batch_id}" aria-expanded="false">`
     + `<td class="chk">${batchOpener(view)}</td>`
     + `<td class="jname" title="${escapeHtml(view.title)}"><span class="name"><svg class="ico ${view.kindIcon}"><use href="#i-${view.kindIcon}"/></svg>`
-    + `<span class="two"><span class="a t">${view.title}</span><span class="b">${countOf(batch.pieces, 'piece')}</span></span></span></td>`
+    + `<span class="two"><span class="a t">${view.title}</span><span class="b">${countOf(batch.pieces, 'section')}</span></span></span></td>`
     + `<td class="jtype"><span class="tag ${view.kindIcon}">${view.kindLabel}</span></td>`
     + `<td class="jscope">${batchScope(view)}</td>`
     + `<td class="jmodel"><span class="two"><span class="a">${view.model}</span><span class="b">${view.reduction}</span></span></td>`
@@ -1515,9 +1518,9 @@ function jobsBatchRow(batch) {
     + `<span class="b">${batchCountsHtml(batch)}</span></span></td>`
     + `<td class="jprog" data-sort="${progress.sort}"><span class="two"><span class="a">${progress.bar}</span><span class="b">${progress.detail}</span></span></td>`
     + `<td class="jworker"><span class="two"><span class="a"${machines.length > 1 ? ` title="${escapeHtml(machines.join(', '))}"` : ''}>`
-    + `${machines.length > 1 ? `${machines.length} machines` : (machines[0] ? escapeHtml(machines[0]) : '<span class="dash" title="No piece is running now">&mdash;</span>')}</span>`
+    + `${machines.length > 1 ? `${machines.length} machines` : (machines[0] ? escapeHtml(machines[0]) : '<span class="dash" title="No section is running now">&mdash;</span>')}</span>`
     + `<span class="b">${batch.started_at
-      ? `<span title="When its first piece started: ${new Date(batch.started_at).toLocaleString()}">started ${new Date(batch.started_at).toTimeString().slice(0, 5)}</span>`
+      ? `<span title="When its first section started: ${new Date(batch.started_at).toLocaleString()}">started ${new Date(batch.started_at).toTimeString().slice(0, 5)}</span>`
       : ''}</span></span></td>`
     + `<td class="jtime" data-sort="${batch.created_at}">${datasetStamp(batch.created_at)}</td>`
     + `<td class="jseen" data-updated data-sort="${batch.last_activity_at}">${datasetStamp(batch.last_activity_at)}</td>`
@@ -1661,7 +1664,7 @@ function jobsRunRow(run) {
   return `<tr class="runrow-head" data-run-row="${escapeHtml(run.key)}" aria-expanded="false">`
     + `<td class="chk"><button class="exbtn" type="button" aria-label="Open ${escapeHtml(`${survey} · ${model}`)}" title="Show its dives"><svg class="ico sm"><use href="#i-right"/></svg></button></td>`
     + `<td class="jname" title="${escapeHtml(`${survey} · ${model}`)}"><span class="name"><svg class="ico inference"><use href="#i-inference"/></svg>`
-    + `<span class="two"><span class="a t">${escapeHtml(survey)} &middot; ${escapeHtml(model)}</span><span class="b">${countOf(run.pieces, 'piece')}</span></span></span></td>`
+    + `<span class="two"><span class="a t">${escapeHtml(survey)} &middot; ${escapeHtml(model)}</span><span class="b">${countOf(run.pieces, 'section')}</span></span></span></td>`
     + '<td class="jtype"><span class="tag inference">Inference</span></td>'
     + `<td class="jscope"><span class="two"><span class="a">${escapeHtml(survey)}</span><span class="b">${ofText(run.dives.done, run.dives.total, 'dives')} &middot; ${ofText(run.lines.done, run.lines.total, 'lines')}</span></span></td>`
     + `<td class="jmodel"><span class="two"><span class="a">${escapeHtml(model)}</span><span class="b"></span></span></td>`
@@ -1669,9 +1672,9 @@ function jobsRunRow(run) {
     + `<span class="b">${batchCountsHtml(run)}</span></span></td>`
     + `<td class="jprog" data-sort="${partShare(run)}"><span class="two"><span class="a"><span class="prog" data-state="${run.state}" title="${escapeHtml(partFacts(run))}">${partBar(run)}`
     + `<span class="pct">${ofText(run.dives.done, run.dives.total, '').trim()}</span></span></span>`
-    + `<span class="b">${[run.frames_total > 0 ? `${framesText(run.frames_done || 0)}/${framesText(run.frames_total)} frames` : ofText(s.succeeded, run.pieces, 'pieces'), left].filter(Boolean).join(' &middot; ')}</span></span></td>`
+    + `<span class="b">${[run.frames_total > 0 ? `${framesText(run.frames_done || 0)}/${framesText(run.frames_total)} frames` : ofText(s.succeeded, run.pieces, 'sections'), left].filter(Boolean).join(' &middot; ')}</span></span></td>`
     + `<td class="jworker"><span class="two"><span class="a"${machines.length > 1 ? ` title="${escapeHtml(machines.join(', '))}"` : ''}>`
-    + `${machines.length > 1 ? `${machines.length} machines` : (machines[0] ? escapeHtml(machines[0]) : '<span class="dash" title="No piece is running now">&mdash;</span>')}</span>`
+    + `${machines.length > 1 ? `${machines.length} machines` : (machines[0] ? escapeHtml(machines[0]) : '<span class="dash" title="No section is running now">&mdash;</span>')}</span>`
     + '<span class="b"></span></span></td>'
     + `<td class="jtime" data-sort="${run.created_at}">${datasetStamp(run.created_at)}</td>`
     + `<td class="jseen" data-updated data-sort="${run.last_activity_at}">${datasetStamp(run.last_activity_at)}</td>`
@@ -1905,10 +1908,12 @@ async function readFinishedWindow(screen, attr, kinds) {
   const since = Date.now() - FINISHED_RANGES[range].hours * 3600e3;
   const after = new Date(since).toISOString();
 
-  const answers = await Promise.all(kinds.map((kind) => listFinishedJobs({ kind, after })));
+  // The dives and lines finished in the range come with it, so the cards change together (#268).
+  const [places, ...answers] = await Promise.all([readRunPlaces(since), ...kinds.map((kind) => listFinishedJobs({ kind, after }))]);
 
   // A range changed while this was being read is the newer read's to answer.
   if (chosenRange(attr) !== range) return;
+  if (places) runPlaces = places;
 
   finishedWindows.set(screen, { range, since, rows: answers.flatMap((answer) => answer.jobs || []) });
 }
@@ -1933,11 +1938,23 @@ let queuedTotals = null;
  */
 let runPlaces = null;
 
+/**
+ * Where the finished, attention and cancelled counts start: the page's range menu, or the
+ * Outcomes window on the Dashboard.
+ *
+ * @returns {number} Epoch milliseconds.
+ */
+function placesSince() {
+  if (document.body && document.body.dataset.screen === 'dashboard') return Date.now() - OUTCOME_WINDOW_DAYS * 86400000;
+  const attr = $('[data-jobs-range]') ? 'data-jobs-range' : 'data-inference-range';
+  return Date.now() - FINISHED_RANGES[chosenRange(attr)].hours * 3600e3;
+}
+
 /** Ask MARP for the places, or null: a fixture or an older server has no runs to count. */
-async function readRunPlaces() {
+async function readRunPlaces(since = placesSince()) {
   if (!window.MarpApi || !window.MarpApi.listRuns) return null;
   try {
-    const answer = await window.MarpApi.listRuns({ active: true, limit: 1 });
+    const answer = await window.MarpApi.listRuns({ active: true, limit: 1, places_after: new Date(since).toISOString() });
     return answer && answer.places ? answer.places : null;
   } catch {
     return null;
@@ -2086,12 +2103,21 @@ function renderJobsSummary(jobs) {
   const labels = { running: 'Running jobs', queued: 'Queued jobs' };
   if (runPlaces) {
     cards.running = [runPlaces.running.lines,
-      [[runPlaces.running.pieces.toLocaleString(), 'pieces'], [byKind(running, 'training'), 'training']]];
+      [[runPlaces.running.pieces.toLocaleString(), 'sections'], [byKind(running, 'training'), 'training']]];
     cards.queued = [runPlaces.waiting.dives,
-      [[runPlaces.waiting.lines.toLocaleString(), 'lines'], [runPlaces.waiting.pieces.toLocaleString(), 'pieces'],
+      [[runPlaces.waiting.lines.toLocaleString(), 'lines'], [runPlaces.waiting.pieces.toLocaleString(), 'sections'],
         [queuedCount(jobs, ['training']), 'training']]];
     labels.running = 'Lines running';
     labels.queued = 'Dives waiting';
+    if (runPlaces.finished) {
+      const training = (rows) => rows.filter((j) => j.kind === 'training');
+      const { finished: fin, attention: bad } = runPlaces;
+      const trainingBad = training(attention).length;
+      cards.done = [fin.lines, [['', range.label], [fin.pieces.toLocaleString(), 'sections'], [training(done).length, 'training']]];
+      cards.attention = [bad.lines + trainingBad,
+        [[bad.lines.toLocaleString(), 'lines'], [bad.pieces.toLocaleString(), 'sections failed'], [trainingBad, 'training']]];
+      labels.done = 'Lines finished';
+    }
   }
   for (const [priority, label] of Object.entries(labels)) {
     const lab = $(`.stat[data-job-priority="${priority}"] .stat-lab`);
@@ -2117,13 +2143,30 @@ function renderJobsSummary(jobs) {
      and a dataset build is not a job (gap 19), so the arc is gone from the
      markup rather than drawn at zero, which would leave a segment that can
      never grow. */
-  const donutParts = [
+  let donutParts = [
     ['inference', byKind(running, 'inference') + byKind(running, 'tracking'), 'Running inference'],
     ['training', byKind(running, 'training'), 'Running training'],
     ['queued', queuedCount(jobs, null), 'Queued'],
     ['done', done.length, doneLabel],
     ['attention', attention.length, 'Need attention'],
   ];
+  let donutUnit = 'jobs';
+  /* Inference in lines, training as jobs (#268): a training run is one thing a person counts. */
+  if (runPlaces && runPlaces.finished) {
+    const pl = runPlaces;
+    const tq = queuedCount(jobs, ['training']);
+    const td = done.filter((j) => j.kind === 'training').length;
+    const ta = attention.filter((j) => j.kind === 'training').length;
+    const plus = (n) => (n ? ` + ${n} training` : '');
+    donutParts = [
+      ['inference', pl.running.lines, 'Lines running'],
+      ['training', byKind(running, 'training'), 'Training running'],
+      ['queued', pl.waiting.lines + tq, `Lines waiting${plus(tq)}`],
+      ['done', pl.finished.lines + td, `Lines finished${plus(td)}`],
+      ['attention', pl.attention.lines + ta, `Lines failed${plus(ta)}`],
+    ];
+    donutUnit = byKind(running, 'training') + tq + td + ta ? 'lines and training' : 'lines';
+  }
   const donutTotal = donutParts.reduce((sum, [, value]) => sum + value, 0) || 1;
 
   const donut = $('.job-donut svg');
@@ -2138,7 +2181,9 @@ function renderJobsSummary(jobs) {
       offset += value;
     }
     const middle = $('.job-donut > span > b');
-    if (middle) middle.textContent = String(donutTotal);
+    if (middle) middle.textContent = donutParts.reduce((sum, [, value]) => sum + value, 0).toLocaleString();
+    const unit = $('.job-donut > span > small');
+    if (unit) unit.textContent = donutUnit;
   }
 
   const legend = $('.job-mix-key');
@@ -6373,7 +6418,7 @@ function wireDropdown(menu, noun) {
  */
 function drawPlaceCards() {
   if (!runPlaces) return;
-  const { waiting, running } = runPlaces;
+  const { waiting, running, finished, attention } = runPlaces;
   const count = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
   const fill = (state, label, num, parts, title) => {
     const card = $(`.inference-stats .stat[data-state="${state}"]`);
@@ -6386,11 +6431,31 @@ function drawPlaceCards() {
   };
 
   fill('running', 'Lines running', running.lines,
-    [count(running.dives, 'dive', 'dives'), count(running.pieces, 'piece', 'pieces')],
-    `${count(running.lines, 'line', 'lines')} on a GPU now, in ${count(running.pieces, 'piece', 'pieces')} -- open them on Jobs`);
+    [count(running.dives, 'dive', 'dives'), count(running.pieces, 'section', 'sections')],
+    `${count(running.lines, 'line', 'lines')} on a GPU now, in ${count(running.pieces, 'section', 'sections')} -- open them on Jobs`);
   fill('queued', 'Dives waiting', waiting.dives,
-    [count(waiting.lines, 'line', 'lines'), count(waiting.pieces, 'piece', 'pieces')],
-    `${count(waiting.dives, 'dive', 'dives')} and ${count(waiting.lines, 'line', 'lines')} waiting, in ${count(waiting.pieces, 'piece', 'pieces')} -- open them on Jobs`);
+    [count(waiting.lines, 'line', 'lines'), count(waiting.pieces, 'section', 'sections')],
+    `${count(waiting.dives, 'dive', 'dives')} and ${count(waiting.lines, 'line', 'lines')} waiting, in ${count(waiting.pieces, 'section', 'sections')} -- open them on Jobs`);
+
+  /* Finished and failed the same way (#268): *"dives, lines, and then sections should be
+     the unit everywhere."* Over the range the menu has on. */
+  if (!finished) return;
+  const range = FINISHED_RANGES[chosenRange('data-inference-range')];
+  // The range in the small text: on a phone "Lines finished, last 24 hours" ran past two lines.
+  fill('done', 'Lines finished', finished.lines,
+    [range.label, count(finished.dives, 'dive', 'dives'), count(finished.pieces, 'section', 'sections'), framesShort(finished.frames)],
+    `${count(finished.lines, 'line', 'lines')} finished in the ${range.label}, nothing left to run on them -- open them on Jobs`);
+  fill('failed', 'Lines failed', attention.lines,
+    [range.label, `${count(attention.pieces, 'section', 'sections')} failed`, `${count(inferenceIssues, 'section', 'sections')} with issues`],
+    `${count(attention.lines, 'line', 'lines')} with a section that failed in the ${range.label} -- open them on Jobs`);
+}
+
+/** Sections with issues on the Inference screen, from its last draw: the cards' small text. */
+let inferenceIssues = 0;
+
+/** `8.8M frames`, `640k frames`. */
+function framesShort(n) {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M frames` : `${Math.round((n || 0) / 1000)}k frames`;
 }
 
 /**
@@ -6467,16 +6532,29 @@ function renderInference(jobs) {
     `${attention.filter((v) => v.state === 'failed').length} failed`,
     `${attention.filter((v) => v.state === 'issues').length} with issues`,
   ]);
+  inferenceIssues = attention.filter((v) => v.state === 'issues').length;
   drawPlaceCards();
 
   /* **The ring's own class names** (#298): a legend dot takes its colour from the
      class, and `running` and `failed` had none, so two entries showed no dot. */
-  const parts = [
+  let parts = [
     ['running', running.length, 'Running'],
     ['queued', waiting, 'Queued'],
     ['done', done.length, doneLabel],
     ['attention', attention.length, 'Need attention'],
   ];
+  let noun = ['inference job', 'inference jobs'];
+  /* In lines once the runs are read (#268), the cards' unit: sections were 2,852 of something. */
+  if (runPlaces && runPlaces.finished) {
+    const pl = runPlaces;
+    parts = [
+      ['running', pl.running.lines, 'Lines running'],
+      ['queued', pl.waiting.lines, 'Lines waiting'],
+      ['done', pl.finished.lines, `Lines finished, ${range.label}`],
+      ['attention', pl.attention.lines, 'Lines failed'],
+    ];
+    noun = ['line', 'lines'];
+  }
   /* Two numbers, because they are two different things. `total` is how many jobs
      there are -- zero is an answer, and the middle of the ring reading "1" while
      every segment read 0 was this exact conflation. `scale` is what the arcs
@@ -6498,13 +6576,15 @@ function renderInference(jobs) {
       offset += value;
     });
     const middle = $('.job-donut > span > b');
-    if (middle) middle.textContent = String(total);
+    if (middle) middle.textContent = total.toLocaleString();
+    const unit = $('.job-donut > span > small');
+    if (unit) unit.textContent = noun[1];
 
     /* The ring is `aria-hidden`, so this label is the only thing a screen reader
        gets. It was markup reading "30 inference jobs ... 4 running", which stayed
        put while the ring beside it moved. */
     donut.closest('.job-donut')?.setAttribute('aria-label',
-      `${total} inference ${total === 1 ? 'job' : 'jobs'} represented: `
+      `${total} ${total === 1 ? noun[0] : noun[1]} represented: `
       + parts.map(([, value, text]) => `${value} ${text.toLowerCase()}`).join(', '));
   }
 
@@ -6608,8 +6688,8 @@ function videoWhereSection(timeline, jobId) {
 
   return '<section class="video-where">'
     + `<h4>${escapeHtml(video.name || 'Video not named')}</h4>`
-    + `<p>This piece: <b>${videoClock(piece.start_s)}–${videoClock(piece.end_s)}</b>${length ? ` of ${videoClock(length)}` : ''}${frames}</p>`
-    + (strip ? `<div class="video-strip" role="img" aria-label="Where this piece and the rest of its run sit in the video">${strip}</div>`
+    + `<p>This section: <b>${videoClock(piece.start_s)}–${videoClock(piece.end_s)}</b>${length ? ` of ${videoClock(length)}` : ''}${frames}</p>`
+    + (strip ? `<div class="video-strip" role="img" aria-label="Where this section and the rest of its run sit in the video">${strip}</div>`
       + `<div class="video-strip-axis"><span>0:00</span><span>${videoClock(length)}</span></div>` : '')
     + '</section>';
 }
@@ -6666,8 +6746,8 @@ function speciesOverTime(timeline, jobId) {
   const more = species.length > shown.length ? ` &middot; the ${shown.length} most common of ${species.length}` : '';
 
   return '<section class="findings species-time">'
-    + `<h4>${pieces.length > 1 ? 'When in the video, across the run' : 'When in this piece'}</h4>`
-    + `<p>Each row shaded against its own busiest ${videoClock(bucket)}${more}${mark.length ? ' &middot; this piece outlined' : ''}</p>`
+    + `<h4>${pieces.length > 1 ? 'When in the video, across the run' : 'When in this section'}</h4>`
+    + `<p>Each row shaded against its own busiest ${videoClock(bucket)}${more}${mark.length ? ' &middot; this section outlined' : ''}</p>`
     + chartSlot(option, `Species over time, ${bucket} seconds a column`, { height: Math.max(180, shown.length * 26 + 80) })
     + '</section>';
 }
@@ -6696,7 +6776,7 @@ async function fillInferenceFindings(place) {
   let session = null;
 
   if (state === 'queued') {
-    sections.push('<section class="findings"><h4>This piece</h4><p>Not run yet, so nothing found yet.</p></section>');
+    sections.push('<section class="findings"><h4>This section</h4><p>Not run yet, so nothing found yet.</p></section>');
   } else {
     try {
       const piece = finished && inferenceOutcomes.has(jobId)
@@ -6704,9 +6784,9 @@ async function fillInferenceFindings(place) {
         : await window.MarpApi.jobObservations(jobId);
       if (finished) inferenceOutcomes.set(jobId, piece);
       session = piece.session_id;
-      sections.push(findingsSection('This piece', piece, finished ? '' : 'so far, while it runs'));
+      sections.push(findingsSection('This section', piece, finished ? '' : 'so far, while it runs'));
     } catch (error) {
-      sections.push(`<section class="findings"><h4>This piece</h4><p class="faint">Could not read what it found (${error.status || 'no answer'}).</p></section>`);
+      sections.push(`<section class="findings"><h4>This section</h4><p class="faint">Could not read what it found (${error.status || 'no answer'}).</p></section>`);
     }
   }
 
@@ -6724,7 +6804,7 @@ async function fillInferenceFindings(place) {
          three still to come when they were cancelled. */
       const ended = [['failed', 'failed'], ['cancelled', 'cancelled'], ['expired', 'expired']]
         .filter(([key]) => states[key]).map(([key, word]) => `${states[key].toLocaleString()} ${word}`);
-      sections.push(findingsSection(`The whole run &middot; ${countOf(run.pieces, 'piece')}`, run,
+      sections.push(findingsSection(`The whole run &middot; ${countOf(run.pieces, 'section')}`, run,
         [`${succeeded.toLocaleString()} of ${run.pieces.toLocaleString()} finished`, ...ended, ...(going ? ['so far'] : [])].join(', ')));
     } catch (error) {
       sections.push(`<section class="findings"><h4>The whole run</h4><p class="faint">Could not read what it found (${error.status || 'no answer'}).</p></section>`);
@@ -7148,7 +7228,7 @@ function inferenceBatchRow(batch) {
   const start = batch.started_at ? Date.parse(batch.started_at) : null;
 
   /* Took: so far while it runs, start to finish once it has, nothing before it starts. */
-  let took = '<span class="dash" title="No piece has started yet">&mdash;</span>';
+  let took = '<span class="dash" title="No section has started yet">&mdash;</span>';
   let tookMs = -1;
   if (start !== null && live) {
     tookMs = Math.max(0, Date.now() - start);
@@ -7161,7 +7241,7 @@ function inferenceBatchRow(batch) {
   return `<tr class="batchrow" data-batch-row="${batch.batch_id}" aria-expanded="false">`
     + `<td class="ex">${batchOpener(view)}</td>`
     + `<td class="jname" title="${escapeHtml(view.title)}"><span class="name"><svg class="ico inference"><use href="#i-inference"/></svg>`
-    + `<span class="two"><span class="a t">${view.title}</span><span class="b">${countOf(batch.pieces, 'piece')}</span></span></span></td>`
+    + `<span class="two"><span class="a t">${view.title}</span><span class="b">${countOf(batch.pieces, 'section')}</span></span></span></td>`
     + `<td class="jscope">${batchScope(view)}</td>`
     + `<td class="jmodel"><span class="two"><span class="a">${view.model}</span><span class="b">${view.reduction}</span></span></td>`
     + `<td class="jstatus" data-sort="${JOB_STATE_RANK[view.state]}"><span class="batchstatus">`
@@ -7388,7 +7468,7 @@ const runDrill = { on: false, read: 0, timer: null, finished: { page: 1, perPage
 
 /** The piece table's columns: `inferenceJobRows`' cells, in order. */
 const PIECE_HEADS = [
-  ['ex', '<span class="vh">Expand</span>'], ['hjob', 'Piece'], ['hscope', 'Scope'], ['hmodel', 'Model'],
+  ['ex', '<span class="vh">Expand</span>'], ['hjob', 'Section'], ['hscope', 'Scope'], ['hmodel', 'Model'],
   ['hstatus', 'Status'], ['hprog', 'Detections'], ['hupd', 'Started'], ['htype', 'Took'],
   ['hseen', 'Last update'], ['hacts', '<span class="vh">Actions</span>'],
 ];
@@ -7473,7 +7553,7 @@ function partFacts(part) {
   const s = part.states || {};
   const failed = (s.failed || 0) + (s.expired || 0);
   return [
-    ofText(s.succeeded, part.pieces, 'pieces done'),
+    ofText(s.succeeded, part.pieces, 'sections done'),
     part.frames_total > 0 ? `${framesText(part.frames_done || 0)}/${framesText(part.frames_total)} frames` : '',
     s.leased ? `${s.leased} running` : '',
     s.queued ? `${s.queued.toLocaleString()} waiting` : '',
@@ -7486,7 +7566,7 @@ function partFacts(part) {
 /** The time left at the pace so far, or nothing; the batch rows' arithmetic. */
 function partLeft(part) {
   const left = batchTimeLeft(part);
-  return left === null ? '' : `<span class="n" title="At the pace its pieces run, with those running now">&asymp; ${tookText(left)} left</span>`;
+  return left === null ? '' : `<span class="n" title="At the pace its sections run, with those running now">&asymp; ${tookText(left)} left</span>`;
 }
 
 /**
@@ -7501,7 +7581,7 @@ function runRowHtml(run) {
   const failed = (s.failed || 0) + (s.expired || 0);
   const dives = run.dives && run.dives.total
     ? `<span class="n">${ofText(run.dives.done, run.dives.total, 'dives')}</span>`
-    : `<span class="n">${ofText(s.succeeded, run.pieces, 'pieces')}</span>`;
+    : `<span class="n">${ofText(s.succeeded, run.pieces, 'sections')}</span>`;
 
   return `<a class="lrow" href="${runHref({ run: run.key })}" data-run-row="${escapeHtml(run.key)}" data-state="${run.state}"`
     + ` title="${escapeHtml(`${survey} · ${model} — ${partFacts(run)}`)}">`
@@ -7509,7 +7589,7 @@ function runRowHtml(run) {
     + `<b class="t">${escapeHtml(survey)}</b><span class="m">${escapeHtml(model)}</span></span>`
     + `<span class="l2">${partBar(run)}${dives}`
     + (failed ? `<span class="n bad">${failed.toLocaleString()} failed</span>` : '')
-    + `<span class="n desk">${ofText(s.succeeded, run.pieces, 'pieces')}</span>`
+    + `<span class="n desk">${ofText(s.succeeded, run.pieces, 'sections')}</span>`
     + (run.frames_total > 0 ? `<span class="n desk">${framesText(run.frames_done || 0)}/${framesText(run.frames_total)} frames</span>` : '')
     + `${partLeft(run)}</span></a>`;
 }
@@ -7540,9 +7620,9 @@ function runningLineHtml(group) {
     + `<span class="l1"><span class="dot" aria-label="Running"></span><b class="t">${escapeHtml(where)}</b><span class="m">${escapeHtml(model.name || '')}</span></span>`
     /* One bar for the line, cut where its pieces meet, each part filled as far as that
        piece has got: the pieces of one line run side by side, so they read as one thing. */
-    + `<span class="l2"><span class="segbar" role="progressbar" aria-valuenow="${pct}" aria-label="${pct}% of the running pieces done">`
+    + `<span class="l2"><span class="segbar" role="progressbar" aria-valuenow="${pct}" aria-label="${pct}% of the running sections done">`
     + ordered.map((one) => `<span class="seg" style="flex-grow:${weight(one)}"><i style="width:${one.pct ?? 0}%"></i></span>`).join('')
-    + `</span><span class="n">${pct}%</span><span class="n">${ordered.length === 1 ? '1 piece' : `${ordered.length} pieces`}</span>`
+    + `</span><span class="n">${pct}%</span><span class="n">${ordered.length === 1 ? '1 section' : `${ordered.length} sections`}</span>`
     + `${workers.length ? `<span class="n desk">${escapeHtml(workers.join(', '))}</span>` : ''}</span></a>`;
 }
 
@@ -7609,11 +7689,11 @@ function runFactsHtml(run) {
   const fact = (label, value, extra = '') => `<span class="fact"${extra}><small>${label}</small><b>${value}</b></span>`;
 
   return `<div class="runfacts" data-state="${run.state}">${partBar(run)}`
-    + fact('Pieces', ofText(s.succeeded, run.pieces, '').trim())
+    + fact('Sections', ofText(s.succeeded, run.pieces, '').trim())
     + (run.dives && run.dives.total ? fact('Dives', ofText(run.dives.done, run.dives.total, '').trim()) : '')
     + (run.frames_total > 0 ? fact('Frames', `${framesText(run.frames_done || 0)}/${framesText(run.frames_total)}`) : '')
     + fact('Failed', failed.toLocaleString(), failed ? ' data-state="failed"' : '')
-    + fact('Left', left === null ? '&mdash;' : `&asymp; ${tookText(left)}`, ' title="At the pace its pieces run, with those running now"')
+    + fact('Left', left === null ? '&mdash;' : `&asymp; ${tookText(left)}`, ' title="At the pace its sections run, with those running now"')
     + '</div>';
 }
 
@@ -7648,7 +7728,7 @@ function lineRowHtml(runKey, dive, line) {
     + ` title="${escapeHtml(`Line ${label || '?'} — ${partFacts(line)}`)}">`
     + `<span class="l1"><span class="dot" aria-label="${RUN_PART_LABEL[line.state] || line.state}"></span><b class="t">Line ${escapeHtml(label || '?')}</b>`
     + `<span class="m">${RUN_PART_LABEL[line.state] || line.state}</span></span>`
-    + `<span class="l2">${partBar(line)}<span class="n">${ofText(s.succeeded, line.pieces, 'pieces')}</span>`
+    + `<span class="l2">${partBar(line)}<span class="n">${ofText(s.succeeded, line.pieces, 'sections')}</span>`
     + (line.frames_total > 0 ? `<span class="n desk">${framesText(line.frames_done || 0)}/${framesText(line.frames_total)} frames</span>` : '')
     + `${partLeft(line)}</span></a>`;
 }
@@ -7665,7 +7745,7 @@ async function readRunLevel(place) {
   if (!place.run) {
     const finished = runDrill.finished;
     const [active, done, running] = await Promise.all([
-      api.listRuns({ kind: INFERENCE_KINDS.join(','), active: true, limit: 100 }),
+      api.listRuns({ kind: INFERENCE_KINDS.join(','), active: true, limit: 100, places_after: new Date(placesSince()).toISOString() }),
       api.listRuns({ kind: INFERENCE_KINDS.join(','), active: false, limit: finished.perPage, offset: (finished.page - 1) * finished.perPage }),
       api.listJobs({ state: 'leased', limit: 100 }).catch(() => ({ jobs: [] })),
     ]);
@@ -7715,7 +7795,7 @@ function drawRunLevel(panel, place, data, fresh) {
     const surveys = new Map([...(active.runs || []), ...(done.runs || [])]
       .filter((one) => one.is_run && one.survey).map((one) => [one.project_id || 0, one.survey]));
     now.innerHTML = running.length
-      ? `<h3>Running now <span class="count">${running.length === 1 ? '1 piece' : `${running.length.toLocaleString()} pieces`}</span></h3>${runningNowHtml(running, surveys)}`
+      ? `<h3>Running now <span class="count">${runPlaces ? `${countOf(runPlaces.running.lines, 'line', 'lines')} &middot; ` : ''}${countOf(running.length, 'section', 'sections')}</span></h3>${runningNowHtml(running, surveys)}`
       : '<h3>Running now <span class="count">0</span></h3><p class="faint none">Nothing on a GPU</p>';
 
     if (fresh || !$('[data-runs-active]', body)) {
@@ -8750,12 +8830,26 @@ function renderOutcomes(jobs) {
     .filter((j) => TERMINAL_STATES.includes(j.state) && Date.parse(j.created_at) >= since)
     .map((job) => jobView(job, issueBatches));
 
-  const done = views.filter((v) => v.state === 'done').length;
-  const issues = views.filter((v) => v.state === 'issues').length;
-  const bad = views.filter((v) => ['failed', 'cancelled', 'expired'].includes(v.state)).length;
+  let done = views.filter((v) => v.state === 'done').length;
+  let issues = views.filter((v) => v.state === 'issues').length;
+  let bad = views.filter((v) => ['failed', 'cancelled', 'expired'].includes(v.state)).length;
+  let names = [['done', 'Completed'], ['issues', 'With issues'], ['failed', 'Failed / cancelled']];
+  let unit = 'finished jobs';
+  let count = views.length;
+
+  /* **In lines, over the last 30 days from now** (#268), once the runs are read: the newest
+     500 jobs were mostly queued work, so this read 190 failed of 190 finished. */
+  if (runPlaces && runPlaces.finished) {
+    ({ lines: done } = runPlaces.finished);
+    ({ lines: issues } = runPlaces.cancelled || { lines: 0 });
+    ({ lines: bad } = runPlaces.attention);
+    names = [['done', 'Lines finished'], ['cancelled', 'Lines cancelled'], ['failed', 'Lines failed']];
+    unit = 'lines';
+    count = done + issues + bad;
+  }
 
   if (legend) {
-    legend.innerHTML = [['done', done, 'Completed'], ['issues', issues, 'With issues'], ['failed', bad, 'Failed / cancelled']]
+    legend.innerHTML = [[names[0][0], done, names[0][1]], [names[1][0], issues, names[1][1]], [names[2][0], bad, names[2][1]]]
       .map(([cls, value, text]) => `<span class="${cls}"><i></i><b>${value}</b> ${text}</span>`)
       .join('');
   }
@@ -8764,13 +8858,13 @@ function renderOutcomes(jobs) {
   if (svg) {
     /* `pathLength` is set to the total so each arc's dash array is a count rather than a
        length, which is why three arcs can be laid end to end without measuring anything. */
-    const total = views.length || 1;
+    const total = count || 1;
     const arcs = $$('.donut-part', svg);
     let offset = 0;
     arcs.forEach((arc, index) => {
       const value = [done, issues, bad][index] || 0;
       // The legend's own states: this arc was `queued` violet beside an amber "With issues" (#318).
-      arc.setAttribute('class', `donut-part ${['done', 'issues', 'failed'][index] || ''}`);
+      arc.setAttribute('class', `donut-part ${(names[index] || [''])[0]}`);
       arc.setAttribute('pathLength', String(total));
       arc.setAttribute('stroke-dasharray', `${value} ${Math.max(0, total - value)}`);
       arc.setAttribute('stroke-dashoffset', String(-offset));
@@ -8779,14 +8873,18 @@ function renderOutcomes(jobs) {
   }
 
   const middle = $('.job-donut > span > b', donut.parentElement || document);
-  if (middle) middle.textContent = String(views.length);
+  if (middle) middle.textContent = count.toLocaleString();
+  const small = $('.job-donut > span > small', donut.parentElement || document);
+  if (small) small.textContent = unit;
 
   /* **The renderer says which window, rather than the markup.** A screen that states a
      number no renderer owns is how a panel goes on claiming "the last 30 days" after the
      window changes -- which `markup-check` fails on, for exactly that reason. */
   const subtitle = $('[data-outcomes-window]');
   if (subtitle) {
-    subtitle.textContent = `How work ended over the last ${OUTCOME_WINDOW_DAYS} days`;
+    subtitle.textContent = unit === 'lines'
+      ? `How inference ended over the last ${OUTCOME_WINDOW_DAYS} days`
+      : `How work ended over the last ${OUTCOME_WINDOW_DAYS} days`;
   }
 }
 
@@ -8822,7 +8920,7 @@ function renderDashboard(data) {
     const training = kindOf(running, 'training');
     set('Jobs', on.lines + training, [countOf(on.lines, 'line', 'lines'), countOf(training, 'training', 'training'),
       `${countOf(off.dives, 'dive', 'dives')} waiting`]);
-    set('Inference', on.lines, [on.lines === 1 ? 'line running' : 'lines running', countOf(on.pieces, 'piece', 'pieces'),
+    set('Inference', on.lines, [on.lines === 1 ? 'line running' : 'lines running', countOf(on.pieces, 'section', 'sections'),
       `${countOf(off.dives, 'dive', 'dives')} waiting`]);
   } else {
     set('Jobs', running.length + waiting, [`${running.length} running`, `${waiting} queued`]);
@@ -10173,7 +10271,7 @@ function renderWorkersSummary(workers, jobs) {
     const lab = $('.stat-lab', cards[2]);
     if (lab) lab.textContent = 'Lines running';
     set(cards[2], runPlaces.running.lines.toLocaleString(), [
-      countOf(runPlaces.running.pieces, 'piece', 'pieces'),
+      countOf(runPlaces.running.pieces, 'section', 'sections'),
       `${trainingish} training`,
       ...(others ? [`${others} diagnostic`] : []),
     ]);
@@ -10191,7 +10289,7 @@ function renderWorkersSummary(workers, jobs) {
     const training = queuedCount(jobs, ['training']);
     const lab = $('.stat-lab', cards[3]);
     if (lab) lab.textContent = 'Dives waiting';
-    set(cards[3], off.dives.toLocaleString(), [countOf(off.lines, 'line', 'lines'), countOf(off.pieces, 'piece', 'pieces'),
+    set(cards[3], off.dives.toLocaleString(), [countOf(off.lines, 'line', 'lines'), countOf(off.pieces, 'section', 'sections'),
       ...(training ? [countOf(training, 'training', 'training')] : []),
       ...(waiting ? [`longest waiting ${tookText(waitingMinutes * 60000)}`] : [])]);
   } else {
@@ -10595,8 +10693,8 @@ function wireJobsCancel() {
         run(one, `Cancel "${name}"?\n\nA machine running it stops at its next heartbeat. A cancelled job is not started again.`,
           { ids: [Number(one.dataset.cancelJob)] });
       } else if (whole) {
-        run(whole, 'Cancel every piece of this run that is still queued or running?\n\n'
-          + 'Pieces that have already finished keep their results. A cancelled piece is not started again.',
+        run(whole, 'Cancel every section of this run that is still queued or running?\n\n'
+          + 'Sections that have already finished keep their results. A cancelled section is not started again.',
         { batch_id: whole.dataset.cancelRun });
       }
     });
@@ -11984,7 +12082,7 @@ function modelConfigMarkup() {
     /* **Minutes, not frames.** This was a frame count defaulting to 900 -- carried over
        from the mockup, never chosen -- which is thirty seconds of 30 fps video and cut
        three videos into 82 jobs. MARP converts at each video's own rate. */
-    + '<label>Piece length (minutes)<input class="inp" type="number" min="0.5" step="0.5" value="5" data-setting="piece_minutes"></label>'
+    + '<label>Section length (minutes)<input class="inp" type="number" min="0.5" step="0.5" value="5" data-setting="piece_minutes"></label>'
     + '<label class="check"><input type="checkbox" data-setting="mot20"><span>MOT20 mode</span></label>'
     /* Stated rather than chosen. `reduction/keyframes.py` registers exactly one --
        `("v3_dirpad", "1")` -- and the two options here were "Best frame of each
@@ -15477,7 +15575,7 @@ const TIPS = {
   /* headline numbers */
   'Running jobs': 'Jobs a worker is executing right now',
   'Queued jobs': 'Submitted and waiting for a free GPU slot',
-  'Needs attention': 'Failed, or finished with some pieces failed',
+  'Needs attention': 'Failed, or finished with some sections failed',
   /* The Completed cards follow their range menu (#284), so each range has its line. */
   'Completed, last hour': 'Finished in the last hour, the range chosen beside it',
   'Completed, last 24 hours': 'Finished in the last 24 hours, the range chosen beside it',
@@ -15493,8 +15591,10 @@ const TIPS = {
   'Job activity': 'How many jobs started, completed or remained queued during the selected time window',
   'Running inference': 'Inference jobs actively processing MARP frames now',
   'Queued inference': 'Inference jobs submitted and waiting for eligible GPU capacity',
-  'Dives waiting': 'Dives with inference waiting for a GPU, each counted once however many models and pieces are on it',
-  'Lines running': 'Lines with a piece on a GPU now, each counted once however many models are on it',
+  'Dives waiting': 'Dives with inference waiting for a GPU, each counted once however many models and sections are on it',
+  'Lines running': 'Lines with a section on a GPU now, each counted once however many models are on it',
+  'Lines failed': 'Lines with a section that failed in the range shown',
+  'Lines finished': 'Lines with a section finished in the range shown and nothing left to run on them',
   'Running training': 'Training jobs actively updating model weights now',
   'Need attention': 'Jobs that failed or completed with some work unresolved',
   'Design preview': 'Illustrative changing data used to review this design before live metrics are connected',
@@ -15529,8 +15629,8 @@ const TIPS = {
   'Detections': 'Model predictions retained after confidence and overlap filtering',
   'Frames': 'The half-open frame range, start included and end excluded',
   'Line': 'One transect line',
-  'Worker': 'The machine holding this piece of work',
-  'State': 'Where this piece has got to',
+  'Worker': 'The machine holding this section of work',
+  'State': 'Where this section has got to',
   'Done': 'How much of this range is finished',
   'Expand': 'Open or close the full details for this job',
   'Actions': 'Controls available for this job in its current state',
@@ -15667,7 +15767,7 @@ const TIPS = {
   'Duplicate': 'Start a new job with this configuration',
   'Run again': 'Submit the same job again',
   'Retry': 'Re-run this job from the beginning',
-  'Retry 2': 'Re-run only the two pieces that failed',
+  'Retry 2': 'Re-run only the two sections that failed',
   'Stop': 'End this run now',
   'Diagnostics': 'Every attempt at this job, and why each ended',
   'Open model': 'Open this model and version in the model registry',

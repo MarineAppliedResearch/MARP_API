@@ -8,6 +8,7 @@
 
 const service = require('../service/reports.service');
 const pins = require('../service/report-pins.service');
+const templates = require('../service/report-templates');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 
@@ -31,6 +32,18 @@ module.exports = function registerReportRoutes(app) {
     route('get', 'projects:read', '/api/reports', 'The test reports',
         'Each report with its presets (the query that regenerates a published table or figure), what it can be grouped by, what MARP cannot make, and the cruises with survey lines.',
         step(() => service.catalogue()));
+
+    // Whole reports (#408): a template's sections, each with its tables and figures as queries and
+    // its prose as a prompt with named inputs. Text a prompt produced is read from local files only.
+    route('get', 'projects:read', '/api/reports/templates', 'The report templates',
+        'Whole reports MARP can draw: each template\'s key, title, the published report it follows, and the cruises it was made for.',
+        step(() => templates.list()));
+    route('get', 'projects:read', '/api/reports/templates/:key', 'One report template',
+        'Its writing brief, line kinds, query defaults and sections. Each section has a prompt with the named report queries it is given, its tables and figures as report queries with their views, and any text written for it on this machine.',
+        step((req) => templates.get(req.params.key)));
+    route('get', 'projects:read', '/api/reports/templates/:key/sections/:id/prompt', 'What a section\'s writer is given',
+        'The template\'s writing brief, the section\'s prompt and its version, and every named input already run against MARP\'s records (columns and rows). Hand this to whoever, or whatever, writes the section.',
+        step((req) => templates.promptFor(req.params.key, req.params.id)));
 
     route('post', 'projects:read', '/api/reports/:key', 'Run a test report',
         'Body: projects, groupBy (up to three), and the report\'s own choices (type, level, unit, source, sideBy, status, value, minDensity, c, bin, taxon, line, l50, a, b). Worked out from the records as they are; nothing is stored.',

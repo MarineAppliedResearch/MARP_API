@@ -450,12 +450,24 @@ async function show(request) {
     return;
   }
 
-  if (!player.jellyfinClient.isAuthenticated()) {
+  // MARP holds the video server's password: adopt the session it hands out, as the positional
+  // video page does. The sign-in form is only for a MARP that cannot give one.
+  if (!player.jellyfinClient.isAuthenticated() && !(await adoptMarpSession())) {
     askToSignIn();
     return;
   }
 
   await play(mine);
+}
+
+async function adoptMarpSession() {
+  try {
+    const r = await fetch('/jellyfin-session', { credentials: 'same-origin' });
+    if (!r.ok) return false;
+    player.jellyfinClient.useSession(await r.json());
+    if (typeof player.updateLoginStatus === 'function') player.updateLoginStatus();
+    return player.jellyfinClient.isAuthenticated();
+  } catch { return false; }
 }
 
 /* The query changed in the Mosaic: draw what it matches now, where the playhead is. */

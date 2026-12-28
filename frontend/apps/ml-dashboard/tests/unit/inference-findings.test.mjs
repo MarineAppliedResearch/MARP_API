@@ -90,7 +90,7 @@ test('a finished piece shows its species, and its run what all the pieces found 
     'one line per species, the corrected one counted under what it is, and an unresolved one kept');
   assert.match(piece.textContent, /reported as Lingcod/, 'with what the model called it, where that differs');
 
-  assert.match(run.querySelector('h4').textContent, /The whole run · 82 pieces/);
+  assert.match(run.querySelector('h4').textContent, /The whole run · 82 sections/);
   assert.match(run.textContent, /412 observations/);
   assert.match(run.textContent, /70 of 82 finished, so far/, 'a run still going is a total so far, and says so');
   assert.deepEqual(lines(run), ['Rockfish 400', 'Sea star 12']);
@@ -194,7 +194,7 @@ test('an open row names its video, says its stretch as time, and draws where it 
   const where = detail.querySelector('.video-where');
 
   assert.equal(where.querySelector('h4').textContent, '20210614_164041_Fwd.mp4', 'the video, by its file name');
-  assert.match(where.textContent, /This piece: 10:00.15:00 of 21:57/, 'its stretch as time in that video');
+  assert.match(where.textContent, /This section: 10:00.15:00 of 21:57/, 'its stretch as time in that video');
 
   const blocks = [...where.querySelectorAll('.video-strip i')];
   assert.equal(blocks.length, 5, 'every piece of the run on the strip');

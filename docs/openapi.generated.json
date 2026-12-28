@@ -4608,7 +4608,7 @@
           },
           "places": {
             "type": "object",
-            "description": "Inference waiting and running over every run, whatever the filters, counted in the places a person counts: each dive and line once however many models and pieces are on it. `waiting` has a piece queued, `running` one on a GPU; a line can be both.",
+            "description": "Inference waiting and running over every run, whatever the filters, counted in the places a person counts: each dive and line once however many models and pieces are on it. `waiting` has a piece queued, `running` one on a GPU; a line can be both. `finished` is a line with a piece that succeeded since `since` and nothing left queued or running; `attention` a line with a piece that failed since then, `cancelled` one with a piece cancelled since then.",
             "properties": {
               "waiting": {
                 "type": "object",
@@ -4628,6 +4628,11 @@
                   "pieces": {
                     "type": "integer",
                     "example": 2750
+                  },
+                  "frames": {
+                    "type": "integer",
+                    "example": 8800000,
+                    "description": "On `finished` only: the frames its pieces covered."
                   }
                 }
               },
@@ -4649,8 +4654,96 @@
                   "pieces": {
                     "type": "integer",
                     "example": 2750
+                  },
+                  "frames": {
+                    "type": "integer",
+                    "example": 8800000,
+                    "description": "On `finished` only: the frames its pieces covered."
                   }
                 }
+              },
+              "finished": {
+                "type": "object",
+                "properties": {
+                  "surveys": {
+                    "type": "integer",
+                    "example": 2
+                  },
+                  "dives": {
+                    "type": "integer",
+                    "example": 72
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "example": 369
+                  },
+                  "pieces": {
+                    "type": "integer",
+                    "example": 2750
+                  },
+                  "frames": {
+                    "type": "integer",
+                    "example": 8800000,
+                    "description": "On `finished` only: the frames its pieces covered."
+                  }
+                }
+              },
+              "attention": {
+                "type": "object",
+                "properties": {
+                  "surveys": {
+                    "type": "integer",
+                    "example": 2
+                  },
+                  "dives": {
+                    "type": "integer",
+                    "example": 72
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "example": 369
+                  },
+                  "pieces": {
+                    "type": "integer",
+                    "example": 2750
+                  },
+                  "frames": {
+                    "type": "integer",
+                    "example": 8800000,
+                    "description": "On `finished` only: the frames its pieces covered."
+                  }
+                }
+              },
+              "cancelled": {
+                "type": "object",
+                "properties": {
+                  "surveys": {
+                    "type": "integer",
+                    "example": 2
+                  },
+                  "dives": {
+                    "type": "integer",
+                    "example": 72
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "example": 369
+                  },
+                  "pieces": {
+                    "type": "integer",
+                    "example": 2750
+                  },
+                  "frames": {
+                    "type": "integer",
+                    "example": 8800000,
+                    "description": "On `finished` only: the frames its pieces covered."
+                  }
+                }
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Where `finished` and `attention` start counting."
               }
             }
           },
@@ -12144,6 +12237,66 @@
         "responses": {
           "200": {
             "description": "The test reports"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/reports/templates": {
+      "get": {
+        "summary": "The report templates",
+        "description": "Whole reports MARP can draw: each template's key, title, the published report it follows, and the cruises it was made for. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "The report templates"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/reports/templates/{key}": {
+      "get": {
+        "summary": "One report template",
+        "description": "Its writing brief, line kinds, query defaults and sections. Each section has a prompt with the named report queries it is given, its tables and figures as report queries with their views, and any text written for it on this machine. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "One report template"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/reports/templates/{key}/sections/{id}/prompt": {
+      "get": {
+        "summary": "What a section's writer is given",
+        "description": "The template's writing brief, the section's prompt and its version, and every named input already run against MARP's records (columns and rows). Hand this to whoever, or whatever, writes the section. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Reports"
+        ],
+        "responses": {
+          "200": {
+            "description": "What a section's writer is given"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -22126,6 +22279,16 @@
               "format": "date-time"
             },
             "description": "A piece finished before this instant."
+          },
+          {
+            "in": "query",
+            "name": "places_after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Where `places.finished` and `places.attention` start counting. The last 24 hours when absent."
           },
           {
             "in": "query",

@@ -78,6 +78,8 @@ const SUBSYSTEMS = {
             'gpu-training-run-record',
             // #104: what an inference job produced, which its state cannot say.
             'inference-job-outcome',
+            // A run queued from the dashboard finds its dive and line (Dive73 is dive 73).
+            'inference-session-dive',
             // #288: what every piece of one run produced, together.
             'inference-batch-outcome',
             // #288: a piece's and a run's video, range and species over time.
@@ -344,6 +346,13 @@ const SUBSYSTEMS = {
             'positional-fill-bends',
             // #408: test reports -- rarefied richness and the MPA a point lies in.
             'report-units',
+            // #408: the review report counts a renamed record as corrected, from the review history.
+            'report-review-corrections',
+            // #408: whole reports from a template, and line kinds handed to a query.
+            'report-templates',
+            // #408: pinned reports, and the published names kept with each site code.
+            'report-pins',
+            'site-names',
             // #405: a dive's recordings found on the video server by name and added with their clocks.
             'positional-find-recordings',
             // #393: a project's former name still finds it, after the duplicates merged.

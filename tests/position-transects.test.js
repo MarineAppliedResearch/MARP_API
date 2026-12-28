@@ -127,6 +127,8 @@ beforeAll(async () => {
     await fish(a, aThere, '1', 'T2', '19:00:10', 'far fish', { userId: annie });
     await fish(a, aThere, '1', 'T2', '19:00:20', 'far star', { type: 'Invert', speciesId: star, count: 3 });
     await fish(a, aThere, '1', 'T2', '19:00:25', 'model star', { type: 'Invert', userId: annie, modelId: starModel, confidence: 0.91 });
+    // A habitat record on THERE: a type the star is never recorded in.
+    await fish(a, aThere, '1', 'T2', '19:00:05', 'sand', { type: 'Habitat' });
 });
 
 afterAll(async () => {
@@ -198,6 +200,17 @@ describe("the Dive map's query", () => {
         expect((await track('to=2020-06-01')).body.transects.map(label).sort()).toEqual(['A T1', 'A T2']);
         // Without a filter on observations, every transect stays, with all of its observations counted.
         expect((await track('designation=MPA')).body.transects.map((t) => t.hits).sort()).toEqual([1, 2]);
+    });
+
+    test('a species with a type it is not recorded in shows both: the whole type, and the species', async () => {
+        // Habitat and a fish: the habitat ranges with the fish on top, not habitat records that are fish.
+        const both = await track(`species=${star}&type=Habitat`);
+        expect(both.status).toBe(200);
+        expect(both.body.transects.map((t) => [label(t), t.hits]).sort()).toEqual([['A T1', 1], ['A T2', 2]]);
+        // Ticking a type the species is in as well narrows that one, and leaves the habitat whole.
+        expect((await track(`species=${star}&type=Habitat,Invert`)).body.transects.map((t) => [label(t), t.hits]).sort())
+            .toEqual([['A T2', 2]]);
+        expect((await track('type=Habitat')).body.transects.map((t) => [label(t), t.hits])).toEqual([['A T2', 1]]);
     });
 
     test("a depth is the ROV's at the observation's second", async () => {
