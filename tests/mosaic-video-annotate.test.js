@@ -180,18 +180,45 @@ describe('annotating from the video page (#181)', () => {
         }
     });
 
-    it('refuses a session with nothing in this video, and a species that does not exist', async () => {
+    it('a session with nothing in this video joins it, as a new line\'s sessions do; one that does not exist is refused (#418 R6)', async () => {
         const opened = await addObservation({ keyframes: [[250, 'start']] });
-        const [stranger] = await q(
+        const [fresh] = await q(
             `INSERT INTO sessions (project_id, dive, line, "lineId", type, "createdAt", "updatedAt")
-             VALUES (:p, 'JEST-ELSEWHERE', 'x', 'x', 'Fish', NOW(), NOW()) RETURNING session_id`, { p: seeded.projectId }
+             VALUES (:p, 'JEST-FRESH', 'x', 'x', 'Fish', NOW(), NOW()) RETURNING session_id`, { p: seeded.projectId }
         );
         try {
             const box = { t: 1, x: 0.5, y: 0.5, width: 0.1, height: 0.1 };
-            expect((await global.api.post(ROUTE).send({ observation_id: opened, session_id: stranger.session_id, species_id: seeded.speciesIds[0], ...box })).status).toBe(400);
+            const joined = await global.api.post(ROUTE).send({ observation_id: opened, session_id: fresh.session_id, species_id: seeded.speciesIds[0], ...box });
+            expect(joined.status).toBe(200);
+            const added = await row(joined.body.observation.observation_id);
+            expect([added.session_id, added.video_source, added.obsID]).toEqual([fresh.session_id, VIDEO, 1]);
+            expect((await global.api.post(ROUTE).send({ observation_id: opened, session_id: 2147483000, species_id: seeded.speciesIds[0], ...box })).status).toBe(404);
             expect((await global.api.post(ROUTE).send({ observation_id: opened, session_id: seeded.sessionIds[0], species_id: 2147483000, ...box })).status).toBe(404);
         } finally {
-            await db.sequelize.query('DELETE FROM sessions WHERE session_id = :id', { replacements: { id: stranger.session_id } });
+            await db.sequelize.query('DELETE FROM keyframes WHERE observation_id IN (SELECT observation_id FROM observations WHERE session_id = :id)', { replacements: { id: fresh.session_id } });
+            await db.sequelize.query('DELETE FROM observations WHERE session_id = :id', { replacements: { id: fresh.session_id } });
+            await db.sequelize.query('DELETE FROM sessions WHERE session_id = :id', { replacements: { id: fresh.session_id } });
+        }
+    });
+
+    it('a recording opened with sessions named lists them too, with none of their rows in it yet (#418 R5)', async () => {
+        await addObservation({ sessionIndex: 0, keyframes: [[250, 'start']] });
+        const [fresh] = await q(
+            `INSERT INTO sessions (project_id, dive, line, "lineId", type, "createdAt", "updatedAt")
+             VALUES (:p, 'JEST-FRESH', 'y', 'y', 'Invert', NOW(), NOW()) RETURNING session_id`, { p: seeded.projectId }
+        );
+        try {
+            const read = await global.api.post('/api/v2/mosaic/video/observations')
+                .send({ video_source: VIDEO, moment_s: 0, filters: {}, session_ids: [fresh.session_id, seeded.sessionIds[0]] });
+            expect(read.status).toBe(200);
+            const listed = read.body.sessions.map((s) => s.session_id);
+            expect(listed).toContain(seeded.sessionIds[0]);
+            // Listed once, after the video's own sessions, with nothing in this video.
+            expect(listed.filter((id) => id === seeded.sessionIds[0])).toHaveLength(1);
+            const named = read.body.sessions.find((s) => s.session_id === fresh.session_id);
+            expect([named.observations, named.type, named.species_list]).toEqual([0, 'Invert', 'Inverts']);
+        } finally {
+            await db.sequelize.query('DELETE FROM sessions WHERE session_id = :id', { replacements: { id: fresh.session_id } });
         }
     });
 

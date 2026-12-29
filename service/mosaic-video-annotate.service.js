@@ -33,7 +33,7 @@ const keys = require('../repository/observation-ingest.repository');
 const thumbnails = require('../repository/observation-thumbnail.repository');
 const extraction = require('./thumbnail-extraction.service');
 const edits = require('./mosaic-video-edit.service');
-const { sessionsInVideo } = require('./mosaic-video.service');
+const { sessionsInVideo, sessionsNamed } = require('./mosaic-video.service');
 const { formatTimeSpan, deriveTc, deriveFrame, ASSUMED_FPS } = require('../db/timecode');
 const videoClock = require('./video-clock.service');
 const { HABITAT_SESSION_TYPE, HABITAT_BOX } = require('../db/habitat-keyframes');
@@ -83,9 +83,12 @@ async function createObservation(body = {}, userId = null) {
 
     const created = await db.sequelize.transaction(async (transaction) => {
         const opened = await videoNamed(body, openedId, transaction);
+        // A session with nothing in this video yet joins it too, as in the old program: a new
+        // line's sessions start empty (#418).
         const session = (await sessionsInVideo(opened.video_source, transaction))
-            .find((row) => row.session_id === sessionId);
-        if (!session) throw invalid(`Session ${sessionId} has no observations in this video.`);
+            .find((row) => row.session_id === sessionId)
+            || (await sessionsNamed([sessionId], opened.video_source, transaction))[0];
+        if (!session) throw notFound(`Session ${sessionId} does not exist.`);
         const [species] = await db.sequelize.query(
             'SELECT id, comname, taxserial FROM species WHERE id = :id',
             { replacements: { id: speciesId }, type: QueryTypes.SELECT, transaction }

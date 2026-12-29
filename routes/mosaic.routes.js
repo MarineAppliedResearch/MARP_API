@@ -459,6 +459,7 @@ function registerMosaicRoutes(app) {
                             observation_id: { type: 'integer', example: 33236, description: 'The observation opened. Or, instead, `video_source` and `moment_s`.' },
                             video_source: { type: 'string', example: '20190814_214324_Fwd.mp4', description: 'A recording, opened at `moment_s` rather than at an observation: the Dive map opens the video at a second (#393).' },
                             moment_s: { type: 'number', example: 277, description: 'Seconds into `video_source`.' },
+                            session_ids: { type: 'array', items: { type: 'integer' }, description: 'With `video_source`: sessions to list as well, though they have nothing in this video yet. The start screen hands over the sessions a biologist is working in (#418).' },
                             filters: { type: 'object', description: 'The Mosaic\'s filters body.' },
                         },
                     },
