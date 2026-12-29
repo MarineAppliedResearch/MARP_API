@@ -138,7 +138,8 @@ export function openSpeciesPopup({ popup, at, title, sessions = [], sessionId, l
     const label = element('label', 'annotate-session', 'Session ');
     const select = document.createElement('select');
     for (const session of sessions) {
-      const option = element('option', null, [session.dive, session.line].filter(Boolean).join(' · ') || `Session ${session.session_id}`);
+      // Its type and who made it too: a start screen's Fish and Habitat share a line (#418).
+      const option = element('option', null, [session.type, session.recorded_by, session.dive, session.line].filter(Boolean).join(' · ') || `Session ${session.session_id}`);
       option.value = String(session.session_id);
       option.selected = session.session_id === chosenSession;
       select.append(option);

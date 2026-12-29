@@ -105,10 +105,13 @@ export function filtersBody(filters = {}) {
  * cannot mean two things; the grid's exclusion set does not go, because it is paging
  * bookkeeping rather than part of the question.
  */
-export function videoObservationsBody({ observationId, videoSource, moment, filters }) {
+export function videoObservationsBody({ observationId, videoSource, moment, filters, sessionIds }) {
   // Or a recording at a moment, with no observation: the Dive map opens the video at a second (#393).
   if (observationId == null && typeof videoSource === 'string' && videoSource) {
-    return { video_source: videoSource, moment_s: Number(moment) || 0, filters: filtersBody(filters) };
+    const body = { video_source: videoSource, moment_s: Number(moment) || 0, filters: filtersBody(filters) };
+    // The sessions the start screen is working in, listed though they have nothing here yet (#418).
+    if (Array.isArray(sessionIds) && sessionIds.length) body.session_ids = idList(sessionIds, 'session_ids');
+    return body;
   }
   if (!Number.isInteger(observationId)) {
     throw new TypeError(`observationId must be an integer, not ${JSON.stringify(observationId)}`);

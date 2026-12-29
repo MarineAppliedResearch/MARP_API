@@ -136,8 +136,11 @@ async function createObservation(body = {}, userId = null) {
         }], transaction);
 
         const [row] = await db.sequelize.query(
-            `SELECT observation_id, "obsID" AS obs_id, species_id, comname, version, count, session_id
-               FROM observations WHERE observation_id = :observationId`,
+            // Who recorded it, as the video read names them, so the new row's details do too (#418).
+            `SELECT o.observation_id, o."obsID" AS obs_id, o.species_id, o.comname, o.version, o.count, o.session_id,
+                    false AS machine, COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by
+               FROM observations o LEFT JOIN users u ON u.user_id = o.user_id
+              WHERE o.observation_id = :observationId`,
             { replacements: { observationId }, type: QueryTypes.SELECT, transaction }
         );
         return { row, keyframes: await keyframesOf(observationId, transaction) };

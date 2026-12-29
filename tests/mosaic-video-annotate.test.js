@@ -192,6 +192,9 @@ describe('annotating from the video page (#181)', () => {
             expect(joined.status).toBe(200);
             const added = await row(joined.body.observation.observation_id);
             expect([added.session_id, added.video_source, added.obsID]).toEqual([fresh.session_id, VIDEO, 1]);
+            // The answer names who recorded it, so the page's details need no second read.
+            expect(joined.body.observation.machine).toBe(false);
+            expect(joined.body.observation.recorded_by).toEqual(expect.any(String));
             expect((await global.api.post(ROUTE).send({ observation_id: opened, session_id: 2147483000, species_id: seeded.speciesIds[0], ...box })).status).toBe(404);
             expect((await global.api.post(ROUTE).send({ observation_id: opened, session_id: seeded.sessionIds[0], species_id: 2147483000, ...box })).status).toBe(404);
         } finally {

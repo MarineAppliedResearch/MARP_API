@@ -469,7 +469,7 @@ function watch(engine) {
 /* What a read is opened on: an observation, or a recording at a moment (the Dive map, #393). */
 function targetOf(x) {
   if (x.observationId != null) return { observationId: x.observationId };
-  return { videoSource: x.videoSource ?? x.video?.video_source, moment: x.moment ?? 0 };
+  return { videoSource: x.videoSource ?? x.video?.video_source, moment: x.moment ?? 0, sessionIds: x.sessionIds };
 }
 
 /* The observations the query matches in the opened one's video. */
@@ -535,6 +535,8 @@ async function show(request) {
     selectOpened: request.observationId != null,
     sessions: answer.sessions || [],
     openedSession: answer.opened.session_id,
+    // Handed over by the start screen (#418): read again with them, and a new box joins them.
+    sessionIds: Array.isArray(request.sessionIds) ? request.sessionIds : undefined,
     server
   };
   // A new video: every session ticked again, and the last one's details gone.
@@ -1094,7 +1096,8 @@ function openAdd({ rect, box, selectedKey }) {
   const at = { left: rect.left + overlay.offsetLeft, top: rect.top + overlay.offsetTop, width: rect.width, height: rect.height };
   const selectedId = selectedKey ? Number(selectedKey.split('_')[0]) : null;
   const selected = selectedId != null ? showing.rows.get(selectedId) : null;
-  const sessionId = showing.openedSession ?? (showing.sessions[0] && showing.sessions[0].session_id);
+  // Opened from the start screen, its first session; otherwise the opened one's (#418).
+  const sessionId = showing.openedSession ?? showing.sessionIds?.[0] ?? (showing.sessions[0] && showing.sessions[0].session_id);
   openSpeciesPopup({
     popup: $('addPopup'),
     at,
