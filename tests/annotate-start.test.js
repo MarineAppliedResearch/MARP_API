@@ -2,7 +2,7 @@
  * The Start work screen's rules (#418), in frontend/apps/dashboard/annotate-start.js.
  */
 const {
-    SESSION_TYPES, typeLabel, lineIdOf, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+    SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
 } = require('../frontend/apps/dashboard/annotate-start');
 
 describe('Start work (#418)', () => {
@@ -15,6 +15,26 @@ describe('Start work (#418)', () => {
         }
         expect(new Set(types).size).toBe(types.length);
         expect(typeLabel('Invert')).toBe('Inverts');
+    });
+
+    it('groups the types as a biologist picks them, and names each in full (R1)', () => {
+        expect(TYPE_GROUPS).toEqual(['Survey', 'Habitat detail', 'Gulf', 'Hawaii', 'BVI', 'Other']);
+        expect([typeName('GULF_Fish'), typeName('HAWAII_Habitat'), typeName('Fish'), typeName('PatchCover')])
+            .toEqual(['Gulf Fish', 'Hawaii Habitat', 'Fish', 'Patch Cover']);
+        // The two with no species list say so rather than pretending to one.
+        expect(SESSION_TYPES.filter((t) => t.list === null).map((t) => t.type)).toEqual(['InvertGULF', 'Other']);
+    });
+
+    it('reads when a recording started from its file name', () => {
+        expect(recordedAt('20210624_231401_Fwd.mp4')).toBe('2021-06-24 23:14:01');
+        expect(recordedAt('12_3.mp4')).toBe('');
+    });
+
+    it('sums up the line: sessions, people, observations, and the person\'s own', () => {
+        expect(lineSummary([
+            { user_id: 7, observationCount: 10 }, { user_id: 8, observationCount: 5 }, { user_id: 7, observationCount: 0 },
+        ], 7)).toEqual({ sessions: 3, people: 2, observations: 15, mine: 2 });
+        expect(lineSummary([], 7)).toEqual({ sessions: 0, people: 0, observations: 0, mine: 0 });
     });
 
     it('names a line dive_line, as the old program does', () => {

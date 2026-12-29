@@ -7,30 +7,43 @@
 (function (root) {
     'use strict';
 
-    /* Every session type in use (Isaac, 2026-12-29), the old program's nine first. */
+    /*
+     * Every session type in use (Isaac, 2026-12-29), grouped as a biologist picks them. `list`
+     * is the species list the type annotates from (db/species-lists.js), or null where none
+     * exists yet; Patch Cover and Video Quality are parts of the Habitat list.
+     */
     const SESSION_TYPES = Object.freeze([
-        { type: 'Fish', label: 'Fish' },
-        { type: 'Invert', label: 'Inverts' },
-        { type: 'Habitat', label: 'Habitat' },
-        { type: 'Substrate60Second', label: '60s Substrate' },
-        { type: 'GULF_Inverts', label: 'Inverts Gulf' },
-        { type: 'GULF_Fish', label: 'Fish Gulf' },
-        { type: 'MarineDebris', label: 'Marine Debris' },
-        { type: 'PatchCover', label: 'Patch Cover' },
-        { type: 'VideoQuality', label: 'Video Quality' },
-        { type: 'Rugosity', label: 'Rugosity' },
-        { type: 'HAWAII_Fish', label: 'Hawaii Fish' },
-        { type: 'HAWAII_Inverts', label: 'Hawaii Inverts' },
-        { type: 'HAWAII_Habitat', label: 'Hawaii Habitat' },
-        { type: 'BVI_Inverts', label: 'BVI Inverts' },
-        { type: 'BVI_Habitat', label: 'BVI Habitat' },
-        { type: 'Other', label: 'Other' },
-        { type: 'InvertGULF', label: 'InvertGULF' },
+        { type: 'Fish', label: 'Fish', group: 'Survey', list: 'Fish' },
+        { type: 'Invert', label: 'Inverts', group: 'Survey', list: 'Inverts' },
+        { type: 'Habitat', label: 'Habitat', group: 'Survey', list: 'Habitat' },
+        { type: 'Substrate60Second', label: '60s Substrate', group: 'Habitat detail', list: 'Substrate_60Seconds' },
+        { type: 'PatchCover', label: 'Patch Cover', group: 'Habitat detail', list: 'Habitat', part: true },
+        { type: 'VideoQuality', label: 'Video Quality', group: 'Habitat detail', list: 'Habitat', part: true },
+        { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity' },
+                { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish' },
+        { type: 'GULF_Inverts', label: 'Inverts', group: 'Gulf', list: 'GULF_Inverts' },
+        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: null },
+        { type: 'HAWAII_Fish', label: 'Fish', group: 'Hawaii', list: 'HAWAII_Fish' },
+        { type: 'HAWAII_Inverts', label: 'Inverts', group: 'Hawaii', list: 'HAWAII_Inverts' },
+        { type: 'HAWAII_Habitat', label: 'Habitat', group: 'Hawaii', list: 'HAWAII_Habitat' },
+        { type: 'BVI_Inverts', label: 'Inverts', group: 'BVI', list: 'BVI_Inverts' },
+        { type: 'BVI_Habitat', label: 'Habitat', group: 'BVI', list: 'BVI_Habitat' },
+        { type: 'MarineDebris', label: 'Marine Debris', group: 'Other', list: 'MarineDebris' },
+        { type: 'Other', label: 'Other', group: 'Other', list: null },
     ]);
 
-    function typeLabel(type) {
+    /* The groups in the order they are drawn. */
+    const TYPE_GROUPS = Object.freeze([...new Set(SESSION_TYPES.map((t) => t.group))]);
+
+    /* A type as a person reads it out of its group: "Gulf Fish", not "Fish". */
+    function typeName(type) {
         const found = SESSION_TYPES.find((t) => t.type === type);
-        return found ? found.label : String(type || '');
+        if (!found) return String(type || '');
+        return ['Survey', 'Habitat detail', 'Other'].includes(found.group) ? found.label : `${found.group} ${found.label}`;
+    }
+
+    function typeLabel(type) {
+        return typeName(type);
     }
 
     /* As the old program builds it: dive, underscore, line. */
@@ -84,6 +97,23 @@
         return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
     }
 
+    /* When a recording started, from a MARE file name like 20210624_231401_Fwd.mp4. */
+    function recordedAt(name) {
+        const m = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(String(name || ''));
+        return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : '';
+    }
+
+    /* The line at a glance: its sessions, the people who made them, what they recorded, and mine. */
+    function lineSummary(rows, userId) {
+        const list = rows || [];
+        return {
+            sessions: list.length,
+            people: new Set(list.map((s) => s.user_id).filter((id) => id != null)).size,
+            observations: list.reduce((sum, s) => sum + (Number(s.observationCount) || 0), 0),
+            mine: list.filter((s) => s.user_id === userId).length,
+        };
+    }
+
     /* The videos the resumed sessions were working in, most used first, without repeats. */
     function videosOf(sessions) {
         const counts = new Map();
@@ -100,7 +130,7 @@
     }
 
     const api = {
-        SESSION_TYPES, typeLabel, lineIdOf, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+        SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
     };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateStart = api;
