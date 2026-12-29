@@ -1728,6 +1728,35 @@ async function loadArchive(t, dir, entry, source, lookup, aliases) {
 // ----------------------------------------------------------------------------- the MPA survey database
 
 /**
+ * Whether MARP already has a source row, record by record (`entry.match: "row"`): the same kind on
+ * the same dive, within a second, of the same species by code or name. Each MARP record stands for
+ * one source row. From MARP's records as `{ type, dive, at, taxserial, comname }`, `at` in Unix seconds.
+ *
+ * @param {Array<Object>} rows
+ * @returns {function(string, Object): boolean}
+ */
+function rowHaves(rows) {
+    const have = new Map();
+    for (const o of rows) {
+        if (o.at == null) continue;
+        const k = `${o.type}|${o.dive}|${o.at}`;
+        if (!have.has(k)) have.set(k, []);
+        have.get(k).push({ code: o.taxserial, name: loose(o.comname || '') });
+    }
+    return (type, o) => {
+        const at = o.observedAt ? Math.floor(o.observedAt.getTime() / 1000) : null;
+        if (at === null) return false;
+        const same = (h) => (o.taxserial != null && h.code === o.taxserial) || (o.comname && h.name === loose(o.comname));
+        for (const s of [at, at - 1, at + 1]) {   // the same second first
+            const list = have.get(`${type}|${o.dive}|${s}`);
+            const i = list ? list.findIndex(same) : -1;
+            if (i >= 0) { list.splice(i, 1); return true; }
+        }
+        return false;
+    };
+}
+
+/**
  * Whether MARP already has a source row's line (`loadMpaDb`): from the records MARP holds, as
  * `{ type, dive, line, at }` with `at` in UTC seconds, a test of a row `{ dive, line, observedAt }`
  * of a kind -- true when MARP has that kind on that line, or on that dive within 30 seconds.
@@ -1779,7 +1808,13 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
     const imp = await importId(t, source, 'mpadb');
     const vehicle = await vehicleId(t, entry.vehicle ?? null);
     const program = entry.program ?? 'campa';
-    const csv = (name) => { const f = path.join(dir, `${name}.csv`); return fs.existsSync(f) ? f : null; };
+    // `entry.tables` names the only tables an entry loads (the unlabelled rows: inverts and habitat).
+    const only = Array.isArray(entry.tables) ? new Set(entry.tables) : null;
+    const csv = (name) => {
+        if (only && !only.has(name)) return null;
+        const f = path.join(dir, `${name}.csv`);
+        return fs.existsSync(f) ? f : null;
+    };
 
     // Dives and lines: added where missing, never changed.
     const dives = new Map();
@@ -1855,10 +1890,20 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
        Not row by row: where both have a species on a line their totals agree, but the database spreads
        a count over many one-second rows where MARP holds one, so a row-by-row match added the same fish
        again (CIAP 2014B: 38,601 rows against 10,564, 338,375 fish against 403,120; 2026-12-28). */
-    const alreadyHave = lineHaves(await q(t,
-        `SELECT s.type, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at
+    const marpHas = await q(t,
+        `SELECT s.type, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial, o.comname
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
-          WHERE o.project_id = :project AND o.ml_model_id IS NULL`, { project }));
+          WHERE o.project_id = :project AND o.ml_model_id IS NULL`, { project });
+    // `entry.match: "row"` matches record by record instead: for rows going into a project that has
+    // next to nothing of them, where one record already there must not hold back its whole line
+    // (the unlabelled CAMPA 2024 inverts, and the one Leather star boxed on dive 19 line 250).
+    const alreadyHave = entry.match === 'row' ? rowHaves(marpHas) : lineHaves(marpHas);
+    // `entry.existingLinesOnly`: a row loads only onto a line the project already has -- rows whose
+    // project was worked out from their dive and line must not invent lines of their own.
+    const existingLines = entry.existingLinesOnly
+        ? new Set((await q(t, `SELECT d.dive_number AS dive, x.label FROM transects x JOIN dives d ON d.id = x.dive_id
+                                WHERE d.project_id = :project AND x.kind <> 'line'`, { project })).map((r) => `${r.dive}|${r.label}`))
+        : null;
 
     if (!await observationsBlocked(t, source)) {
         const obs = new ObservationImporter(t, imp, aliases);
@@ -1877,7 +1922,8 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
             for await (const r of readCsv(f)) {
                 const o = { ...spec.row(r), table: spec.csv, sourceId: r.id, raw: r, type: spec.type, project, dive: text(r.dive), line: text(r.line),
                     processor: r.processor, tc: utcClock(fromSec(r.sec)), observedAt: fromSec(r.sec), note: text(r.note) };
-                if (alreadyHave(spec.type, o)) { report.add(`${spec.type} rows on a line MARP already has`); continue; }
+                if (existingLines && !existingLines.has(`${o.dive}|${o.line}`)) { report.add(`${spec.type} rows on a line the project does not have; skipped`); continue; }
+                if (alreadyHave(spec.type, o)) { report.add(`${spec.type} rows MARP already has`); continue; }
                 await obs.add(o);
             }
         }
@@ -2535,6 +2581,6 @@ if (require.main === module) {
 
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf, lineHaves,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf, lineHaves, rowHaves,
     realSec, DayRollover, span, ontoDive, isTransitLabel, diveNumberOf, pictureTime, perSecondPosition,
 };

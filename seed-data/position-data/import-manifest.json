@@ -119,6 +119,9 @@
     { "file": "mpa_database PGE 2012", "layout": "mpadb", "project": "PGE 2012", "program": "archive",
       "note": "From the biologists' processed MPA survey database (mpa_database), exported per project by scripts/export-mpa-database.js. MARP already has this survey from its Access file: what MARP has is kept, and only what it lacks is added (decided 2026-12-28)." },
     { "file": "mpa_database PRNS 2009", "layout": "mpadb", "project": "PRNS 2009", "program": "archive",
-      "note": "From the biologists' processed MPA survey database (mpa_database), exported per project by scripts/export-mpa-database.js. MARP already has this survey from its Access file: what MARP has is kept, and only what it lacks is added (decided 2026-12-28)." }
+      "note": "From the biologists' processed MPA survey database (mpa_database), exported per project by scripts/export-mpa-database.js. MARP already has this survey from its Access file: what MARP has is kept, and only what it lacks is added (decided 2026-12-28)." },
+    { "file": "mpa_database (no project)", "layout": "mpadb", "project": "CAMPA 2024", "program": "campa",
+      "tables": ["invert1sec", "habitat"], "existingLinesOnly": true, "match": "row",
+      "note": "Rows the MPA survey database files under no project (exported as mpa_database (no project)). They belong to CAMPA 2024: every invert and nearly every habitat row sits on a CAMPA 2024 dive and line, inside that line's time; they were processed by the people who processed its fish; the database has no other survey on those days and no inverts or habitat labelled CAMPA 2024 (checked 2026-12-28; loaded into CAMPA 2024 on that evidence, decided 2026-12-28). Only inverts and habitat: most of the 26 fish fall outside their line's time. Only onto lines CAMPA 2024 has; matched record by record, so the one Leather star already boxed on dive 19 line 250 is kept as the only copy." }
   ]
 }

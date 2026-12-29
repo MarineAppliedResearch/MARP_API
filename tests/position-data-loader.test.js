@@ -19,6 +19,7 @@ const {
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
     realSec, DayRollover, ontoDive, span, isTransitLabel,
     lineHaves,
+    rowHaves,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -317,5 +318,24 @@ describe('the MPA survey database, against what MARP already has (#393)', () => 
         expect(has('Fish', { dive: '16', line: 'X9', observedAt: at(2000) })).toBe(false);
         expect(has('Habitat', { dive: '16', line: 'S4', observedAt: at(900) })).toBe(false);
         expect(has('Fish', { dive: '17', line: 'S4', observedAt: at(900) })).toBe(false);
+    });
+});
+
+describe('the unlabelled rows, matched record by record (#393)', () => {
+    const E = 946684800;
+    const at = (sec) => new Date((sec + E) * 1000);
+    // MARP holds one Leather star at second 1000 (boxed in the video page), and nothing else on the line.
+    const fresh = () => rowHaves([{ type: 'Invert', dive: '19', at: E + 1000, taxserial: null, comname: 'Leather star' }]);
+    test('the record MARP has is found within a second, once', () => {
+        const has = fresh();
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Leather star' })).toBe(true);
+        // A second Leather star at that moment is a second animal.
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Leather star' })).toBe(false);
+    });
+    test('the rest of its line is not held back by it', () => {
+        const has = fresh();
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Bat star' })).toBe(false);
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1300), comname: 'Leather star' })).toBe(false);
+        expect(has('Habitat', { dive: '19', line: '250', observedAt: at(1000), comname: 'Leather star' })).toBe(false);
     });
 });
