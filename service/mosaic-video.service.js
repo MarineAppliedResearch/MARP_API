@@ -478,7 +478,7 @@ async function videoKeyframes(body = {}) {
  * @async
  * @param {string} videoSource
  * @param {Object} [transaction]
- * @returns {Promise<Array<Object>>} `{ session_id, project_id, dive, line, type, observations, species_list, recorded_by, added_at }`.
+ * @returns {Promise<Array<Object>>} `{ session_id, project_id, dive, line, type, observations, species_list, recorded_by, added_at, project_name }`.
  */
 function sessionsInVideo(videoSource, transaction) {
     return db.sequelize.query(
@@ -487,11 +487,13 @@ function sessionsInVideo(videoSource, transaction) {
         // Who did it and when it was added, for the page's list of sessions to show or hide (#415).
         `SELECT s.session_id, s.project_id, s.dive, s.line, s.type, count(*)::int AS observations,
                 ${mosaicRepository.SPECIES_LIST_CASE} AS species_list,
-                COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by, s."createdAt" AS added_at
+                COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by, s."createdAt" AS added_at,
+                pr.name AS project_name
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
            LEFT JOIN users u ON u.user_id = s.user_id
+           LEFT JOIN projects pr ON pr.project_id = s.project_id
           WHERE o.video_source = :videoSource
-          GROUP BY s.session_id, u.user_id ORDER BY s.session_id`,
+          GROUP BY s.session_id, u.user_id, pr.project_id ORDER BY s.session_id`,
         { replacements: { videoSource }, type: QueryTypes.SELECT, transaction }
     );
 }
