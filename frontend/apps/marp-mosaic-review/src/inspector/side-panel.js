@@ -17,6 +17,9 @@ const SAVE_TEXT = { idle: 'Saves as you go', saving: 'Saving…', saved: 'Saved'
  * @param {Function} host.pick - `(id)`: go to that observation and select it.
  * @param {Function} host.fold - Fold the panel away.
  * @param {Function} host.showSession - `(id, shown)`: a session ticked or unticked.
+ * @param {Function} host.setFilter - `(key, value)`: one filter changed; null or empty removes it.
+ * @param {Function} host.clearFilters - Every filter taken away.
+ * @param {Function} [host.filtersOpened] - The Filters section opened: time to read its choices.
  * @returns {Object} `{ rows, selected, details, save, selectedSlot, videoSlot, toolsSlot }`.
  */
 export function createSidePanel(root, host) {
@@ -50,6 +53,22 @@ export function createSidePanel(root, host) {
   sessionsButton.setAttribute('aria-expanded', 'false');
   sessionsButton.textContent = 'Sessions';
   toolsSlot.append(sessionsButton);
+  /* The filters the page was opened with, and more for this one line (#415). */
+  const filtersButton = document.createElement('button');
+  filtersButton.type = 'button';
+  filtersButton.className = 'side-filters-button';
+  filtersButton.setAttribute('aria-expanded', 'false');
+  filtersButton.textContent = 'Filters';
+  toolsSlot.append(filtersButton);
+  const filtersBox = document.createElement('div');
+  filtersBox.className = 'side-filters';
+  filtersBox.hidden = true;
+  filtersButton.addEventListener('click', () => {
+    filtersBox.hidden = !filtersBox.hidden;
+    filtersButton.setAttribute('aria-expanded', String(!filtersBox.hidden));
+    if (!filtersBox.hidden && host.filtersOpened) host.filtersOpened();
+  });
+  let filtersNow = {};
   const sessionsBox = document.createElement('div');
   sessionsBox.className = 'side-sessions';
   sessionsBox.hidden = true;
@@ -78,7 +97,7 @@ export function createSidePanel(root, host) {
   const videoSlot = document.createElement('section');
   videoSlot.className = 'side-video';
   videoSlot.setAttribute('aria-label', 'This video');
-  root.append(head, toolsSlot, sessionsBox, list, empty, selectedSlot, videoSlot);
+  root.append(head, toolsSlot, sessionsBox, filtersBox, list, empty, selectedSlot, videoSlot);
 
   let selectedId = null;
   // The observation at the playhead, lit and kept in view (#415).
@@ -188,6 +207,111 @@ export function createSidePanel(root, host) {
         label.append(box, text);
         return label;
       }));
+    },
+    /**
+     * The Filters section: the active filters as chips, each with a cross to take it away, and
+     * this line's choices to filter by.
+     *
+     * @param {Object} view
+     * @param {Object} view.filters - The filters in force.
+     * @param {Array<{key: string, label: string, text: string}>} view.chips
+     * @param {Object|null} view.choices - From `lineChoices`, or null while they load.
+     */
+    filters({ filters, chips, choices }) {
+      filtersNow = filters || {};
+      filtersButton.textContent = chips.length ? `Filters (${chips.length})` : 'Filters';
+      const chipRow = document.createElement('div');
+      chipRow.className = 'side-chips';
+      if (!chips.length) {
+        const none = document.createElement('p');
+        none.className = 'side-note';
+        none.textContent = 'No filters: every observation on this line.';
+        chipRow.append(none);
+      }
+      for (const chip of chips) {
+        const item = document.createElement('span');
+        item.className = 'side-chip';
+        const words = document.createElement('span');
+        words.textContent = `${chip.label}: ${chip.text}`;
+        const drop = document.createElement('button');
+        drop.type = 'button';
+        drop.setAttribute('aria-label', `Remove the ${chip.label} filter`);
+        drop.textContent = '×';
+        drop.addEventListener('click', () => host.setFilter(chip.key, null));
+        item.append(words, drop);
+        chipRow.append(item);
+      }
+      const parts = [chipRow];
+      if (chips.length) {
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'side-clear';
+        clear.textContent = 'Clear all filters';
+        clear.addEventListener('click', () => host.clearFilters());
+        parts.push(clear);
+      }
+      if (!choices) {
+        const wait = document.createElement('p');
+        wait.className = 'side-note';
+        wait.textContent = 'Reading this line…';
+        parts.push(wait);
+      } else {
+        const group = (key, title, options) => {
+          if (!options.length) return null;
+          const chosen = new Set([].concat(filtersNow[key] || []).map(String));
+          const box = document.createElement('details');
+          box.className = 'side-filter-group';
+          box.open = chosen.size > 0;
+          const summary = document.createElement('summary');
+          summary.textContent = chosen.size ? `${title} (${chosen.size} chosen)` : `${title} (all)`;
+          box.append(summary);
+          for (const option of options) {
+            const label = document.createElement('label');
+            const tick = document.createElement('input');
+            tick.type = 'checkbox';
+            tick.checked = chosen.has(String(option.value));
+            tick.addEventListener('change', () => {
+              const next = new Set([].concat(filtersNow[key] || []).map(String));
+              if (tick.checked) next.add(String(option.value)); else next.delete(String(option.value));
+              host.setFilter(key, [...next].map((v) => (typeof option.value === 'number' ? Number(v) : v)));
+            });
+            const words = document.createElement('span');
+            words.textContent = option.label;
+            const n = document.createElement('small');
+            n.textContent = String(option.count);
+            label.append(tick, words, n);
+            box.append(label);
+          }
+          return box;
+        };
+        const confidence = document.createElement('div');
+        confidence.className = 'side-filter-range';
+        const range = filtersNow.confidence || {};
+        const input = (which, placeholder) => {
+          const field = document.createElement('input');
+          field.type = 'number';
+          field.min = '0';
+          field.max = '1';
+          field.step = '0.05';
+          field.placeholder = placeholder;
+          field.value = range[which] == null ? '' : String(range[which]);
+          field.addEventListener('change', () => {
+            const value = field.value === '' ? null : Math.min(1, Math.max(0, Number(field.value)));
+            host.setFilter('confidence', { ...(filtersNow.confidence || {}), [which]: value });
+          });
+          return field;
+        };
+        const title = document.createElement('span');
+        title.textContent = 'Model confidence';
+        confidence.append(title, input('from', 'from 0'), input('to', 'to 1'));
+        parts.push(...[
+          group('species', 'Species', choices.species),
+          group('sessionType', 'Kind', choices.sessionType),
+          group('model', 'Model', choices.model),
+          choices.model.length ? confidence : null
+        ].filter(Boolean));
+      }
+      filtersBox.replaceChildren(...parts);
     },
     /** The observation at the playhead, or null before the first: lit, and scrolled to. */
     current(id) {

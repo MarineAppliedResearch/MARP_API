@@ -32,9 +32,9 @@ export const SHUTTLE_ACTIONS = [
   { id: 'picture', label: 'Use this frame for the Mosaic picture' },
   { id: 'rename', label: 'Change species' },
   { id: 'toMap', label: 'Show on map' },
-  { id: 'fish', label: 'Show or hide fish boxes' },
-  { id: 'invert', label: 'Show or hide invertebrate boxes' },
-  { id: 'habitat', label: 'Show or hide habitat boxes' },
+  { id: 'fish', label: 'Filter fish in or out' },
+  { id: 'invert', label: 'Filter invertebrates in or out' },
+  { id: 'habitat', label: 'Filter habitat in or out' },
   { id: 'panel', label: 'Show or hide the side panel' }
 ];
 

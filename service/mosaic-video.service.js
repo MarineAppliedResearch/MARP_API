@@ -232,6 +232,7 @@ function pageRow(row, nominal) {
         model_name: row.model_name || null,
         recorded_by: row.recorded_by || null,
         session_type: row.session_type || null,
+        ml_model_id: row.ml_model_id ?? null,
         start_s: Number(row.first_framenum) / rate,
         end_s: Number(row.last_framenum) / rate,
         // No `end` keyframe: still being made, so the page draws its last box forward
@@ -273,6 +274,7 @@ async function unboxedIn(filters, videoSource) {
                 confidence: row.confidence == null ? null : Number(row.confidence),
                 model_name: row.model_name || null,
                 recorded_by: row.recorded_by || null,
+                ml_model_id: row.ml_model_id ?? null,
                 start_s: ms / 1000,
                 boxed: false,
             }];

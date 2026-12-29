@@ -35,6 +35,7 @@ import { colourOf, cutChoice, cutterAfter, stripLayout, mergesInto, HABITAT_BOX 
 import { createSidePanel } from './side-panel.js';
 import { createShuttle } from './shuttle-device.js';
 import { annotationRows, isWrite, saveState, infoLines } from '../model/video-panel.js';
+import { filterChips, lineChoices, withFilter } from '../model/video-filters.js';
 
 /* The video's own lines live in the observation panel (#367), which is out of the document while
    no observation is selected; a lookup by id finds them there too, or Set clock is null. */
@@ -538,8 +539,11 @@ async function show(request) {
   };
   // A new video: every session ticked again, and the last one's details gone.
   hiddenSessions.clear();
+  syncKinds();
+  habitatsShown = null;
   syncLanes();
   showSessions();
+  showFilters();
   refreshList();
   side.details(null);
   // Which session this is, by the timecode (#372).
@@ -602,7 +606,10 @@ async function followQuery(filters) {
     sessions: read.answer.sessions || showing.sessions,
     habitatSession: read.answer.habitat ? read.answer.habitat.session_id : null
   };
+  syncKinds();
+  habitatsShown = null;
   showSessions();
+  showFilters();
   syncLanes();
   refreshList();
   followPlayhead(shownAt ?? (player.engine && player.engine.currentTime));
@@ -963,15 +970,24 @@ function habitatSlots(context, area, scale) {
 }
 
 /* Whether an observation is a habitat stretch: in a session of the habitat type. */
-/* Fish, inverts and habitat can each be turned off (#393), kept in this browser. A box is the
-   kind its session is; one of any other kind is always drawn. */
-const BOX_KINDS = 'marp-video-box-kinds';
-const hiddenKinds = new Set((() => { try { return JSON.parse(localStorage.getItem(BOX_KINDS) || '[]'); } catch { return []; } })());
+/* Fish, inverts and habitat follow the Filters section's Kind (#415), which replaced their own
+   buttons: a kind the filter leaves out is not drawn, listed or marked, and Habitat left out
+   hides the habitat lanes and names too -- the lanes are the whole session, whatever the
+   filters, so this is what takes them away. A box of any other kind is always drawn. */
+const hiddenKinds = new Set();
+const KIND_OF_TYPE = (type) => (/habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
+function syncKinds() {
+  hiddenKinds.clear();
+  const types = showing && Array.isArray(showing.filters.sessionType) ? showing.filters.sessionType : [];
+  if (!types.length) return;
+  const kept = new Set(types.map(KIND_OF_TYPE));
+  for (const kind of ['fish', 'invert', 'habitat']) if (!kept.has(kind)) hiddenKinds.add(kind);
+}
 function kindOf(id) {
   const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
   const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
   const type = String(session?.type || '');
-  return /habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null;
+  return KIND_OF_TYPE(type);
 }
 /* Sessions unticked in the side panel's Sessions list (#415): their observations are drawn and
    listed nowhere. Every session starts ticked, and a new video starts again with all ticked. */
@@ -982,23 +998,10 @@ const sessionOf = (id) => {
 };
 const habitatSessionShown = () => !(showing && showing.habitatSession != null && hiddenSessions.has(showing.habitatSession));
 const kindShown = (id) => !hiddenKinds.has(kindOf(id)) && !hiddenSessions.has(sessionOf(id));
-/* The habitat lanes: with the Habitat switch on and the habitat session ticked. */
+/* The habitat lanes: with Habitat not filtered out and the habitat session ticked. */
 const syncLanes = () => strip.lanes(!hiddenKinds.has('habitat') && habitatSessionShown());
-for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
-  button.setAttribute('aria-pressed', String(!hiddenKinds.has(button.dataset.kind)));
-  button.addEventListener('click', () => {
-    const kind = button.dataset.kind;
-    if (hiddenKinds.has(kind)) hiddenKinds.delete(kind); else hiddenKinds.add(kind);
-    button.setAttribute('aria-pressed', String(!hiddenKinds.has(kind)));
-    try { localStorage.setItem(BOX_KINDS, JSON.stringify([...hiddenKinds])); } catch { /* not kept */ }
-    habitatsShown = null;
-    // Habitat off hides the habitat timeline's lanes too; fish and inverts off take their
-    // markers off the timeline, which the list refresh does (#415).
-    syncLanes();
-    refreshList();
-    redraw();
-  });
-}
+/* The old buttons stay out of sight: the Kind filter does their work. */
+$('boxKinds').hidden = true;
 
 function inHabitatSession(id) {
   const row = showing && showing.rows.get(id);
@@ -1554,6 +1557,9 @@ const side = createSidePanel($('sidePanel'), {
   fold: () => setPanelOpen(false),
   // A session ticked or unticked: its observations come and go from the picture, the list and
   // the timeline, and the habitat lanes with the habitat session.
+  setFilter(key, value) { useFilters(withFilter(showing ? showing.filters : {}, key, value)); },
+  clearFilters() { useFilters({}); },
+  filtersOpened: () => readChoices(),
   showSession(id, shown) {
     if (shown) hiddenSessions.delete(id); else hiddenSessions.add(id);
     showSessions();
@@ -1563,7 +1569,7 @@ const side = createSidePanel($('sidePanel'), {
     redraw();
   }
 });
-side.toolsSlot.append($('boxKinds'), $('toMap'), $('toTable'), $('shuttleButton'));
+side.toolsSlot.append($('toMap'), $('toTable'), $('shuttleButton'));
 syncLanes();
 
 /* Shown or folded away, and remembered in this browser -- except on a phone on its side, where
@@ -1729,6 +1735,49 @@ function showSessions() {
   })));
 }
 
+/* The Filters section (#415): the filters in force as chips, and this line's choices, read once
+   per video with no filters at all so a species the filters hide can still be picked. */
+const choicesKept = new Map();
+function showFilters() {
+  if (!showing) return;
+  const names = {
+    species: new Map(), model: new Map(),
+    session: new Map(showing.sessions.map((x) => [x.session_id, sessionLine(x)]))
+  };
+  const choices = choicesKept.get(showing.video.video_source) || null;
+  // Named at once from what is on screen; the line's full choices add the rest when read.
+  for (const seen of [...showing.observations, ...(showing.unboxed ? showing.unboxed.values() : [])]) {
+    if (seen.species_id != null && seen.comname) names.species.set(Number(seen.species_id), seen.comname);
+    if (seen.ml_model_id != null && seen.model_name) names.model.set(Number(seen.ml_model_id), seen.model_name);
+  }
+  for (const option of (choices ? choices.species : [])) names.species.set(Number(option.value), option.label);
+  for (const option of (choices ? choices.model : [])) names.model.set(Number(option.value), option.label);
+  side.filters({ filters: showing.filters, chips: filterChips(showing.filters, names), choices });
+}
+
+async function readChoices() {
+  if (!showing) return;
+  const source = showing.video.video_source;
+  if (!choicesKept.has(source)) {
+    showFilters();
+    try {
+      const read = await readObservations(showing, {});
+      choicesKept.set(source, lineChoices([...read.answer.observations, ...(read.answer.unboxed || [])]));
+    } catch (error) {
+      status(`This line's choices could not be read: ${error.message}`);
+      return;
+    }
+  }
+  if (showing && showing.video.video_source === source) showFilters();
+}
+
+/* New filters for this line: what is drawn, listed and marked follows, as when the Mosaic changes
+   its question -- for this window only; the Mosaic and the Dive map keep their own. */
+async function useFilters(filters) {
+  await followQuery(filters);
+  showFilters();
+}
+
 /* Every observation the list shows: the boxed ones and those with no box, earliest first. */
 function listedNow() {
   if (!showing) return [];
@@ -1800,6 +1849,17 @@ function stepFrames(frames) {
   else player.engine.currentTime = Math.max(0, player.engine.currentTime + frames / (showing?.video.frame_rate || 25));
 }
 
+/* A kind in or out of the Kind filter (#415), as the Fish, Inverts and Habitat buttons were: out
+   of every session type on this video, or back in; all of them in is no filter at all. */
+function toggleKind(kind) {
+  if (!showing) return;
+  const all = [...new Set(showing.sessions.map((x) => x.type).filter(Boolean))];
+  const now = Array.isArray(showing.filters.sessionType) && showing.filters.sessionType.length ? showing.filters.sessionType : all;
+  const has = now.some((type) => KIND_OF_TYPE(type) === kind);
+  const next = has ? now.filter((type) => KIND_OF_TYPE(type) !== kind) : [...now, ...all.filter((type) => KIND_OF_TYPE(type) === kind)];
+  useFilters(withFilter(showing.filters, 'sessionType', next.length === all.length ? [] : next));
+}
+
 /* What a ShuttleXpress button does, by the action the person gave it. */
 function runAction(id) {
   const press = (element) => {
@@ -1835,7 +1895,7 @@ function runAction(id) {
     case 'fish':
     case 'invert':
     case 'habitat':
-      press($('boxKinds').querySelector(`[data-kind="${id}"]`));
+      toggleKind(id);
       break;
     case 'panel': setPanelOpen(!panelOpen); break;
     default: break;
