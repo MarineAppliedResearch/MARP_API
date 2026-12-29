@@ -226,10 +226,12 @@ function pageRow(row, nominal) {
         // The scientific review, so the page can show and change it (#337).
         review_decision: row.review_decision || null,
         flag_reason: row.flag_reason || null,
-        // Who found it, for the panel (#415): a model and its confidence, or null for a person.
+        // Who found it, for the panel (#415): a model and its confidence, or the person.
         machine: Boolean(row.machine),
         confidence: row.confidence == null ? null : Number(row.confidence),
         model_name: row.model_name || null,
+        recorded_by: row.recorded_by || null,
+        session_type: row.session_type || null,
         start_s: Number(row.first_framenum) / rate,
         end_s: Number(row.last_framenum) / rate,
         // No `end` keyframe: still being made, so the page draws its last box forward
@@ -270,6 +272,7 @@ async function unboxedIn(filters, videoSource) {
                 machine: Boolean(row.machine),
                 confidence: row.confidence == null ? null : Number(row.confidence),
                 model_name: row.model_name || null,
+                recorded_by: row.recorded_by || null,
                 start_s: ms / 1000,
                 boxed: false,
             }];
@@ -475,17 +478,20 @@ async function videoKeyframes(body = {}) {
  * @async
  * @param {string} videoSource
  * @param {Object} [transaction]
- * @returns {Promise<Array<Object>>} `{ session_id, project_id, dive, line, type, observations, species_list }`.
+ * @returns {Promise<Array<Object>>} `{ session_id, project_id, dive, line, type, observations, species_list, recorded_by, added_at }`.
  */
 function sessionsInVideo(videoSource, transaction) {
     return db.sequelize.query(
         // The species list its type names, the same expression the Mosaic's rows carry, so a
         // new observation's species is searched where its correction would be.
+        // Who did it and when it was added, for the page's list of sessions to show or hide (#415).
         `SELECT s.session_id, s.project_id, s.dive, s.line, s.type, count(*)::int AS observations,
-                ${mosaicRepository.SPECIES_LIST_CASE} AS species_list
+                ${mosaicRepository.SPECIES_LIST_CASE} AS species_list,
+                COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by, s."createdAt" AS added_at
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
+           LEFT JOIN users u ON u.user_id = s.user_id
           WHERE o.video_source = :videoSource
-          GROUP BY s.session_id ORDER BY s.session_id`,
+          GROUP BY s.session_id, u.user_id ORDER BY s.session_id`,
         { replacements: { videoSource }, type: QueryTypes.SELECT, transaction }
     );
 }

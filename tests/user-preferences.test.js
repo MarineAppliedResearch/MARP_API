@@ -72,6 +72,14 @@ describe('user preferences', () => {
         expect(res.body.value).toBeNull();
     });
 
+    test('forgetting a setting puts it back to never saved, so the default applies', async () => {
+        await alice.agent.put('/api/v2/me/preferences/video.reset').send({ value: { buttons: ['toMap'] } });
+        expect((await alice.agent.delete('/api/v2/me/preferences/video.reset')).status).toBe(204);
+        expect((await alice.agent.get('/api/v2/me/preferences/video.reset')).body.value).toBeNull();
+        // Nothing to forget is not an error.
+        expect((await alice.agent.delete('/api/v2/me/preferences/video.reset')).status).toBe(204);
+    });
+
     test('signed out is refused, and a bad name or missing value is a 400', async () => {
         expect((await request(app).get('/api/v2/me/preferences/video.shuttle')).status).toBe(401);
         expect((await alice.agent.get('/api/v2/me/preferences/Bad%20Name')).status).toBe(400);

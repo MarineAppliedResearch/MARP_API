@@ -34,7 +34,7 @@ import { createHabitatStrip } from './habitat-strip.js';
 import { colourOf, cutChoice, cutterAfter, stripLayout, mergesInto, HABITAT_BOX } from '../model/habitat-timeline.js';
 import { createSidePanel } from './side-panel.js';
 import { createShuttle } from './shuttle-device.js';
-import { annotationRows, isWrite, saveState, foundBy } from '../model/video-panel.js';
+import { annotationRows, isWrite, saveState, infoLines } from '../model/video-panel.js';
 
 /* The video's own lines live in the observation panel (#367), which is out of the document while
    no observation is selected; a lookup by id finds them there too, or Set clock is null. */
@@ -535,6 +535,8 @@ async function show(request) {
     server
   };
   refreshList();
+  // A new video: the last one's details go with it.
+  side.details(null);
   // Which session this is, by the timecode (#372).
   $('sessionNow').textContent = sessionLine(showing.sessions.find((s) => s.session_id === showing.openedSession));
   if (answer.truncated) status(`Only the first ${answer.observations.length} matching observations are drawn.`);
@@ -1209,6 +1211,7 @@ function updatePanel() {
     timeOf: (t) => timeText(clock, t)
   }, {
     close: () => { editor.select(null); returnKeyboard(); },
+    info: fillInfo,
     review: (kind, reason) => recordReview(row, { kind, reason }),
     takeBack: () => recordReview(row, { takeBack: true }),
     seek: (t) => {
@@ -1646,6 +1649,40 @@ function followList(t) {
   side.current(id);
 }
 
+/* An observation's lines, as the Dive map's pop-up gives them, into `element` (#415). Each is
+   asked for once; a second look at one is answered from what was kept. */
+const placedKept = new Map();
+function fillInfo(element, row) {
+  const id = row.observation_id;
+  const draw = (placed) => {
+    // Gone by the time the answer came: the panel was redrawn for another observation.
+    if (Number(element.dataset.id) !== id) return;
+    const { scientific, lines } = infoLines(placed, { ...row, when: timeText(clock, row.start_s) });
+    element.replaceChildren();
+    if (scientific) {
+      const latin = document.createElement('em');
+      latin.className = 'panel-scientific';
+      latin.textContent = scientific;
+      element.append(latin);
+    }
+    for (const line of lines) {
+      const div = document.createElement('div');
+      div.className = line.muted ? 'panel-line muted' : 'panel-line';
+      div.textContent = line.text;
+      element.append(div);
+    }
+  };
+  element.dataset.id = id;
+  if (placedKept.has(id)) { draw(placedKept.get(id)); return; }
+  draw(null);
+  if (!placedKept.has(id)) {
+    MarpApi.placedObservation(id)
+      .then((placed) => { placedKept.set(id, placed); draw(placed); })
+      // Not on a transect with position data: what the video's row knows stays.
+      .catch(() => { placedKept.set(id, null); });
+  }
+}
+
 /* Every observation the list shows: the boxed ones and those with no box, earliest first. */
 function listedNow() {
   if (!showing) return [];
@@ -1667,17 +1704,10 @@ function pickAnnotation(id) {
   } else {
     pendingPick = null;
     if (editor.enabled) editor.select(null);
-    const session = showing.sessions.find((s) => s.session_id === row.session_id);
     side.details({
       name: row.comname || 'Unknown',
       colour: boxColour(row.observation_id, row.comname),
-      facts: [
-        ['Obs ID', `${row.obs_id ?? '?'}  ·  ${row.observation_id}`],
-        ...(session ? [['Session', [session.dive, session.line].filter(Boolean).join(' · ') || String(session.session_id)]] : []),
-        ['Count', String(row.count ?? 1)],
-        ['Found by', foundBy(row)],
-        ['Seen at', timeText(clock, row.start_s)]
-      ],
+      fill: (element) => fillInfo(element, row),
       note: 'No box: recorded at this moment in the video.'
     });
   }
@@ -1783,6 +1813,9 @@ createShuttle({ button: $('shuttleButton'), dialog: $('shuttleDialog') }, {
   load: () => MarpApi.preference('video.shuttle'),
   store: (value) => MarpApi.savePreference('video.shuttle', value)
     .catch((error) => status(`The ShuttleXpress set-up was not saved: ${error.message}`)),
+  reset: () => MarpApi.forgetPreference('video.shuttle')
+    .then(() => status('ShuttleXpress buttons back to the default.'))
+    .catch((error) => status(`The ShuttleXpress buttons were not reset: ${error.message}`)),
   typing: typingIn
 });
 

@@ -127,7 +127,7 @@ describe('the video page\'s observations (#181)', () => {
         expect(byId.get(ids.gpu).end_s).toBeCloseTo(110, 1);
         // Who found it, for the panel (#415): a model's row says so, a person's does not.
         expect(byId.get(ids.gpu)).toMatchObject({ machine: true });
-        expect(byId.get(ids.gui)).toMatchObject({ machine: false, confidence: null, model_name: null });
+        expect(byId.get(ids.gui)).toMatchObject({ machine: false, confidence: null, model_name: null, recorded_by: null, session_type: null });
         expect(response.body.truncated).toBe(false);
         // An observation with no box is listed apart, at its place in the video, never drawn (#415).
         expect(byId.has(ids.unboxed)).toBe(false);

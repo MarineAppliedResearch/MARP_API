@@ -159,7 +159,7 @@ export function createSidePanel(root, host) {
     /**
      * The details of an observation with no box, or null to clear them.
      *
-     * @param {{name: string, colour: string, facts: Array<[string, string]>, note: string}|null} entry
+     * @param {{name: string, colour: string, fill: Function, note: string}|null} entry - `fill(element)` draws its lines.
      */
     details(entry) {
       details.hidden = !entry;
@@ -174,19 +174,13 @@ export function createSidePanel(root, host) {
       name.className = 'panel-name';
       name.textContent = entry.name;
       head.append(swatch, name);
-      const facts = document.createElement('dl');
-      facts.className = 'panel-facts';
-      for (const [term, value] of entry.facts) {
-        const dt = document.createElement('dt');
-        dt.textContent = term;
-        const dd = document.createElement('dd');
-        dd.textContent = value;
-        facts.append(dt, dd);
-      }
+      const info = document.createElement('div');
+      info.className = 'panel-info';
+      if (entry.fill) entry.fill(info);
       const note = document.createElement('p');
       note.className = 'side-note';
       note.textContent = entry.note;
-      details.append(head, facts, note);
+      details.append(head, info, note);
     },
     /** @param {'idle'|'saving'|'saved'|'failed'} state */
     save(state) {

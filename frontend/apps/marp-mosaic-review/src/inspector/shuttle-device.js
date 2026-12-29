@@ -14,7 +14,7 @@
  * driver's echo of it and dropped, so one turn of the wheel never acts twice.
  */
 
-import { CONTOUR_VENDOR, SHUTTLE_ACTIONS, readReport, jogClicks, ringSpeed, pressed, buttonSetup } from '../model/shuttle.js';
+import { CONTOUR_VENDOR, SHUTTLE_ACTIONS, DEFAULT_BUTTONS, readReport, jogClicks, ringSpeed, pressed, buttonSetup } from '../model/shuttle.js';
 
 /* A keystroke this soon after a report is the driver's echo of it. */
 const ECHO_MS = 150;
@@ -29,6 +29,7 @@ const ECHO_MS = 150;
  * @param {Function} host.run - `(actionId)`: do what a button is set to do.
  * @param {Function} host.load - Resolves to the saved set-up's value, or null.
  * @param {Function} host.store - `(value)`: save the set-up.
+ * @param {Function} host.reset - Forget the person's own set-up, so the default applies.
  * @param {Function} host.typing - `(target)`: whether a key is aimed at something being typed into.
  * @returns {Object} `{ connected }`.
  */
@@ -65,6 +66,16 @@ export function createShuttle({ button, dialog }, host) {
     choices.append(label);
     return select;
   });
+  // Back to the default buttons, which everyone has until they choose their own.
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'shuttle-reset';
+  reset.textContent = 'Reset buttons to default';
+  reset.addEventListener('click', () => {
+    setup = [...DEFAULT_BUTTONS];
+    showSetup();
+    host.reset();
+  });
   const note = document.createElement('p');
   note.className = 'shuttle-note';
   note.textContent = 'Jog wheel: a frame per click. Ring: speed either way; let go to pause. Buttons are numbered left to right; press one to see its number below.';
@@ -79,7 +90,7 @@ export function createShuttle({ button, dialog }, host) {
   const top = document.createElement('div');
   top.className = 'shuttle-head';
   top.append(heading, close);
-  dialog.append(top, state, connect, choices, live, note);
+  dialog.append(top, state, connect, choices, reset, live, note);
 
   function showSetup() {
     selects.forEach((select, i) => { select.value = setup[i]; });
@@ -98,6 +109,7 @@ export function createShuttle({ button, dialog }, host) {
     say('The ShuttleXpress needs Chrome or Edge on a computer.', true);
     connect.hidden = true;
     choices.hidden = true;
+    reset.hidden = true;
     return { connected: () => false };
   }
 

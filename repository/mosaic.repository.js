@@ -505,14 +505,16 @@ SELECT o.observation_id, o.species_id, coalesce(sp.comname, o.comname) AS comnam
        ks.first_framenum, ks.last_framenum, ks.has_end, ks.n AS keyframe_rows,
        s.type AS session_type, o.tc, o.etc,
        rc.decision AS review_decision, rc.reason AS flag_reason,
-       -- For the video page's panel (#415): a model's confidence, and which model. Never the
-       -- person who recorded it, which sessions:read guards, not observations:read.
-       o.confidence, o.ml_model_id, mm.name AS model_name
+       -- For the video page's panel (#415): a model's confidence and which model, or the person
+       -- who recorded it -- the observation's own recorder, as the Dive map shows it.
+       o.confidence, o.ml_model_id, mm.name AS model_name,
+       COALESCE(NULLIF(ru.name, ''), ru.username) AS recorded_by
   FROM observations o
   LEFT JOIN sessions s ON s.session_id = o.session_id
   LEFT JOIN projects p ON p.project_id = o.project_id
   LEFT JOIN species sp ON sp.id = o.species_id
   LEFT JOIN ml_models mm ON mm.id = o.ml_model_id
+  LEFT JOIN users ru ON ru.user_id = o.user_id
   LEFT JOIN observation_review_current rc
          ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
   JOIN LATERAL (
@@ -552,12 +554,14 @@ SELECT o.observation_id, o.species_id, coalesce(sp.comname, o.comname) AS comnam
        o."obsID" AS obs_id, o.version, o.count, o.session_id, (o.gpu_job_id IS NOT NULL) AS machine,
        o."mediaPosition" AS media_position, s.type AS session_type,
        rc.decision AS review_decision, rc.reason AS flag_reason,
-       o.confidence, o.ml_model_id, mm.name AS model_name
+       o.confidence, o.ml_model_id, mm.name AS model_name,
+       COALESCE(NULLIF(ru.name, ''), ru.username) AS recorded_by
   FROM observations o
   LEFT JOIN sessions s ON s.session_id = o.session_id
   LEFT JOIN projects p ON p.project_id = o.project_id
   LEFT JOIN species sp ON sp.id = o.species_id
   LEFT JOIN ml_models mm ON mm.id = o.ml_model_id
+  LEFT JOIN users ru ON ru.user_id = o.user_id
   LEFT JOIN observation_review_current rc
          ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
  WHERE o.video_source = ${video}

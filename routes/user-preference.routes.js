@@ -1,5 +1,5 @@
 /**
- * A signed-in person's own settings (#415): read one by name, or replace it.
+ * A signed-in person's own settings (#415): read one by name, replace it, or forget it.
  *
  * Only ever the caller's own -- there is no user id in the path, so one person can never
  * read or change another's. A service token has no person behind it, so it is refused.
@@ -122,6 +122,31 @@ function registerUserPreferenceRoutes(app) {
                     { type: db.Sequelize.QueryTypes.SELECT, replacements: { userId, name, json } },
                 );
                 res.json({ name, value: row.value, updated_at: row.updated_at });
+            }),
+        ],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'delete',
+        path: '/api/v2/me/preferences/:name',
+        summary: 'Forget one of your own settings, back to the default',
+        description: 'Afterwards the setting reads as never saved, so the page\'s own default applies -- and goes on applying if that default changes. Requires a signed-in person.',
+        tags: [TAG],
+        parameters: [nameParam],
+        responses: {
+            204: { description: 'Forgotten, or there was nothing to forget.' },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            401: { $ref: '#/components/responses/UnauthorizedError' },
+            403: { $ref: '#/components/responses/ForbiddenError' },
+        },
+        handler: [
+            requireAuthenticated(),
+            asyncHandler(async (req, res) => {
+                const userId = personOf(req);
+                const name = nameOf(req);
+                await db.sequelize.query('DELETE FROM user_preferences WHERE user_id = :userId AND name = :name',
+                    { replacements: { userId, name } });
+                res.status(204).end();
             }),
         ],
     });

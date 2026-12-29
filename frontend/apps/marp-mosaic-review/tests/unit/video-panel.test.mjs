@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { annotationRows, foundBy, isWrite, saveState } from '../../src/model/video-panel.js';
+import { annotationRows, foundBy, isWrite, saveState, infoLines } from '../../src/model/video-panel.js';
 import { readReport, jogClicks, ringSpeed, pressed, buttonSetup, DEFAULT_BUTTONS } from '../../src/model/shuttle.js';
 
 test('the list is the video\'s annotations, earliest first, without the habitat stretches', () => {
@@ -19,10 +19,12 @@ test('the list is the video\'s annotations, earliest first, without the habitat 
   assert.deepEqual(annotationRows(rows, { isHabitat: () => false, shown: (id) => id !== 1 }).map((r) => r.observation_id), [9, 2, 3]);
 });
 
-test('who found it: the model and how sure, or a person, never a name', () => {
+test('who found it: the model and how sure, or the person by name', () => {
   assert.equal(foundBy({ machine: true, model_name: 'rockfish-v3', confidence: 0.873 }), 'Model rockfish-v3 · 87% sure');
   assert.equal(foundBy({ machine: true, model_name: null, confidence: null }), 'A model');
-  assert.equal(foundBy({ machine: false }), 'A person');
+  assert.equal(foundBy({ machine: false, recorded_by: 'Aris Ownsbey' }), 'Aris Ownsbey');
+  // The record names nobody.
+  assert.equal(foundBy({ machine: false, recorded_by: null }), 'A person');
 });
 
 test('a write is anything but a read, and the Mosaic\'s POSTed queries are reads', () => {
@@ -78,4 +80,21 @@ test('a saved set-up is made whole with the defaults, and an unknown action is i
 
 test('the default buttons: previous, slower, play or pause, faster, next', () => {
   assert.deepEqual(DEFAULT_BUTTONS, ['previous', 'slower', 'playPause', 'faster', 'next']);
+});
+
+test('an observation\'s lines read as the Dive map\'s pop-up', () => {
+  const placed = {
+    observationId: 4418723, scientific: 'Cucumaria miniata', sessionType: 'Invert', count: 1, transect: '900',
+    observedUtc: '2021-06-24T20:04:55.000Z', depth: 44.7, altitude: 1, recordedBy: 'Paul Lauermann', modelName: null
+  };
+  const info = infoLines(placed, { observation_id: 4418723 });
+  assert.equal(info.scientific, 'Cucumaria miniata');
+  assert.deepEqual(info.lines.map((l) => l.text), [
+    'Invert · count 1 · transect 900',
+    '2021-06-24 20:04:55 UTC · depth 44.7 m · altitude 1.00 m',
+    'recorded by Paul Lauermann',
+    'observation 4418723'
+  ]);
+  // A model's find says the model; not on a transect, it says what the video's row knows.
+  assert.equal(infoLines(null, { observation_id: 9, session_type: 'Fish', count: 2, machine: true, model_name: 'rf', confidence: 0.5 }).lines[1].text, 'Model rf · 50% sure');
 });

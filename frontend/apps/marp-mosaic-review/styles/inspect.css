@@ -1124,6 +1124,23 @@ body.panel-open .side-panel {
   gap: 8px;
 }
 
+.shuttle-reset {
+  justify-self: start;
+  padding: 4px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.shuttle-reset:hover {
+  border-color: var(--cyan-400, #22d3ee);
+  color: #fff;
+}
+
 .shuttle-buttons select {
   min-width: 0;
   color-scheme: dark;
@@ -1321,4 +1338,20 @@ body.panel-open .side-panel {
   width: 100vw;
   height: 100vh;
   background: var(--navy-1000);
+}
+
+/* The Dive map's lines for an observation (#415): its Latin name, what and where, who found it. */
+.panel-info {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.panel-info .panel-scientific {
+  color: var(--text);
+}
+
+.panel-info .panel-line.muted {
+  color: var(--muted);
 }
