@@ -18,6 +18,7 @@ const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
     realSec, DayRollover, ontoDive, span, isTransitLabel,
+    lineHaves,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -292,5 +293,29 @@ describe('the Stingray survey (persecond)', () => {
         const r = { osd_datetime: '', filename_datetime: '2026-11-10 09:57:50' };
         expect(pictureTime(r, null).toISOString()).toBe('2026-11-10T09:57:50.000Z');
         expect(pictureTime({ osd_datetime: '', filename_datetime: '' }, null)).toBeNull();
+    });
+});
+
+describe('the MPA survey database, against what MARP already has (#393)', () => {
+    // MARP's seconds are Unix seconds, as `extract(epoch ...)` gives them.
+    const E = 946684800;
+    const at = (sec) => new Date((sec + E) * 1000);
+    // MARP holds Fish on dive 16 line S4, and on line R1 at second 1000 (an Access copy's label).
+    const has = lineHaves([
+        { type: 'Fish', dive: '16', line: 'S4', at: E + 900 },
+        { type: 'Fish', dive: '16', line: 'R1', at: E + 1000 },
+        { type: 'Invert', dive: '16', line: 'S4', at: null },
+    ]);
+    test('a line MARP has of that kind adds nothing, whatever the second', () => {
+        expect(has('Fish', { dive: '16', line: 'S4', observedAt: at(5000) })).toBe(true);
+        expect(has('Invert', { dive: '16', line: 'S4', observedAt: null })).toBe(true);
+    });
+    test('a line MARP labelled differently is found by the dive and the time', () => {
+        expect(has('Fish', { dive: '16', line: 'X9', observedAt: at(1020) })).toBe(true);
+    });
+    test('a line MARP has nothing of, of that kind, is added', () => {
+        expect(has('Fish', { dive: '16', line: 'X9', observedAt: at(2000) })).toBe(false);
+        expect(has('Habitat', { dive: '16', line: 'S4', observedAt: at(900) })).toBe(false);
+        expect(has('Fish', { dive: '17', line: 'S4', observedAt: at(900) })).toBe(false);
     });
 });

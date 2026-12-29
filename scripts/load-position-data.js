@@ -1728,16 +1728,49 @@ async function loadArchive(t, dir, entry, source, lookup, aliases) {
 // ----------------------------------------------------------------------------- the MPA survey database
 
 /**
+ * Whether MARP already has a source row's line (`loadMpaDb`): from the records MARP holds, as
+ * `{ type, dive, line, at }` with `at` in UTC seconds, a test of a row `{ dive, line, observedAt }`
+ * of a kind -- true when MARP has that kind on that line, or on that dive within 30 seconds.
+ *
+ * @param {Array<Object>} rows
+ * @returns {function(string, Object): boolean}
+ */
+function lineHaves(rows) {
+    const NEAR_S = 30;
+    const haveLines = new Set();
+    const haveSeconds = new Map();   // "type|dive" -> sorted seconds MARP has
+    for (const o of rows) {
+        haveLines.add(`${o.type}|${o.dive}|${o.line}`);
+        if (o.at == null) continue;
+        const k = `${o.type}|${o.dive}`;
+        if (!haveSeconds.has(k)) haveSeconds.set(k, []);
+        haveSeconds.get(k).push(Number(o.at));
+    }
+    for (const list of haveSeconds.values()) list.sort((a, b) => a - b);
+    const near = (list, at) => {
+        let lo = 0, hi = list.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] < at - NEAR_S) lo = mid + 1; else hi = mid; }
+        return lo < list.length && list[lo] <= at + NEAR_S;
+    };
+    return (type, o) => {
+        if (haveLines.has(`${type}|${o.dive}|${o.line}`)) return true;
+        const at = o.observedAt ? Math.floor(o.observedAt.getTime() / 1000) : null;
+        const list = haveSeconds.get(`${type}|${o.dive}`);
+        return Boolean(at !== null && list && near(list, at));
+    };
+}
+
+/**
  * The biologists' processed MPA survey database (PostgreSQL `mpa_database`), one project per
  * export folder (`scripts/export-mpa-database.js`). Positions per second from `rovanalysis`, with
  * the lines and their stops, pulls and offs worked out from it; fish (`fish1sec`), invertebrates
  * (`invert1sec`) and habitat stretches (`habitat`) as observations. Invertebrate patches
  * (`invertseg_1sec`) are not loaded: they were not asked for (2026-12-28). Time is `Sec`, UTC seconds since 2000, as in the CAMPA files.
  *
- * **What MARP already has is kept** (decided 2026-12-28): a dive, a line or a second MARP has is
- * left as it is, and an observation is added only when MARP has none of the same kind on the same
- * dive and line, at the same second, of the same species or substrate. So a project the Access
- * archives already loaded gains only what they lacked.
+ * **What MARP already has is kept** (decided 2026-12-28): a dive or line MARP has is left as it is,
+ * and fish, inverts or habitat are added only on a line where MARP has none of that kind (nor any on
+ * the dive within 30 seconds). So a project the Access archives already loaded gains only the lines
+ * they lacked, and no fish is counted twice where the two keep one count in different rows.
  *
  * `entry.project` is the MARP project; the folder holds only that project's rows.
  */
@@ -1816,29 +1849,16 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
         await writer.flush();
     }
 
-    // What MARP already has, by kind, dive and second: a source row matching one by code or name within a
-    // second is not added. Not by line: an Access copy sometimes splits a line the database keeps whole
-    // (NCMPA 2014's dive 16 is R1 and S4 in one, S4 in the other).
-    const have = new Map();
-    for (const o of await q(t,
-        `SELECT s.type, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial, o.comname
+    /* What MARP already has, by line: a source row is added only where MARP has nothing of its kind
+       (fish, invert, habitat) on that line, nor on that dive within 30 seconds of it -- which catches a
+       line an Access copy labelled differently (NCMPA 2014's dive 16 is R1 and S4 there, S4 here).
+       Not row by row: where both have a species on a line their totals agree, but the database spreads
+       a count over many one-second rows where MARP holds one, so a row-by-row match added the same fish
+       again (CIAP 2014B: 38,601 rows against 10,564, 338,375 fish against 403,120; 2026-12-28). */
+    const alreadyHave = lineHaves(await q(t,
+        `SELECT s.type, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
-          WHERE o.project_id = :project AND o.ml_model_id IS NULL AND o.observed_at IS NOT NULL`, { project })) {
-        const k = `${o.type}|${o.dive}|${o.at}`;
-        if (!have.has(k)) have.set(k, []);
-        have.get(k).push({ code: o.taxserial, name: loose(o.comname || '') });
-    }
-    const alreadyHave = (type, o) => {
-        const at = o.observedAt ? Math.floor(o.observedAt.getTime() / 1000) : null;
-        if (at === null) return false;
-        const same = (h) => (o.taxserial !== null && o.taxserial !== undefined && h.code === o.taxserial) || (o.comname && h.name === loose(o.comname));
-        for (const t of [at, at - 1, at + 1]) {   // the same second first
-            const list = have.get(`${type}|${o.dive}|${t}`);
-            const i = list ? list.findIndex(same) : -1;
-            if (i >= 0) { list.splice(i, 1); return true; }   // each record MARP has stands for one source row
-        }
-        return false;
-    };
+          WHERE o.project_id = :project AND o.ml_model_id IS NULL`, { project }));
 
     if (!await observationsBlocked(t, source)) {
         const obs = new ObservationImporter(t, imp, aliases);
@@ -1857,7 +1877,7 @@ async function loadMpaDb(t, dir, entry, source, lookup, aliases) {
             for await (const r of readCsv(f)) {
                 const o = { ...spec.row(r), table: spec.csv, sourceId: r.id, raw: r, type: spec.type, project, dive: text(r.dive), line: text(r.line),
                     processor: r.processor, tc: utcClock(fromSec(r.sec)), observedAt: fromSec(r.sec), note: text(r.note) };
-                if (alreadyHave(spec.type, o)) { report.add(`${spec.type} rows MARP already has`); continue; }
+                if (alreadyHave(spec.type, o)) { report.add(`${spec.type} rows on a line MARP already has`); continue; }
                 await obs.add(o);
             }
         }
@@ -2515,6 +2535,6 @@ if (require.main === module) {
 
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf, lineHaves,
     realSec, DayRollover, span, ontoDive, isTransitLabel, diveNumberOf, pictureTime, perSecondPosition,
 };
