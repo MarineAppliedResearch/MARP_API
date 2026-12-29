@@ -19,6 +19,7 @@ const {
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
     realSec, DayRollover, ontoDive, span, isTransitLabel,
     lineHaves,
+    takeSize,
     rowHaves,
 } = require('../scripts/load-position-data');
 
@@ -337,5 +338,21 @@ describe('the unlabelled rows, matched record by record (#393)', () => {
         expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Bat star' })).toBe(false);
         expect(has('Invert', { dive: '19', line: '250', observedAt: at(1300), comname: 'Leather star' })).toBe(false);
         expect(has('Habitat', { dive: '19', line: '250', observedAt: at(1000), comname: 'Leather star' })).toBe(false);
+    });
+});
+
+describe('stereo sizes and the fish they measure', () => {
+    test('two fish of a species at one second get one size each, not both on the first', () => {
+        const a = { id: 1, count: 1, sizes: 0 }, b = { id: 2, count: 1, sizes: 0 };
+        expect([takeSize([a, b]).id, takeSize([a, b]).id]).toEqual([1, 2]);
+    });
+    test('a count of three takes three sizes before the next fish takes any', () => {
+        const a = { id: 1, count: 3, sizes: 0 }, b = { id: 2, count: 1, sizes: 0 };
+        expect([1, 2, 3, 4].map(() => takeSize([a, b]).id)).toEqual([1, 1, 1, 2]);
+    });
+    test('more sizes than fish: the first match takes the extra; no match, no fish', () => {
+        const a = { id: 1, count: 1, sizes: 1 }, b = { id: 2, count: 1, sizes: 1 };
+        expect(takeSize([a, b]).id).toBe(1);
+        expect(takeSize([])).toBeUndefined();
     });
 });

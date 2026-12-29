@@ -204,6 +204,25 @@ describe('a site or a project opened on the Dive map', () => {
         } finally {
             await q('UPDATE observations SET note = NULL WHERE observation_id = :id', { id: o.observationId });
         }
+
+        // Stereo lengths: two on the record, and one a second later that matches no recorded fish.
+        const [x] = await q('SELECT project_id FROM dives WHERE id = :d', { d: transects[0].diveId });
+        const t = new Date(o.observedUtc).getTime();
+        const sized = await q(`INSERT INTO stereo_sizes (project_id, observation_id, transect_id, observed_at, comname, length_cm, processor)
+                               VALUES (:p, :o, :x, :t, 'sized fish', 31, 'a processor'), (:p, :o, :x, :t, 'sized fish', 27, 'a processor'),
+                                      (:p, NULL, :x, :later, 'unmatched fish', 44, 'a processor') RETURNING id`,
+            { p: x.project_id, o: o.observationId, x: o.transectId, t: new Date(t).toISOString(), later: new Date(t + 1000).toISOString() });
+        try {
+            const again = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/seconds`)).body.rows;
+            expect(again.find((r) => r.second === row.second).records.find((r) => r.id === o.observationId).sizes)
+                .toEqual([{ cm: 31, by: 'a processor' }, { cm: 27, by: 'a processor' }]);
+            expect(again.find((r) => r.second === row.second + 1).stereoOnly).toEqual([{ name: 'unmatched fish', cm: 44, by: 'a processor' }]);
+            // The map's pop-up gets them from the dive's observations.
+            const obs = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/observations`)).body;
+            expect(obs.find((r) => r.observationId === o.observationId).sizes.map((z) => Number(z.cm))).toEqual([31, 27]);
+        } finally {
+            await q('DELETE FROM stereo_sizes WHERE id IN (:ids)', { ids: sized.map((z) => z.id) });
+        }
     });
 
     test('observations come from the transects in the box, and only those placed inside it', async () => {

@@ -1981,28 +1981,56 @@ async function fillMpaClocks(t, imp, habitatFile) {
  * linked to the fish observation it measures when one matches -- the same dive, the same second
  * (or one either side) and the same species, whatever line the copies file it under. A row already loaded (same import and source row) is skipped.
  */
+/**
+ * Which of the matching fish a stereo size measures (`loadStereoSizes`), and counts it against
+ * that fish: one size per fish counted, so two fish of a species at one second share the sizes
+ * rather than the first taking them all. Only when every match is full does one take another.
+ *
+ * @param {Array<{count: number, sizes: number}>} matches - In order of preference.
+ * @returns {Object|undefined} The fish, with its `sizes` raised by one; undefined for no match.
+ */
+function takeSize(matches) {
+    const hit = matches.find((f) => f.sizes < f.count) || matches[0];
+    if (hit) hit.sizes += 1;
+    return hit;
+}
+
 async function loadStereoSizes(t, file, project, imp, obs, transects) {
     if (!file) return;
-    const fish = new Map();   // "dive|second" -> [{ id, code, name }]
+    const fish = new Map();   // "dive|second" -> [{ id, code, name, count, sizes }]
     for (const o of await q(t,
-        `SELECT o.observation_id AS id, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial AS code, o.comname AS name
+        `SELECT o.observation_id AS id, s.dive, s.line, floor(extract(epoch FROM o.observed_at))::bigint AS at, o.taxserial AS code, o.comname AS name,
+                o.count
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
-          WHERE o.project_id = :project AND s.type = 'Fish' AND o.observed_at IS NOT NULL`, { project })) {
+          WHERE o.project_id = :project AND s.type = 'Fish' AND o.observed_at IS NOT NULL ORDER BY o.observation_id`, { project })) {
         const k = `${o.dive}|${o.at}`;
         if (!fish.has(k)) fish.set(k, []);
-        fish.get(k).push({ id: o.id, code: o.code, name: loose(o.name || '') });
+        fish.get(k).push({ id: o.id, code: o.code, name: loose(o.name || ''), count: Math.max(1, Math.round(Number(o.count) || 1)), sizes: 0 });
     }
-    const done = new Set((await q(t, 'SELECT source_id FROM stereo_sizes WHERE import_id = :imp', { imp })).map((r) => r.source_id));
+    // Sizes already loaded: a re-run links them again by the same rule, correcting earlier links.
+    const done = new Map((await q(t, 'SELECT id, source_id, observation_id FROM stereo_sizes WHERE import_id = :imp', { imp }))
+        .map((r) => [r.source_id, r]));
+    const seen = new Set();
     for await (const r of readCsv(file)) {
         report.add('stereo sizes read');
         const sourceId = text(r.id);
-        if (done.has(sourceId)) { report.add('stereo sizes already present'); continue; }
-        done.add(sourceId);
+        if (seen.has(sourceId)) continue;
+        seen.add(sourceId);
         const dive = text(r.dive), line = text(r.line), at = fromSec(r.sec), code = num(r.taxserial), name = text(r.commonname);
         const species = obs.match('Fish', code, name);
         const sec = at ? Math.floor(at.getTime() / 1000) : null;
-        const here = sec === null ? null : [sec, sec - 1, sec + 1].flatMap((x) => fish.get(`${dive}|${x}`) || []);
-        const hit = here?.find((f) => (species && f.code === species.taxserial) || (code !== null && f.code === code) || (name && f.name === loose(name)));
+        const here = sec === null ? [] : [sec, sec - 1, sec + 1].flatMap((x) => fish.get(`${dive}|${x}`) || []);
+        const same = here.filter((f) => (species && f.code === species.taxserial) || (code !== null && f.code === code) || (name && f.name === loose(name)));
+        const hit = takeSize(same);
+        const had = done.get(sourceId);
+        if (had) {
+            report.add('stereo sizes already present');
+            if ((had.observation_id ?? null) !== (hit?.id ?? null)) {
+                await q(t, 'UPDATE stereo_sizes SET observation_id = :obs WHERE id = :id', { obs: hit?.id ?? null, id: had.id });
+                report.add('stereo sizes relinked');
+            }
+            continue;
+        }
         report.add(hit ? 'stereo sizes matched to a fish observation' : 'stereo sizes with no matching fish observation');
         const length = num(r.stereosize);
         const extra = {};
@@ -2581,6 +2609,6 @@ if (require.main === module) {
 
 module.exports = {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
-    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf, lineHaves, rowHaves,
+    timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf, lineHaves, rowHaves, takeSize,
     realSec, DayRollover, span, ontoDive, isTransitLabel, diveNumberOf, pictureTime, perSecondPosition,
 };

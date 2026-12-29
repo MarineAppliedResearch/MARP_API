@@ -348,7 +348,8 @@ const secondOf = (t) => Math.floor(new Date(t).getTime() / 1000) - EPOCH_2000_S;
 
 /**
  * Every second of a dive with a position, for the Dive map's data table: where the ROV was, the
- * transect it was on, the habitat ranges covering it, and the fish and inverts recorded at that second.
+ * transect it was on, the habitat ranges covering it, and the fish and inverts recorded at that second,
+ * with their stereo lengths -- and the stereo lengths at that second that match no recorded fish.
  *
  * @param {number} diveId
  * @returns {Promise<Object|null>} `{ dive, project, rows }`, or null for an unknown dive.
@@ -357,13 +358,24 @@ async function diveSeconds(diveId) {
     const [dive] = await select(`SELECT d.id, d.dive_number AS dive, p.name AS project FROM dives d
                                    JOIN projects p ON p.project_id = d.project_id WHERE d.id = :diveId`, { diveId });
     if (!dive) return null;
-    const [samples, transects, observations] = await Promise.all([
+    const [samples, transects, observations, unmatched] = await Promise.all([
         select(`SELECT recorded_at AS t, latitude AS lat, longitude AS lon, depth_m AS depth, altitude_m AS altitude, temperature
                   FROM position_samples WHERE dive_id = :diveId ORDER BY recorded_at`, { diveId }),
         select(`SELECT label, kind, start_utc AS "startUtc", end_utc AS "endUtc" FROM transects
                  WHERE dive_id = :diveId AND start_utc IS NOT NULL AND end_utc IS NOT NULL ORDER BY kind = 'line', start_utc`, { diveId }),
         diveObservations(diveId),
+        // Stereo lengths that match no counted fish: still a fish measured at that second.
+        select(`SELECT ss.observed_at AS t, ss.comname AS name, ss.length_cm AS cm, ss.processor AS by
+                  FROM stereo_sizes ss JOIN transects x ON x.id = ss.transect_id
+                 WHERE x.dive_id = :diveId AND ss.observation_id IS NULL AND ss.length_cm IS NOT NULL AND ss.observed_at IS NOT NULL
+                 ORDER BY ss.observed_at, ss.id`, { diveId }),
     ]);
+    const stereoOnly = new Map();
+    for (const u of unmatched) {
+        const s = secondOf(u.t);
+        if (!stereoOnly.has(s)) stereoOnly.set(s, []);
+        stereoOnly.get(s).push({ name: u.name, cm: Number(u.cm), by: u.by });
+    }
     // What was recorded, by second: "Fish: Painted Greenling ×1". A habitat range is not a moment:
     // it goes in the habitat column, on every second it covers.
     const recorded = new Map();
@@ -383,7 +395,8 @@ async function diveSeconds(diveId) {
         }
         const s = secondOf(o.observedUtc);
         if (!recorded.has(s)) recorded.set(s, []);
-        recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count, note: o.note || null });
+        recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count, note: o.note || null,
+            sizes: (o.sizes || []).map((z) => ({ cm: Number(z.cm), by: z.by })) });
     }
     // A transect before the longer line it sits inside, so a second names the narrower one.
     const spans = transects.map((x) => ({ label: x.label, from: secondOf(x.startUtc), to: secondOf(x.endUtc) }));
@@ -394,6 +407,7 @@ async function diveSeconds(diveId) {
             const habitat = [...new Set(ranges.filter((h) => second >= h.from && second <= h.to).map((h) => h.name))];
             return { second, lat: p.lat, lon: p.lon, depth: p.depth, altitude: p.altitude, temperature: p.temperature,
                 line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, habitat, records: recorded.get(second) || [],
+                stereoOnly: stereoOnly.get(second) || [],
                 notes: [...(recorded.get(second) || []).filter((r) => r.note).map((r) => `${r.name || r.type}: ${r.note}`), ...(habitatNotes.get(second) || [])] };
         }),
     };
@@ -442,7 +456,10 @@ function placedSql(where, { box = false, filter = null } = {}) {
                obs.ml_model_id AS "modelId", m.name AS "modelName", obs.confidence,
                obs.user_id AS "userId", COALESCE(NULLIF(u.name, ''), u.username) AS "recordedBy",
                p.latitude AS lat, p.longitude AS lon, p.depth_m AS depth, p.altitude_m AS altitude,
-               e.latitude AS "endLat", e.longitude AS "endLon", e.depth_m AS "endDepth"
+               e.latitude AS "endLat", e.longitude AS "endLon", e.depth_m AS "endDepth",
+               -- Its stereo lengths: a count of several fish can have several, and most records none.
+               (SELECT json_agg(json_build_object('cm', ss.length_cm, 'by', ss.processor) ORDER BY ss.id)
+                  FROM stereo_sizes ss WHERE ss.observation_id = obs.observation_id AND ss.length_cm IS NOT NULL) AS sizes
           FROM obs
           LEFT JOIN ml_models m ON m.id = obs.ml_model_id
           LEFT JOIN users u ON u.user_id = obs.user_id

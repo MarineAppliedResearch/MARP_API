@@ -52,6 +52,7 @@
         <label class="follow" title="When on, the table scrolls to keep the row the video is on in view"><input type="checkbox" id="follow" checked> Follow the video</label>
         <label class="follow" title="Only the seconds where something was recorded"><input type="checkbox" id="onlyRecords"> Only seconds with records</label>
         <label class="follow" title="Only the seconds with a note on a record"><input type="checkbox" id="onlyNotes"> Only seconds with notes</label>
+        <label class="follow" title="Only the seconds with a fish measured from the stereo cameras"><input type="checkbox" id="onlySized"> Only seconds with sizes</label>
         <span class="muted"><b>View</b> sends the map and the video to that second.</span>
       </div>
     </div>
@@ -109,6 +110,10 @@
         { title: 'Habitat', field: 'habitatText', width: 140, headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true }, tooltip: true },
         { title: 'Recorded at this second', field: 'recordedText', minWidth: 260, headerFilter: 'input', tooltip: true,
           formatter: (c) => c.getRow().getData().records.map((r) => `<span class="rec-${esc(String(r.type || '').toLowerCase().replace(/[^a-z]/g, ''))}">${esc(r.name || '—')}${r.count > 1 ? ' ×' + esc(r.count) : ''}</span>`).join(' · ') },
+        { title: 'Stereo size (cm)', field: 'sizeText', minWidth: 170, headerFilter: 'input', tooltip: true,
+          formatter: (c) => { const d = c.getRow().getData();
+            return [...d.records.filter((r) => r.sizes?.length).map((r) => `<strong>${r.sizes.map((z) => esc(z.cm)).join(', ')}</strong> ${esc(r.name || '—')}`),
+              ...d.stereoOnly.map((z) => `<span class="muted" title="Measured from the stereo cameras; no recorded fish matches it"><strong>${esc(z.cm)}</strong> ${esc(z.name || '—')} (stereo only)</span>`)].join(' · '); } },
         { title: 'Notes', field: 'notesText', minWidth: 180, headerFilter: 'input', tooltip: true, formatter: 'plaintext' },
         { title: 'Depth (m)', field: 'depth', hozAlign: 'right', sorter: 'number', width: 100, formatter: fixed(1) },
         { title: 'Altitude (m)', field: 'altitude', hozAlign: 'right', sorter: 'number', width: 110, formatter: fixed(2) },
@@ -130,7 +135,10 @@
     if (r.status === 401) throw new Error('Sign in first, in the dashboard.');
     if (!r.ok) throw new Error(body?.error?.message || `The server answered ${r.status}.`);
     rows = body.rows.map((x) => ({ ...x, at: clock(x.second), line: x.line || '', habitatText: (x.habitat || []).join(' / '), notesText: (x.notes || []).join(' · '),
-      recordedText: x.records.map((rec) => `${rec.type}: ${rec.name}`).join('; ') }));
+      recordedText: x.records.map((rec) => `${rec.type}: ${rec.name}`).join('; '), stereoOnly: x.stereoOnly || [],
+      // Searchable text for the size column: "Lingcod 52; Blue/Deacon Rockfish 21".
+      sizeText: [...x.records.filter((rec) => rec.sizes?.length).map((rec) => `${rec.name} ${rec.sizes.map((z) => z.cm).join(', ')}`),
+        ...(x.stereoOnly || []).map((z) => `${z.name} ${z.cm} stereo only`)].join('; ') }));
     document.title = `MARP Dive table · dive ${body.dive}`;
     $('pageTitle').textContent = `Seconds of dive ${body.dive}`;
     const withRecords = rows.filter((x) => x.records.length).length;
@@ -138,14 +146,15 @@
     build();
   }
 
-  // The two filters together: records, notes, both or neither.
+  // The filters together: records, notes, sizes, any mix or none.
   const refilter = () => {
-    const records = $('onlyRecords').checked, notes = $('onlyNotes').checked;
-    if (!records && !notes) { table.clearFilter(); return; }
-    table.setFilter((d) => (!records || d.records.length > 0) && (!notes || d.notes.length > 0));
+    const records = $('onlyRecords').checked, notes = $('onlyNotes').checked, sized = $('onlySized').checked;
+    if (!records && !notes && !sized) { table.clearFilter(); return; }
+    table.setFilter((d) => (!records || d.records.length > 0) && (!notes || d.notes.length > 0) && (!sized || d.sizeText !== ''));
   };
   $('onlyRecords').onchange = refilter;
   $('onlyNotes').onchange = refilter;
+  $('onlySized').onchange = refilter;
   channel.onmessage = (e) => {
     const m = e.data; if (!m || m.from === me || m.diveId !== diveId) return;
     if (m.type === 'playhead') {

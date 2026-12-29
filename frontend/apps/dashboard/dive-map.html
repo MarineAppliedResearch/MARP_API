@@ -826,10 +826,19 @@
       return `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
           + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
+          + sizeLine(o)
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
           + `<div class="mt-1"><a href="${diveVideoUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null, o.observationId)}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
           + thumbnail(o);
+    }
+    /* Its stereo lengths, when it was sized: one per fish measured, so a count of three can have three. */
+    function sizeLine(o) {
+      const sizes = o.sizes || [];
+      if (!sizes.length) return '';
+      const by = [...new Set(sizes.map((z) => z.by).filter(Boolean))];
+      return `<div><i class="bi bi-arrows"></i> stereo ${sizes.length > 1 ? 'sizes' : 'size'} <strong>${sizes.map((z) => esc(Number(z.cm))).join(', ')} cm</strong>`
+        + `${by.length ? ` <span class="muted">· measured by ${by.map(esc).join(', ')}</span>` : ''}</div>`;
     }
     /* Every fish and invert at the same second of the same dive, the clicked one first: an invert is
        drawn over a fish, so without this the one underneath could not be reached. */
