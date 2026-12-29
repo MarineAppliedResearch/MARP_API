@@ -1558,7 +1558,9 @@ function setPanelOpen(open, { remember = true } = {}) {
    picture, as they always have, when it is folded away or the player is fullscreen. */
 function dockPanel() {
   const panel = $('obsPanel');
-  const docked = panelOpen && !document.fullscreenElement;
+  // Fullscreen is the whole layout, panel included; anything else fullscreen leaves it behind.
+  const full = document.fullscreenElement;
+  const docked = panelOpen && (!full || full.contains($('sidePanel')));
   if (docked && panel.parentElement !== side.selectedSlot) {
     side.selectedSlot.append(panel);
     panel.classList.add('docked');
@@ -1578,6 +1580,17 @@ function placeVideoInfo() {
 }
 
 $('panelToggle').addEventListener('click', () => { setPanelOpen(!panelOpen); returnKeyboard(); });
+
+/* The player's fullscreen button takes the side panel with it (#415): the menu button stayed in
+   the controls, but the panel it opens was left outside the fullscreen player, so it did
+   nothing. The whole layout goes fullscreen instead, and the panel folds and opens as it does
+   in the window. */
+{
+  const layout = document.querySelector('.inspect-layout');
+  if (layout && typeof player.toggleFullscreen === 'function') {
+    player.toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : layout.requestFullscreen());
+  }
+}
 window.addEventListener('orientationchange', () => setPanelOpen(sideways() ? false : panelOpen, { remember: false }));
 
 /* The list and the timeline's markers, from what the page is showing, once per frame at most. */
