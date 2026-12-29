@@ -239,11 +239,11 @@
       </div>
 
       <div class="form-check mt-2" title="Only records whose video is linked, so they can be watched">
-        <input class="form-check-input" type="checkbox" id="queryVideo">
+        <input class="form-check-input" type="checkbox" id="queryVideo" autocomplete="off">
         <label class="form-check-label small" for="queryVideo"><i class="bi bi-camera-video"></i> Only records with video</label>
       </div>
       <div class="form-check" title="Only records with a length measured from the stereo cameras">
-        <input class="form-check-input" type="checkbox" id="querySized">
+        <input class="form-check-input" type="checkbox" id="querySized" autocomplete="off">
         <label class="form-check-label small" for="querySized"><i class="bi bi-arrows"></i> Only records with a stereo size</label>
       </div>
 
@@ -1590,6 +1590,9 @@
       const b = e.target.closest('[data-unchoose]');
       if (b) { chosenSpecies.delete(b.dataset.unchoose); renderChosenSpecies(); }
     });
+    // Both start unticked: a browser would otherwise restore them as they were before a reload.
+    $('querySized').checked = false;
+    $('queryVideo').checked = false;
     $('queryPanel').addEventListener('change', updateQueryCount);
     $('queryPanel').addEventListener('input', (e) => { if (e.target.id !== 'speciesSearch') updateQueryCount(); });
     $('queryRun').addEventListener('click', () => runQuery());
