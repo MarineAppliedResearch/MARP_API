@@ -309,6 +309,24 @@ describe("the Dive map's query", () => {
         expect(fish.body.map((o) => o.comname)).toEqual(['late fish A']);
     });
 
+    test('only records with a stereo size, when asked', async () => {
+        const [late] = await q(`SELECT o.observation_id AS id, o.project_id AS p FROM observations o JOIN sessions s ON s.session_id = o.session_id
+                                 JOIN transects x ON x.id = s.transect_id JOIN dives d ON d.id = x.dive_id
+                                WHERE o.comname = 'late fish A' AND d.project_id IN (:ids)`, { ids: [a, b] });
+        const [z] = await q(`INSERT INTO stereo_sizes (project_id, observation_id, comname, length_cm) VALUES (:p, :id, 'late fish A', 40) RETURNING id`,
+            { p: late.p, id: late.id });
+        try {
+            expect((await track('sized=1')).body.transects.map((t) => [label(t), t.hits])).toEqual([['A T1', 1]]);
+            const bbox = '-120.001,33.9995,-119.999,34.0060';
+            const obs = await global.api.get(`/api/v2/position/transects/observations?project=${a},${b}&bbox=${bbox}&sized=1`);
+            expect(obs.body.map((o) => o.comname)).toEqual(['late fish A']);
+            // Not asked, nothing changes.
+            expect((await track('sized=0')).body.transects.length).toBe((await track('')).body.transects.length);
+        } finally {
+            await q('DELETE FROM stereo_sizes WHERE id = :id', { id: z.id });
+        }
+    });
+
     test('a model keeps only what it found, and says so on each observation', async () => {
         const res = await track(`model=${starModel}`);
         expect(res.status).toBe(200);
