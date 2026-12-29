@@ -11244,7 +11244,7 @@
     "/v2/positional/projects/{projectId}/files": {
       "post": {
         "summary": "Upload raw files",
-        "description": "Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). Requires the `projects:write` permission.",
+        "description": "Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
@@ -12271,32 +12271,14 @@
     },
     "/v2/admin/positional-storage": {
       "get": {
-        "summary": "Rotating storage for raw positional files",
-        "description": "How many cruises it keeps, where it is, and where the backup goes. Requires the `admin` permission.",
+        "summary": "Where raw positional files are kept",
+        "description": "Where they are on this server, and where the backup goes. MARP never removes a raw file. Requires the `admin` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
         "responses": {
           "200": {
-            "description": "Rotating storage for raw positional files"
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
-          }
-        }
-      },
-      "put": {
-        "summary": "Change how many cruises rotating storage keeps",
-        "description": "Older cruises' files are removed from rotating storage at once; the backup keeps them. Requires the `admin` permission.",
-        "tags": [
-          "V2 · Positional processing"
-        ],
-        "responses": {
-          "200": {
-            "description": "Change how many cruises rotating storage keeps"
+            "description": "Where raw positional files are kept"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
