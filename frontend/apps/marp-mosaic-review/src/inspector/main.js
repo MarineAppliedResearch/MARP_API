@@ -66,12 +66,10 @@ const playTime = playerRoot.querySelector('.marp-time');
 if (playTime) playTime.insertAdjacentElement('afterend', $('clockNow'));
 // And which session this is, after it (#372).
 if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
-// And which kinds of box are drawn (#393).
-if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('boxKinds'));
-if (playTime) $('boxKinds').insertAdjacentElement('afterend', $('toMap'));
-// The side panel's toggle and the ShuttleXpress set-up, after it (#415).
-if (playTime) $('toMap').insertAdjacentElement('afterend', $('panelToggle'));
-if (playTime) $('panelToggle').insertAdjacentElement('afterend', $('shuttleButton'));
+/* The side panel's menu button, after the session (#415). Which kinds of box are drawn, Show on
+   map, the data table and the ShuttleXpress set-up live in the side panel, leaving the controls
+   to the video; they are moved there once the panel is built. */
+if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('panelToggle'));
 const videoInfo = document.createElement('section');
 videoInfo.className = 'panel-video';
 videoInfo.append($('inspectDetail'), $('clockState'), $('setClock'), $('clockForm'));
@@ -325,6 +323,13 @@ function diveSecondAt(t) {
   if (!clock || !clock.recorded_start || !Number.isFinite(t)) return null;
   return Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
 }
+/* "Data table": the dive's seconds in their own window, at the second on screen (#415) -- the
+   window the Dive map's own Data table links use, so an open one is reused. */
+$('toTable').addEventListener('click', () => {
+  if (!diveSync) return;
+  const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
+  window.open(`/apps/dashboard/dive-map-table.html?dive=${diveSync.diveId}${Number.isInteger(second) ? `&second=${second}` : ''}`, 'marp-dive-table');
+});
 /* "Show on map": the map centres on the second on screen, the table lights it; the video stays. */
 $('toMap').addEventListener('click', () => {
   const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
@@ -334,6 +339,7 @@ $('toMap').addEventListener('click', () => {
 });
 function sayDiveSecond(t) {
   $('toMap').hidden = !diveSync;
+  $('toTable').hidden = !diveSync;
   if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
   const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
   if (second === diveSecondSent) return;
@@ -964,6 +970,9 @@ for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
     button.setAttribute('aria-pressed', String(!hiddenKinds.has(kind)));
     try { localStorage.setItem(BOX_KINDS, JSON.stringify([...hiddenKinds])); } catch { /* not kept */ }
     habitatsShown = null;
+    // Habitat off hides the habitat timeline's lanes too; fish and inverts off take their
+    // markers off the timeline, which the list refresh does (#415).
+    strip.lanes(!hiddenKinds.has('habitat'));
     refreshList();
     redraw();
   });
@@ -1521,6 +1530,8 @@ const side = createSidePanel($('sidePanel'), {
   pick: pickAnnotation,
   fold: () => setPanelOpen(false)
 });
+side.toolsSlot.append($('boxKinds'), $('toMap'), $('toTable'), $('shuttleButton'));
+strip.lanes(!hiddenKinds.has('habitat'));
 
 /* Shown or folded away, and remembered in this browser -- except on a phone on its side, where
    the panel opens over the picture and so starts folded. */

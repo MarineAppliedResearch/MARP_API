@@ -1244,3 +1244,68 @@ body.panel-open .side-panel {
     max-width: 60vw;
   }
 }
+
+/* ======================================================= the side panel's tools (#415)
+
+   The box switches, Show on map, the data table and the ShuttleXpress set-up, moved out of the
+   player's controls so the controls take less of the picture. */
+
+.side-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-tools .inspect-box-kinds {
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.side-tools button {
+  padding: 4px 12px;
+  border: 1px solid var(--cyan-400, #22d3ee);
+  border-radius: 14px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.side-tools .inspect-box-kinds button[aria-pressed="false"] {
+  border-color: rgba(255, 255, 255, 0.25);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.side-tools .inspect-shuttle {
+  border-color: rgba(255, 255, 255, 0.25);
+  color: var(--muted);
+}
+
+.side-tools .inspect-shuttle.connected {
+  border-color: var(--cyan-400, #22d3ee);
+  color: #fff;
+}
+
+@media (pointer: coarse) {
+  .side-tools button {
+    padding: 8px 14px;
+  }
+
+  .side-tools .inspect-shuttle {
+    display: none;
+  }
+}
+
+/* The menu button in the controls: an icon, not a word. */
+.marp-player .marp-controls-bar .marp-controls-row .inspect-panel-toggle {
+  padding: 0 10px;
+  font-size: 18px;
+  line-height: 1.3;
+}

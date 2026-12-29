@@ -54,6 +54,8 @@ export function createHabitatStrip(root, host) {
   let habitat = null;
   // The annotations' markers (#415): `{ id, t, colour, name }`.
   let marks = [];
+  // The habitat button off hides the lanes (#415); the markers stay.
+  let lanesShown = true;
   let layout = { rows: [], bars: [] };
   let drawnFor = NaN;
   let view = null;
@@ -134,10 +136,11 @@ export function createHabitatStrip(root, host) {
     lanes.replaceChildren();
     markLane.replaceChildren();
     // Nothing on screen until there is something to draw: no empty band while the video loads.
-    root.hidden = (!habitat && !marks.length) || !view;
+    const showLanes = Boolean(habitat) && lanesShown;
+    root.hidden = (!showLanes && !marks.length) || !view;
     if (root.hidden) return;
     markLane.hidden = !marks.length;
-    lanes.hidden = !habitat;
+    lanes.hidden = !showLanes;
 
     overview.hidden = isWhole(view, length);
     shown.style.left = `${(100 * view.from) / length}%`;
@@ -174,7 +177,7 @@ export function createHabitatStrip(root, host) {
       markLane.append(element);
     }
     // The playhead runs through the lanes when there are any, the markers when not.
-    (habitat ? lanes : markLane).append(playhead);
+    (showLanes ? lanes : markLane).append(playhead);
     placePlayhead();
   }
 
@@ -483,6 +486,12 @@ export function createHabitatStrip(root, host) {
     /** The annotations' markers (#415), `{ id, t, colour, name }`, replacing those before. */
     marks(next) {
       marks = next || [];
+      if (!drag) render();
+    },
+    /** The habitat lanes shown or hidden, with the habitat boxes (#415). */
+    lanes(shown) {
+      if (lanesShown === Boolean(shown)) return;
+      lanesShown = Boolean(shown);
       if (!drag) render();
     },
     /** A review made on this page (R4): the bar shows it at once. */

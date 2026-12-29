@@ -16,7 +16,7 @@ const SAVE_TEXT = { idle: 'Saves as you go', saving: 'Saving…', saved: 'Saved'
  * @param {Object} host
  * @param {Function} host.pick - `(id)`: go to that observation and select it.
  * @param {Function} host.fold - Fold the panel away.
- * @returns {Object} `{ rows, selected, save, selectedSlot, videoSlot }`.
+ * @returns {Object} `{ rows, selected, details, save, selectedSlot, videoSlot, toolsSlot }`.
  */
 export function createSidePanel(root, host) {
   const head = document.createElement('div');
@@ -38,6 +38,9 @@ export function createSidePanel(root, host) {
   fold.addEventListener('click', () => host.fold());
   head.append(title, count, saved, fold);
 
+  // What is drawn, and where else to look: the box switches, Show on map, the data table.
+  const toolsSlot = document.createElement('div');
+  toolsSlot.className = 'side-tools';
   const list = document.createElement('ol');
   list.className = 'side-list';
   list.setAttribute('aria-label', 'Observations in this video');
@@ -55,7 +58,7 @@ export function createSidePanel(root, host) {
   const videoSlot = document.createElement('section');
   videoSlot.className = 'side-video';
   videoSlot.setAttribute('aria-label', 'This video');
-  root.append(head, list, empty, selectedSlot, videoSlot);
+  root.append(head, toolsSlot, list, empty, selectedSlot, videoSlot);
 
   let selectedId = null;
 
@@ -156,6 +159,7 @@ export function createSidePanel(root, host) {
       saved.textContent = SAVE_TEXT[state] || '';
     },
     selectedSlot,
-    videoSlot
+    videoSlot,
+    toolsSlot
   };
 }
