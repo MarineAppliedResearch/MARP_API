@@ -274,6 +274,7 @@ function filterSql(f = {}) {
     if (f.minDepth !== null && f.minDepth !== undefined) { depth.push('p.depth_m >= :minDepth'); repl.minDepth = f.minDepth; }
     if (f.maxDepth !== null && f.maxDepth !== undefined) { depth.push('p.depth_m <= :maxDepth'); repl.maxDepth = f.maxDepth; }
     if (f.mosaic) obs.push(`o.observation_id IN (${mosaicSql(f.mosaic)})`);
+    if (f.video) obs.push("COALESCE(o.video_source, '') <> ''");
     if (f.sized) obs.push('EXISTS (SELECT 1 FROM stereo_sizes zz WHERE zz.observation_id = o.observation_id)');
     return { transect, obs, depth, repl, onObservations: obs.length > 0 || depth.length > 0 };
 }

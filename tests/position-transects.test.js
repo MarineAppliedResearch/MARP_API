@@ -327,6 +327,21 @@ describe("the Dive map's query", () => {
         }
     });
 
+    test('only records with video, when asked', async () => {
+        const [late] = await q(`SELECT o.observation_id AS id FROM observations o JOIN sessions s ON s.session_id = o.session_id
+                                 JOIN transects x ON x.id = s.transect_id JOIN dives d ON d.id = x.dive_id
+                                WHERE o.comname = 'late fish A' AND d.project_id IN (:ids)`, { ids: [a, b] });
+        await q("UPDATE observations SET video_source = '20260101_000000_Fwd.mp4' WHERE observation_id = :id", { id: late.id });
+        try {
+            expect((await track('video=1')).body.transects.map((t) => [label(t), t.hits])).toEqual([['A T1', 1]]);
+            const bbox = '-120.001,33.9995,-119.999,34.0060';
+            const obs = await global.api.get(`/api/v2/position/transects/observations?project=${a},${b}&bbox=${bbox}&video=1`);
+            expect(obs.body.map((o) => o.comname)).toEqual(['late fish A']);
+        } finally {
+            await q('UPDATE observations SET video_source = NULL WHERE observation_id = :id', { id: late.id });
+        }
+    });
+
     test('a model keeps only what it found, and says so on each observation', async () => {
         const res = await track(`model=${starModel}`);
         expect(res.status).toBe(200);

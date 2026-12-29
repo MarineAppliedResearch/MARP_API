@@ -238,7 +238,11 @@
         <input class="form-control form-control-sm" type="number" min="0" step="1" id="queryMaxDepth" aria-label="Deepest" placeholder="to">
       </div>
 
-      <div class="form-check mt-2" title="Only records with a length measured from the stereo cameras">
+      <div class="form-check mt-2" title="Only records whose video is linked, so they can be watched">
+        <input class="form-check-input" type="checkbox" id="queryVideo">
+        <label class="form-check-label small" for="queryVideo"><i class="bi bi-camera-video"></i> Only records with video</label>
+      </div>
+      <div class="form-check" title="Only records with a length measured from the stereo cameras">
         <input class="form-check-input" type="checkbox" id="querySized">
         <label class="form-check-label small" for="querySized"><i class="bi bi-arrows"></i> Only records with a stereo size</label>
       </div>
@@ -1497,6 +1501,7 @@
         from: $('queryFrom').value || null, to: $('queryTo').value || null,
         minDepth: metres('queryMinDepth'), maxDepth: metres('queryMaxDepth'),
         sized: $('querySized').checked,
+        video: $('queryVideo').checked,
       };
     }
     function filterParams(f) {
@@ -1511,6 +1516,7 @@
       if (f.minDepth !== null) p.set('minDepth', f.minDepth);
       if (f.maxDepth !== null) p.set('maxDepth', f.maxDepth);
       if (f.sized) p.set('sized', '1');
+      if (f.video) p.set('video', '1');
       return p.toString();
     }
     /** The filters in words, one part each, for the title and the count on the button. */
@@ -1524,6 +1530,7 @@
       if (f.designation) parts.push(f.designation === 'none' ? 'no designation' : f.designation);
       if (f.from || f.to) parts.push(`${f.from || 'start'} to ${f.to || 'now'}`);
       if (f.minDepth !== null || f.maxDepth !== null) parts.push(`${f.minDepth ?? 0}–${f.maxDepth ?? '…'} m`);
+      if (f.video) parts.push('with video');
       if (f.sized) parts.push('with a stereo size');
       return parts;
     }
@@ -1560,6 +1567,7 @@
       $('modelList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
       for (const id of ['queryPerson', 'querySite', 'queryDesignation', 'queryFrom', 'queryTo', 'queryMinDepth', 'queryMaxDepth', 'speciesSearch']) $(id).value = '';
       $('querySized').checked = false;
+      $('queryVideo').checked = false;
       queryMessage('');
       updateQueryCount();
       if (scope?.filtered) closeScope();
