@@ -66,10 +66,16 @@ async function keyframesOf(observationId, transaction) {
  * @returns {Promise<Object>} `{ observation, keyframes }`, as the video reads return them.
  */
 async function createObservation(body = {}, userId = null) {
-    const box = boxOf(body);
+    // A box is allowed, never required (Isaac, 2026-12-29): the species picker records a tap at
+    // a moment with none, as the old program did, and the row is listed with the boxless ones.
+    const boxed = ['x', 'y', 'width', 'height'].some((key) => body[key] != null);
+    const box = boxed ? boxOf(body) : null;
     if (!Number.isFinite(body.t) || body.t < 0) throw invalid('t must be a time in seconds.');
     // Or onto an observation that is already in the database and has no box (#393).
-    if (body.link_observation_id != null) return linkObservation(body, box);
+    if (body.link_observation_id != null) {
+        if (!box) throw invalid('Linking needs the box drawn.');
+        return linkObservation(body, box);
+    }
     // The video is named by the observation the page was opened on, or by the recording itself
     // when it was opened at a moment, as the Dive map opens it.
     const openedId = body.observation_id == null && typeof body.video_source === 'string' ? null : integer(body.observation_id, 'observation_id');
@@ -129,15 +135,18 @@ async function createObservation(body = {}, userId = null) {
             actualPosition: formatTimeSpan(clockMs),
             observed_at: clock ? clock.observedAt : null,
         }, transaction);
-        // A habitat stretch's box is the habitat crop, whatever was drawn (#359).
-        const placed = session.type === HABITAT_SESSION_TYPE ? { ...HABITAT_BOX } : box;
-        await keys.insertKeyframes(observationId, [{
-            subset: NEW_SUBSET, comname: species.comname, type: 'start', framenum, ...placed,
-        }], transaction);
+        // A habitat stretch's box is the habitat crop, whatever was drawn (#359). A tap from the
+        // species picker draws nothing, so it has no keyframe at all.
+        if (box) {
+            const placed = session.type === HABITAT_SESSION_TYPE ? { ...HABITAT_BOX } : box;
+            await keys.insertKeyframes(observationId, [{
+                subset: NEW_SUBSET, comname: species.comname, type: 'start', framenum, ...placed,
+            }], transaction);
+        }
 
         const [row] = await db.sequelize.query(
             // Who recorded it, as the video read names them, so the new row's details do too (#418).
-            `SELECT o.observation_id, o."obsID" AS obs_id, o.species_id, o.comname, o.version, o.count, o.session_id,
+            `SELECT o.observation_id, o."obsID" AS obs_id, o.species_id, o.comname, o.version, o.count, o.session_id, o.tc,
                     false AS machine, COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by
                FROM observations o LEFT JOIN users u ON u.user_id = o.user_id
               WHERE o.observation_id = :observationId`,
@@ -149,10 +158,44 @@ async function createObservation(body = {}, userId = null) {
     const t = framenum / ASSUMED_FPS;
     return {
         // Start only, so it is unfinished: the page draws its box forward and goes on asking
-        // for its keyframes in later windows until an end is set (2026-10-14).
-        observation: { ...created.row, start_s: t, end_s: t, open_ended: true },
+        // for its keyframes in later windows until an end is set (2026-10-14). With no box there
+        // is nothing to draw forward.
+        observation: { ...created.row, start_s: t, end_s: t, open_ended: Boolean(box), boxed: Boolean(box) },
         keyframes: created.keyframes.map((k) => asSeconds(k, ASSUMED_FPS)),
     };
+}
+
+/**
+ * Set when an observation ends, at a moment in its video: the old program's ETC key (#418).
+ *
+ * `etc` is the clock time at that moment, worked out as a new observation's `tc` is -- on the
+ * video's clock where it has one, otherwise on the media position -- so the two read alike.
+ *
+ * @async
+ * @param {number} observationId
+ * @param {Object} body - `{ t }`: seconds into the video.
+ * @returns {Promise<Object>} `{ observation_id, tc, etc }`.
+ */
+async function setEnd(observationId, body = {}) {
+    if (!Number.isInteger(observationId)) throw invalid('observation_id must be an integer.');
+    if (!Number.isFinite(body.t) || body.t < 0) throw invalid('t must be a time in seconds.');
+    return db.sequelize.transaction(async (transaction) => {
+        const [row] = await db.sequelize.query(
+            'SELECT observation_id, video_source, tc FROM observations WHERE observation_id = :id FOR UPDATE',
+            { replacements: { id: observationId }, type: QueryTypes.SELECT, transaction }
+        );
+        if (!row) throw notFound(`Observation ${observationId} does not exist.`);
+        if (!row.video_source) throw invalid(`Observation ${observationId} has no video.`);
+        const milliseconds = (Math.round(body.t * ASSUMED_FPS) * 1000) / ASSUMED_FPS;
+        const start = await videoClock.startOf(row.video_source, transaction);
+        const clock = start ? videoClock.clockAt(start, milliseconds) : null;
+        const etc = deriveTc(clock ? clock.actualMs : milliseconds);
+        await db.sequelize.query(
+            'UPDATE observations SET etc = :etc, "updatedAt" = NOW() WHERE observation_id = :id',
+            { replacements: { etc, id: observationId }, transaction }
+        );
+        return { observation_id: observationId, tc: row.tc, etc };
+    });
 }
 
 /** The video a box is drawn in: the opened observation's, or the recording named. */
@@ -374,4 +417,4 @@ async function usePicture(observationId, body = {}) {
     return { ...pinned, picture: { t: keyframe.t, subset, filename: picture.filename } };
 }
 
-module.exports = { createObservation, setCount, merge, usePicture };
+module.exports = { createObservation, setEnd, setCount, merge, usePicture };

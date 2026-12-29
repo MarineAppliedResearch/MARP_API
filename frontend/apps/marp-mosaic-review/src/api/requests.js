@@ -162,7 +162,14 @@ export function createObservationBody({ openedId, videoSource, linkId, sessionId
   for (const [name, value] of [['sessionId', sessionId], ['speciesId', speciesId]]) {
     if (!Number.isInteger(value)) throw new TypeError(`${name} must be an integer, not ${JSON.stringify(value)}`);
   }
-  return { ...where, session_id: sessionId, species_id: speciesId, t, ...keyframeBoxBody(box) };
+  // A box is allowed, never required: the species picker records a tap with none (#418).
+  return { ...where, session_id: sessionId, species_id: speciesId, t, ...(box ? keyframeBoxBody(box) : {}) };
+}
+
+/** `PUT .../observation/:id/etc` (#418): when it ends, as seconds into the video. */
+export function endBody(t) {
+  if (!Number.isFinite(t) || t < 0) throw new TypeError(`t must be a time in seconds, not ${JSON.stringify(t)}`);
+  return { t };
 }
 
 /** `PUT .../observation/:id/count` (#181 R5): a whole number of at least 1. */

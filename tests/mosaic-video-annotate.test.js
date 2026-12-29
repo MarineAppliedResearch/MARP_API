@@ -204,6 +204,29 @@ describe('annotating from the video page (#181)', () => {
         }
     });
 
+    it('a tap with no box records at the moment and draws nothing; its end is set at a later moment (#418)', async () => {
+        await addObservation({ sessionIndex: 0, keyframes: [[250, 'start']] });
+        const made = await global.api.post(ROUTE).send({ video_source: VIDEO, session_id: seeded.sessionIds[0], species_id: seeded.speciesIds[0], t: 12.48 });
+        expect(made.status).toBe(200);
+        const id = made.body.observation.observation_id;
+        expect(made.body.observation).toMatchObject({ boxed: false, open_ended: false, tc: '00:00:12' });
+        expect(made.body.keyframes).toEqual([]);
+        expect(await track(id)).toEqual([]);
+        expect(await row(id)).toMatchObject({ session_id: seeded.sessionIds[0], video_source: VIDEO, count: 1, mediaPosition: '00:00:12.4800000' });
+        // Listed with the boxless ones on the video page.
+        const read = await global.api.post('/api/v2/mosaic/video/observations').send({ video_source: VIDEO, moment_s: 0, filters: {} });
+        expect(read.body.unboxed.map((u) => u.observation_id)).toContain(id);
+
+        const ended = await global.api.put(`${ROUTE}/${id}/etc`).send({ t: 20.2 });
+        expect(ended.status).toBe(200);
+        expect(ended.body).toEqual({ observation_id: id, tc: '00:00:12', etc: '00:00:20' });
+        expect((await row(id)).etc).toBe('00:00:20');
+        expect((await global.api.put(`${ROUTE}/${id}/etc`).send({ t: -1 })).status).toBe(400);
+        expect((await global.api.put(`${ROUTE}/2147483000/etc`).send({ t: 1 })).status).toBe(404);
+        // A link onto another observation still needs its box.
+        expect((await global.api.post(ROUTE).send({ video_source: VIDEO, link_observation_id: id, t: 3 })).status).toBe(400);
+    });
+
     it('a recording opened with sessions named lists them too, with none of their rows in it yet (#418 R5)', async () => {
         await addObservation({ sessionIndex: 0, keyframes: [[250, 'start']] });
         const [fresh] = await q(

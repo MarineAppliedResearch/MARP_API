@@ -374,6 +374,55 @@ diveChannel?.addEventListener('message', (event) => {
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
 });
 
+/* ---------------------------------------------------------------- the species picker (#418) */
+
+/* The species picker records through this window, because this is the window that knows the
+   moment: a tap there asks for a record of a species in a session, this window takes the frame on
+   screen and makes it, and says what it made. It also says where the video is twice a second, so
+   the picker can show the time it will record at. Only sessions this video lists are answered. */
+const WORK_CHANNEL = 'marp-work';
+const workChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(WORK_CHANNEL) : null;
+const workMoment = () => shownAt ?? (player.engine ? player.engine.currentTime : null);
+const workListed = (sessionId) => Boolean(showing && showing.sessions.some((x) => x.session_id === sessionId));
+function sayWhere() {
+  if (!workChannel || !showing || !showing.sessionIds) return;
+  const t = workMoment();
+  workChannel.postMessage({
+    type: 'time', t, clock: t == null ? null : clockAt(clock, t), video: showing.video.video_source,
+    sessions: showing.sessions.map((x) => x.session_id), paused: player.engine ? player.engine.paused : true
+  });
+}
+setInterval(sayWhere, 500);
+workChannel?.addEventListener('message', async (event) => {
+  const m = event.data;
+  if (!m || !showing) return;
+  if (m.type === 'hello') { sayWhere(); return; }
+  if (m.type === 'changed') { rereadRows(); return; }
+  const reply = (fields) => workChannel.postMessage({ id: m.id, ...fields });
+  if (m.type === 'record' && workListed(m.sessionId)) {
+    const t = workMoment();
+    if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
+    try {
+      const answer = await MarpApi.createObservation({ videoSource: showing.video.video_source, sessionId: m.sessionId, speciesId: m.speciesId, t, box: null });
+      reply({ type: 'recorded', observation: answer.observation, t, clock: clockAt(clock, t) });
+      status(`Recorded ${answer.observation.comname || 'an observation'}, obs ID ${answer.observation.obs_id}.`);
+      await rereadRows();
+    } catch (error) {
+      reply({ type: 'failed', message: error.message });
+    }
+  }
+  if (m.type === 'end' && Number.isInteger(m.observationId)) {
+    const t = workMoment();
+    if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
+    try {
+      reply({ type: 'ended', ...(await MarpApi.setEnd(m.observationId, t)) });
+      await rereadRows();
+    } catch (error) {
+      reply({ type: 'failed', message: error.message });
+    }
+  }
+});
+
 /* The held windows' keyframes, gathered per observation. A keyframe held by two windows
    -- a neighbour either side of one is inside the next -- is drawn once. */
 function rebuildDrawable() {

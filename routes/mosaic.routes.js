@@ -800,6 +800,25 @@ function registerMosaicRoutes(app) {
     });
 
     registerVersionedRoute(app, {
+        method: 'put',
+        permission: ANNOTATE_PERMISSION,
+        path: '/api/mosaic/video/observation/:observation_id/etc',
+        summary: 'Set when an observation ends',
+        description:
+            'The old program\'s ETC key (#418): `etc` becomes the clock time at `t` seconds into the observation\'s video, worked out '
+            + 'as a new observation\'s `tc` is, on the video\'s clock where it has one.',
+        tags: [TAG],
+        parameters: observationParameter,
+        requestBody: json({ t: { type: 'number', minimum: 0 } }, ['t']),
+        responses: answered('The observation\'s start and end times.', {
+            observation_id: { type: 'integer' }, tc: { type: 'string' }, etc: { type: 'string' },
+        }),
+        handler: asyncHandler(async (req, res) => {
+            res.json(await annotateService.setEnd(observationIdOf(req), req.body || {}));
+        }),
+    });
+
+    registerVersionedRoute(app, {
         method: 'post',
         permission: ANNOTATE_PERMISSION,
         path: '/api/mosaic/video/observation/:observation_id/merge',
