@@ -312,6 +312,8 @@ const SUBSYSTEMS = {
             // mapping, and storing the readings.
             'positional-read',
             'positional-read-store',
+            // #405: raw ROV files are never removed, and a missing one is put back.
+            'positional-raw-files-kept',
             // #405: one dive's processing -- 5.8's steps, and the three its author decided to fix.
             'positional-process',
             // #405: fix steps -- a cruise's recorded fixes, applied in order on every run (R8).

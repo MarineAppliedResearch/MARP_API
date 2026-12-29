@@ -100,12 +100,11 @@ test('an empty file is read as it is uploaded: it never waits on the Read step',
     jest.spyOn(db.sequelize, 'query').mockImplementation(async (sql) => {
         sqls.push(sql);
         if (/FROM projects/.test(sql)) return [{ id: 7, name: 'Made-up cruise' }];
-        if (/SELECT id, file_name FROM raw_files/.test(sql)) return [];
+        if (/SELECT id, file_name, storage_key FROM raw_files/.test(sql)) return [];
         if (/INSERT INTO raw_files/.test(sql)) return [{ id: 21 }];
         return [];
     });
     jest.spyOn(storage, 'keep').mockResolvedValue({ storageKey: 'k21', backedUp: true });
-    jest.spyOn(storage, 'rotate').mockResolvedValue({});
 
     const r = await service.addFile(7, { name: 'Dive4b.out', buffer: Buffer.from(''), kind: 'sm' }, 1);
     expect(r.empty).toBe(true);

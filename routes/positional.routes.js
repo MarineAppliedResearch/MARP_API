@@ -3,7 +3,7 @@
  *
  * One route per thing a biologist does on the dashboard. Reading asks for `projects:read`;
  * changing anything asks for `projects:write`, which any biologist account has (A2: permissions by
- * project come from a separate issue). The rotating storage setting is the admin dashboard's.
+ * project come from a separate issue). Where raw files are kept is shown on the admin dashboard.
  *
  * @fileoverview Positional processing routes and their OpenAPI documentation.
  * @module routes/positional.routes
@@ -102,7 +102,7 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.deleteRow(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), id(req.params.rowId, 'rowId'))));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/files', 'Upload raw files',
-        'Multipart field `files`, one or more. Each is kept in rotating storage and copied to the backup location. Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`).',
+        'Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`).',
         [(req, res, next) => upload(req, res, (error) => {
             if (!error) return next();
             const message = error.code === 'LIMIT_FILE_SIZE' ? 'A file is larger than 500 MB.' : `The upload failed: ${error.message}`;
@@ -338,10 +338,6 @@ module.exports = function registerPositionalRoutes(app) {
         "`videoSource`: the file name, as the search gave it. `start` (UTC): when it started, for a name with no time, or to correct a clock; without it, the name's time is used and a clock MARP already has is kept. Refused when the start puts it outside the dive. Lines it covers are queued to be read again.",
         step((req) => service.addRecording(id(req.params.diveId, 'diveId'), { videoSource: req.body?.videoSource, start: req.body?.start }, userOf(req))));
 
-    route('get', 'admin', '/api/admin/positional-storage', 'Rotating storage for raw positional files',
-        'How many cruises it keeps, where it is, and where the backup goes.', step(() => storage.settings()));
-
-    route('put', 'admin', '/api/admin/positional-storage', 'Change how many cruises rotating storage keeps',
-        'Older cruises\' files are removed from rotating storage at once; the backup keeps them.',
-        step((req) => storage.updateSettings(Number(req.body?.keepCruises), userOf(req))));
+    route('get', 'admin', '/api/admin/positional-storage', 'Where raw positional files are kept',
+        'Where they are on this server, and where the backup goes. MARP never removes a raw file.', step(async () => storage.locations()));
 };

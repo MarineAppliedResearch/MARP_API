@@ -359,7 +359,7 @@
   /** What a message means and what to do about it, in plain words. */
   const EXPLAIN = [
     [/(\d+) fields; this mapping expects (\d+)|expects (\d+) fields on every line/, 'The lines in this file have a different number of fields than the mapping says. In Column mapping, change "Fields on every line" to match the sample, and check each reading still points at the right field. If only some files are like this, read them with their own mapping.'],
-    [/no longer in rotating storage/, 'This server only keeps the files of the most recent cruises. Upload the file again from the backup copy, then read it.'],
+    [/is not on this server/, 'MARP knows this file but no longer has it. Upload the same file again and MARP puts it back; nothing already read from it is lost.'],
     [/no (SM|Hypack raw) positions inside dive/, 'Check that the SM (or Hypack raw) files have been read in Column mapping, that the dive\'s start and end times are right, and that any clock correction is entered.'],
     [/already has positions from an import/, 'This cruise was processed before MARP, and its positions came in from the finished database. There is nothing to process.'],
     [/start or end time cannot be read/, 'Times need a date and a time, like 10/7/2025 and 16:47:15, in their own columns (BDate and BTC, EDate and ETC), or seconds since 2000 in Bsec and Esec.'],
