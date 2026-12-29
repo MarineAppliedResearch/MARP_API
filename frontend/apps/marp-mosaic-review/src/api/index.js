@@ -214,27 +214,6 @@ export const MarpApi = {
     return request(`/position/observations/${encodeURIComponent(observationId)}`, { signal });
   },
 
-  /* Every project, for the start screen's list (#418). */
-  async projects({ signal } = {}) {
-    return request('/projects', { signal });
-  },
-
-  /* A project's sessions with who made them, their observation count and videos (#418). */
-  async projectSessions(projectId, { signal } = {}) {
-    return request(`/sessions/project/${encodeURIComponent(projectId)}`, { signal });
-  },
-
-  /* A new session: `{ project_id, user_id, dive, line, lineId, type }` (#418). */
-  async createSession(session, { signal } = {}) {
-    return request('/session', { method: 'POST', body: { session }, signal });
-  },
-
-  /* Recordings on the video server whose name matches (#418). */
-  async searchVideos(text, { signal } = {}) {
-    const answer = await request(`/jellyfin/items/search?q=${encodeURIComponent(text)}&limit=30`, { signal });
-    return (answer && answer.items) || [];
-  },
-
   /* Forget one of the signed-in person's own settings, back to the default (#415). */
   async forgetPreference(name, { signal } = {}) {
     return request(`/me/preferences/${encodeURIComponent(name)}`, { method: 'DELETE', signal });

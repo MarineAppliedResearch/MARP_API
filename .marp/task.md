@@ -14,7 +14,7 @@ page can then annotate a brand-new session that has no observations yet.
 
 ## Requirements
 
-- **R1** — Start screen at `/apps/marp-mosaic-review/work.html`: project from a list, dive and
+- **R1** — Start screen at `/apps/dashboard/annotate.html`, linked from the dashboard: project from a list, dive and
   line typed (no dependence on position data), one or more session types ticked from every type
   in use.
 - **R2** — For each ticked type, the signed-in person's own session on that project, dive and
@@ -41,8 +41,9 @@ page can then annotate a brand-new session that has no observations yet.
 - [x] product/UI — Resuming reuses only the person's own session for a type; another
   processor's session on the same line is never joined (lines are processed separately, then
   compared). Not blocking.
-- [x] product/UI — The page lives beside the video page in `marp-mosaic-review`, so it shares
-  that page's API client and tests. Not blocking.
+- [x] product/UI — The page lives in the MARP dashboard, not the Mosaic app ("Mosaic review is
+  only for the Mosaic", Isaac, 2026-12-29), and is built from the dashboard's shared shell and
+  components in `ml-dashboard/screens.css`, as Reports and Positional are.
 - [ ] data-meaning — Frame numbers on new observations still assume 25 fps, as every
   hand-made MARP observation does today. Changing that changes what the `frame` column means
   for new rows; to settle with Isaac before step 3. Not blocking step 1.

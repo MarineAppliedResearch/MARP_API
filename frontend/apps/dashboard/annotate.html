@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Start work</title>
+  <!-- #418: the start of annotating a line, replacing the old program's New and Load Session. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <script src="/apps/dashboard/annotate-start.js"></script>
+  <style>
+    /* Layout only: every colour, border and control is screens.css's. */
+    .stack > * + * { margin-top: 16px; }
+    .types { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 14px; }
+    /* A rail entry not built yet: laid out as the shared rail's links, with a later chip. */
+    .rail-nav span.off { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 11px; padding: 9px 11px; color: var(--faint); font-size: 13px; font-weight: 500; }
+    .plan { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .run { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .muted { color: var(--muted); }
+    .results { max-height: 320px; overflow-y: auto; }
+    .tbl tbody tr.pick { cursor: pointer; }
+    @media (max-width: 759px) {
+      /* One row on a phone, as on Reports: the rail button, the title, then Dashboard and the account. */
+      .topbar { flex-wrap: nowrap; }
+      .topbar .tools { display: flex; gap: 8px; width: auto; margin-left: auto; flex: none; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+      .topbar .tools .lbl { display: none; }
+      .results { max-height: none; }
+      .tbl .added { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"></a></div>
+      <div class="rail-sec">Annotation</div>
+      <nav class="rail-nav" aria-label="Annotation">
+        <a href="/apps/dashboard/annotate.html" aria-current="page"><i class="bi bi-play-circle"></i> Start work</a>
+        <span class="off"><i class="bi bi-grid-3x3-gap"></i> Species picker <span class="later">later</span></span>
+        <span class="off"><i class="bi bi-table"></i> Data <span class="later">later</span></span>
+      </nav>
+      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html"><i class="bi bi-map"></i> Dive map</a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <button class="btn icon railtoggle" type="button" id="railBtn" aria-label="Annotation"><i class="bi bi-list"></i></button>
+        <div class="heading"><h1>Start work</h1><div class="sub" id="who"></div></div>
+        <div class="tools">
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="lbl"> Dashboard</span></a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="content stack">
+        <section class="panel">
+          <header class="panel-hd"><h2>Line</h2></header>
+          <div class="panel-bd">
+            <div class="fieldrow">
+              <div class="field"><label for="project">Project</label><select class="sel" id="project"><option value="">Choose a project</option></select></div>
+              <div class="field"><label for="dive">Dive</label><input class="inp" id="dive" autocomplete="off"></div>
+              <div class="field"><label for="line">Line</label><input class="inp" id="line" autocomplete="off"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <header class="panel-hd"><h2>Session types <span class="count" id="typeCount"></span></h2></header>
+          <div class="panel-bd"><div class="types" id="types" role="group" aria-label="Session types"></div></div>
+        </section>
+
+        <section class="panel">
+          <header class="panel-hd"><h2>On this line <span class="count" id="lineCount"></span></h2></header>
+          <div class="panel-bd flush">
+            <div class="tblwrap">
+              <table class="tbl selectable">
+                <thead><tr><th>Session</th><th>Type</th><th>By</th><th class="added">Added</th><th class="num">Observations</th><th>This start</th></tr></thead>
+                <tbody id="lineSessions"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <header class="panel-hd">
+            <h2>Video</h2>
+            <div class="panel-tools">
+              <form id="videoSearch" class="search"><i class="bi bi-search ico"></i><input class="inp" id="videoText" type="search" autocomplete="off" placeholder="File name" aria-label="Search the video server"></form>
+            </div>
+          </header>
+          <div class="panel-bd flush">
+            <div class="tblwrap results">
+              <table class="tbl selectable">
+                <thead><tr><th>Recording</th><th class="num">Length</th><th></th></tr></thead>
+                <tbody id="videos"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <div class="run">
+          <button class="btn primary" type="button" id="start" disabled><i class="bi bi-play-fill"></i> Start</button>
+          <button class="btn" type="button" id="reopen" hidden><i class="bi bi-box-arrow-up-right"></i> Open the video</button>
+          <div class="plan" id="plan"></div>
+          <span class="muted" id="status" role="status"></span>
+        </div>
+        <div class="warn" id="error" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
+      </main>
+    </div>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+  <script src="/apps/dashboard/annotate.js"></script>
+</body>
+</html>
