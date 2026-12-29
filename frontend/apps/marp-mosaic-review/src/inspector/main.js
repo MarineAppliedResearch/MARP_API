@@ -1739,6 +1739,12 @@ function runAction(id) {
     case 'next': goNeighbour(1); break;
     case 'stepBack': stepFrames(-1); break;
     case 'stepForward': stepFrames(1); break;
+    case 'slower':
+    case 'faster':
+      // One step of the player's own speeds, as its arrow keys do: through pause into reverse.
+      if (!player.engine) break;
+      if (typeof player.stepPlaybackRate === 'function') player.stepPlaybackRate(id === 'faster' ? 1 : -1);
+      break;
     case 'normalSpeed':
       if (player.engine) { setRate(1); player.engine.play(); }
       break;

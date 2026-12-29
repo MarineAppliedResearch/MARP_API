@@ -75,3 +75,7 @@ test('a saved set-up is made whole with the defaults, and an unknown action is i
   assert.deepEqual(buttonSetup(null), DEFAULT_BUTTONS);
   assert.deepEqual(buttonSetup({ buttons: ['toMap', 'bogus'] }), ['toMap', DEFAULT_BUTTONS[1], ...DEFAULT_BUTTONS.slice(2)]);
 });
+
+test('the default buttons: previous, slower, play or pause, faster, next', () => {
+  assert.deepEqual(DEFAULT_BUTTONS, ['previous', 'slower', 'playPause', 'faster', 'next']);
+});

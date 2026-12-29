@@ -25,6 +25,8 @@ export const SHUTTLE_ACTIONS = [
   { id: 'next', label: 'Next annotation' },
   { id: 'stepBack', label: 'Back one frame' },
   { id: 'stepForward', label: 'Forward one frame' },
+  { id: 'slower', label: 'One speed slower / backward' },
+  { id: 'faster', label: 'One speed faster / forward' },
   { id: 'normalSpeed', label: 'Play at normal speed' },
   { id: 'setEnd', label: 'Set end here' },
   { id: 'picture', label: 'Use this frame for the Mosaic picture' },
@@ -36,8 +38,8 @@ export const SHUTTLE_ACTIONS = [
   { id: 'panel', label: 'Show or hide the side panel' }
 ];
 
-/** Until a person sets their own. */
-export const DEFAULT_BUTTONS = ['previous', 'playPause', 'next', 'setEnd', 'toMap'];
+/** Until a person sets their own (Isaac, 2026-12-29). */
+export const DEFAULT_BUTTONS = ['previous', 'slower', 'playPause', 'faster', 'next'];
 
 /**
  * One report, read.
