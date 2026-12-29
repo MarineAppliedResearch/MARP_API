@@ -10350,8 +10350,8 @@
     },
     "/v2/position/tiles/{layer}/{z}/{x}/{y}": {
       "get": {
-        "summary": "A Dive map base-map tile, kept on this server",
-        "description": "The Dive map's base maps through MARP: `osm` (OpenStreetMap), `ocean` (Esri Ocean), `gebco` (GEBCO bathymetry) and `relief` (NOAA NCEI hillshade). Each tile is fetched from its server the first time anybody asks for it and kept on this server's disk, so it is served from here after -- to everyone, and without an internet connection. `z` goes no closer than the layer has anything to show (19, 13, 12 and 18). Requires the `projects:read` permission.",
+        "summary": "A Dive map base-map tile, kept by MARP",
+        "description": "The Dive map's base maps through MARP: `osm` (OpenStreetMap), `ocean` (Esri Ocean), `gebco` (GEBCO bathymetry) and `relief` (NOAA NCEI hillshade). Each tile is fetched from its server the first time anybody asks for it and kept, on the file server or on this server's disk, so the kept one is served after -- to everyone, and without an internet connection. `z` goes no closer than the layer has anything to show (19, 13, 12 and 18). Requires the `projects:read` permission.",
         "tags": [
           "Position data"
         ],
@@ -10403,6 +10403,9 @@
               "image/jpeg": {}
             }
           },
+          "302": {
+            "description": "Where the file server has the tile, for a browser, when it is set to send files itself."
+          },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           },
@@ -10427,7 +10430,7 @@
         ],
         "responses": {
           "200": {
-            "description": "`maxBytes`, `totalBytes`, `tiles`, `changedAt` and `storageLocation`."
+            "description": "`maxBytes`, `totalBytes`, `tiles`, `changedAt`, `storageLocation` and `onFileServer`. The use is null when the file server is not answering."
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -10464,7 +10467,7 @@
         },
         "responses": {
           "200": {
-            "description": "The new status, with `eviction`: how many tiles were removed and the bytes freed."
+            "description": "The new status, with `eviction`: how many tiles were removed and the bytes freed, or null when the file server was not answering and will be told later."
           },
           "400": {
             "description": "Not a limit."
@@ -12294,6 +12297,66 @@
         "responses": {
           "200": {
             "description": "Change how many cruises rotating storage keeps"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/admin/file-server": {
+      "get": {
+        "summary": "The file server: whether it is set up and answering, and its disk",
+        "description": "Answers even when the file server does not, with `answering` false and why. The key MARP and the file server share is never included. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "`setUp`, `answering`, `address`, `publicUrl`, and when it answers `version`, `startedAt`, `storage` and `disk`."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Choose who sends files to browsers",
+        "description": "`publicUrl` is the https address where browsers can reach the file server, which then sends them files itself. Null has MARP pass files on. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "publicUrl"
+                ],
+                "properties": {
+                  "publicUrl": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new state."
+          },
+          "400": {
+            "description": "Not a usable address."
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -19351,6 +19414,166 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/v2/me/preferences/{name}": {
+      "get": {
+        "summary": "Read one of your own settings",
+        "description": "Returns `value: null` for a setting never saved. Requires a signed-in person.",
+        "tags": [
+          "V2 · Preferences"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "video.shuttle"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The setting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "example": "video.shuttle"
+                    },
+                    "value": {
+                      "description": "The setting, as JSON. Null when it has never been saved.",
+                      "nullable": true
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Save one of your own settings",
+        "description": "Replaces the whole value. Requires a signed-in person.",
+        "tags": [
+          "V2 · Preferences"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "video.shuttle"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "value": {
+                    "description": "Any JSON."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "example": "video.shuttle"
+                    },
+                    "value": {
+                      "description": "The setting, as JSON. Null when it has never been saved.",
+                      "nullable": true
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Forget one of your own settings, back to the default",
+        "description": "Afterwards the setting reads as never saved, so the page's own default applies -- and goes on applying if that default changes. Requires a signed-in person.",
+        "tags": [
+          "V2 · Preferences"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "video.shuttle"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten, or there was nothing to forget."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
           }
         }
       }
