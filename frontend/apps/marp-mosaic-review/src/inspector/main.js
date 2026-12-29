@@ -977,9 +977,14 @@ function habitatSlots(context, area, scale) {
    hides the habitat lanes and names too -- the lanes are the whole session, whatever the
    filters, so this is what takes them away. A box of any other kind is always drawn. */
 const hiddenKinds = new Set();
+/* Kinds switched off in the Kind section, as the Fish, Inverts and Habitat buttons switched them:
+   ticked is shown, and every kind starts ticked (2026-12-29). Kept apart from the filters, so
+   switching Habitat off hides habitat rather than keeping only it. */
+const kindsOff = new Set();
 const KIND_OF_TYPE = (type) => (/habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
 function syncKinds() {
   hiddenKinds.clear();
+  for (const kind of kindsOff) hiddenKinds.add(kind);
   const types = showing && Array.isArray(showing.filters.sessionType) ? showing.filters.sessionType : [];
   if (!types.length) return;
   const kept = new Set(types.map(KIND_OF_TYPE));
@@ -1561,6 +1566,10 @@ const side = createSidePanel($('sidePanel'), {
   // A session ticked or unticked: its observations come and go from the picture, the list and
   // the timeline, and the habitat lanes with the habitat session.
   setFilter(key, value) { useFilters(withFilter(showing ? showing.filters : {}, key, value)); },
+  // The Kind section's switches: shown or not, by the session type a choice names.
+  kindOn: (type) => !hiddenKinds.has(KIND_OF_TYPE(type)),
+  kindSwitch: (type) => KIND_OF_TYPE(type),
+  toggleKind: (type) => toggleKind(KIND_OF_TYPE(type)),
   clearFilters() { useFilters({}); },
   filtersOpened: () => readChoices(),
   showSession(id, shown) {
@@ -1852,15 +1861,27 @@ function stepFrames(frames) {
   else player.engine.currentTime = Math.max(0, player.engine.currentTime + frames / (showing?.video.frame_rate || 25));
 }
 
-/* A kind in or out of the Kind filter (#415), as the Fish, Inverts and Habitat buttons were: out
-   of every session type on this video, or back in; all of them in is no filter at all. */
+/* A kind switched on or off (#415): Fish, Inverts or Habitat out of the picture, the list and the
+   timeline, or back. A kind a filter from the Mosaic left out comes back into that filter too. */
 function toggleKind(kind) {
-  if (!showing) return;
-  const all = [...new Set(showing.sessions.map((x) => x.type).filter(Boolean))];
-  const now = Array.isArray(showing.filters.sessionType) && showing.filters.sessionType.length ? showing.filters.sessionType : all;
-  const has = now.some((type) => KIND_OF_TYPE(type) === kind);
-  const next = has ? now.filter((type) => KIND_OF_TYPE(type) !== kind) : [...now, ...all.filter((type) => KIND_OF_TYPE(type) === kind)];
-  useFilters(withFilter(showing.filters, 'sessionType', next.length === all.length ? [] : next));
+  if (!showing || !kind) return;
+  if (!hiddenKinds.has(kind)) kindsOff.add(kind);
+  else {
+    kindsOff.delete(kind);
+    const types = Array.isArray(showing.filters.sessionType) ? showing.filters.sessionType : [];
+    if (types.length && !types.some((type) => KIND_OF_TYPE(type) === kind)) {
+      const all = [...new Set(showing.sessions.map((x) => x.type).filter(Boolean))];
+      const next = [...types, ...all.filter((type) => KIND_OF_TYPE(type) === kind)];
+      useFilters(withFilter(showing.filters, 'sessionType', next.length === all.length ? [] : next));
+      return;
+    }
+  }
+  syncKinds();
+  habitatsShown = null;
+  syncLanes();
+  refreshList();
+  showFilters();
+  redraw();
 }
 
 /* What a ShuttleXpress button does, by the action the person gave it. */

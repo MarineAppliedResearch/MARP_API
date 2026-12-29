@@ -18,6 +18,9 @@ const SAVE_TEXT = { idle: 'Saves as you go', saving: 'Saving…', saved: 'Saved'
  * @param {Function} host.fold - Fold the panel away.
  * @param {Function} host.showSession - `(id, shown)`: a session ticked or unticked.
  * @param {Function} host.setFilter - `(key, value)`: one filter changed; null or empty removes it.
+ * @param {Function} host.kindOn - `(sessionType)`: whether that kind is shown.
+ * @param {Function} host.kindSwitch - `(sessionType)`: the kind it switches, or null for none.
+ * @param {Function} host.toggleKind - `(sessionType)`: switch that kind on or off.
  * @param {Function} host.clearFilters - Every filter taken away.
  * @param {Function} [host.filtersOpened] - The Filters section opened: time to read its choices.
  * @returns {Object} `{ rows, selected, details, save, selectedSlot, videoSlot, toolsSlot }`.
@@ -102,6 +105,8 @@ export function createSidePanel(root, host) {
   let selectedId = null;
   // The observation at the playhead, lit and kept in view (#415).
   let currentId = null;
+  // Whether the Kind switches were left open: a redraw keeps them as they were.
+  let kindsOpen = false;
   // When the reviewer last scrolled the list themselves: following waits a while after.
   let handScrolledAt = -Infinity;
   const HANDS_OFF_MS = 4000;
@@ -256,6 +261,36 @@ export function createSidePanel(root, host) {
         wait.textContent = 'Reading this line…';
         parts.push(wait);
       } else {
+        /* Kind is three switches, not a filter: ticked is shown, all ticked to begin with, and
+           unticking Habitat hides habitat (2026-12-29). A kind with no switch stays shown. */
+        const kinds = (options) => {
+          if (!options.length) return null;
+          const box = document.createElement('details');
+          box.className = 'side-filter-group';
+          const off = options.filter((option) => !host.kindOn(option.value)).length;
+          // Open while any kind is off, and kept open once opened, so switching one back on
+          // does not fold the switches away under the pointer.
+          box.open = off > 0 || kindsOpen;
+          box.addEventListener('toggle', () => { kindsOpen = box.open; });
+          const summary = document.createElement('summary');
+          summary.textContent = off ? `Kind (${off} hidden)` : 'Kind (all shown)';
+          box.append(summary);
+          for (const option of options) {
+            const label = document.createElement('label');
+            const tick = document.createElement('input');
+            tick.type = 'checkbox';
+            tick.checked = host.kindOn(option.value);
+            tick.disabled = !host.kindSwitch(option.value);
+            tick.addEventListener('change', () => host.toggleKind(option.value));
+            const words = document.createElement('span');
+            words.textContent = option.label;
+            const n = document.createElement('small');
+            n.textContent = String(option.count);
+            label.append(tick, words, n);
+            box.append(label);
+          }
+          return box;
+        };
         const group = (key, title, options) => {
           if (!options.length) return null;
           const chosen = new Set([].concat(filtersNow[key] || []).map(String));
@@ -306,7 +341,7 @@ export function createSidePanel(root, host) {
         confidence.append(title, input('from', 'from 0'), input('to', 'to 1'));
         parts.push(...[
           group('species', 'Species', choices.species),
-          group('sessionType', 'Kind', choices.sessionType),
+          kinds(choices.sessionType),
           group('model', 'Model', choices.model),
           choices.model.length ? confidence : null
         ].filter(Boolean));
