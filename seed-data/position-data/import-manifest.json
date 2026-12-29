@@ -71,6 +71,12 @@
       "note": "One CSV, a row per second of video. Timed by the picture's clock, UTC; one transect a dive; dives 1 and 2, with no project or readings in the file, included. The file names no sites: they are lettered A to J until they have names, dives 4-5 and 8 and 12 each sharing one where they were within about 500 m (decided 2026-12-18)." },
     { "file": "Beagle_ROV_positions_per_second.csv", "layout": "persecond", "project": "BAJA 2026", "vehicle": "Beagle", "utmZone": 12,
       "diveSites": { "1": "C" },
-      "note": "The Beagle's dive on 2026-11-09, made from its raw OSD and Hypack SM logs by scripts/osd-to-persecond.js. Stored as dive \"Beagle 1\", vehicle Beagle. Position is the Trackpoint's easting and northing, UTM zone 12 per the Hypack header; times are the ROV's clock, UTC, the same clock Hypack logged them on. Site C, by the same 500 m rule: the track passes within 12 m of the Stingray's dive 3 (decided 2026-12-18)." }
+      "note": "The Beagle's dive on 2026-11-09, made from its raw OSD and Hypack SM logs by scripts/osd-to-persecond.js. Stored as dive \"Beagle 1\", vehicle Beagle. Position is the Trackpoint's easting and northing, UTM zone 12 per the Hypack header; times are the ROV's clock, UTC, the same clock Hypack logged them on. Site C, by the same 500 m rule: the track passes within 12 m of the Stingray's dive 3 (decided 2026-12-18)." },
+    { "file": "mpa_database CAMPA 2019", "layout": "mpadb", "project": "CAMPA 2019", "vehicle": "Beagle", "program": "campa",
+      "note": "From the biologists' processed MPA survey database (mpa_database), exported per project by scripts/export-mpa-database.js. No Access file exists for this cruise." },
+    { "file": "mpa_database CAMPA 2020", "layout": "mpadb", "project": "CAMPA 2020", "vehicle": "Beagle", "program": "campa",
+      "note": "From the biologists' processed MPA survey database (mpa_database), exported per project by scripts/export-mpa-database.js. No Access file exists for this cruise." },
+    { "file": "mpa_database CAMPA 2021", "layout": "mpadb", "project": "CAMPA 2021", "vehicle": "Beagle", "program": "campa",
+      "note": "From the biologists' processed MPA survey database (mpa_database), exported per project by scripts/export-mpa-database.js. No Access file exists for this cruise." }
   ]
 }

@@ -502,6 +502,10 @@ async function sweepBackfill(limit = SWEEP_BATCH_SIZE, transaction) {
                     SELECT 1 FROM observation_thumbnails t
                      WHERE t.observation_id = o.observation_id
                 )
+            -- One naming no video has nothing to read: queued, it only fails (CIAP 2015D and 2016E,
+            -- whose recordings are not on the video server, failed 200 every pass). Linking its
+            -- video later re-offers it (scripts/link-observation-videos.js).
+            AND COALESCE(o.video_source, '') <> ''
           ORDER BY o.observation_id
           LIMIT :limit
          ON CONFLICT (observation_id) DO NOTHING
@@ -1082,6 +1086,61 @@ async function statusCounts() {
 }
 
 /**
+ * What the picture worker has done, hour by hour, for the admin page (#393): pictures made and
+ * their bytes, failures, and files removed from the cache; and what it has on disk, why it fails
+ * most, and the last pictures it made.
+ *
+ * @async
+ * @param {number} hours - How far back, in whole hours.
+ * @returns {Promise<Object>} `{ hours, byHour, onDisk, reasons, recent }`.
+ */
+async function activity(hours) {
+    const since = `date_trunc('hour', NOW()) - make_interval(hours => $1::int - 1)`;
+    const byHour = await db.sequelize.query(
+        `WITH h AS (SELECT generate_series(${since}, date_trunc('hour', NOW()), interval '1 hour') AS hour),
+              done AS (
+                SELECT date_trunc('hour', completed_at) AS hour,
+                       count(*) FILTER (WHERE status = 'ready')::int AS made,
+                       COALESCE(sum(byte_size) FILTER (WHERE status = 'ready'), 0)::bigint AS bytes,
+                       count(*) FILTER (WHERE status = 'failed')::int AS failed
+                  FROM observation_thumbnails WHERE completed_at >= ${since} GROUP BY 1),
+              gone AS (
+                SELECT date_trunc('hour', thumbnail_evicted_at) AS hour, count(*)::int AS deleted
+                  FROM observation_thumbnails WHERE thumbnail_evicted_at >= ${since} GROUP BY 1)
+         SELECT h.hour, COALESCE(done.made, 0) AS made, COALESCE(done.bytes, 0)::bigint AS bytes,
+                COALESCE(done.failed, 0) AS failed, COALESCE(gone.deleted, 0) AS deleted
+           FROM h LEFT JOIN done USING (hour) LEFT JOIN gone USING (hour) ORDER BY h.hour`,
+        { bind: [hours], type: QueryTypes.SELECT }
+    );
+    const [onDisk] = await db.sequelize.query(
+        `SELECT count(*)::int AS files, COALESCE(sum(byte_size), 0)::bigint AS bytes
+           FROM observation_thumbnails WHERE filename IS NOT NULL AND thumbnail_evicted_at IS NULL`,
+        { type: QueryTypes.SELECT }
+    );
+    // Why it fails: names in quotes, long hex (ffmpeg's addresses, item ids) and any key folded so
+    // one reason is one row, and no credential reaches the page.
+    const reasons = await db.sequelize.query(
+        `SELECT left(regexp_replace(regexp_replace(regexp_replace(last_error, '"[^"]*"', '"..."', 'g'),
+                     '[0-9a-fA-F]{12,}', '...', 'g'), 'api_key=[^&\\s]*', 'api_key=...', 'gi'), 160) AS reason, count(*)::int AS n,
+                count(*) FILTER (WHERE completed_at >= ${since})::int AS recent
+           FROM observation_thumbnails WHERE status = 'failed' AND last_error IS NOT NULL
+          GROUP BY 1 ORDER BY 2 DESC LIMIT 8`,
+        { bind: [hours], type: QueryTypes.SELECT }
+    );
+    const recent = await db.sequelize.query(
+        `SELECT t.observation_id, t.completed_at, t.byte_size, p.name AS project, COALESCE(sp.comname, o.comname) AS comname
+           FROM observation_thumbnails t
+           JOIN observations o ON o.observation_id = t.observation_id
+           LEFT JOIN projects p ON p.project_id = o.project_id
+           LEFT JOIN species sp ON sp.id = o.species_id
+          WHERE t.status = 'ready' AND t.completed_at IS NOT NULL
+          ORDER BY t.completed_at DESC LIMIT 8`,
+        { type: QueryTypes.SELECT }
+    );
+    return { hours, byHour, onDisk, reasons, recent };
+}
+
+/**
  * The most recent failure, for the status endpoint's "last error" (R23).
  *
  * @async
@@ -1154,6 +1213,7 @@ async function writeRunState(runState, userId, note = null) {
 
 module.exports = {
     NO_KEYFRAMES_ERROR,
+    activity,
     NO_VIDEO_ERRORS,
     enqueueMissing,
     claimBatch,

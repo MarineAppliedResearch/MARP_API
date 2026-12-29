@@ -63,6 +63,9 @@ const playTime = playerRoot.querySelector('.marp-time');
 if (playTime) playTime.insertAdjacentElement('afterend', $('clockNow'));
 // And which session this is, after it (#372).
 if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
+// And which kinds of box are drawn (#393).
+if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('boxKinds'));
+if (playTime) $('boxKinds').insertAdjacentElement('afterend', $('toMap'));
 const videoInfo = document.createElement('section');
 videoInfo.className = 'panel-video';
 videoInfo.append($('inspectDetail'), $('clockState'), $('setClock'), $('clockForm'));
@@ -213,7 +216,7 @@ function drawBoxes(overlay, element, pictureWidth, pictureHeight, t) {
   const area = zoomedArea(whole, typeof player.getZoom === 'function' ? player.getZoom() : null, width, height);
   showHabitatsNow(overlay, area, scale, t);
   const rate = showing.video.frame_rate || 25;
-  const entries = boxesAt(drawable, t, trackTolerance(rate)).map((box) => {
+  const entries = boxesAt(drawable, t, trackTolerance(rate)).filter((box) => kindShown(box.observation_id)).map((box) => {
     const key = trackKey(box);
     const opened = box.observation_id === showing.observationId;
     const preview = editor.previewFor(key);
@@ -283,7 +286,63 @@ function sayFrameClock(t) {
   // The time in the controls, the day on hover: the readout is beside the play time now (#367).
   $('clockNow').textContent = now ? now.slice(11) : '';
   $('clockNow').title = now ? `This frame: ${now}` : '';
+  sayDiveSecond(t);
 }
+
+/* ---------------------------------------------------------------- the Dive map (#393) */
+
+/* Opened from the Dive map, this page is its video window, as the cleaning video is the cleaning
+   map's: it tells the map and the dive's data table which second is on screen, by the video's
+   clock, and goes to a second either of them sends -- a record clicked, a row's View. */
+let diveSync = null;
+const diveChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-dive-map') : null;
+const diveMe = Math.random().toString(36).slice(2);
+let diveSecondSent = null;
+/* The second on screen, by the video's clock, or null without one. */
+function diveSecondAt(t) {
+  if (!clock || !clock.recorded_start || !Number.isFinite(t)) return null;
+  return Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
+}
+/* "Show on map": the map centres on the second on screen, the table lights it; the video stays. */
+$('toMap').addEventListener('click', () => {
+  const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
+  if (!diveSync || !diveChannel || second === null) { status('This video has no clock, so there is no second to show on the map.'); return; }
+  diveChannel.postMessage({ type: 'focus', diveId: diveSync.diveId, second, from: diveMe });
+  diveChannel.postMessage({ type: 'mark', diveId: diveSync.diveId, seconds: [second], from: diveMe });
+});
+function sayDiveSecond(t) {
+  $('toMap').hidden = !diveSync;
+  if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
+  const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
+  if (second === diveSecondSent) return;
+  diveSecondSent = second;
+  diveChannel.postMessage({ type: 'playhead', diveId: diveSync.diveId, second, from: diveMe });
+}
+/* The recording running at a second of the dive, found by its clock, opened there. */
+async function goToSecond(diveId, second, filters) {
+  status('Finding the video…', { stay: true });
+  let found;
+  try {
+    const r = await fetch(`/api/v2/positional/dives/${diveId}/video?second=${second}`, { credentials: 'same-origin' });
+    found = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(found?.error?.message || `The server answered ${r.status}.`);
+  } catch (error) { status(`The video could not be looked up: ${error.message}`); return; }
+  if (!found.videos?.length) { status(found.message || 'No recording covers that second.'); return; }
+  // Stay on the recording open when it covers the second too: a seek, not a reload.
+  const here = showing && found.videos.find((v) => v.videoSource === showing.video.video_source);
+  const v = here || found.videos[0];
+  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId } });
+}
+diveChannel?.addEventListener('message', (event) => {
+  const m = event.data;
+  if (!m || !diveSync || m.from === diveMe) return;
+  // Sent to this window by name: another dive is a new video, a record is opened as one.
+  if (m.type === 'video') {
+    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId } });
+    else goToSecond(m.diveId, m.second, m.filters);
+  }
+  if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
+});
 
 /* The held windows' keyframes, gathered per observation. A keyframe held by two windows
    -- a neighbour either side of one is inside the next -- is drawn once. */
@@ -376,9 +435,15 @@ function watch(engine) {
   engine.requestVideoFrameCallback(onFrame);
 }
 
+/* What a read is opened on: an observation, or a recording at a moment (the Dive map, #393). */
+function targetOf(x) {
+  if (x.observationId != null) return { observationId: x.observationId };
+  return { videoSource: x.videoSource ?? x.video?.video_source, moment: x.moment ?? 0 };
+}
+
 /* The observations the query matches in the opened one's video. */
-async function readObservations(observationId, filters) {
-  const answer = await MarpApi.videoObservations({ observationId, filters });
+async function readObservations(target, filters) {
+  const answer = await MarpApi.videoObservations({ ...targetOf(target), filters });
   // On a habitat video, the whole session as well: the boxes and the timeline agree (A7).
   answer.observations = withSession(answer.observations, answer.habitat);
   return {
@@ -394,7 +459,7 @@ async function show(request) {
 
   let read;
   try {
-    read = await readObservations(request.observationId, request.filters || {});
+    read = await readObservations(request, request.filters || {});
   } catch (error) {
     status(`The video could not be looked up: ${error.message}`);
     return;
@@ -404,8 +469,11 @@ async function show(request) {
   const { answer, rows } = read;
   const { video } = answer;
   strip.set(answer.habitat);
+  if (request.sync?.diveId) diveSync = { diveId: Number(request.sync.diveId) };
   const comname = rows.has(request.observationId) ? rows.get(request.observationId).comname : null;
-  $('inspectTitle').textContent = `${comname || 'Observation'} · ${request.observationId}`;
+  $('inspectTitle').textContent = request.observationId == null
+    ? (video.video_source || 'Video')
+    : `${comname || 'Observation'} · ${request.observationId}`;
   openedTitle = $('inspectTitle').textContent;
   $('inspectDetail').textContent = video.video_source || '';
   showClock(video.video_source, mine);
@@ -422,14 +490,14 @@ async function show(request) {
   // Nothing is laid over the player while it loads or seeks: its own spinner and controls
   // are what the reviewer should see.
   showing = {
-    observationId: request.observationId,
+    observationId: request.observationId ?? null,
     filters: request.filters || {},
     video,
     observations: answer.observations,
     rows,
     // A picture of a dataset opens at its own frame (#271), to fix the box there.
     moment: Number.isInteger(request.frame) && video.frame_rate ? request.frame / video.frame_rate : answer.opened.moment_s,
-    selectOpened: true,
+    selectOpened: request.observationId != null,
     sessions: answer.sessions || [],
     openedSession: answer.opened.session_id,
     server
@@ -480,7 +548,7 @@ async function followQuery(filters) {
   const mine = latest;
   let read;
   try {
-    read = await readObservations(showing.observationId, filters || {});
+    read = await readObservations(showing, filters || {});
   } catch (error) {
     status(`The boxes could not follow the Mosaic: ${error.message}`);
     return;
@@ -503,7 +571,7 @@ async function rereadRows() {
   const mine = latest;
   let read;
   try {
-    read = await readObservations(showing.observationId, showing.filters);
+    read = await readObservations(showing, showing.filters);
   } catch {
     // The clock is still set; the next edit says to reopen, as it did before this read.
     return;
@@ -845,6 +913,29 @@ function habitatSlots(context, area, scale) {
 }
 
 /* Whether an observation is a habitat stretch: in a session of the habitat type. */
+/* Fish, inverts and habitat can each be turned off (#393), kept in this browser. A box is the
+   kind its session is; one of any other kind is always drawn. */
+const BOX_KINDS = 'marp-video-box-kinds';
+const hiddenKinds = new Set((() => { try { return JSON.parse(localStorage.getItem(BOX_KINDS) || '[]'); } catch { return []; } })());
+function kindOf(id) {
+  const row = showing && showing.rows.get(id);
+  const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
+  const type = String(session?.type || '');
+  return /habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null;
+}
+const kindShown = (id) => !hiddenKinds.has(kindOf(id));
+for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
+  button.setAttribute('aria-pressed', String(!hiddenKinds.has(button.dataset.kind)));
+  button.addEventListener('click', () => {
+    const kind = button.dataset.kind;
+    if (hiddenKinds.has(kind)) hiddenKinds.delete(kind); else hiddenKinds.add(kind);
+    button.setAttribute('aria-pressed', String(!hiddenKinds.has(kind)));
+    try { localStorage.setItem(BOX_KINDS, JSON.stringify([...hiddenKinds])); } catch { /* not kept */ }
+    habitatsShown = null;
+    redraw();
+  });
+}
+
 function inHabitatSession(id) {
   const row = showing && showing.rows.get(id);
   const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
@@ -858,7 +949,7 @@ function inHabitatSession(id) {
 let habitatsShown = '';
 function showHabitatsNow(overlay, area, scale, t) {
   const list = $('habitatNow');
-  const names = strip.habitatsAt(t);
+  const names = hiddenKinds.has('habitat') ? [] : strip.habitatsAt(t);
   list.hidden = !names.length;
   if (!names.length) return;
   list.style.left = `${overlay.offsetLeft + area.left + 18 * scale}px`;
@@ -911,6 +1002,22 @@ async function keepNoDraft(work) {
   }
 }
 
+/* What names the video to a new box: the observation opened, or the recording (the Dive map). */
+const openedVideo = () => (showing.observationId != null
+  ? { openedId: showing.observationId }
+  : { openedId: null, videoSource: showing.video.video_source });
+
+/* A box that made, or linked, an observation: drawn as one of this video's, and selected. */
+function placeNew(answer, said) {
+  const row = answer.observation;
+  if (!showing.rows.has(row.observation_id)) showing.observations.push(row);
+  showing.rows.set(row.observation_id, row);
+  editor.clearDraft();
+  status(said);
+  setTimeout(() => editor.select(`${row.observation_id}_${answer.keyframes[0].subset}`), 0);
+  return { observation_id: row.observation_id, changed: answer.keyframes, deleted: [] };
+}
+
 /* The box drawn on empty picture: a species makes it a new observation, or it joins the
    selected one (R1, R2). */
 function openAdd({ rect, box, selectedKey }) {
@@ -934,14 +1041,13 @@ function openAdd({ rect, box, selectedKey }) {
       return answer;
     }),
     onPick: ({ species, sessionId: chosen }) => editor.save(async () => {
-      const answer = await keepNoDraft(() => MarpApi.createObservation({ openedId: showing.observationId, sessionId: chosen, speciesId: species.id, t, box }));
-      const row = answer.observation;
-      showing.observations.push(row);
-      showing.rows.set(row.observation_id, row);
-      editor.clearDraft();
-      status(`Added ${row.comname || 'an observation'}, obs ID ${row.obs_id}.`);
-      setTimeout(() => editor.select(`${row.observation_id}_${answer.keyframes[0].subset}`), 0);
-      return { observation_id: row.observation_id, changed: answer.keyframes, deleted: [] };
+      const answer = await keepNoDraft(() => MarpApi.createObservation({ ...openedVideo(), sessionId: chosen, speciesId: species.id, t, box }));
+      return placeNew(answer, `Added ${answer.observation.comname || 'an observation'}, obs ID ${answer.observation.obs_id}.`);
+    }),
+    // The box onto an observation already in the database that has none (#393).
+    onLink: (linkId) => editor.save(async () => {
+      const answer = await keepNoDraft(() => MarpApi.createObservation({ ...openedVideo(), linkId, t, box }));
+      return placeNew(answer, `Linked to observation ${linkId}, ${answer.observation.comname || 'no name'}: this box is its start.`);
     }),
     onCancel: () => editor.clearDraft(),
     restoreFocus: returnKeyboard
@@ -1299,13 +1405,20 @@ if (typeof BroadcastChannel !== 'undefined') {
   });
 }
 
-/* The first request arrives in the hash, because the window was not listening yet. */
-try {
-  const first = JSON.parse(decodeURIComponent(window.location.hash.slice(1)) || 'null');
-  if (first && first.type === 'show') show(first);
-} catch {
-  status('Open a video from the Mosaic.');
+/* The first request arrives in the hash, because the window was not listening yet; a later one
+   can too, when a link is followed into this window by name, which changes only the hash. */
+function fromHash() {
+  try {
+    const request = JSON.parse(decodeURIComponent(window.location.hash.slice(1)) || 'null');
+    if (request && request.type === 'show') show(request);
+    // The Dive map's video window at a second of a dive (#393).
+    if (request && request.type === 'dive') { diveSync = { diveId: Number(request.diveId) }; goToSecond(diveSync.diveId, Number(request.second), request.filters || {}); }
+  } catch {
+    status('Open a video from the Mosaic.');
+  }
 }
+fromHash();
+window.addEventListener('hashchange', fromHash);
 
 /* ---------------------------------------------------------------- the panel moves (#364) */
 

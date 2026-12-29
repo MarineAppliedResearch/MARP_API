@@ -132,6 +132,36 @@ describe('annotating from the video page (#181)', () => {
         expect(response.body.keyframes[0]).toMatchObject({ type: 'start', t: 12.48, x: 0.3 });
     });
 
+    it('links a drawn box to an observation already in the database that has none, by its id (#393)', async () => {
+        const opened = await addObservation({ sessionIndex: 0, keyframes: [[250, 'start']] });
+        // An octopus the annotators recorded without a box, and without a video name.
+        const bare = await addObservation({ sessionIndex: 1, keyframes: [], speciesIndex: 1 });
+        await q("UPDATE observations SET video_source = NULL, \"mediaPosition\" = NULL, count = 3 WHERE observation_id = :id", { id: bare });
+        const before = await row(bare);
+        const count = async () => (await q('SELECT count(*)::int AS n FROM observations WHERE video_source = :v', { v: VIDEO }))[0].n;
+        const inVideo = await count();
+        const response = await global.api.post(ROUTE).send({ video_source: VIDEO, link_observation_id: bare, t: 20, x: 0.2, y: 0.3, width: 0.1, height: 0.1 });
+        expect(response.status).toBe(200);
+        expect(response.body.observation).toMatchObject({ observation_id: bare, linked: true });
+        const after = await row(bare);
+        // Its own species, count and time stay; it gains the video and where in it.
+        expect(after).toMatchObject({ species_id: before.species_id, comname: before.comname, count: 3, tc: before.tc,
+            video_source: VIDEO, mediaPosition: '00:00:20.0000000' });
+        expect((await track(bare)).map((k) => [k.framenum, k.type, k.comname])).toEqual([[500, 'start', before.comname]]);
+        // No second observation was made: the only one new to this video is the linked one.
+        expect(await count()).toBe(inVideo + 1);
+
+        // Now it has a box: linking again is refused, and so is one in another video, or none.
+        expect((await global.api.post(ROUTE).send({ observation_id: opened, link_observation_id: bare, t: 21, x: 0.2, y: 0.3, width: 0.1, height: 0.1 })).status).toBe(400);
+        const elsewhere = await addObservation({ sessionIndex: 0, keyframes: [] });
+        await q("UPDATE observations SET video_source = 'another-video.mp4' WHERE observation_id = :id", { id: elsewhere });
+        const refused = await global.api.post(ROUTE).send({ observation_id: opened, link_observation_id: elsewhere, t: 22, x: 0.2, y: 0.3, width: 0.1, height: 0.1 });
+        expect(refused.status).toBe(400);
+        expect(refused.body.error.message).toMatch(/another video/);
+        await q('DELETE FROM observations WHERE observation_id = :id', { id: elsewhere });
+        expect((await global.api.post(ROUTE).send({ observation_id: opened, link_observation_id: 999999999, t: 22, x: 0.2, y: 0.3, width: 0.1, height: 0.1 })).status).toBe(404);
+    });
+
     it('adds an observation on the video clock once one is set (#76)', async () => {
         const opened = await addObservation({ sessionIndex: 0, keyframes: [[250, 'start']] });
         await db.videos.create({ video_source: VIDEO, recorded_start: new Date('2021-06-14T16:40:41Z'), start_source: 'entered' });

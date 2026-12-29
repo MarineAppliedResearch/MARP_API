@@ -449,6 +449,25 @@ test('#181: the video page asks with the grid\'s own filters, and not its exclus
   assert.throws(() => videoObservationsBody({ observationId: '33236', filters: {} }), /integer/);
 });
 
+test('#393: the Dive map opens a recording at a moment, with no observation', () => {
+  const filters = { map: ['species=41'] };
+  const wire = onWire(videoObservationsBody({ videoSource: '20260910_193653_Fwd.mp4', moment: 145, filters }));
+  assert.deepEqual(wire, { video_source: '20260910_193653_Fwd.mp4', moment_s: 145, filters: onWire(filtersBody(filters)) });
+  assert.equal('observation_id' in wire, false);
+  // Neither an observation nor a recording is still refused.
+  assert.throws(() => videoObservationsBody({ filters: {} }), /integer/);
+});
+
+test('#393: a new box can name its recording, and link to an observation by id', () => {
+  const box = { x: 0.2, y: 0.3, width: 0.1, height: 0.1 };
+  assert.deepEqual(onWire(createObservationBody({ openedId: null, videoSource: 'v.mp4', sessionId: 4, speciesId: 9, t: 2, box })),
+    { video_source: 'v.mp4', session_id: 4, species_id: 9, t: 2, ...box });
+  assert.deepEqual(onWire(createObservationBody({ openedId: 7, linkId: 409771, t: 2, box })),
+    { observation_id: 7, link_observation_id: 409771, t: 2, ...box });
+  assert.throws(() => createObservationBody({ openedId: 7, linkId: '409771', t: 2, box }), /linkId/);
+  assert.throws(() => createObservationBody({ openedId: null, t: 2, box, sessionId: 1, speciesId: 1 }), /openedId/);
+});
+
 test('#181: a keyframe window is ids and seconds on the wire', () => {
   const wire = onWire(videoKeyframesBody({ observationIds: new Set([3, 1, 2]), from: 280, to: 300 }));
   assert.deepEqual(wire, { observation_ids: [1, 2, 3], from_s: 280, to_s: 300 });

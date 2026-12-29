@@ -126,6 +126,15 @@ describe('the video page\'s observations (#181)', () => {
         expect(response.body.truncated).toBe(false);
     });
 
+    it('opens a recording at a moment with no observation, for the Dive map (#393)', async () => {
+        const response = await global.api.post(OBSERVATIONS).send({ video_source: VIDEO, moment_s: 42, filters: {} });
+        expect(response.status).toBe(200);
+        expect(response.body.video).toMatchObject({ video_source: VIDEO, jellyfin_item_id: `jest-item-${runId}` });
+        expect(response.body.opened).toEqual({ observation_id: null, session_id: null, moment_s: 42 });
+        expect(response.body.observations.map((row) => row.observation_id).sort()).toEqual([ids.gui, ids.gpu, ids.long].sort());
+        expect((await global.api.post(OBSERVATIONS).send({ video_source: VIDEO, moment_s: -1 })).status).toBe(400);
+    });
+
     it('applies the Mosaic\'s filters, and gives the opened observation no exemption', async () => {
         const [, second] = seeded.species;
         const response = await global.api.post(OBSERVATIONS).send({ observation_id: ids.gui, filters: { species: [second] } });

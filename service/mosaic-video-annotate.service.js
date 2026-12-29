@@ -67,10 +67,14 @@ async function keyframesOf(observationId, transaction) {
  */
 async function createObservation(body = {}, userId = null) {
     const box = boxOf(body);
-    const openedId = integer(body.observation_id, 'observation_id');
+    if (!Number.isFinite(body.t) || body.t < 0) throw invalid('t must be a time in seconds.');
+    // Or onto an observation that is already in the database and has no box (#393).
+    if (body.link_observation_id != null) return linkObservation(body, box);
+    // The video is named by the observation the page was opened on, or by the recording itself
+    // when it was opened at a moment, as the Dive map opens it.
+    const openedId = body.observation_id == null && typeof body.video_source === 'string' ? null : integer(body.observation_id, 'observation_id');
     const sessionId = integer(body.session_id, 'session_id');
     const speciesId = integer(body.species_id, 'species_id');
-    if (!Number.isFinite(body.t) || body.t < 0) throw invalid('t must be a time in seconds.');
 
     // At 25, as every row without a GPU job counts; the timecodes are whole frames of it.
     const framenum = Math.round(body.t * ASSUMED_FPS);
@@ -78,11 +82,7 @@ async function createObservation(body = {}, userId = null) {
     const position = formatTimeSpan(milliseconds);
 
     const created = await db.sequelize.transaction(async (transaction) => {
-        const [opened] = await db.sequelize.query(
-            'SELECT video_source FROM observations WHERE observation_id = :id',
-            { replacements: { id: openedId }, type: QueryTypes.SELECT, transaction }
-        );
-        if (!opened || !opened.video_source) throw notFound(`Observation ${openedId} has no video.`);
+        const opened = await videoNamed(body, openedId, transaction);
         const session = (await sessionsInVideo(opened.video_source, transaction))
             .find((row) => row.session_id === sessionId);
         if (!session) throw invalid(`Session ${sessionId} has no observations in this video.`);
@@ -145,6 +145,84 @@ async function createObservation(body = {}, userId = null) {
         // Start only, so it is unfinished: the page draws its box forward and goes on asking
         // for its keyframes in later windows until an end is set (2026-10-14).
         observation: { ...created.row, start_s: t, end_s: t, open_ended: true },
+        keyframes: created.keyframes.map((k) => asSeconds(k, ASSUMED_FPS)),
+    };
+}
+
+/** The video a box is drawn in: the opened observation's, or the recording named. */
+async function videoNamed(body, openedId, transaction) {
+    if (openedId == null) {
+        const name = String(body.video_source).trim();
+        if (!name || name.length > 500) throw invalid('video_source must be a recording\'s file name.');
+        return { video_source: name };
+    }
+    const [opened] = await db.sequelize.query(
+        'SELECT video_source FROM observations WHERE observation_id = :id',
+        { replacements: { id: openedId }, type: QueryTypes.SELECT, transaction }
+    );
+    if (!opened || !opened.video_source) throw notFound(`Observation ${openedId} has no video.`);
+    return opened;
+}
+
+/* A recording's name as observations compare it: no case, spaces as underscores, no extension. */
+const sameVideo = (a, b) => {
+    const norm = (v) => String(v || '').toLowerCase().replace(/ /g, '_').replace(/\.(mp4|mov|m4v|mkv|avi|mts)$/, '');
+    return norm(a) === norm(b);
+};
+
+/**
+ * A drawn box onto an observation already in the database that has none (#393): an annotator
+ * sees in the database that, say, an octopus was recorded, opens the video there, and draws its
+ * box -- which should be that observation's, not a second one. The observation keeps its id,
+ * species, count and times; it gains the box as its track's start, and the video's name and its
+ * position in it when it had none.
+ *
+ * @param {Object} body - `{ link_observation_id, observation_id | video_source, t, x, y, width, height }`.
+ * @param {Object} box
+ * @returns {Promise<Object>} `{ observation, keyframes }`, as {@link createObservation} answers.
+ */
+async function linkObservation(body, box) {
+    const linkId = integer(body.link_observation_id, 'link_observation_id');
+    const openedId = body.observation_id == null && typeof body.video_source === 'string' ? null : integer(body.observation_id, 'observation_id');
+    const framenum = Math.round(body.t * ASSUMED_FPS);
+    const position = formatTimeSpan((framenum * 1000) / ASSUMED_FPS);
+
+    const created = await db.sequelize.transaction(async (transaction) => {
+        const opened = await videoNamed(body, openedId, transaction);
+        const [target] = await db.sequelize.query(
+            `SELECT o.observation_id, o.video_source, o.comname, o.gpu_job_id, s.type AS session_type
+               FROM observations o LEFT JOIN sessions s ON s.session_id = o.session_id
+              WHERE o.observation_id = :id FOR UPDATE OF o`,
+            { replacements: { id: linkId }, type: QueryTypes.SELECT, transaction }
+        );
+        if (!target) throw notFound(`Observation ${linkId} does not exist.`);
+        if (target.gpu_job_id != null) throw invalid(`Observation ${linkId} was found by a model and has its own boxes.`);
+        if ((await keyframesOf(linkId, transaction)).length) {
+            throw invalid(`Observation ${linkId} already has a box: select it in the video and use "Add to", or merge.`);
+        }
+        if (target.video_source && !sameVideo(target.video_source, opened.video_source)) {
+            throw invalid(`Observation ${linkId} is in another video (${target.video_source}).`);
+        }
+        await db.sequelize.query(
+            `UPDATE observations SET video_source = COALESCE(NULLIF(video_source, ''), :video),
+                    "mediaPosition" = CASE WHEN COALESCE(video_source, '') = '' OR "mediaPosition" IS NULL THEN :position ELSE "mediaPosition" END,
+                    "updatedAt" = NOW()
+              WHERE observation_id = :id`,
+            { replacements: { id: linkId, video: opened.video_source, position }, transaction }
+        );
+        const placed = target.session_type === HABITAT_SESSION_TYPE ? { ...HABITAT_BOX } : box;
+        await keys.insertKeyframes(linkId, [{ subset: NEW_SUBSET, comname: target.comname, type: 'start', framenum, ...placed }], transaction);
+        const [row] = await db.sequelize.query(
+            `SELECT observation_id, "obsID" AS obs_id, species_id, comname, version, count, session_id
+               FROM observations WHERE observation_id = :id`,
+            { replacements: { id: linkId }, type: QueryTypes.SELECT, transaction }
+        );
+        return { row, keyframes: await keyframesOf(linkId, transaction) };
+    });
+
+    const t = framenum / ASSUMED_FPS;
+    return {
+        observation: { ...created.row, start_s: t, end_s: t, open_ended: true, linked: true },
         keyframes: created.keyframes.map((k) => asSeconds(k, ASSUMED_FPS)),
     };
 }

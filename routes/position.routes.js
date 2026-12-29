@@ -156,6 +156,22 @@ function registerPositionRoutes(app) {
 
     registerVersionedRoute(app, {
         method: 'get',
+        permission: 'observations:read',
+        path: '/api/position/dives/:diveId/seconds',
+        summary: "Every second of a dive, for the Dive map's data table",
+        description: "Each second with a position, in time order: `second` (seconds since 2000-01-01 UTC, as the video window counts), the ROV's latitude, longitude, depth, altitude and temperature, the transect it was on (`line`), the habitat ranges covering it (`habitat`, their substrates), and the other observations placed at that second (`records`: id, type, name, count).",
+        tags: TAGS,
+        parameters: [{ in: 'path', name: 'diveId', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'The dive and its seconds.', content: { 'application/json': { schema: { type: 'object' } } } }, 404: notFound('dive') },
+        handler: asyncHandler(async (req, res) => {
+            const out = await positionRepository.diveSeconds(wholeNumber(req.params.diveId, 'diveId'));
+            if (!out) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No dive with that id.');
+            res.json(out);
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
         permission: 'projects:read',
         path: '/api/position/tiles/:layer/:z/:x/:y',
         summary: "A Dive map base-map tile, kept on this server",

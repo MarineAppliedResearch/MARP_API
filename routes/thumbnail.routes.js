@@ -290,6 +290,31 @@ function registerThumbnailRoutes(app) {
     });
 
     registerVersionedRoute(app, {
+        method: 'get',
+        permission: READ_PERMISSION,
+        path: '/api/observations/thumbnails/activity',
+        summary: 'What the picture worker has done, hour by hour',
+        description:
+            'For the admin page\'s picture worker card (#393): for each of the last `hours` hours, the pictures made and their '
+            + 'bytes, the failures, and the files removed from the cache (`byHour`); the files on disk now (`onDisk`); the commonest '
+            + 'failure reasons, all time and in the window, with quoted names folded (`reasons`); and the last pictures made (`recent`). '
+            + 'The live state -- running or paused, streams open, queue -- is `/observations/thumbnails/status`.',
+        tags: [TAG],
+        parameters: [{ in: 'query', name: 'hours', required: false, schema: { type: 'integer', minimum: 1, maximum: 720, default: 48 } }],
+        responses: {
+            200: { description: 'The activity.', content: { 'application/json': { schema: { type: 'object' } } } },
+            400: { $ref: '#/components/responses/BadRequest' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const hours = req.query.hours === undefined ? 48 : Number(req.query.hours);
+            if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
+                throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'hours must be a whole number from 1 to 720.');
+            }
+            res.json(await thumbnailRepository.activity(hours));
+        }),
+    });
+
+    registerVersionedRoute(app, {
         method: 'post',
         permission: ADMIN_PERMISSION,
         path: '/api/observations/thumbnails/control',

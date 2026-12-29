@@ -40,6 +40,18 @@ async function listProjects() {
 }
 
 /**
+ * How many of a transect's records name no video, and how many it has: the Dive map marks a
+ * line with no video, or only part of it, so it is plain where the Mosaic cannot show a picture.
+ *
+ * @param {string} x - Alias of the transects row.
+ * @returns {string} SQL for a LATERAL join giving `video_missing` and `video_records`.
+ */
+const videoCounts = (x) => `LEFT JOIN LATERAL (
+          SELECT COUNT(*) FILTER (WHERE COALESCE(o.video_source, '') = '')::int AS video_missing, COUNT(*)::int AS video_records
+            FROM sessions vs JOIN observations o ON o.session_id = vs.session_id WHERE vs.transect_id = ${x}.id) vc ON true`;
+const VIDEO_COLUMNS = 'vc.video_missing AS "videoMissing", vc.video_records AS "videoRecords"';
+
+/**
  * A project's dives, each with its transects and their sites.
  *
  * @param {number} projectId
@@ -62,11 +74,12 @@ async function listDives(projectId) {
         SELECT x.id, x.dive_id AS "diveId", x.label, x.kind, x.start_utc AS "startUtc", x.end_utc AS "endUtc",
                x.do_not_process AS "doNotProcess", x.notes, c.label AS "continues",
                s.code AS "siteCode", s.name AS "siteName", s.designation, s.protection_type AS "protectionType",
-               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions
+               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions, ${VIDEO_COLUMNS}
           FROM transects x
           JOIN dives d ON d.id = x.dive_id
           LEFT JOIN sites s ON s.id = x.site_id
           LEFT JOIN transects c ON c.id = x.continues_transect_id
+          ${videoCounts('x')}
          WHERE d.project_id = :projectId
          ORDER BY x.start_utc NULLS LAST, x.kind <> 'line', x.label`, { projectId });
 
@@ -127,8 +140,8 @@ async function diveTrack(diveId, step) {
     const pts = await points([diveId], step);
     const transects = await select(`
         SELECT x.id, x.label, x.kind, x.start_utc AS "startUtc", x.end_utc AS "endUtc", x.do_not_process AS "doNotProcess",
-               s.code AS "siteCode", s.name AS "siteName", s.designation
-          FROM transects x LEFT JOIN sites s ON s.id = x.site_id
+               s.code AS "siteCode", s.name AS "siteName", s.designation, ${VIDEO_COLUMNS}
+          FROM transects x LEFT JOIN sites s ON s.id = x.site_id ${videoCounts('x')}
          WHERE x.dive_id = :diveId AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL
          ORDER BY x.kind <> 'line', x.start_utc`, { diveId });
 
@@ -137,7 +150,7 @@ async function diveTrack(diveId, step) {
         const inside = pts.filter((p) => p.t >= x.startUtc && p.t <= x.endUtc);
         features.push(line(inside, { kind: 'transect', transectId: x.id, label: x.label, transectKind: x.kind,
             siteCode: x.siteCode, siteName: x.siteName, designation: x.designation, doNotProcess: x.doNotProcess,
-            startUtc: x.startUtc, endUtc: x.endUtc }));
+            startUtc: x.startUtc, endUtc: x.endUtc, videoMissing: x.videoMissing, videoRecords: x.videoRecords }));
     }
     // Stops, pulls and offs, so the Dive map can hide what happened in them (2026-12-23).
     const segments = await select(`
@@ -329,6 +342,55 @@ async function placedObservation(observationId) {
 
 const and = (conds) => conds.map((c) => ` AND ${c}`).join('');
 
+/** Seconds since 2000-01-01 UTC, as the positional pages and the video window count a dive. */
+const EPOCH_2000_S = 946684800;
+const secondOf = (t) => Math.floor(new Date(t).getTime() / 1000) - EPOCH_2000_S;
+
+/**
+ * Every second of a dive with a position, for the Dive map's data table: where the ROV was, the
+ * transect it was on, the habitat ranges covering it, and the fish and inverts recorded at that second.
+ *
+ * @param {number} diveId
+ * @returns {Promise<Object|null>} `{ dive, project, rows }`, or null for an unknown dive.
+ */
+async function diveSeconds(diveId) {
+    const [dive] = await select(`SELECT d.id, d.dive_number AS dive, p.name AS project FROM dives d
+                                   JOIN projects p ON p.project_id = d.project_id WHERE d.id = :diveId`, { diveId });
+    if (!dive) return null;
+    const [samples, transects, observations] = await Promise.all([
+        select(`SELECT recorded_at AS t, latitude AS lat, longitude AS lon, depth_m AS depth, altitude_m AS altitude, temperature
+                  FROM position_samples WHERE dive_id = :diveId ORDER BY recorded_at`, { diveId }),
+        select(`SELECT label, kind, start_utc AS "startUtc", end_utc AS "endUtc" FROM transects
+                 WHERE dive_id = :diveId AND start_utc IS NOT NULL AND end_utc IS NOT NULL ORDER BY kind = 'line', start_utc`, { diveId }),
+        diveObservations(diveId),
+    ]);
+    // What was recorded, by second: "Fish: Painted Greenling ×1". A habitat range is not a moment:
+    // it goes in the habitat column, on every second it covers.
+    const recorded = new Map();
+    const ranges = [];
+    for (const o of observations || []) {
+        if (!o.observedUtc) continue;
+        if (/habitat/i.test(o.sessionType || '') && o.endUtc) {
+            ranges.push({ from: secondOf(o.observedUtc), to: secondOf(o.endUtc), name: o.comname || 'habitat' });
+            continue;
+        }
+        const s = secondOf(o.observedUtc);
+        if (!recorded.has(s)) recorded.set(s, []);
+        recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count });
+    }
+    // A transect before the longer line it sits inside, so a second names the narrower one.
+    const spans = transects.map((x) => ({ label: x.label, from: secondOf(x.startUtc), to: secondOf(x.endUtc) }));
+    return {
+        dive: dive.dive, project: dive.project,
+        rows: samples.map((p) => {
+            const second = secondOf(p.t);
+            const habitat = [...new Set(ranges.filter((h) => second >= h.from && second <= h.to).map((h) => h.name))];
+            return { second, lat: p.lat, lon: p.lon, depth: p.depth, altitude: p.altitude, temperature: p.temperature,
+                line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, habitat, records: recorded.get(second) || [] };
+        }),
+    };
+}
+
 /**
  * The SQL placing the observations on some transects, as {@link diveObservations} places them.
  *
@@ -425,7 +487,7 @@ async function scopeTransects({ projectIds, siteCode }, filters = {}) {
         SELECT x.id, x.dive_id AS "diveId", d.dive_number AS "diveNumber", d.project_id AS "projectId", p.name AS "projectName",
                x.label, x.kind, x.start_utc AS "startUtc", x.end_utc AS "endUtc", x.do_not_process AS "doNotProcess",
                s.code AS "siteCode", s.name AS "siteName", s.designation,
-               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions,
+               (SELECT COUNT(*)::int FROM sessions se WHERE se.transect_id = x.id) AS sessions, ${VIDEO_COLUMNS},
                COALESCE(h.hits, 0) AS hits, COALESCE(h.individuals, 0) AS individuals
           FROM scoped
           JOIN transects x ON x.id = scoped.id
@@ -433,6 +495,7 @@ async function scopeTransects({ projectIds, siteCode }, filters = {}) {
           JOIN projects p ON p.project_id = d.project_id
           LEFT JOIN sites s ON s.id = x.site_id
           LEFT JOIN hit h ON h.id = x.id
+          ${videoCounts('x')}
          ${f.onObservations ? 'WHERE h.hits > 0' : ''}
          ORDER BY p.name, ${DIVE_ORDER}, x.start_utc, x.kind <> 'line'`,
     { projectIds, siteCode: siteCode ?? null, ...f.repl });
@@ -472,7 +535,7 @@ async function scopeTrack(scope, step, filters = {}) {
         { kind: 'transect', transectId: x.id, label: x.label, transectKind: x.kind, diveId: x.diveId, diveNumber: x.diveNumber,
             projectId: x.projectId, projectName: x.projectName, siteCode: x.siteCode, siteName: x.siteName,
             designation: x.designation, doNotProcess: x.doNotProcess, startUtc: x.startUtc, endUtc: x.endUtc,
-            hits: x.hits, individuals: x.individuals }));
+            hits: x.hits, individuals: x.individuals, videoMissing: x.videoMissing, videoRecords: x.videoRecords }));
     return { type: 'FeatureCollection', step, transects, features: features.filter(Boolean) };
 }
 
@@ -630,7 +693,7 @@ async function queryOptions() {
 }
 
 module.exports = {
-    listProjects, listDives, diveTrack, projectTracks, diveObservations, scopeTransects, scopeTrack, scopeObservations, queryOptions,
+    listProjects, listDives, diveTrack, projectTracks, diveObservations, diveSeconds, scopeTransects, scopeTrack, scopeObservations, queryOptions,
     observationsAmong, runningPieces, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
     placedObservation, mapQuerySql,
 };

@@ -67,6 +67,7 @@ const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middlewa
 
 /** Where the routes actually answer. They are declared without the prefix. */
 const STATUS = '/api/v2/observations/thumbnails/status';
+const ACTIVITY = '/api/v2/observations/thumbnails/activity';
 const CONTROL = '/api/v2/observations/thumbnails/control';
 const RETRY = '/api/v2/observations/thumbnails/retry';
 const replacementFor = (id) => `/api/v2/observations/${id}/thumbnail/replacement`;
@@ -326,6 +327,22 @@ async function agentWith(label, permissionKeys) {
 }
 
 describe('observation thumbnails (#118)', () => {
+    it("reports the picture worker's activity hour by hour, for the admin page (#393)", async () => {
+        const res = await global.api.get(`${ACTIVITY}?hours=3`);
+        expect(res.status).toBe(200);
+        expect(res.body.byHour).toHaveLength(3);
+        for (const h of res.body.byHour) {
+            expect(typeof h.made).toBe('number');
+            expect(typeof h.failed).toBe('number');
+            expect(typeof h.deleted).toBe('number');
+        }
+        expect(typeof res.body.onDisk.files).toBe('number');
+        // No credential reaches the page through a failure's text.
+        for (const r of res.body.reasons) expect(r.reason).not.toMatch(/api_key=(?!\.\.\.)/i);
+        expect((await global.api.get(`${ACTIVITY}?hours=0`)).status).toBe(400);
+    });
+
+
 
     /** A reader holding `observations:read` and nothing else. @type {Object} */
     let reader;
@@ -2566,6 +2583,20 @@ describe('observation thumbnails (#118)', () => {
 
                     expect(row.status).toBe('queued');
                     expect(row.request_priority).toBe(0);
+                });
+            });
+
+            it('leaves out an observation that names no video: it has nothing to read (#393)', async () => {
+                await inRollback(async (transaction, write) => {
+                    const [observation] = await write(
+                        `INSERT INTO observations (session_id, project_id, "obsID", confidence, comname, tc,
+                                                   video_source, "mediaPosition", "createdAt", "updatedAt")
+                         VALUES (:sessionId, :projectId, 975003, 0.5, :comname, '10:00:00', NULL, NULL, NOW(), NOW())
+                         RETURNING observation_id`,
+                        { sessionId: seeded.sessionId, projectId: seeded.projectId, comname: `Jest Sweep No Video ${runId}` }
+                    );
+                    expect(await thumbnailRepository.sweepBackfill(500, transaction)).not.toContain(observation.observation_id);
+                    expect(await rowFor(write, observation.observation_id)).toBeUndefined();
                 });
             });
 
