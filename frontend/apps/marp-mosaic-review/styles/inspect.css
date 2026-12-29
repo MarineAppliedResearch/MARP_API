@@ -868,6 +868,12 @@ body.panel-open .side-panel {
   background: rgba(255, 255, 255, 0.05);
 }
 
+/* The observation at the playhead (#415): lit, with a white edge, as the playhead is white. */
+.side-item.current {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 3px 0 0 var(--white);
+}
+
 .side-item.selected {
   background: rgba(34, 211, 238, 0.12);
   box-shadow: inset 3px 0 0 var(--cyan-400, #22d3ee);

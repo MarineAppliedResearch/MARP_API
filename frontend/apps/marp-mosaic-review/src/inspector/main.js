@@ -296,6 +296,7 @@ function redraw() {
   const canvas = $('player').querySelector('.marp-canvas');
   if (canvas) drawBoxes($('boxes'), canvas, canvas.width, canvas.height, t);
   strip.playhead(t);
+  followList(t);
   sayFrameClock(t);
 }
 
@@ -455,6 +456,7 @@ function watch(engine) {
     }
     followPlayhead(shownAt);
     strip.playhead(shownAt);
+    followList(shownAt);
     sayFrameClock(shownAt);
     drawBoxes($('boxes'), canvas, canvas.width, canvas.height, shownAt);
     if (showing && Math.abs(shownAt - showing.moment) < 0.25) status('');
@@ -1601,6 +1603,8 @@ function refreshList() {
   requestAnimationFrame(() => {
     listQueued = false;
     const listed = listedNow();
+    listTimes = listed.map((o) => ({ id: o.observation_id, t: Number(o.start_s) || 0 }));
+    listedAt = undefined;
     const name = (o) => o.comname || 'Unknown';
     side.rows(listed.map((o) => ({
       id: o.observation_id,
@@ -1617,7 +1621,29 @@ function refreshList() {
       name: `${name(o)} · ${timeText(clock, o.start_s)}${o.boxed === false ? ' · no box' : ''}`,
       boxed: o.boxed !== false
     })));
+    followList(shownAt ?? (player.engine ? player.engine.currentTime : NaN));
   });
+}
+
+/* The list follows the video (#415): the latest observation at or before the frame on screen is
+   lit and kept in view -- unless the reviewer has just scrolled the list, which the panel
+   respects for a few seconds. Found by halving, because this runs on every frame. */
+let listTimes = [];
+let listedAt;
+function followList(t) {
+  if (!Number.isFinite(t) || !listTimes.length) return;
+  const edge = t + 0.02;
+  let lo = 0;
+  let hi = listTimes.length - 1;
+  let at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (listTimes[mid].t <= edge) { at = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  const id = at >= 0 ? listTimes[at].id : null;
+  if (id === listedAt) return;
+  listedAt = id;
+  side.current(id);
 }
 
 /* Every observation the list shows: the boxed ones and those with no box, earliest first. */

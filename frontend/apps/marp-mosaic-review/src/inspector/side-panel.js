@@ -61,6 +61,34 @@ export function createSidePanel(root, host) {
   root.append(head, toolsSlot, list, empty, selectedSlot, videoSlot);
 
   let selectedId = null;
+  // The observation at the playhead, lit and kept in view (#415).
+  let currentId = null;
+  // When the reviewer last scrolled the list themselves: following waits a while after.
+  let handScrolledAt = -Infinity;
+  const HANDS_OFF_MS = 4000;
+  for (const type of ['wheel', 'touchmove', 'keydown']) {
+    list.addEventListener(type, () => { handScrolledAt = performance.now(); }, { passive: true });
+  }
+  // A drag on the list's scroll bar.
+  list.addEventListener('pointerdown', (event) => {
+    if (event.offsetX > list.clientWidth) handScrolledAt = performance.now();
+  });
+
+  function markCurrent({ scroll }) {
+    let lit = null;
+    for (const item of list.querySelectorAll('.side-item')) {
+      const on = Number(item.dataset.id) === currentId;
+      item.classList.toggle('current', on);
+      if (on) lit = item;
+    }
+    // Kept in the middle of the list, so what comes next is in view as well; only the list
+    // scrolls, never the page, and not while the reviewer is scrolling it themselves.
+    if (!lit || !scroll || !list.clientHeight || performance.now() - handScrolledAt < HANDS_OFF_MS) return;
+    const top = lit.offsetTop - list.offsetTop;
+    if (top < list.scrollTop || top + lit.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top - list.clientHeight / 2 + lit.offsetHeight / 2;
+    }
+  }
 
   list.addEventListener('click', (event) => {
     const item = event.target.closest('[data-id]');
@@ -114,6 +142,13 @@ export function createSidePanel(root, host) {
         return item;
       }));
       markSelected({ scroll: false });
+      markCurrent({ scroll: false });
+    },
+    /** The observation at the playhead, or null before the first: lit, and scrolled to. */
+    current(id) {
+      if (id === currentId) return;
+      currentId = id;
+      markCurrent({ scroll: true });
     },
     /** The selection changed, here or anywhere else on the page. */
     selected(id) {
