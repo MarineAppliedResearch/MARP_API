@@ -194,6 +194,26 @@ describe('changing a habitat stretch\'s times (#287 R5)', () => {
         expect(read.habitat.stretches.map((s) => s.observation_id)).toEqual(expect.arrayContaining([a, b]));
     });
 
+    test('a fish opened on a line shows that line\'s habitat to see and edit (#415)', async () => {
+        // A dive and line of its own, so no other test's habitat session is a candidate.
+        const onLine = async (type) => {
+            const [row] = await q(
+                `INSERT INTO sessions (project_id, dive, line, "lineId", type, "createdAt", "updatedAt")
+                 VALUES (:p, :dive, 'L9', :line, :type, now(), now()) RETURNING session_id`,
+                { p: seeded.projectId, dive: `HS9-${runId}`, line: `LID-HS9-${type}-${runId}`, type }
+            );
+            seeded.sessionIds.push(row.session_id);
+            return row.session_id;
+        };
+        const habitat = await onLine('Habitat');
+        const rock = await stretch(habitat, 10, 20);
+        const fish = await stretch(await onLine('Fish'), 12, 18, { keyed: true });
+
+        const read = await videoService.videoObservations({ observation_id: fish });
+        expect(read.habitat.session_id).toBe(habitat);
+        expect(read.habitat.stretches.map((s) => s.observation_id)).toContain(rock);
+    });
+
     test('the picture draws the opened habitat session only, and every other kind of session (2026-11-23)', async () => {
         const opened = await session('Habitat');
         const mine = await stretch(opened, 10, 20);

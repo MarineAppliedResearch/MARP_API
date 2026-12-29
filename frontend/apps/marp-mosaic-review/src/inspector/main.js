@@ -34,7 +34,7 @@ import { createHabitatStrip } from './habitat-strip.js';
 import { colourOf, cutChoice, cutterAfter, stripLayout, mergesInto, HABITAT_BOX } from '../model/habitat-timeline.js';
 import { createSidePanel } from './side-panel.js';
 import { createShuttle } from './shuttle-device.js';
-import { annotationRows, isWrite, saveState } from '../model/video-panel.js';
+import { annotationRows, isWrite, saveState, foundBy } from '../model/video-panel.js';
 
 /* The video's own lines live in the observation panel (#367), which is out of the document while
    no observation is selected; a lookup by id finds them there too, or Set clock is null. */
@@ -517,6 +517,8 @@ async function show(request) {
     video,
     observations: answer.observations,
     rows,
+    // Observations with no box (#415): listed and marked on the timeline, never drawn.
+    unboxed: new Map((answer.unboxed || []).map((u) => [u.observation_id, u])),
     // A picture of a dataset opens at its own frame (#271), to fix the box there.
     moment: Number.isInteger(request.frame) && video.frame_rate ? request.frame / video.frame_rate : answer.opened.moment_s,
     selectOpened: request.observationId != null,
@@ -581,6 +583,7 @@ async function followQuery(filters) {
   strip.set(read.answer.habitat);
   showing = {
     ...showing, filters: filters || {}, observations: read.answer.observations, rows: read.rows,
+    unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
     sessions: read.answer.sessions || showing.sessions
   };
   refreshList();
@@ -604,6 +607,7 @@ async function rereadRows() {
   strip.set(read.answer.habitat);
   showing = {
     ...showing, observations: read.answer.observations, rows: read.rows,
+    unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
     sessions: read.answer.sessions || showing.sessions
   };
   refreshList();
@@ -728,6 +732,7 @@ const editor = createBoxEditor({
     selectionChanged: (key) => {
       updatePanel();
       side.selected(key ? Number(key.split('_')[0]) : null);
+      if (key) side.details(null);
       strip.selected(key ? Number(key.split('_')[0]) : null);
       cutterFollows(key ? Number(key.split('_')[0]) : null);
     }
@@ -921,7 +926,7 @@ async function cut({ target, by }) {
    review's once reviewed (#337). */
 function boxColour(id, comname) {
   if (inHabitatSession(id)) return colourOf(comname);
-  const row = showing && showing.rows.get(id);
+  const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
   return reviewColour(row && row.review_decision) || speciesColour(comname);
 }
 
@@ -945,7 +950,7 @@ function habitatSlots(context, area, scale) {
 const BOX_KINDS = 'marp-video-box-kinds';
 const hiddenKinds = new Set((() => { try { return JSON.parse(localStorage.getItem(BOX_KINDS) || '[]'); } catch { return []; } })());
 function kindOf(id) {
-  const row = showing && showing.rows.get(id);
+  const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
   const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
   const type = String(session?.type || '');
   return /habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null;
@@ -1315,6 +1320,8 @@ function sayClock() {
   $('clockState').textContent = clockVideo ? line.text : '';
   $('clockState').classList.toggle('unset', Boolean(clockVideo) && line.unset);
   $('setClock').hidden = !clockVideo || !canAnnotate;
+  // The list's times are on the clock too (#415): drawn before it was known, they were positions.
+  refreshList();
 }
 
 async function showClock(videoSource, mine) {
@@ -1569,31 +1576,61 @@ function refreshList() {
   listQueued = true;
   requestAnimationFrame(() => {
     listQueued = false;
-    const listed = showing ? annotationRows(showing.observations, { isHabitat: inHabitatSession, shown: kindShown }) : [];
+    const listed = listedNow();
     const name = (o) => o.comname || 'Unknown';
     side.rows(listed.map((o) => ({
       id: o.observation_id,
       name: name(o),
       ref: String(o.obs_id ?? o.observation_id),
       time: timeText(clock, o.start_s),
-      colour: boxColour(o.observation_id, o.comname)
+      colour: boxColour(o.observation_id, o.comname),
+      boxed: o.boxed !== false
     })));
     strip.marks(listed.map((o) => ({
       id: o.observation_id,
       t: o.start_s,
       colour: boxColour(o.observation_id, o.comname),
-      name: `${name(o)} · ${timeText(clock, o.start_s)}`
+      name: `${name(o)} · ${timeText(clock, o.start_s)}${o.boxed === false ? ' · no box' : ''}`,
+      boxed: o.boxed !== false
     })));
   });
 }
 
-/* An annotation chosen in the list, on the timeline or by a button: there, and selected. */
+/* Every observation the list shows: the boxed ones and those with no box, earliest first. */
+function listedNow() {
+  if (!showing) return [];
+  return annotationRows([...showing.observations, ...(showing.unboxed ? showing.unboxed.values() : [])],
+    { isHabitat: inHabitatSession, shown: kindShown });
+}
+
+/* An observation chosen in the list, on the timeline or by a button: there, and selected. One
+   with no box has nothing on the picture to select, so its details show in the panel instead. */
 function pickAnnotation(id) {
-  const row = showing && showing.rows.get(id);
+  const boxed = showing && showing.rows.get(id);
+  const row = boxed || (showing && showing.unboxed?.get(id));
   if (!row || !player.engine) return;
   player.engine.pause();
   player.engine.currentTime = frameTime(row.start_s, showing.video.frame_rate || 25);
-  pendingPick = id;
+  if (boxed) {
+    pendingPick = id;
+    side.details(null);
+  } else {
+    pendingPick = null;
+    if (editor.enabled) editor.select(null);
+    const session = showing.sessions.find((s) => s.session_id === row.session_id);
+    side.details({
+      name: row.comname || 'Unknown',
+      colour: boxColour(row.observation_id, row.comname),
+      facts: [
+        ['Obs ID', `${row.obs_id ?? '?'}  ·  ${row.observation_id}`],
+        ...(session ? [['Session', [session.dive, session.line].filter(Boolean).join(' · ') || String(session.session_id)]] : []),
+        ['Count', String(row.count ?? 1)],
+        ['Found by', foundBy(row)],
+        ['Seen at', timeText(clock, row.start_s)]
+      ],
+      note: 'No box: recorded at this moment in the video.'
+    });
+  }
   side.selected(id);
   strip.selected(id);
   returnKeyboard();
@@ -1603,7 +1640,7 @@ function pickAnnotation(id) {
 function goNeighbour(direction) {
   if (!showing) return;
   const t = pictureAt();
-  const listed = annotationRows(showing.observations, { isHabitat: inHabitatSession, shown: kindShown });
+  const listed = listedNow();
   const target = direction > 0
     ? listed.find((o) => o.start_s > t + 0.04)
     : [...listed].reverse().find((o) => o.start_s < t - 0.04);

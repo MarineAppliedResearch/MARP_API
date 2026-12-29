@@ -86,6 +86,8 @@ beforeAll(async () => {
         gpu: await addObservation({ video: VIDEO, jobId: seeded.jobId, speciesId: b, frames: [Math.round(100 * NOMINAL), Math.round(110 * NOMINAL)] }),
         long: await addObservation({ video: VIDEO, speciesId: b, frames: [0, 2500, 7500, 10000] }),
         elsewhere: await addObservation({ video: OTHER_VIDEO, speciesId: a, frames: [250, 500] }),
+        // No box at all: an imported record, at 12 s in the video (#415).
+        unboxed: await addObservation({ video: VIDEO, speciesId: a, frames: [] }),
     };
 });
 
@@ -127,6 +129,9 @@ describe('the video page\'s observations (#181)', () => {
         expect(byId.get(ids.gpu)).toMatchObject({ machine: true });
         expect(byId.get(ids.gui)).toMatchObject({ machine: false, confidence: null, model_name: null });
         expect(response.body.truncated).toBe(false);
+        // An observation with no box is listed apart, at its place in the video, never drawn (#415).
+        expect(byId.has(ids.unboxed)).toBe(false);
+        expect(response.body.unboxed).toEqual([expect.objectContaining({ observation_id: ids.unboxed, start_s: 12, boxed: false })]);
     });
 
     it('opens a recording at a moment with no observation, for the Dive map (#393)', async () => {

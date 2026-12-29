@@ -165,7 +165,7 @@ export function createHabitatStrip(root, host) {
       if (mark.t < view.from || mark.t > view.to) continue;
       const element = document.createElement('button');
       element.type = 'button';
-      element.className = `hstrip-mark${mark.id === selectedId ? ' selected' : ''}`;
+      element.className = `hstrip-mark${mark.id === selectedId ? ' selected' : ''}${mark.boxed === false ? ' unboxed' : ''}`;
       element.dataset.id = mark.id;
       element.style.left = `${at(mark.t)}%`;
       element.style.setProperty('--colour', mark.colour);

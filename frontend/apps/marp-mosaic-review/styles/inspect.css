@@ -877,6 +877,14 @@ body.panel-open .side-panel {
   width: 10px;
   height: 10px;
   border-radius: 50%;
+  background: var(--colour);
+}
+
+/* Hollow: no box on the picture, only a moment in the video. */
+.side-dot.unboxed {
+  box-sizing: border-box;
+  background: transparent;
+  border: 2px solid var(--colour);
 }
 
 .side-name {
@@ -907,8 +915,20 @@ body.panel-open .side-panel {
   border-top: 1px solid var(--border);
 }
 
-.side-selected:empty {
+/* Nothing selected: everything in it hidden, and so is the band. */
+.side-selected:not(:has(> :not([hidden]))) {
   display: none;
+}
+
+/* An observation with no box: its details, drawn by the panel. */
+.side-details {
+  padding: 10px 12px;
+}
+
+.side-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .side-video {
@@ -1006,6 +1026,17 @@ body.panel-open .side-panel {
   content: "";
   position: absolute;
   inset: -4px -5px;
+}
+
+/* No box on the picture: a hollow pin. */
+.hstrip-mark.unboxed {
+  opacity: 0.75;
+}
+
+.hstrip-mark.unboxed::after {
+  box-sizing: border-box;
+  background: var(--navy-1000, #01050d);
+  border: 2px solid var(--colour);
 }
 
 .hstrip-mark.selected {
@@ -1173,11 +1204,32 @@ body.panel-open .side-panel {
   }
 }
 
-/* On a narrow screen the controls row wraps rather than running off the edge, and every
-   button there is big enough for a finger. */
+/* The controls row wraps onto a second row when it runs out of room, rather than squeezing the
+   time and the step buttons onto two lines each and the session to nothing (#415). */
+.marp-player .marp-controls-bar .marp-controls-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.marp-player .marp-controls-bar .marp-controls-row .marp-time,
+.marp-player .marp-controls-bar .marp-controls-row .marp-step,
+.marp-player .marp-controls-bar .marp-controls-row .inspect-clock-now {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.marp-controls-row .inspect-session-now {
+  min-width: 8em;
+}
+
+/* Clear of the play time beside it, which ran into it on a phone. */
+.marp-player .marp-controls-bar .marp-controls-row .inspect-clock-now {
+  margin-left: 10px;
+}
+
+/* On a narrow screen every button in the controls row is big enough for a finger. */
 @media (max-width: 899px), (pointer: coarse) {
   .marp-player .marp-controls-bar .marp-controls-row {
-    flex-wrap: wrap;
     row-gap: 6px;
   }
 

@@ -530,6 +530,47 @@ SELECT o.observation_id, o.species_id, coalesce(sp.comname, o.comname) AS comnam
 }
 
 /**
+ * The observations in one video the Mosaic's query matches that have no box (#415): imported
+ * survey records and anything else recorded at a moment in the video rather than boxed in it.
+ * The video page lists them and marks them on its timeline, and draws nothing on the picture,
+ * because there is nothing to draw. Habitat stretches are left out: the timeline has them.
+ *
+ * @param {Object} request
+ * @param {Object} [request.filters] - The Mosaic's filters body.
+ * @param {string} request.videoSource - The video, as observations record it.
+ * @param {number} request.limit - How many rows at most; one more is asked for, to tell.
+ * @returns {{sql: string, bind: Array}} The statement and its parameters.
+ */
+function buildUnboxedVideoObservationsQuery({ filters = {}, videoSource, limit }) {
+    const bind = binder();
+    const where = predicates(filters, bind);
+    const video = bind.add(videoSource);
+    const matching = where.length ? `(${where.join('\n       AND ')})` : 'true';
+
+    const sql = `
+SELECT o.observation_id, o.species_id, coalesce(sp.comname, o.comname) AS comname,
+       o."obsID" AS obs_id, o.version, o.count, o.session_id, (o.gpu_job_id IS NOT NULL) AS machine,
+       o."mediaPosition" AS media_position, s.type AS session_type,
+       rc.decision AS review_decision, rc.reason AS flag_reason,
+       o.confidence, o.ml_model_id, mm.name AS model_name
+  FROM observations o
+  LEFT JOIN sessions s ON s.session_id = o.session_id
+  LEFT JOIN projects p ON p.project_id = o.project_id
+  LEFT JOIN species sp ON sp.id = o.species_id
+  LEFT JOIN ml_models mm ON mm.id = o.ml_model_id
+  LEFT JOIN observation_review_current rc
+         ON rc.observation_id = o.observation_id AND rc.purpose = 'scientific'
+ WHERE o.video_source = ${video}
+   AND NOT EXISTS (SELECT 1 FROM keyframes k WHERE k.observation_id = o.observation_id)
+   AND s.type IS DISTINCT FROM ${bind.add(HABITAT_SESSION_TYPE)}
+   AND ${matching}
+ ORDER BY o.observation_id
+ LIMIT ${bind.add(limit + 1)}`;
+
+    return { sql, bind: bind.values };
+}
+
+/**
  * Collects `$n` bind parameters in order, so a fragment never has to know its own
  * position in the statement.
  *
@@ -1740,6 +1781,7 @@ module.exports = {
     buildSelectionQuery,
     buildPageSetQuery,
     buildVideoObservationsQuery,
+    buildUnboxedVideoObservationsQuery,
     counts,
     facets,
     frames,

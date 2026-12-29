@@ -23,7 +23,7 @@ export function createSidePanel(root, host) {
   head.className = 'side-head';
   const title = document.createElement('strong');
   title.className = 'side-title';
-  title.textContent = 'Annotations';
+  title.textContent = 'Observations';
   const count = document.createElement('span');
   count.className = 'side-count';
   const saved = document.createElement('span');
@@ -40,13 +40,18 @@ export function createSidePanel(root, host) {
 
   const list = document.createElement('ol');
   list.className = 'side-list';
-  list.setAttribute('aria-label', 'Annotations in this video');
+  list.setAttribute('aria-label', 'Observations in this video');
   const empty = document.createElement('p');
   empty.className = 'side-empty';
-  empty.textContent = 'No annotations in this video match the query.';
+  empty.textContent = 'No observations in this video match the query.';
   const selectedSlot = document.createElement('section');
   selectedSlot.className = 'side-selected';
   selectedSlot.setAttribute('aria-label', 'Selected annotation');
+  // An observation with no box has no box panel: its details are drawn here instead.
+  const details = document.createElement('div');
+  details.className = 'side-details';
+  details.hidden = true;
+  selectedSlot.append(details);
   const videoSlot = document.createElement('section');
   videoSlot.className = 'side-video';
   videoSlot.setAttribute('aria-label', 'This video');
@@ -88,8 +93,10 @@ export function createSidePanel(root, host) {
         button.className = 'side-item';
         button.dataset.id = entry.id;
         const dot = document.createElement('span');
-        dot.className = 'side-dot';
-        dot.style.background = entry.colour;
+        // Hollow when the observation has no box on the picture.
+        dot.className = `side-dot${entry.boxed === false ? ' unboxed' : ''}`;
+        dot.style.setProperty('--colour', entry.colour);
+        if (entry.boxed === false) button.title = 'No box: recorded at this moment in the video';
         const name = document.createElement('span');
         name.className = 'side-name';
         name.textContent = entry.name;
@@ -110,6 +117,38 @@ export function createSidePanel(root, host) {
       if (id === selectedId) return;
       selectedId = id;
       markSelected({ scroll: true });
+    },
+    /**
+     * The details of an observation with no box, or null to clear them.
+     *
+     * @param {{name: string, colour: string, facts: Array<[string, string]>, note: string}|null} entry
+     */
+    details(entry) {
+      details.hidden = !entry;
+      details.replaceChildren();
+      if (!entry) return;
+      const head = document.createElement('div');
+      head.className = 'annotate-head';
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = entry.colour;
+      const name = document.createElement('strong');
+      name.className = 'panel-name';
+      name.textContent = entry.name;
+      head.append(swatch, name);
+      const facts = document.createElement('dl');
+      facts.className = 'panel-facts';
+      for (const [term, value] of entry.facts) {
+        const dt = document.createElement('dt');
+        dt.textContent = term;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        facts.append(dt, dd);
+      }
+      const note = document.createElement('p');
+      note.className = 'side-note';
+      note.textContent = entry.note;
+      details.append(head, facts, note);
     },
     /** @param {'idle'|'saving'|'saved'|'failed'} state */
     save(state) {

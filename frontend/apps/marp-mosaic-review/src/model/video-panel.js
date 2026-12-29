@@ -4,8 +4,8 @@
  */
 
 /**
- * The annotations to list, earliest first: every observation in the video the query matches,
- * except the habitat session's stretches, which have the timeline's lanes to themselves.
+ * The observations to list, earliest first: every one in the video the query matches, boxed
+ * or not, except the habitat session's stretches, which have the timeline's lanes to themselves.
  *
  * @param {Array<Object>} observations - The video read's rows (`observation_id`, `start_s`, ...).
  * @param {Object} rules
