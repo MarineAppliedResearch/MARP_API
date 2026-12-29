@@ -527,6 +527,8 @@ async function show(request) {
     rows,
     // Observations with no box (#415): listed and marked on the timeline, never drawn.
     unboxed: new Map((answer.unboxed || []).map((u) => [u.observation_id, u])),
+    // The session the habitat timeline shows, which its tick box hides with its lanes.
+    habitatSession: answer.habitat ? answer.habitat.session_id : null,
     // A picture of a dataset opens at its own frame (#271), to fix the box there.
     moment: Number.isInteger(request.frame) && video.frame_rate ? request.frame / video.frame_rate : answer.opened.moment_s,
     selectOpened: request.observationId != null,
@@ -534,8 +536,11 @@ async function show(request) {
     openedSession: answer.opened.session_id,
     server
   };
+  // A new video: every session ticked again, and the last one's details gone.
+  hiddenSessions.clear();
+  syncLanes();
+  showSessions();
   refreshList();
-  // A new video: the last one's details go with it.
   side.details(null);
   // Which session this is, by the timecode (#372).
   $('sessionNow').textContent = sessionLine(showing.sessions.find((s) => s.session_id === showing.openedSession));
@@ -594,8 +599,11 @@ async function followQuery(filters) {
   showing = {
     ...showing, filters: filters || {}, observations: read.answer.observations, rows: read.rows,
     unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
-    sessions: read.answer.sessions || showing.sessions
+    sessions: read.answer.sessions || showing.sessions,
+    habitatSession: read.answer.habitat ? read.answer.habitat.session_id : null
   };
+  showSessions();
+  syncLanes();
   refreshList();
   followPlayhead(shownAt ?? (player.engine && player.engine.currentTime));
   redraw();
@@ -965,7 +973,17 @@ function kindOf(id) {
   const type = String(session?.type || '');
   return /habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null;
 }
-const kindShown = (id) => !hiddenKinds.has(kindOf(id));
+/* Sessions unticked in the side panel's Sessions list (#415): their observations are drawn and
+   listed nowhere. Every session starts ticked, and a new video starts again with all ticked. */
+const hiddenSessions = new Set();
+const sessionOf = (id) => {
+  const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
+  return row ? row.session_id : null;
+};
+const habitatSessionShown = () => !(showing && showing.habitatSession != null && hiddenSessions.has(showing.habitatSession));
+const kindShown = (id) => !hiddenKinds.has(kindOf(id)) && !hiddenSessions.has(sessionOf(id));
+/* The habitat lanes: with the Habitat switch on and the habitat session ticked. */
+const syncLanes = () => strip.lanes(!hiddenKinds.has('habitat') && habitatSessionShown());
 for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
   button.setAttribute('aria-pressed', String(!hiddenKinds.has(button.dataset.kind)));
   button.addEventListener('click', () => {
@@ -976,7 +994,7 @@ for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
     habitatsShown = null;
     // Habitat off hides the habitat timeline's lanes too; fish and inverts off take their
     // markers off the timeline, which the list refresh does (#415).
-    strip.lanes(!hiddenKinds.has('habitat'));
+    syncLanes();
     refreshList();
     redraw();
   });
@@ -995,7 +1013,7 @@ function inHabitatSession(id) {
 let habitatsShown = '';
 function showHabitatsNow(overlay, area, scale, t) {
   const list = $('habitatNow');
-  const names = hiddenKinds.has('habitat') ? [] : strip.habitatsAt(t);
+  const names = hiddenKinds.has('habitat') || !habitatSessionShown() ? [] : strip.habitatsAt(t);
   list.hidden = !names.length;
   if (!names.length) return;
   list.style.left = `${overlay.offsetLeft + area.left + 18 * scale}px`;
@@ -1533,10 +1551,20 @@ const PANEL_PLACE = 'marp-video-panel-place';
 
 const side = createSidePanel($('sidePanel'), {
   pick: pickAnnotation,
-  fold: () => setPanelOpen(false)
+  fold: () => setPanelOpen(false),
+  // A session ticked or unticked: its observations come and go from the picture, the list and
+  // the timeline, and the habitat lanes with the habitat session.
+  showSession(id, shown) {
+    if (shown) hiddenSessions.delete(id); else hiddenSessions.add(id);
+    showSessions();
+    habitatsShown = null;
+    syncLanes();
+    refreshList();
+    redraw();
+  }
 });
 side.toolsSlot.append($('boxKinds'), $('toMap'), $('toTable'), $('shuttleButton'));
-strip.lanes(!hiddenKinds.has('habitat'));
+syncLanes();
 
 /* Shown or folded away, and remembered in this browser -- except on a phone on its side, where
    the panel opens over the picture and so starts folded. */
@@ -1681,6 +1709,24 @@ function fillInfo(element, row) {
       // Not on a transect with position data: what the video's row knows stays.
       .catch(() => { placedKept.set(id, null); });
   }
+}
+
+/* The side panel's Sessions list (#415): one tick box per session in this video -- its kind, who
+   did it, when it was added to MARP -- and the dive and line when the video holds more than one. */
+function showSessions() {
+  if (!showing) { side.sessions([]); return; }
+  const lines = new Set(showing.sessions.map((x) => `${x.dive}|${x.line}`));
+  side.sessions(showing.sessions.map((x) => ({
+    id: x.session_id,
+    title: [x.type || 'Session', x.recorded_by || 'no recorder named'].join(' · '),
+    detail: [
+      lines.size > 1 ? [x.dive && `dive ${x.dive}`, x.line && `line ${x.line}`].filter(Boolean).join(' ') : null,
+      x.added_at ? `added ${String(x.added_at).slice(0, 10)}` : null,
+      `${x.observations} observation${x.observations === 1 ? '' : 's'}`,
+      `session ${x.session_id}`
+    ].filter(Boolean).join(' · '),
+    checked: !hiddenSessions.has(x.session_id)
+  })));
 }
 
 /* Every observation the list shows: the boxed ones and those with no box, earliest first. */

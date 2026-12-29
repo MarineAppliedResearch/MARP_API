@@ -16,6 +16,7 @@ const SAVE_TEXT = { idle: 'Saves as you go', saving: 'Saving…', saved: 'Saved'
  * @param {Object} host
  * @param {Function} host.pick - `(id)`: go to that observation and select it.
  * @param {Function} host.fold - Fold the panel away.
+ * @param {Function} host.showSession - `(id, shown)`: a session ticked or unticked.
  * @returns {Object} `{ rows, selected, details, save, selectedSlot, videoSlot, toolsSlot }`.
  */
 export function createSidePanel(root, host) {
@@ -41,6 +42,25 @@ export function createSidePanel(root, host) {
   // What is drawn, and where else to look: the box switches, Show on map, the data table.
   const toolsSlot = document.createElement('div');
   toolsSlot.className = 'side-tools';
+  /* The sessions on this video, each ticked to be shown (#415): two people's work on one line can
+     be looked at together or one at a time. Opened by its own button among the tools. */
+  const sessionsButton = document.createElement('button');
+  sessionsButton.type = 'button';
+  sessionsButton.className = 'side-sessions-button';
+  sessionsButton.setAttribute('aria-expanded', 'false');
+  sessionsButton.textContent = 'Sessions';
+  toolsSlot.append(sessionsButton);
+  const sessionsBox = document.createElement('div');
+  sessionsBox.className = 'side-sessions';
+  sessionsBox.hidden = true;
+  sessionsButton.addEventListener('click', () => {
+    sessionsBox.hidden = !sessionsBox.hidden;
+    sessionsButton.setAttribute('aria-expanded', String(!sessionsBox.hidden));
+  });
+  sessionsBox.addEventListener('change', (event) => {
+    const box = event.target.closest('input[data-session]');
+    if (box) host.showSession(Number(box.dataset.session), box.checked);
+  });
   const list = document.createElement('ol');
   list.className = 'side-list';
   list.setAttribute('aria-label', 'Observations in this video');
@@ -58,7 +78,7 @@ export function createSidePanel(root, host) {
   const videoSlot = document.createElement('section');
   videoSlot.className = 'side-video';
   videoSlot.setAttribute('aria-label', 'This video');
-  root.append(head, toolsSlot, list, empty, selectedSlot, videoSlot);
+  root.append(head, toolsSlot, sessionsBox, list, empty, selectedSlot, videoSlot);
 
   let selectedId = null;
   // The observation at the playhead, lit and kept in view (#415).
@@ -143,6 +163,31 @@ export function createSidePanel(root, host) {
       }));
       markSelected({ scroll: false });
       markCurrent({ scroll: false });
+    },
+    /**
+     * The video's sessions, each a tick box.
+     *
+     * @param {Array<{id: number, title: string, detail: string, checked: boolean}>} items
+     */
+    sessions(items) {
+      const hidden = items.filter((x) => !x.checked).length;
+      sessionsButton.textContent = hidden ? `Sessions (${items.length - hidden} of ${items.length})` : `Sessions (${items.length})`;
+      sessionsBox.replaceChildren(...items.map((x) => {
+        const label = document.createElement('label');
+        label.className = 'side-session';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = x.checked;
+        box.dataset.session = x.id;
+        const text = document.createElement('span');
+        const title = document.createElement('strong');
+        title.textContent = x.title;
+        const detail = document.createElement('small');
+        detail.textContent = x.detail;
+        text.append(title, detail);
+        label.append(box, text);
+        return label;
+      }));
     },
     /** The observation at the playhead, or null before the first: lit, and scrolled to. */
     current(id) {
