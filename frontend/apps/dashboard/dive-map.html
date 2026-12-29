@@ -238,6 +238,15 @@
         <input class="form-control form-control-sm" type="number" min="0" step="1" id="queryMaxDepth" aria-label="Deepest" placeholder="to">
       </div>
 
+      <div class="form-check mt-2" title="Only records whose video is linked, so they can be watched">
+        <input class="form-check-input" type="checkbox" id="queryVideo" autocomplete="off">
+        <label class="form-check-label small" for="queryVideo"><i class="bi bi-camera-video"></i> Only records with video</label>
+      </div>
+      <div class="form-check" title="Only records with a length measured from the stereo cameras">
+        <input class="form-check-input" type="checkbox" id="querySized" autocomplete="off">
+        <label class="form-check-label small" for="querySized"><i class="bi bi-arrows"></i> Only records with a stereo size</label>
+      </div>
+
       <div class="d-flex gap-2 mt-3">
         <button type="button" class="btn btn-info btn-sm flex-fill" id="queryRun"><i class="bi bi-search"></i> Show on the map</button>
         <button type="button" class="btn btn-outline-light btn-sm" id="queryClear">Clear</button>
@@ -421,8 +430,8 @@
       let band = bandOf(depths[0]);
       const flush = () => {
         if (run.length < 2) return;
-        L.polyline(run, { color: band < 0 ? '#94a3b8' : VIRIDIS[band], weight, opacity: 0.95 })
-          .on('click', (e) => onClick(e)).addTo(group);
+        // Not clickable: it lies over the observations, and would take their clicks.
+        L.polyline(run, { color: band < 0 ? '#94a3b8' : VIRIDIS[band], weight, opacity: 0.95, interactive: false }).addTo(group);
       };
       for (let i = 1; i < c.length; i++) {
         if (hidden(i)) { flush(); run = []; continue; }
@@ -530,18 +539,20 @@
       const cb = e.target.closest?.('[data-line-toggle]');
       if (cb) setLineShown(Number(cb.dataset.lineToggle), cb.checked);
     });
-    const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
+    // Deep, cool colours: the habitat bands are pale and mostly warm, so a dark blue or violet
+    // mark reads on top of them without an outline.
+    const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#1d4ed8' : /invert/i.test(type) ? '#a21caf' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
     /**
      * A spot observation's colour: inverts in the pink family, each species its own hue in it, so
      * several invert models' groups stay apart while still reading as inverts. The same species
      * is always the same hue (from its name). Everything else keeps its type's colour.
      */
-    // The invert species on the map now, each given its own hue, spread evenly from violet-pink to
-    // rose so no two land on top of each other; set whenever the observations are drawn.
+    // The invert species on the map now, each given its own hue, spread evenly from violet to
+    // magenta -- dark enough to read on the habitat, short of red so it never sinks into rock.
     let invertHues = new Map();
     function spreadInvertHues(list) {
       const names = [...new Set(list.filter((o) => /invert/i.test(o.sessionType || '')).map((o) => String(o.comname || o.scientific || '')))].sort();
-      invertHues = new Map(names.map((n, i) => [n, `hsl(${Math.round(285 + (names.length > 1 ? (70 * i) / (names.length - 1) : 35))}, 85%, ${i % 2 ? 70 : 60}%)`]));
+      invertHues = new Map(names.map((n, i) => [n, `hsl(${Math.round(265 + (names.length > 1 ? (55 * i) / (names.length - 1) : 28))}, 85%, ${i % 2 ? 46 : 36}%)`]));
     }
     const SPOT_COLOUR = (o) => (/invert/i.test(o.sessionType || '')
       ? invertHues.get(String(o.comname || o.scientific || '')) || OBS_COLOUR(o.sessionType)
@@ -805,6 +816,23 @@
             + `<div class="mt-1"><a href="${diveVideoUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null, o.observationId)}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o);
     }
+    /* A sea star is a five-pointed star, drawn as the triangle is. A little bigger than the
+       triangle, so its points read at the size the map draws observations. */
+    const StarMarker = L.CircleMarker.extend({
+      _updatePath() {
+        const r = this._renderer;
+        if (!r._ctx) return L.CircleMarker.prototype._updatePath.call(this);
+        if (!r._drawing || this._empty()) return;
+        const p = this._point, ctx = r._ctx, outer = Math.max(this._radius, 1) * 2, inner = outer * 0.45;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? inner : outer;
+          ctx[i ? 'lineTo' : 'moveTo'](p.x + d * Math.cos(a), p.y + d * Math.sin(a));
+        }
+        ctx.closePath();
+        r._fillStroke(ctx, this);
+      },
+    });
     /* An invert is a triangle and everything else a circle, so the two read apart at a glance.
        Drawn on the map's canvas as a circle marker is, so it hits, hovers and pops up the same. */
     const TriangleMarker = L.CircleMarker.extend({
@@ -826,10 +854,19 @@
       return `<strong>${esc(o.comname)}</strong>${o.scientific ? ' <em>' + esc(o.scientific) + '</em>' : ''}`
           + `<div>${esc(o.sessionType)} · count ${o.count ?? '—'} · transect ${esc(o.transect)}</div>`
           + `<div class="muted">${utc(o.observedUtc)} · depth ${num(o.depth, ' m')} · altitude ${num(o.altitude, ' m', 2)}</div>`
+          + sizeLine(o)
           + foundBy(o)
           + `<div class="muted">observation ${o.observationId}</div>`
           + `<div class="mt-1"><a href="${diveVideoUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null, o.observationId)}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
           + thumbnail(o);
+    }
+    /* Its stereo lengths, when it was sized: one per fish measured, so a count of three can have three. */
+    function sizeLine(o) {
+      const sizes = o.sizes || [];
+      if (!sizes.length) return '';
+      const by = [...new Set(sizes.map((z) => z.by).filter(Boolean))];
+      return `<div><i class="bi bi-arrows"></i> stereo ${sizes.length > 1 ? 'sizes' : 'size'} <strong>${sizes.map((z) => esc(Number(z.cm))).join(', ')} cm</strong>`
+        + `${by.length ? ` <span class="muted">· measured by ${by.map(esc).join(', ')}</span>` : ''}</div>`;
     }
     /* Every fish and invert at the same second of the same dive, the clicked one first: an invert is
        drawn over a fish, so without this the one underneath could not be reached. */
@@ -839,9 +876,13 @@
         && new Date(o.observedUtc).getTime() === at);
       return [clicked, ...here];
     }
+    /* A sea star (brittle, basket and feather stars too): the species list's "Sea Stars" group, or
+       an invert named a star when its species names no group -- star coral is not one. */
+    const isSeaStar = (o) => /^sea stars$/i.test(o.reportGroup || '')
+      || (!o.reportGroup && /invert/i.test(o.sessionType || '') && /\bstar\b/i.test(o.comname || '') && !/coral/i.test(o.comname || ''));
     function drawSpot(o, layer) {
-      const Shape = /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
-      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) });
+      const Shape = isSeaStar(o) ? StarMarker : /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
+      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.9, fillColor: SPOT_COLOUR(o) });
       marker.spot = o;
       marker.on('click', () => tellRecord(o));
       return marker.bindPopup(() => {
@@ -961,8 +1002,9 @@
         + '<span class="swatch ms-1" style="background:#f59e0b"></span>SMCA '
         + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
         + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
-        + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
-        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species)</div>'
+        + '<div class="mt-1">Observations: <span class="swatch" style="background:#1d4ed8;border-radius:50%"></span>fish '
+        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(265,85%,41%),hsl(292,85%,41%),hsl(320,85%,41%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species) '
+        + '<span class="swatch ms-1" style="background:hsl(292,85%,41%);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)"></span>sea stars</div>'
         + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>');
     legend.addTo(map);
 
@@ -1482,6 +1524,8 @@
         designation: $('queryDesignation').value || null,
         from: $('queryFrom').value || null, to: $('queryTo').value || null,
         minDepth: metres('queryMinDepth'), maxDepth: metres('queryMaxDepth'),
+        sized: $('querySized').checked,
+        video: $('queryVideo').checked,
       };
     }
     function filterParams(f) {
@@ -1495,6 +1539,8 @@
       if (f.to) p.set('to', f.to);
       if (f.minDepth !== null) p.set('minDepth', f.minDepth);
       if (f.maxDepth !== null) p.set('maxDepth', f.maxDepth);
+      if (f.sized) p.set('sized', '1');
+      if (f.video) p.set('video', '1');
       return p.toString();
     }
     /** The filters in words, one part each, for the title and the count on the button. */
@@ -1508,6 +1554,8 @@
       if (f.designation) parts.push(f.designation === 'none' ? 'no designation' : f.designation);
       if (f.from || f.to) parts.push(`${f.from || 'start'} to ${f.to || 'now'}`);
       if (f.minDepth !== null || f.maxDepth !== null) parts.push(`${f.minDepth ?? 0}–${f.maxDepth ?? '…'} m`);
+      if (f.video) parts.push('with video');
+      if (f.sized) parts.push('with a stereo size');
       return parts;
     }
     function updateQueryCount() {
@@ -1542,6 +1590,8 @@
       $('typeList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
       $('modelList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
       for (const id of ['queryPerson', 'querySite', 'queryDesignation', 'queryFrom', 'queryTo', 'queryMinDepth', 'queryMaxDepth', 'speciesSearch']) $(id).value = '';
+      $('querySized').checked = false;
+      $('queryVideo').checked = false;
       queryMessage('');
       updateQueryCount();
       if (scope?.filtered) closeScope();
@@ -1564,6 +1614,9 @@
       const b = e.target.closest('[data-unchoose]');
       if (b) { chosenSpecies.delete(b.dataset.unchoose); renderChosenSpecies(); }
     });
+    // Both start unticked: a browser would otherwise restore them as they were before a reload.
+    $('querySized').checked = false;
+    $('queryVideo').checked = false;
     $('queryPanel').addEventListener('change', updateQueryCount);
     $('queryPanel').addEventListener('input', (e) => { if (e.target.id !== 'speciesSearch') updateQueryCount(); });
     $('queryRun').addEventListener('click', () => runQuery());

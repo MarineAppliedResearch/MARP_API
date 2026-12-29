@@ -204,6 +204,25 @@ describe('a site or a project opened on the Dive map', () => {
         } finally {
             await q('UPDATE observations SET note = NULL WHERE observation_id = :id', { id: o.observationId });
         }
+
+        // Stereo lengths: two on the record, and one a second later that matches no recorded fish.
+        const [x] = await q('SELECT project_id FROM dives WHERE id = :d', { d: transects[0].diveId });
+        const t = new Date(o.observedUtc).getTime();
+        const sized = await q(`INSERT INTO stereo_sizes (project_id, observation_id, transect_id, observed_at, comname, length_cm, processor)
+                               VALUES (:p, :o, :x, :t, 'sized fish', 31, 'a processor'), (:p, :o, :x, :t, 'sized fish', 27, 'a processor'),
+                                      (:p, NULL, :x, :later, 'unmatched fish', 44, 'a processor') RETURNING id`,
+            { p: x.project_id, o: o.observationId, x: o.transectId, t: new Date(t).toISOString(), later: new Date(t + 1000).toISOString() });
+        try {
+            const again = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/seconds`)).body.rows;
+            expect(again.find((r) => r.second === row.second).records.find((r) => r.id === o.observationId).sizes)
+                .toEqual([{ cm: 31, by: 'a processor' }, { cm: 27, by: 'a processor' }]);
+            expect(again.find((r) => r.second === row.second + 1).stereoOnly).toEqual([{ name: 'unmatched fish', cm: 44, by: 'a processor' }]);
+            // The map's pop-up gets them from the dive's observations.
+            const obs = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/observations`)).body;
+            expect(obs.find((r) => r.observationId === o.observationId).sizes.map((z) => Number(z.cm))).toEqual([31, 27]);
+        } finally {
+            await q('DELETE FROM stereo_sizes WHERE id IN (:ids)', { ids: sized.map((z) => z.id) });
+        }
     });
 
     test('observations come from the transects in the box, and only those placed inside it', async () => {
@@ -288,6 +307,39 @@ describe("the Dive map's query", () => {
         expect(res.body.map((o) => o.comname)).toEqual(['late fish A']);
         const fish = await global.api.get(`/api/v2/position/transects/observations?project=${a},${b}&bbox=${bbox}&species=${star}`);
         expect(fish.body.map((o) => o.comname)).toEqual(['late fish A']);
+    });
+
+    test('only records with a stereo size, when asked', async () => {
+        const [late] = await q(`SELECT o.observation_id AS id, o.project_id AS p FROM observations o JOIN sessions s ON s.session_id = o.session_id
+                                 JOIN transects x ON x.id = s.transect_id JOIN dives d ON d.id = x.dive_id
+                                WHERE o.comname = 'late fish A' AND d.project_id IN (:ids)`, { ids: [a, b] });
+        const [z] = await q(`INSERT INTO stereo_sizes (project_id, observation_id, comname, length_cm) VALUES (:p, :id, 'late fish A', 40) RETURNING id`,
+            { p: late.p, id: late.id });
+        try {
+            expect((await track('sized=1')).body.transects.map((t) => [label(t), t.hits])).toEqual([['A T1', 1]]);
+            const bbox = '-120.001,33.9995,-119.999,34.0060';
+            const obs = await global.api.get(`/api/v2/position/transects/observations?project=${a},${b}&bbox=${bbox}&sized=1`);
+            expect(obs.body.map((o) => o.comname)).toEqual(['late fish A']);
+            // Not asked, nothing changes.
+            expect((await track('sized=0')).body.transects.length).toBe((await track('')).body.transects.length);
+        } finally {
+            await q('DELETE FROM stereo_sizes WHERE id = :id', { id: z.id });
+        }
+    });
+
+    test('only records with video, when asked', async () => {
+        const [late] = await q(`SELECT o.observation_id AS id FROM observations o JOIN sessions s ON s.session_id = o.session_id
+                                 JOIN transects x ON x.id = s.transect_id JOIN dives d ON d.id = x.dive_id
+                                WHERE o.comname = 'late fish A' AND d.project_id IN (:ids)`, { ids: [a, b] });
+        await q("UPDATE observations SET video_source = '20260101_000000_Fwd.mp4' WHERE observation_id = :id", { id: late.id });
+        try {
+            expect((await track('video=1')).body.transects.map((t) => [label(t), t.hits])).toEqual([['A T1', 1]]);
+            const bbox = '-120.001,33.9995,-119.999,34.0060';
+            const obs = await global.api.get(`/api/v2/position/transects/observations?project=${a},${b}&bbox=${bbox}&video=1`);
+            expect(obs.body.map((o) => o.comname)).toEqual(['late fish A']);
+        } finally {
+            await q('UPDATE observations SET video_source = NULL WHERE observation_id = :id', { id: late.id });
+        }
     });
 
     test('a model keeps only what it found, and says so on each observation', async () => {

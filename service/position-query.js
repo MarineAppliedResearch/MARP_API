@@ -98,6 +98,10 @@ function filtersOf(query) {
         users: users.map((u) => wholeNumber(u, 'user')), transects: transects.map((t) => wholeNumber(t, 'transect')),
         from: day(query.from, 'from'), to: day(query.to, 'to'),
         minDepth: metres(query.minDepth, 'minDepth'), maxDepth: metres(query.maxDepth, 'maxDepth'),
+        // Only records measured from the stereo cameras.
+        sized: ['1', 'true', 'yes'].includes(String(query.sized ?? '').toLowerCase()),
+        // Only records that name their video, so they can be watched.
+        video: ['1', 'true', 'yes'].includes(String(query.video ?? '').toLowerCase()),
         mosaic,
     };
 }
