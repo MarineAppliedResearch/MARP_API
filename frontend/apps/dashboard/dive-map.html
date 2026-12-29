@@ -880,7 +880,8 @@
       || (!o.reportGroup && /invert/i.test(o.sessionType || '') && /\bstar\b/i.test(o.comname || '') && !/coral/i.test(o.comname || ''));
     function drawSpot(o, layer) {
       const Shape = isSeaStar(o) ? StarMarker : /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
-      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) });
+      // A thin dark edge so a pale colour still reads on top of the habitat bands.
+      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 1, color: '#0b1220', opacity: 0.9, fillOpacity: 0.9, fillColor: SPOT_COLOUR(o) });
       marker.spot = o;
       marker.on('click', () => tellRecord(o));
       return marker.bindPopup(() => {
