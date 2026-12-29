@@ -423,6 +423,43 @@
         },
         "description": "Authenticated session response containing the current MARP user profile, and the identity of the process serving it."
       },
+      "AuthPrincipalResponse": {
+        "type": "object",
+        "required": [
+          "principal"
+        ],
+        "properties": {
+          "principal": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "permissions"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "service"
+                ],
+                "description": "A person, or a program such as a GPU worker."
+              },
+              "id": {
+                "type": "integer",
+                "description": "The user id or the application id, depending on type."
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "description": "Who a session cookie or bearer token belongs to."
+      },
       "Permission": {
         "type": "object",
         "required": [
@@ -10271,6 +10308,46 @@
         }
       }
     },
+    "/v2/position/dives/{diveId}/seconds": {
+      "get": {
+        "summary": "Every second of a dive, for the Dive map's data table",
+        "description": "Each second with a position, in time order: `second` (seconds since 2000-01-01 UTC, as the video window counts), the ROV's latitude, longitude, depth, altitude and temperature, the transect it was on (`line`), the habitat ranges covering it (`habitat`, their substrates), the other observations placed at that second (`records`: id, type, name, count, note), and the notes on any of them, a habitat range's at its first second (`notes`). Requires the `observations:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "diveId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The dive and its seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No dive with that id has position data."
+          }
+        }
+      }
+    },
     "/v2/position/tiles/{layer}/{z}/{x}/{y}": {
       "get": {
         "summary": "A Dive map base-map tile, kept on this server",
@@ -19688,6 +19765,33 @@
         }
       }
     },
+    "/v2/auth/principal": {
+      "get": {
+        "summary": "Say who a sign-in belongs to",
+        "description": "Returns who the session cookie or bearer token on this request belongs to, and what they may do. The MARP file server asks this before it hands over a file. Returns 401 when the sign-in is missing, ended or revoked.",
+        "tags": [
+          "V2 · Auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Who the sign-in belongs to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthPrincipalResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
     "/v2/users/permissions": {
       "get": {
         "summary": "List the permission catalog",
@@ -24302,13 +24406,21 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "observation_id"
-                ],
                 "properties": {
                   "observation_id": {
                     "type": "integer",
-                    "example": 33236
+                    "example": 33236,
+                    "description": "The observation opened. Or, instead, `video_source` and `moment_s`."
+                  },
+                  "video_source": {
+                    "type": "string",
+                    "example": "20190814_214324_Fwd.mp4",
+                    "description": "A recording, opened at `moment_s` rather than at an observation: the Dive map opens the video at a second (#393)."
+                  },
+                  "moment_s": {
+                    "type": "number",
+                    "example": 277,
+                    "description": "Seconds into `video_source`."
                   },
                   "filters": {
                     "type": "object",
@@ -25041,9 +25153,6 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "observation_id",
-                  "session_id",
-                  "species_id",
                   "t",
                   "x",
                   "y",
@@ -25053,7 +25162,15 @@
                 "properties": {
                   "observation_id": {
                     "type": "integer",
-                    "description": "The observation the page was opened on."
+                    "description": "The observation the page was opened on. Or, instead, `video_source`."
+                  },
+                  "video_source": {
+                    "type": "string",
+                    "description": "The recording, when the page was opened at a moment rather than on an observation (#393)."
+                  },
+                  "link_observation_id": {
+                    "type": "integer",
+                    "description": "An observation already in the database with no box: the box becomes its track's start instead of a new observation being made (#393). It keeps its id, species, count and times; `session_id` and `species_id` are then not needed. Refused when it has a box already, was found by a model, or is in another video."
                   },
                   "session_id": {
                     "type": "integer"
@@ -26005,6 +26122,49 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/observations/thumbnails/activity": {
+      "get": {
+        "summary": "What the picture worker has done, hour by hour",
+        "description": "For the admin page's picture worker card (#393): for each of the last `hours` hours, the pictures made and their bytes, the failures, and the files removed from the cache (`byHour`); the files on disk now (`onDisk`); the commonest failure reasons, all time and in the window, with quoted names folded (`reasons`); and the last pictures made (`recent`). The live state -- running or paused, streams open, queue -- is `/observations/thumbnails/status`. Requires the `observations:read` permission.",
+        "tags": [
+          "V2 · Observation thumbnails"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 720,
+              "default": 48
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The activity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
           }
         }
       }

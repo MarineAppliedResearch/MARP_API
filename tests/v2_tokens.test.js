@@ -180,6 +180,15 @@ describe('V2 service applications and tokens', () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
+  it('says who a token belongs to, without exposing the token itself', async () => {
+    const res = await request(app)
+      .get('/api/v2/auth/principal')
+      .set('Authorization', `Bearer ${createdTokenRaw}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ principal: { type: 'service', id: createdAppId, permissions: ['admin'] } });
+  });
+
   it('stamps last_used_at on the token and its application after a successful bearer call', async () => {
     const res = await adminFixture.agent.get('/api/v2/tokens');
     const token = res.body.find((t) => t.service_token_id === createdTokenId);
@@ -233,5 +242,10 @@ describe('V2 service applications and tokens', () => {
       .get('/api/v2/users')
       .set('Authorization', `Bearer ${createdTokenRaw}`);
     expect(revokedRes.status).toBe(401);
+
+    const principalRes = await request(app)
+      .get('/api/v2/auth/principal')
+      .set('Authorization', `Bearer ${createdTokenRaw}`);
+    expect(principalRes.status).toBe(401);
   });
 });
