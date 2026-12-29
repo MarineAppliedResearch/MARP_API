@@ -1,6 +1,6 @@
 /**
  * Shared by the video page's browser checks (#181): finding an observation that can be edited,
- * opening the page on it signed in to the real Jellyfin, and driving its boxes.
+ * opening the page on it, which reaches the real Jellyfin through MARP, and driving its boxes.
  */
 import { expect } from '@playwright/test';
 import { pageOf } from './support.mjs';
@@ -28,25 +28,16 @@ export async function editableObservation(request, { withPicture = false } = {})
     + 'in a video Jellyfin has. `npm run testing-db reset` rebuilds the testing database.');
 }
 
-/* Open the page on an observation and sign in to Jellyfin, then wait for its box. */
+/* Open the page on an observation and wait for its box. MARP holds the video server's password
+   and the page adopts the session it hands out, so nobody is asked to sign in to Jellyfin --
+   the sign-in form this used to fill in is for a MARP that cannot give one. */
 export async function openAndPlay(page, id) {
-  const username = process.env.JELLYFIN_USERNAME;
-  const password = process.env.JELLYFIN_PASSWORD;
-  expect(username && password, 'JELLYFIN_USERNAME and JELLYFIN_PASSWORD must be in .env for this check').toBeTruthy();
-
   const hash = encodeURIComponent(JSON.stringify({ type: 'show', observationId: id, filters: {} }));
   await page.goto(`inspect.html#${hash}`);
-  // Every check starts in a fresh browser with no Jellyfin session, so the form always comes
-  // -- after the video's observations are read, which on a busy video takes a while.
-  const form = page.locator('#signIn');
-  await expect(form).toBeVisible({ timeout: 60_000 });
-  await form.getByLabel('User').fill(username);
-  await form.getByLabel('Password').fill(password);
-  await form.getByRole('button', { name: 'Sign in' }).click();
-  await expect(form).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.MARP_VIDEO.editing), { timeout: 15_000 }).toBe(true);
   await expect.poll(() => page.evaluate((own) => window.MARP_VIDEO.drawn.some((d) => d.observation_id === own), id),
     { message: 'the opened observation\'s box was never drawn', timeout: 120_000 }).toBe(true);
+  await expect(page.locator('#signIn'), 'the page asked for a Jellyfin sign-in MARP should have given it').toBeHidden();
 }
 
 export const boxOf = (page, id) => page.evaluate((own) => window.MARP_VIDEO.drawn.find((d) => d.observation_id === own), id);

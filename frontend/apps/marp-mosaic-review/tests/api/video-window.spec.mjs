@@ -126,50 +126,24 @@ test('#181 the video page reaches the real Jellyfin through MARP\'s own address'
   expect(status).toBe(200);
 });
 
-test('#181 signing in to Jellyfin from the video page takes effect', async ({ page, request }) => {
+test('#181 the video opens with no Jellyfin sign-in: MARP hands the page its session', async ({ page, request }) => {
   const id = await playableObservation(request);
-  // Only Jellyfin's answer to the sign-in is stood in: no real account is used here.
-  let signedIn = null;
-  await page.route('**/jellyfin/Users/AuthenticateByName', async (route) => {
-    signedIn = JSON.parse(route.request().postData() || '{}');
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ AccessToken: 'jest-token', User: { Id: 'jest-user', Name: 'jest' }, ServerId: 'jest' })
-    });
-  });
-
+  const handed = page.waitForResponse((r) => new URL(r.url()).pathname === '/jellyfin-session');
   const hash = encodeURIComponent(JSON.stringify({ type: 'show', observationId: id, pageIds: [id] }));
   await page.goto(`inspect.html#${hash}`);
-
-  const form = page.locator('#signIn');
-  await expect(form).toBeVisible();
-  await form.getByLabel('User').fill('jest-reviewer');
-  await form.getByLabel('Password').fill('jest-not-a-password');
-  await form.getByRole('button', { name: 'Sign in' }).click();
-
-  await expect(form).toBeHidden();
-  await expect(page.locator('#signInError')).toBeEmpty();
-  expect(signedIn && signedIn.Username).toBe('jest-reviewer');
-  // The player keeps the session, so the next page load does not ask again.
-  expect(await page.evaluate(() => Object.keys(localStorage).some((key) => /jellyfin/i.test(key)))).toBe(true);
+  // MARP holds the video server's password and gives the page a stand-in token for it.
+  expect((await handed).status()).toBe(200);
+  // The picture comes, and nobody was asked for a password on the way.
+  await expect.poll(() => page.evaluate(() => window.MARP_VIDEO.time), { timeout: 120_000 }).not.toBeNull();
+  await expect(page.locator('#signIn')).toBeHidden();
 });
 
 test('#181 nothing covers the player while the video opens', async ({ page, request }) => {
   const id = await playableObservation(request);
-  // Jellyfin's answer to the sign-in only, as above, so the page goes on to open the video.
-  await page.route('**/jellyfin/Users/AuthenticateByName', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ AccessToken: 'jest-token', User: { Id: 'jest-user', Name: 'jest' }, ServerId: 'jest' })
-  }));
   const hash = encodeURIComponent(JSON.stringify({ type: 'show', observationId: id, pageIds: [id] }));
   await page.goto(`inspect.html#${hash}`);
-  const form = page.locator('#signIn');
-  await form.getByLabel('User').fill('jest-reviewer');
-  await form.getByLabel('Password').fill('jest-not-a-password');
-  await form.getByRole('button', { name: 'Sign in' }).click();
-  await expect(form).toBeHidden();
+  // Opening: MARP's Jellyfin session adopted, the video being fetched.
+  await page.waitForResponse((r) => new URL(r.url()).pathname === '/jellyfin-session');
 
   // The middle of the player is the player -- its picture and its spinner -- and not a
   // frame laid over it. A full-page poster used to cover it from the first request until

@@ -4,7 +4,7 @@
  *
  * **A real video plays here.** A box is only drawn over a picture, so this signs in to the
  * real Jellyfin through the page's own form with the test account in `.env`
- * (`JELLYFIN_USERNAME`, `JELLYFIN_PASSWORD`), as the player's own end-to-end tests do --
+ * (through MARP, which holds the video server's password), as the player's own end-to-end tests do --
  * decided 2026-10-05. Missing credentials fail the check; they never skip it.
  *
  * It edits a real observation on the testing database, so `holdKeyframes` snapshots its
@@ -246,14 +246,7 @@ test('#364 the observation panel is dragged by its title to anywhere over the pl
 
     // Where it was left is where it opens next time.
     await page.reload();
-    // Still signed in to Jellyfin, which keeps its session in the browser; signed in again if not.
-    const form = page.locator('#signIn');
-    const asked = await form.waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false);
-    if (asked) {
-      await form.getByLabel('User').fill(process.env.JELLYFIN_USERNAME);
-      await form.getByLabel('Password').fill(process.env.JELLYFIN_PASSWORD);
-      await form.getByRole('button', { name: 'Sign in' }).click();
-    }
+    // MARP gives the page its Jellyfin session again: nothing to sign in to.
     await expect(panel).toBeVisible({ timeout: 120_000 });
     const reopened = await panel.boundingBox();
     expect(Math.round(reopened.x)).toBe(Math.round(corner.x));
