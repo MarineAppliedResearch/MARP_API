@@ -211,4 +211,23 @@ describe('Local authentication', () => {
     expect(meAfterLogoutRes.status).toBe(401);
     expect(meAfterLogoutRes.body.error.code).toBe('UNAUTHORIZED');
   });
+
+  /* The limiter counts wrong passwords only: ten good sign-ins in a row used to lock the
+     address out for fifteen minutes (2026-12-29). Last in the file, because the second test
+     leaves the limiter tripped for this address. */
+  it('never limits a correct password, however many times', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      const res = await request(app).post('/api/v2/auth/login').send({ username, password });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it('still limits wrong passwords', async () => {
+    let last = null;
+    for (let i = 0; i < 12 && (!last || last.status !== 429); i += 1) {
+      last = await request(app).post('/api/v2/auth/login').send({ username, password: 'wrong' });
+    }
+    expect(last.status).toBe(429);
+    expect(last.body.error.code).toBe('RATE_LIMITED');
+  });
 });
