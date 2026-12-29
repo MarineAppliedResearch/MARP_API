@@ -437,6 +437,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
     return `
         WITH raw AS (
             SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific, o.species_id, NULLIF(TRIM(o.note), '') AS note,
+                   sp.report_group,
                    o.ml_model_id, o.confidence, COALESCE(o.user_id, se.user_id) AS user_id,
                    se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
@@ -453,6 +454,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
                    CASE WHEN t1 >= t0 THEN t1 AT TIME ZONE 'UTC' END AS ended
               FROM raw WHERE t0 IS NOT NULL)
         SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific, obs.species_id AS "speciesId", obs.note,
+               obs.report_group AS "reportGroup",
                obs."sessionType", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
                obs.observed AS "observedUtc", obs.ended AS "endUtc",
                obs.ml_model_id AS "modelId", m.name AS "modelName", obs.confidence,

@@ -814,6 +814,23 @@
             + `<div class="mt-1"><a href="${diveVideoUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null, o.observationId)}" target="marp-dive-video" data-open-video="${o.observationId}" data-dive="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="The video in its own window, at this second; the map follows it"><i class="bi bi-play-circle"></i> Watch in the video</a> · <a href="${diveTableUrl(o.diveId, o.observedUtc ? secondOfUtc(o.observedUtc) : null)}" target="marp-dive-table" data-open-table="${o.diveId}" data-second="${o.observedUtc ? secondOfUtc(o.observedUtc) : ''}" title="This dive's seconds in their own window, in step with the map and the video"><i class="bi bi-table"></i> Data table</a> · <a href="${mosaicObservationUrl(o)}" target="${MOSAIC_WINDOW}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${obsPositionalLink(o)}</div>`
             + thumbnail(o);
     }
+    /* A sea star is a five-pointed star, drawn as the triangle is. A little bigger than the
+       triangle, so its points read at the size the map draws observations. */
+    const StarMarker = L.CircleMarker.extend({
+      _updatePath() {
+        const r = this._renderer;
+        if (!r._ctx) return L.CircleMarker.prototype._updatePath.call(this);
+        if (!r._drawing || this._empty()) return;
+        const p = this._point, ctx = r._ctx, outer = Math.max(this._radius, 1) * 2, inner = outer * 0.45;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? inner : outer;
+          ctx[i ? 'lineTo' : 'moveTo'](p.x + d * Math.cos(a), p.y + d * Math.sin(a));
+        }
+        ctx.closePath();
+        r._fillStroke(ctx, this);
+      },
+    });
     /* An invert is a triangle and everything else a circle, so the two read apart at a glance.
        Drawn on the map's canvas as a circle marker is, so it hits, hovers and pops up the same. */
     const TriangleMarker = L.CircleMarker.extend({
@@ -857,8 +874,12 @@
         && new Date(o.observedUtc).getTime() === at);
       return [clicked, ...here];
     }
+    /* A sea star (brittle, basket and feather stars too): the species list's "Sea Stars" group, or
+       an invert named a star when its species names no group -- star coral is not one. */
+    const isSeaStar = (o) => /^sea stars$/i.test(o.reportGroup || '')
+      || (!o.reportGroup && /invert/i.test(o.sessionType || '') && /\bstar\b/i.test(o.comname || '') && !/coral/i.test(o.comname || ''));
     function drawSpot(o, layer) {
-      const Shape = /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
+      const Shape = isSeaStar(o) ? StarMarker : /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
       const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.85, fillColor: SPOT_COLOUR(o) });
       marker.spot = o;
       marker.on('click', () => tellRecord(o));
@@ -980,7 +1001,8 @@
         + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
         + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
         + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
-        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species)</div>'
+        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species) '
+        + '<span class="swatch ms-1" style="background:hsl(320,85%,66%);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)"></span>sea stars</div>'
         + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>');
     legend.addTo(map);
 
