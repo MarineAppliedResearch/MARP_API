@@ -1062,7 +1062,7 @@
     function render(ids) {
       diveLayer.clearLayers(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
-      depthLines.length = 0; scope = null; shownIds = ids;
+      depthLines.length = 0; tucked.length = 0; scope = null; shownIds = ids;
       dives = [];
       if (!ids.length) return;
 
@@ -1088,7 +1088,7 @@
             L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85, dashArray: VIDEO_DASH[video] || null, lineCap: 'round' } })
               .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
                 `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}`).openOn(map))
-              .addTo(diveLayer);
+              .addTo(diveLayer).diveId = p.diveId;
             addDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
               .setContent(`${title}${readingAt(f, e.latlng)}${open()}`).openOn(map));
           } else if (p.kind === 'site') {
@@ -1245,6 +1245,7 @@
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
       const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
+      showOnlyDives(s.filtered ? new Set(fc.transects.map((t) => t.diveId)) : null);
       live.follow();
 
       activeDiveDepth = L.featureGroup().addTo(depthLayer);
@@ -1322,8 +1323,24 @@
     map.on('moveend', () => { if (scope) loadScopeObservations().catch(showError); });
 
     /** Close the open site, project or query, and bring the dive tracks back up. */
+    /* During a query, only the dives it matched: the rest leave the map (tracks and depth lines) and
+       the dive list until it is closed, rather than staying faded behind it (2026-12-28). */
+    const tucked = [];   // { group, layer } taken off the map for a query
+    function showOnlyDives(keep) {
+      for (const { group, layer } of tucked.splice(0)) group.addLayer(layer);
+      document.querySelectorAll('.dive[data-dive]').forEach((el) => { el.hidden = Boolean(keep) && !keep.has(Number(el.dataset.dive)); });
+      if (!keep) return;
+      diveLayer.eachLayer((l) => { if (l.diveId != null && !keep.has(l.diveId)) tucked.push({ group: diveLayer, layer: l }); });
+      for (const x of depthLines) {
+        const id = x.feature.properties.diveId;
+        if (x.feature.properties.kind === 'dive' && x.group === depthLayer && id != null && !keep.has(id)) tucked.push({ group: depthLayer, layer: x.layer });
+      }
+      for (const { group, layer } of tucked) group.removeLayer(layer);
+    }
+
     function closeScope() {
       closeOpen(); live.follow(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; obsLayer.clearLayers();
+      showOnlyDives(null);
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
     }

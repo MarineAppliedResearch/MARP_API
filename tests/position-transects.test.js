@@ -193,6 +193,17 @@ describe('a site or a project opened on the Dive map', () => {
         expect(row.records.map((r) => r.id)).toContain(o.observationId);
         expect(row.line).toBe(o.transect);
         expect((await global.api.get('/api/v2/position/dives/999999999/seconds')).status).toBe(404);
+
+        // A note on the record shows at its second.
+        await q("UPDATE observations SET note = 'two more behind the rock' WHERE observation_id = :id", { id: o.observationId });
+        try {
+            const again = (await global.api.get(`/api/v2/position/dives/${transects[0].diveId}/seconds`)).body.rows;
+            const noted = again.find((r) => r.second === row.second);
+            expect(noted.notes.join(' ')).toContain('two more behind the rock');
+            expect(noted.records.find((r) => r.id === o.observationId).note).toBe('two more behind the rock');
+        } finally {
+            await q('UPDATE observations SET note = NULL WHERE observation_id = :id', { id: o.observationId });
+        }
     });
 
     test('observations come from the transects in the box, and only those placed inside it', async () => {

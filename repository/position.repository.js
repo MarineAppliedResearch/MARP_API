@@ -368,15 +368,22 @@ async function diveSeconds(diveId) {
     // it goes in the habitat column, on every second it covers.
     const recorded = new Map();
     const ranges = [];
+    const habitatNotes = new Map();
     for (const o of observations || []) {
         if (!o.observedUtc) continue;
         if (/habitat/i.test(o.sessionType || '') && o.endUtc) {
             ranges.push({ from: secondOf(o.observedUtc), to: secondOf(o.endUtc), name: o.comname || 'habitat' });
+            // A habitat range's note is a note at its first second.
+            if (o.note) {
+                const s = secondOf(o.observedUtc);
+                if (!habitatNotes.has(s)) habitatNotes.set(s, []);
+                habitatNotes.get(s).push(`${o.comname || 'Habitat'}: ${o.note}`);
+            }
             continue;
         }
         const s = secondOf(o.observedUtc);
         if (!recorded.has(s)) recorded.set(s, []);
-        recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count });
+        recorded.get(s).push({ id: o.observationId, type: o.sessionType, name: o.comname, count: o.count, note: o.note || null });
     }
     // A transect before the longer line it sits inside, so a second names the narrower one.
     const spans = transects.map((x) => ({ label: x.label, from: secondOf(x.startUtc), to: secondOf(x.endUtc) }));
@@ -386,7 +393,8 @@ async function diveSeconds(diveId) {
             const second = secondOf(p.t);
             const habitat = [...new Set(ranges.filter((h) => second >= h.from && second <= h.to).map((h) => h.name))];
             return { second, lat: p.lat, lon: p.lon, depth: p.depth, altitude: p.altitude, temperature: p.temperature,
-                line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, habitat, records: recorded.get(second) || [] };
+                line: spans.find((x) => second >= x.from && second <= x.to)?.label ?? null, habitat, records: recorded.get(second) || [],
+                notes: [...(recorded.get(second) || []).filter((r) => r.note).map((r) => `${r.name || r.type}: ${r.note}`), ...(habitatNotes.get(second) || [])] };
         }),
     };
 }
@@ -412,7 +420,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
     const kept = [...(box ? [`(${inBox('p')} OR ${inBox('e')})`] : []), ...(filter?.depth || [])];
     return `
         WITH raw AS (
-            SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific, o.species_id,
+            SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific, o.species_id, NULLIF(TRIM(o.note), '') AS note,
                    o.ml_model_id, o.confidence, COALESCE(o.user_id, se.user_id) AS user_id,
                    se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
@@ -428,7 +436,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
             SELECT raw.*, t0 AT TIME ZONE 'UTC' AS observed,
                    CASE WHEN t1 >= t0 THEN t1 AT TIME ZONE 'UTC' END AS ended
               FROM raw WHERE t0 IS NOT NULL)
-        SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific, obs.species_id AS "speciesId",
+        SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific, obs.species_id AS "speciesId", obs.note,
                obs."sessionType", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
                obs.observed AS "observedUtc", obs.ended AS "endUtc",
                obs.ml_model_id AS "modelId", m.name AS "modelName", obs.confidence,
