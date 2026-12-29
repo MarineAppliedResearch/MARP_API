@@ -1,0 +1,122 @@
+/**
+ * The video page's side panel (#415): the annotations in this video as a list, the selected
+ * one's details below it, the video's own lines at its foot, and whether the page's work is
+ * saved -- in place of a Save button, because every change saves as it is made.
+ *
+ * On a desktop it sits to the right of the picture and folds away; on a phone held upright it
+ * fills the screen below the picture; on a phone on its side it opens over the picture as a
+ * sheet. Which of those applies is the stylesheet's, from the page's classes; this draws.
+ */
+
+/* What the save indicator says, by state. */
+const SAVE_TEXT = { idle: 'Saves as you go', saving: 'Saving…', saved: 'Saved', failed: 'Not saved' };
+
+/**
+ * @param {HTMLElement} root - The panel's element.
+ * @param {Object} host
+ * @param {Function} host.pick - `(id)`: go to that observation and select it.
+ * @param {Function} host.fold - Fold the panel away.
+ * @returns {Object} `{ rows, selected, save, selectedSlot, videoSlot }`.
+ */
+export function createSidePanel(root, host) {
+  const head = document.createElement('div');
+  head.className = 'side-head';
+  const title = document.createElement('strong');
+  title.className = 'side-title';
+  title.textContent = 'Annotations';
+  const count = document.createElement('span');
+  count.className = 'side-count';
+  const saved = document.createElement('span');
+  saved.className = 'side-save';
+  saved.setAttribute('role', 'status');
+  const fold = document.createElement('button');
+  fold.type = 'button';
+  fold.className = 'side-fold';
+  fold.setAttribute('aria-label', 'Hide the panel');
+  fold.title = 'Hide the panel';
+  fold.textContent = '×';
+  fold.addEventListener('click', () => host.fold());
+  head.append(title, count, saved, fold);
+
+  const list = document.createElement('ol');
+  list.className = 'side-list';
+  list.setAttribute('aria-label', 'Annotations in this video');
+  const empty = document.createElement('p');
+  empty.className = 'side-empty';
+  empty.textContent = 'No annotations in this video match the query.';
+  const selectedSlot = document.createElement('section');
+  selectedSlot.className = 'side-selected';
+  selectedSlot.setAttribute('aria-label', 'Selected annotation');
+  const videoSlot = document.createElement('section');
+  videoSlot.className = 'side-video';
+  videoSlot.setAttribute('aria-label', 'This video');
+  root.append(head, list, empty, selectedSlot, videoSlot);
+
+  let selectedId = null;
+
+  list.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-id]');
+    if (item) host.pick(Number(item.dataset.id));
+  });
+
+  function markSelected({ scroll }) {
+    for (const item of list.querySelectorAll('.side-item')) {
+      const on = Number(item.dataset.id) === selectedId;
+      item.classList.toggle('selected', on);
+      item.setAttribute('aria-current', on ? 'true' : 'false');
+      // Brought into view when chosen elsewhere -- on the picture or the timeline.
+      if (on && scroll) item.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  saved.dataset.state = 'idle';
+  saved.textContent = SAVE_TEXT.idle;
+
+  return {
+    /**
+     * The list, afresh.
+     *
+     * @param {Array<{id: number, name: string, ref: string, time: string, colour: string}>} items
+     */
+    rows(items) {
+      count.textContent = items.length ? String(items.length) : '';
+      empty.hidden = items.length > 0;
+      list.replaceChildren(...items.map((entry) => {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'side-item';
+        button.dataset.id = entry.id;
+        const dot = document.createElement('span');
+        dot.className = 'side-dot';
+        dot.style.background = entry.colour;
+        const name = document.createElement('span');
+        name.className = 'side-name';
+        name.textContent = entry.name;
+        const ref = document.createElement('span');
+        ref.className = 'side-ref';
+        ref.textContent = entry.ref;
+        const time = document.createElement('span');
+        time.className = 'side-time';
+        time.textContent = entry.time;
+        button.append(dot, name, ref, time);
+        item.append(button);
+        return item;
+      }));
+      markSelected({ scroll: false });
+    },
+    /** The selection changed, here or anywhere else on the page. */
+    selected(id) {
+      if (id === selectedId) return;
+      selectedId = id;
+      markSelected({ scroll: true });
+    },
+    /** @param {'idle'|'saving'|'saved'|'failed'} state */
+    save(state) {
+      saved.dataset.state = state;
+      saved.textContent = SAVE_TEXT[state] || '';
+    },
+    selectedSlot,
+    videoSlot
+  };
+}

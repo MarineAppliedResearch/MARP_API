@@ -197,6 +197,17 @@ export const MarpApi = {
     });
   },
 
+  /* One of the signed-in person's own settings (#415), or null when never saved. */
+  async preference(name, { signal } = {}) {
+    const answer = await request(`/me/preferences/${encodeURIComponent(name)}`, { signal });
+    return answer ? answer.value : null;
+  },
+
+  /* Save one of the signed-in person's own settings (#415). */
+  async savePreference(name, value, { signal } = {}) {
+    return request(`/me/preferences/${encodeURIComponent(name)}`, { method: 'PUT', body: { value }, signal });
+  },
+
   /* A video's clock (#76): when its recording started, and the file name's suggestion. */
   async videoClock(videoSource, { signal } = {}) {
     return request(`/videos/clock?video_source=${encodeURIComponent(videoSource)}`, { signal });

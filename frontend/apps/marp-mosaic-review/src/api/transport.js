@@ -66,7 +66,26 @@ const permissionIn = (message) => {
  * @param {AbortSignal} [options.signal] - A16.
  * @returns {Promise<*>} The parsed body, or null for a 204.
  */
-export async function request(path, { method = 'GET', body, signal } = {}) {
+export async function request(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method === 'GET' || typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return send(path, options);
+  /* Anything but a read is announced, start and finish, so a page can say whether its work is
+     saved (#415). Which of these change something is the listener's to decide: the Mosaic's
+     queries POST too. */
+  const tell = (phase, ok) => window.dispatchEvent(new CustomEvent('marp-request', { detail: { method, path, phase, ok } }));
+  tell('start');
+  try {
+    const answer = await send(path, options);
+    tell('end', true);
+    return answer;
+  } catch (err) {
+    // An abort is not a failure to save: nothing was refused.
+    tell('end', Boolean(err && err.name === 'AbortError'));
+    throw err;
+  }
+}
+
+async function send(path, { method = 'GET', body, signal } = {}) {
   let res;
 
   try {

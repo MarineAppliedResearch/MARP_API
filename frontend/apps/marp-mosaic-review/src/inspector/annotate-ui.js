@@ -14,6 +14,7 @@
  *
  * DOM only; every decision is the caller's. Text goes in through `textContent`, never markup.
  */
+import { foundBy } from '../model/video-panel.js';
 import { MarpApi } from '../api/index.js';
 import { withRecent } from '../model/box-edit.js';
 import { MODES } from '../model/modes.js';
@@ -340,6 +341,8 @@ export function renderPanel(panel, model, on) {
   const fact = (term, value) => facts.append(element('dt', null, term), element('dd', null, value));
   fact('Obs ID', `${row.obs_id ?? '?'}  ·  ${row.observation_id}`);
   if (session) fact('Session', [session.dive, session.line].filter(Boolean).join(' · ') || String(session.session_id));
+  // A model and how sure it was, or a person (#415).
+  fact('Found by', foundBy(row));
 
   const count = document.createElement('input');
   count.type = 'number';

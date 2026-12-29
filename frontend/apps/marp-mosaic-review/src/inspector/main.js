@@ -32,6 +32,9 @@ import { drawBox, tabWidths, tabRects } from './draw-boxes.js';
 import { clockAt, clockLine, positionText, readingOffered, readingBody, timeText } from '../model/video-clock.js';
 import { createHabitatStrip } from './habitat-strip.js';
 import { colourOf, cutChoice, cutterAfter, stripLayout, mergesInto, HABITAT_BOX } from '../model/habitat-timeline.js';
+import { createSidePanel } from './side-panel.js';
+import { createShuttle } from './shuttle-device.js';
+import { annotationRows, isWrite, saveState } from '../model/video-panel.js';
 
 /* The video's own lines live in the observation panel (#367), which is out of the document while
    no observation is selected; a lookup by id finds them there too, or Set clock is null. */
@@ -66,6 +69,9 @@ if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
 // And which kinds of box are drawn (#393).
 if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('boxKinds'));
 if (playTime) $('boxKinds').insertAdjacentElement('afterend', $('toMap'));
+// The side panel's toggle and the ShuttleXpress set-up, after it (#415).
+if (playTime) $('toMap').insertAdjacentElement('afterend', $('panelToggle'));
+if (playTime) $('panelToggle').insertAdjacentElement('afterend', $('shuttleButton'));
 const videoInfo = document.createElement('section');
 videoInfo.className = 'panel-video';
 videoInfo.append($('inspectDetail'), $('clockState'), $('setClock'), $('clockForm'));
@@ -74,6 +80,7 @@ playerRoot.appendChild($('boxMenu'));
 // The add popup and the observation panel go fullscreen with the player too.
 playerRoot.appendChild($('addPopup'));
 playerRoot.appendChild($('obsPanel'));
+playerRoot.appendChild($('shuttleDialog'));
 /* Typing is not the player's; everything else still is.
    These panels sit inside the player's element, so a species name typed into the search used
    to reach its keyboard shortcuts and change the playback speed (2026-10-06). Stopping every
@@ -88,7 +95,7 @@ const typingIn = (target) => Boolean(target && (target.matches('input, textarea,
 function returnKeyboard() {
   if (!typingIn(document.activeElement)) playerRoot.focus({ preventScroll: true });
 }
-for (const id of ['addPopup', 'obsPanel', 'boxMenu']) {
+for (const id of ['addPopup', 'obsPanel', 'boxMenu', 'shuttleDialog', 'sidePanel']) {
   for (const type of ['keydown', 'keyup', 'keypress']) {
     $(id).addEventListener(type, (event) => { if (typingIn(event.target)) event.stopPropagation(); });
   }
@@ -131,6 +138,10 @@ let lastRequest = null;
 
 /* When the picture on screen was taken, so a resize redraws the boxes for it. */
 let shownAt = null;
+
+/* An annotation chosen from the side panel or a ShuttleXpress button (#415): selected once its
+   box is drawn at its start, which may be after the keyframes there arrive. */
+let pendingPick = null;
 
 /* The moment to step onto once the first seek -- a frame short of it -- has painted. */
 let thenTo = null;
@@ -233,6 +244,17 @@ function drawBoxes(overlay, element, pictureWidth, pictureHeight, t) {
       showing.selectOpened = false;
       editor.select(own.key);
       return;
+    }
+  }
+
+  if (pendingPick != null) {
+    const picked = entries.find((entry) => entry.box.observation_id === pendingPick);
+    if (picked) {
+      pendingPick = null;
+      if (editor.enabled && picked.key !== editor.selectedKey) {
+        editor.select(picked.key);
+        return;
+      }
     }
   }
 
@@ -502,6 +524,7 @@ async function show(request) {
     openedSession: answer.opened.session_id,
     server
   };
+  refreshList();
   // Which session this is, by the timecode (#372).
   $('sessionNow').textContent = sessionLine(showing.sessions.find((s) => s.session_id === showing.openedSession));
   if (answer.truncated) status(`Only the first ${answer.observations.length} matching observations are drawn.`);
@@ -560,6 +583,7 @@ async function followQuery(filters) {
     ...showing, filters: filters || {}, observations: read.answer.observations, rows: read.rows,
     sessions: read.answer.sessions || showing.sessions
   };
+  refreshList();
   followPlayhead(shownAt ?? (player.engine && player.engine.currentTime));
   redraw();
 }
@@ -582,6 +606,7 @@ async function rereadRows() {
     ...showing, observations: read.answer.observations, rows: read.rows,
     sessions: read.answer.sessions || showing.sessions
   };
+  refreshList();
 }
 
 /* Open the video at the moment, or seek to it when that video is already open. */
@@ -693,7 +718,7 @@ const editor = createBoxEditor({
     // take a press on it, now that the panel can be dragged over the picture (#364). Nor the
     // timeline's menu, which sits over the picture beside the panel rather than in the controls.
     isControls: (target) => Boolean(target && target.closest
-      && target.closest('.marp-controls-bar, .marp-settings-menu, .marp-zoom-chip, .annotate-panel, .annotate-popup, .hstrip-menu')),
+      && target.closest('.marp-controls-bar, .marp-settings-menu, .marp-zoom-chip, .annotate-panel, .annotate-popup, .hstrip-menu, .shuttle-dialog')),
     // A habitat stretch's box is the habitat crop: never dragged or resized (#359).
     boxFixed: (id) => inHabitatSession(id),
     // Ctrl or Shift on a box picks it to be cut, and its menu offers the cut (#360).
@@ -702,6 +727,7 @@ const editor = createBoxEditor({
     onDrawn: openAdd,
     selectionChanged: (key) => {
       updatePanel();
+      side.selected(key ? Number(key.split('_')[0]) : null);
       strip.selected(key ? Number(key.split('_')[0]) : null);
       cutterFollows(key ? Number(key.split('_')[0]) : null);
     }
@@ -763,6 +789,7 @@ async function saveStretch(bar, span, merging) {
 function forgetObservation(id) {
   const gone = showing.observations.find((o) => o.observation_id === id);
   showing = { ...showing, observations: showing.observations.filter((o) => o.observation_id !== id) };
+  refreshList();
   showing.rows.delete(id);
   // The one the page was opened on: anchor on another, or nothing more can be added (2026-11-23).
   if (id === showing.observationId) {
@@ -932,6 +959,7 @@ for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
     button.setAttribute('aria-pressed', String(!hiddenKinds.has(kind)));
     try { localStorage.setItem(BOX_KINDS, JSON.stringify([...hiddenKinds])); } catch { /* not kept */ }
     habitatsShown = null;
+    refreshList();
     redraw();
   });
 }
@@ -1012,6 +1040,7 @@ function placeNew(answer, said) {
   const row = answer.observation;
   if (!showing.rows.has(row.observation_id)) showing.observations.push(row);
   showing.rows.set(row.observation_id, row);
+  refreshList();
   editor.clearDraft();
   status(said);
   setTimeout(() => editor.select(`${row.observation_id}_${answer.keyframes[0].subset}`), 0);
@@ -1120,6 +1149,7 @@ async function recordReview(row, { kind, reason = null, takeBack = false }) {
     row.review_decision = decision;
     row.flag_reason = decision === 'flagged' ? reason : null;
     strip.review(id, decision, row.flag_reason);
+    refreshList();
     status(takeBack ? 'Decision taken back.'
       : decision === 'reviewed' ? 'Marked reviewed.' : `Flagged: ${reason}.`);
     redraw();
@@ -1142,12 +1172,13 @@ function updatePanel() {
   if (!row || !editor.enabled) {
     showTitle();
     renderPanel($('obsPanel'), null);
+    placeVideoInfo();
     return;
   }
   showTitle();
   const drawnRow = drawable.find((o) => o.observation_id === id);
   // The video's own lines, at the panel's foot, after it is drawn afresh (#367).
-  queueMicrotask(() => { if (!$('obsPanel').hidden) $('obsPanel').append(videoInfo); });
+  queueMicrotask(placeVideoInfo);
   const keyframes = drawnRow ? drawnRow.tracks.flat().sort((a, b) => a.t - b.t) : [];
   renderPanel($('obsPanel'), {
     row,
@@ -1393,7 +1424,7 @@ window.addEventListener('resize', redraw);
 $('player').addEventListener('marpzoom', () => redraw());
 
 // Entering or leaving fullscreen moves the picture; redraw once the layout has settled.
-document.addEventListener('fullscreenchange', () => requestAnimationFrame(redraw));
+document.addEventListener('fullscreenchange', () => { dockPanel(); requestAnimationFrame(redraw); });
 
 if (typeof BroadcastChannel !== 'undefined') {
   new BroadcastChannel(VIDEO_WINDOW).addEventListener('message', (event) => {
@@ -1443,7 +1474,7 @@ const PANEL_PLACE = 'marp-video-panel-place';
     const saved = JSON.parse(localStorage.getItem(PANEL_PLACE) || 'null');
     if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
       // Put back once it is on screen with a size, and kept inside the player as it resizes.
-      new MutationObserver(() => { if (!panel.hidden && !panel.dataset.placed) { panel.dataset.placed = '1'; put(saved); } })
+      new MutationObserver(() => { if (!panel.hidden && !panel.dataset.placed && !panel.classList.contains('docked')) { panel.dataset.placed = '1'; put(saved); } })
         .observe(panel, { attributes: true, attributeFilter: ['hidden'] });
     }
   } catch {
@@ -1451,7 +1482,7 @@ const PANEL_PLACE = 'marp-video-panel-place';
   }
 
   panel.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || !event.target.closest('.annotate-head') || event.target.closest('button')) return;
+    if (event.button !== 0 || panel.classList.contains('docked') || !event.target.closest('.annotate-head') || event.target.closest('button')) return;
     dragging = { pointer: event.pointerId, x: event.clientX, y: event.clientY, left: panel.offsetLeft, top: panel.offsetTop };
     panel.setPointerCapture(event.pointerId);
     panel.classList.add('moving');
@@ -1474,5 +1505,192 @@ const PANEL_PLACE = 'marp-video-panel-place';
   };
   panel.addEventListener('pointerup', drop);
   panel.addEventListener('pointercancel', drop);
-  window.addEventListener('resize', () => { if (panel.dataset.placed) put({ left: panel.offsetLeft, top: panel.offsetTop }); });
+  window.addEventListener('resize', () => { if (panel.dataset.placed && !panel.classList.contains('docked')) put({ left: panel.offsetLeft, top: panel.offsetTop }); });
 }
+
+/* ------------------------------------------------- the side panel and the ShuttleXpress (#415) */
+
+const side = createSidePanel($('sidePanel'), {
+  pick: pickAnnotation,
+  fold: () => setPanelOpen(false)
+});
+
+/* Shown or folded away, and remembered in this browser -- except on a phone on its side, where
+   the panel opens over the picture and so starts folded. */
+const PANEL_OPEN = 'marp-video-panel-open';
+const sideways = () => window.matchMedia('(orientation: landscape) and (max-height: 520px)').matches;
+let panelOpen = (() => {
+  if (sideways()) return false;
+  try { return localStorage.getItem(PANEL_OPEN) !== 'no'; } catch { return true; }
+})();
+
+function setPanelOpen(open, { remember = true } = {}) {
+  panelOpen = open;
+  document.body.classList.toggle('panel-open', open);
+  $('panelToggle').setAttribute('aria-pressed', String(open));
+  if (remember && !sideways()) {
+    try { localStorage.setItem(PANEL_OPEN, open ? 'yes' : 'no'); } catch { /* not kept */ }
+  }
+  dockPanel();
+  // The picture changes size with the panel; the boxes follow once the layout has settled.
+  requestAnimationFrame(redraw);
+}
+
+/* The selected annotation's details live in the side panel while it is open, and float over the
+   picture, as they always have, when it is folded away or the player is fullscreen. */
+function dockPanel() {
+  const panel = $('obsPanel');
+  const docked = panelOpen && !document.fullscreenElement;
+  if (docked && panel.parentElement !== side.selectedSlot) {
+    side.selectedSlot.append(panel);
+    panel.classList.add('docked');
+  } else if (!docked && panel.parentElement !== playerRoot) {
+    playerRoot.appendChild(panel);
+    panel.classList.remove('docked');
+  }
+  placeVideoInfo();
+}
+
+/* The video's own lines -- its file, its clock, Set clock -- at the panel's foot when docked,
+   at the floating panel's foot otherwise (#367). */
+function placeVideoInfo() {
+  const panel = $('obsPanel');
+  if (panel.classList.contains('docked') || panel.hidden) side.videoSlot.append(videoInfo);
+  else panel.append(videoInfo);
+}
+
+$('panelToggle').addEventListener('click', () => { setPanelOpen(!panelOpen); returnKeyboard(); });
+window.addEventListener('orientationchange', () => setPanelOpen(sideways() ? false : panelOpen, { remember: false }));
+
+/* The list and the timeline's markers, from what the page is showing, once per frame at most. */
+let listQueued = false;
+function refreshList() {
+  if (listQueued) return;
+  listQueued = true;
+  requestAnimationFrame(() => {
+    listQueued = false;
+    const listed = showing ? annotationRows(showing.observations, { isHabitat: inHabitatSession, shown: kindShown }) : [];
+    const name = (o) => o.comname || 'Unknown';
+    side.rows(listed.map((o) => ({
+      id: o.observation_id,
+      name: name(o),
+      ref: String(o.obs_id ?? o.observation_id),
+      time: timeText(clock, o.start_s),
+      colour: boxColour(o.observation_id, o.comname)
+    })));
+    strip.marks(listed.map((o) => ({
+      id: o.observation_id,
+      t: o.start_s,
+      colour: boxColour(o.observation_id, o.comname),
+      name: `${name(o)} · ${timeText(clock, o.start_s)}`
+    })));
+  });
+}
+
+/* An annotation chosen in the list, on the timeline or by a button: there, and selected. */
+function pickAnnotation(id) {
+  const row = showing && showing.rows.get(id);
+  if (!row || !player.engine) return;
+  player.engine.pause();
+  player.engine.currentTime = frameTime(row.start_s, showing.video.frame_rate || 25);
+  pendingPick = id;
+  side.selected(id);
+  strip.selected(id);
+  returnKeyboard();
+}
+
+/* The annotation before or after the frame on screen. */
+function goNeighbour(direction) {
+  if (!showing) return;
+  const t = pictureAt();
+  const listed = annotationRows(showing.observations, { isHabitat: inHabitatSession, shown: kindShown });
+  const target = direction > 0
+    ? listed.find((o) => o.start_s > t + 0.04)
+    : [...listed].reverse().find((o) => o.start_s < t - 0.04);
+  if (target) pickAnnotation(target.observation_id);
+}
+
+/* "Saving…", "Saved" or "Not saved", from every change the page sends. */
+const saving = { inFlight: 0, failed: false, any: false };
+window.addEventListener('marp-request', (event) => {
+  const { method, path, phase, ok } = event.detail || {};
+  if (!isWrite(method, path)) return;
+  if (phase === 'start') {
+    saving.inFlight += 1;
+    saving.any = true;
+  } else {
+    saving.inFlight = Math.max(0, saving.inFlight - 1);
+    saving.failed = !ok;
+  }
+  side.save(saveState(saving));
+});
+
+const setRate = (rate) => {
+  if (typeof player.setPlaybackRate === 'function') player.setPlaybackRate(rate);
+  else player.engine.playbackRate = rate;
+};
+
+function stepFrames(frames) {
+  if (!player.engine) return;
+  player.engine.pause();
+  if (typeof player.stepFrame === 'function') player.stepFrame(frames);
+  else player.engine.currentTime = Math.max(0, player.engine.currentTime + frames / (showing?.video.frame_rate || 25));
+}
+
+/* What a ShuttleXpress button does, by the action the person gave it. */
+function runAction(id) {
+  const press = (element) => {
+    if (!element || element.hidden || element.disabled) return false;
+    element.click();
+    return true;
+  };
+  switch (id) {
+    case 'playPause':
+      if (player.engine) { if (player.engine.paused) player.engine.play(); else player.engine.pause(); }
+      break;
+    case 'previous': goNeighbour(-1); break;
+    case 'next': goNeighbour(1); break;
+    case 'stepBack': stepFrames(-1); break;
+    case 'stepForward': stepFrames(1); break;
+    case 'normalSpeed':
+      if (player.engine) { setRate(1); player.engine.play(); }
+      break;
+    case 'setEnd':
+    case 'picture':
+    case 'rename':
+      if (!press($('obsPanel').hidden ? null : $('obsPanel').querySelector(`[data-action="${id}"]`))) status('Select an annotation first.');
+      break;
+    case 'toMap':
+      if (!press($('toMap'))) status('Show on map works when the video was opened from the Dive map.');
+      break;
+    case 'fish':
+    case 'invert':
+    case 'habitat':
+      press($('boxKinds').querySelector(`[data-kind="${id}"]`));
+      break;
+    case 'panel': setPanelOpen(!panelOpen); break;
+    default: break;
+  }
+}
+
+createShuttle({ button: $('shuttleButton'), dialog: $('shuttleDialog') }, {
+  step: stepFrames,
+  speed(rate) {
+    if (!player.engine) return;
+    if (!rate) {
+      // Let go: paused, and the next play at normal speed.
+      player.engine.pause();
+      setRate(1);
+      return;
+    }
+    setRate(rate);
+    player.engine.play();
+  },
+  run: runAction,
+  load: () => MarpApi.preference('video.shuttle'),
+  store: (value) => MarpApi.savePreference('video.shuttle', value)
+    .catch((error) => status(`The ShuttleXpress set-up was not saved: ${error.message}`)),
+  typing: typingIn
+});
+
+setPanelOpen(panelOpen, { remember: false });

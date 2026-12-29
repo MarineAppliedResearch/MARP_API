@@ -213,6 +213,10 @@ function pageRow(row, nominal) {
         // The scientific review, so the page can show and change it (#337).
         review_decision: row.review_decision || null,
         flag_reason: row.flag_reason || null,
+        // Who found it, for the panel (#415): a model and its confidence, or null for a person.
+        machine: Boolean(row.machine),
+        confidence: row.confidence == null ? null : Number(row.confidence),
+        model_name: row.model_name || null,
         start_s: Number(row.first_framenum) / rate,
         end_s: Number(row.last_framenum) / rate,
         // No `end` keyframe: still being made, so the page draws its last box forward

@@ -123,6 +123,9 @@ describe('the video page\'s observations (#181)', () => {
         expect(byId.get(ids.gui)).toMatchObject({ start_s: 10, end_s: 20, species_id: seeded.species[0] });
         expect(byId.get(ids.gpu).start_s).toBeCloseTo(100, 1);
         expect(byId.get(ids.gpu).end_s).toBeCloseTo(110, 1);
+        // Who found it, for the panel (#415): a model's row says so, a person's does not.
+        expect(byId.get(ids.gpu)).toMatchObject({ machine: true });
+        expect(byId.get(ids.gui)).toMatchObject({ machine: false, confidence: null, model_name: null });
         expect(response.body.truncated).toBe(false);
     });
 
