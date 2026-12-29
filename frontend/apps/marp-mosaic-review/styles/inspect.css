@@ -1241,6 +1241,12 @@ body.panel-open .side-panel {
   white-space: nowrap;
 }
 
+/* The player narrows its time to 13 characters on a phone and lets it wrap; on one line, as
+   here, that box was too small for it and the clock beside it was drawn over it. */
+.marp-player .marp-controls-bar .marp-controls-row .marp-time {
+  max-width: none;
+}
+
 .marp-controls-row .inspect-session-now {
   min-width: 8em;
 }
@@ -1494,4 +1500,29 @@ body.panel-open .side-panel {
 .side-filter-range input {
   min-width: 0;
   color-scheme: dark;
+}
+
+/* On a phone the side panel's tools are one row that scrolls sideways, and the volume is the
+   phone's own buttons, so its slider goes: both leave the list room for more than one line. */
+@media (max-width: 899px), (pointer: coarse) {
+  .side-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  /* The panel's head and tools keep their height; the list is what gives way. */
+  .side-head,
+  .side-tools {
+    flex-shrink: 0;
+  }
+
+  .side-tools button {
+    flex-shrink: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .marp-player .marp-controls-bar .marp-volume-slider {
+    display: none;
+  }
 }
