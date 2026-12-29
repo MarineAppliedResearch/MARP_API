@@ -679,7 +679,8 @@
       }
       videoMarker.setLatLng(at); videoMarker.ring.setLatLng(at); videoMarker.ring.setTooltipContent(label);
       // Keep it in view while the video plays; a row viewed or a moment sent from the video is centred.
-      if (centre) map.panTo(at, { animate: true });
+      // Sent to it ("Show on map", a row's View): close enough in to see the records there.
+      if (centre) map.setView(at, Math.max(map.getZoom(), OBS_ZOOM + 1), { animate: true });
       else if (!map.getBounds().pad(-0.1).contains(at)) map.panTo(at, { animate: true });
     }
     SYNC?.addEventListener('message', (e) => {

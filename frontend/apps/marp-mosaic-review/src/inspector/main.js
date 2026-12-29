@@ -65,6 +65,7 @@ if (playTime) playTime.insertAdjacentElement('afterend', $('clockNow'));
 if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
 // And which kinds of box are drawn (#393).
 if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('boxKinds'));
+if (playTime) $('boxKinds').insertAdjacentElement('afterend', $('toMap'));
 const videoInfo = document.createElement('section');
 videoInfo.className = 'panel-video';
 videoInfo.append($('inspectDetail'), $('clockState'), $('setClock'), $('clockForm'));
@@ -297,7 +298,20 @@ let diveSync = null;
 const diveChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-dive-map') : null;
 const diveMe = Math.random().toString(36).slice(2);
 let diveSecondSent = null;
+/* The second on screen, by the video's clock, or null without one. */
+function diveSecondAt(t) {
+  if (!clock || !clock.recorded_start || !Number.isFinite(t)) return null;
+  return Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
+}
+/* "Show on map": the map centres on the second on screen, the table lights it; the video stays. */
+$('toMap').addEventListener('click', () => {
+  const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
+  if (!diveSync || !diveChannel || second === null) { status('This video has no clock, so there is no second to show on the map.'); return; }
+  diveChannel.postMessage({ type: 'focus', diveId: diveSync.diveId, second, from: diveMe });
+  diveChannel.postMessage({ type: 'mark', diveId: diveSync.diveId, seconds: [second], from: diveMe });
+});
 function sayDiveSecond(t) {
+  $('toMap').hidden = !diveSync;
   if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
   const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
   if (second === diveSecondSent) return;

@@ -732,3 +732,9 @@ body {
 .annotate-link-label { width: 100%; color: var(--text-muted, #94a3b8); }
 .annotate-link input { width: 9em; }
 .annotate-link-note { color: var(--red-400, #f87171); }
+
+/* #393: "Show on map", beside the box switches; the player styles its own buttons, so as specific. */
+.marp-player .marp-controls-bar .marp-controls-row .inspect-to-map { font-size: 12px; line-height: 1.4; width: auto; height: auto; min-width: 0;
+  padding: 1px 10px; margin-left: 8px; border-radius: 10px; cursor: pointer; background: transparent; color: #fff;
+  border: 1px solid var(--cyan-400, #22d3ee); flex-shrink: 0; }
+.marp-player .marp-controls-bar .marp-controls-row .inspect-to-map[hidden] { display: none; }
