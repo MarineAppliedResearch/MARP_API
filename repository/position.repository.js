@@ -461,7 +461,8 @@ async function observationsOn(where, replacements, box = null, filter = null) {
  * The transects of some projects, or of one site within them -- what the map opens when a
  * site or a project is clicked, as it opens a dive, or when a query is run. Only transects with
  * times. Each says how many observations on it match (`hits`, all of them without a query) and
- * how many individuals those count; a query on observations keeps only transects with a match.
+ * how many individuals those count (`individuals`: each observation's count, 1 when it records
+ * none); a query on observations keeps only transects with a match.
  *
  * @param {{projectIds: Array<number>, siteCode: (string|null)}} scope
  * @param {Object} [filters] - See {@link filterSql}.
@@ -476,9 +477,9 @@ async function scopeTransects({ projectIds, siteCode }, filters = {}) {
            AND x.start_utc IS NOT NULL AND x.end_utc IS NOT NULL${and(f.transect)}`;
     // A depth needs each observation placed; without one a count is enough, and much quicker.
     const hits = f.depth.length
-        ? `SELECT "transectId" AS id, COUNT(*)::int AS hits, COALESCE(SUM(count), 0)::int AS individuals
+        ? `SELECT "transectId" AS id, COUNT(*)::int AS hits, ROUND(COALESCE(SUM(COALESCE(count, 1)), 0))::int AS individuals
              FROM (${placedSql('x.id IN (SELECT id FROM scoped)', { filter: f })}) placed GROUP BY 1`
-        : `SELECT se.transect_id AS id, COUNT(*)::int AS hits, COALESCE(SUM(o.count), 0)::int AS individuals
+        : `SELECT se.transect_id AS id, COUNT(*)::int AS hits, ROUND(COALESCE(SUM(COALESCE(o.count, 1)), 0))::int AS individuals
              FROM scoped JOIN sessions se ON se.transect_id = scoped.id
              JOIN observations o ON o.session_id = se.session_id
             WHERE true${and(f.obs)} GROUP BY se.transect_id`;

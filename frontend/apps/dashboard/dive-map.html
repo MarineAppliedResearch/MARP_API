@@ -1270,7 +1270,7 @@
           <div class="d-flex justify-content-between gap-2"><strong>${esc(title)}</strong>
             <span class="small text-nowrap"><a href="${esc(mosaicQueryUrl(s))}" target="${MOSAIC_WINDOW}" title="Every observation here, in the Mosaic"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>
               · <a href="#" data-close-scope>close</a></span></div>
-          ${s.filtered ? `<div>${hits.toLocaleString()} matching observation(s), ${individuals.toLocaleString()} counted</div>` : ''}
+          ${s.filtered ? `<div title="Each record's count added up: a record of 3 counts 3">${individuals.toLocaleString()} counted, in ${hits.toLocaleString()} matching record(s)</div>` : ''}
           <div class="muted">${fc.transects.length.toLocaleString()} transect(s) in ${groups.size} dive(s) of ${projectsIn} project(s)${fc.step > 5 ? ` · tracks drawn every ${fc.step} s` : ''}</div>
           ${[...groups].map(([k, ts]) => `<div class="mt-1 small"><strong>${esc(k)}</strong></div>`
             + ts.map((t) => `<div class="transect" data-scope-transect="${t.id}">
@@ -1278,7 +1278,7 @@
                 ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
                 ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
                 ${videoBadge(lineVideo(t), t.videoMissing)}
-                <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `${t.hits.toLocaleString()} match(es)` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
+                <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `<span title="${t.hits.toLocaleString()} matching record(s); each one's count added up">${t.individuals.toLocaleString()} counted · ${t.hits.toLocaleString()} record(s)</span>` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
           <div class="muted mt-1" id="obsHint"></div></div>`);
       const box = document.getElementById('scopeBox');
       box.querySelector('[data-close-scope]').addEventListener('click', (e) => {
@@ -1334,11 +1334,12 @@
         const p = f.properties;
         if (!p.hits) continue;
         const c = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
-        const marker = L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
-          .bindTooltip(`${p.hits.toLocaleString()} match(es) · ${esc(p.projectName)} · transect ${esc(p.label)}`)
+        // Sized and labelled by what was counted, not by how many records: a record can count several.
+        const marker = L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.individuals || p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
+          .bindTooltip(`${p.individuals.toLocaleString()} counted · ${p.hits.toLocaleString()} record(s) · ${esc(p.projectName)} · transect ${esc(p.label)}`)
           .bindPopup(`<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>`
             + `<strong>Transect ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}`
-            + `<div>${p.hits.toLocaleString()} matching observation(s), ${p.individuals.toLocaleString()} counted</div>`
+            + `<div>${p.individuals.toLocaleString()} counted, in ${p.hits.toLocaleString()} matching record(s)</div>`
             + `<div class="muted">${utc(p.startUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
             + `<div class="mt-1"><a href="#" data-zoom-hits="${c[1]},${c[0]}">Zoom in to see them</a>`
             + ` · <a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`);

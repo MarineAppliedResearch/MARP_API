@@ -228,6 +228,19 @@ describe("the Dive map's query", () => {
         expect(res.body.features.map((f) => f.properties.hits).sort()).toEqual([1, 1]);
     });
 
+    test('a record with no count counts as one, not none', async () => {
+        const before = (await track(`species=${star}`)).body.transects.find((t) => label(t) === 'A T1');
+        const [one] = await q(`SELECT o.observation_id AS id FROM observations o JOIN sessions s ON s.session_id = o.session_id
+                                WHERE s.transect_id = :id AND o.species_id = :star LIMIT 1`, { id: before.id, star });
+        await q('UPDATE observations SET count = NULL WHERE observation_id = :id', { id: one.id });
+        try {
+            const after = (await track(`species=${star}`)).body.transects.find((t) => label(t) === 'A T1');
+            expect([after.hits, after.individuals]).toEqual([1, 1]);
+        } finally {
+            await q('UPDATE observations SET count = 1 WHERE observation_id = :id', { id: one.id });
+        }
+    });
+
     test('a type, a designation and a date narrow it further', async () => {
         expect((await track(`species=${star}&type=Invert`)).body.transects.map(label)).toEqual(['A T2']);
         expect((await track('designation=MPA')).body.transects.map(label).sort()).toEqual(['A T1', 'B T1']);
