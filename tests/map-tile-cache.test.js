@@ -11,6 +11,7 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marp-tiles-'));
 process.env.MAP_TILE_STORAGE_DIR = dir;
+delete process.env.MARP_FILES_URL;
 // The limit, stood in for, so a test never changes the real setting.
 let mockMaxBytes = 5 * 1024 ** 3;
 jest.mock('../model', () => ({

@@ -174,8 +174,8 @@ function registerPositionRoutes(app) {
         method: 'get',
         permission: 'projects:read',
         path: '/api/position/tiles/:layer/:z/:x/:y',
-        summary: "A Dive map base-map tile, kept on this server",
-        description: "The Dive map's base maps through MARP: `osm` (OpenStreetMap), `ocean` (Esri Ocean), `gebco` (GEBCO bathymetry) and `relief` (NOAA NCEI hillshade). Each tile is fetched from its server the first time anybody asks for it and kept on this server's disk, so it is served from here after -- to everyone, and without an internet connection. `z` goes no closer than the layer has anything to show (19, 13, 12 and 18).",
+        summary: "A Dive map base-map tile, kept by MARP",
+        description: "The Dive map's base maps through MARP: `osm` (OpenStreetMap), `ocean` (Esri Ocean), `gebco` (GEBCO bathymetry) and `relief` (NOAA NCEI hillshade). Each tile is fetched from its server the first time anybody asks for it and kept, on the file server or on this server's disk, so the kept one is served after -- to everyone, and without an internet connection. `z` goes no closer than the layer has anything to show (19, 13, 12 and 18).",
         tags: TAGS,
         parameters: [
             { in: 'path', name: 'layer', required: true, schema: { type: 'string', enum: Object.keys(mapTiles.LAYERS) } },
@@ -185,6 +185,7 @@ function registerPositionRoutes(app) {
         ],
         responses: {
             200: { description: 'The tile.', content: { 'image/png': {}, 'image/jpeg': {} } },
+            302: { description: 'Where the file server has the tile, for a browser, when it is set to send files itself.' },
             404: { description: 'No such layer, or no such tile in it.' },
             502: { description: 'The tile is not kept here and its server could not give it.' },
         },
@@ -192,14 +193,17 @@ function registerPositionRoutes(app) {
             const [z, x, y] = [req.params.z, req.params.x, req.params.y].map(Number);
             let found;
             try {
-                found = await mapTiles.tile(req.params.layer, z, x, y);
+                // A program's token does not follow a redirect to another server; a browser's sign-in does.
+                found = await mapTiles.tile(req.params.layer, z, x, y, { mayRedirect: req.principal.type === 'user' });
             } catch (error) {
                 throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR, 'That tile is not kept here and its map server could not be reached.');
             }
             if (!found) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'No such map layer or tile.');
+            if (found.redirect) return res.set('Cache-Control', 'no-store').redirect(302, found.redirect);
             // A browser keeps it a week too, so a map it has drawn redraws without asking.
             res.setHeader('Cache-Control', 'private, max-age=604800');
-            res.type(found.type).sendFile(found.file);
+            res.type(found.type);
+            return found.file ? res.sendFile(found.file) : res.send(found.bytes);
         }),
     });
 
@@ -210,7 +214,7 @@ function registerPositionRoutes(app) {
         summary: "The Dive map's tile cache: its size limit and what it uses",
         description: 'The most disk the kept map tiles may use, what they use now and how many there are, and where they are kept.',
         tags: TAGS,
-        responses: { 200: { description: '`maxBytes`, `totalBytes`, `tiles`, `changedAt` and `storageLocation`.' } },
+        responses: { 200: { description: '`maxBytes`, `totalBytes`, `tiles`, `changedAt`, `storageLocation` and `onFileServer`. The use is null when the file server is not answering.' } },
         handler: asyncHandler(async (req, res) => {
             res.json(await mapTiles.status());
         }),
@@ -227,7 +231,7 @@ function registerPositionRoutes(app) {
             required: true,
             content: { 'application/json': { schema: { type: 'object', required: ['maxBytes'], properties: { maxBytes: { type: 'integer', minimum: 104857600 } } } } },
         },
-        responses: { 200: { description: 'The new status, with `eviction`: how many tiles were removed and the bytes freed.' }, 400: { description: 'Not a limit.' } },
+        responses: { 200: { description: 'The new status, with `eviction`: how many tiles were removed and the bytes freed, or null when the file server was not answering and will be told later.' }, 400: { description: 'Not a limit.' } },
         handler: asyncHandler(async (req, res) => {
             const userId = req.principal && req.principal.type === 'user' ? req.principal.id : null;
             try {

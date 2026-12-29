@@ -777,6 +777,26 @@ const buildOpenApiSpec = () => {
                     },
 
                     /**
+                     * Used by GET /api/v2/auth/principal.
+                     */
+                    AuthPrincipalResponse: {
+                        type: 'object',
+                        required: ['principal'],
+                        properties: {
+                            principal: {
+                                type: 'object',
+                                required: ['type', 'id', 'permissions'],
+                                properties: {
+                                    type: { type: 'string', enum: ['user', 'service'], description: 'A person, or a program such as a GPU worker.' },
+                                    id: { type: 'integer', description: 'The user id or the application id, depending on type.' },
+                                    permissions: { type: 'array', items: { type: 'string' } },
+                                },
+                            },
+                        },
+                        description: 'Who a session cookie or bearer token belongs to.',
+                    },
+
+                    /**
                      * V2 user-management schemas (routes/v2_users.routes.js).
                      * UserWithPermissions extends the generated `User` schema
                      * (see GENERATED_SCHEMAS) rather than duplicating its

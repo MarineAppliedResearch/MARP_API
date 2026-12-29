@@ -1,8 +1,9 @@
 /**
- * The Dive map's base-map tiles, kept on this server (#393).
+ * The Dive map's base-map tiles, kept by MARP (#393): on the file server when one is set up
+ * (MARP#40), on this server's disk when not.
  *
  * The map asks MARP for its tiles rather than the tile servers, and MARP fetches each one
- * once, keeps it on disk and serves it from there to everyone after -- so a view anybody has
+ * once, keeps it and serves the kept one to everyone after -- so a view anybody has
  * looked at loads from here, and still draws when this server has no internet connection.
  * Only tiles somebody actually looked at are fetched: nothing is downloaded ahead.
  *
@@ -10,7 +11,7 @@
  * server cannot be reached, the kept tile is served whatever its age.
  *
  * The tiles may use at most the size set in the admin panel (`map_tile_settings`). Past it,
- * the oldest kept tiles are removed until they use REDUCE_TO of it -- the gap keeps the cache
+ * the oldest kept tiles are removed until they use 90% of it -- the gap keeps the cache
  * from removing one tile for every new one.
  *
  * @fileoverview Fetch, keep and serve map tiles.
@@ -19,24 +20,17 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
 const db = require('../model');
+const fileServer = require('./file-server.service');
+const onDisk = require('./map-tile-storage/on-disk');
+const onFileServer = require('./map-tile-storage/on-file-server');
 
-const REPO_ROOT = path.join(__dirname, '..');
 const REFRESH_DAYS = 60;
 const TIMEOUT_MS = 15000;
-const REDUCE_TO = 0.9;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024 * 1024;   // until the setting can be read
 const SETTINGS_SECONDS = 60;                        // the setting is read again at most this often
 // Who is asking, as OpenStreetMap's tile policy asks of a client. Names the application only.
 const USER_AGENT = 'MARP-API map tile cache (marine survey software)';
-
-/** Where the tiles are kept: MAP_TILE_STORAGE_DIR, relative to the repository, or storage/map-tiles. */
-function storageDir() {
-    const setting = String(process.env.MAP_TILE_STORAGE_DIR || '').trim() || 'storage/map-tiles';
-    return path.isAbsolute(setting) ? setting : path.join(REPO_ROOT, setting);
-}
 
 /* A tile's box in Web Mercator metres, for the servers that draw a box rather than serve a tile. */
 const HALF = 20037508.342789244;
@@ -70,25 +64,25 @@ const LAYERS = {
     },
 };
 
-/** The tile's file, or null for a layer or a tile that does not exist. */
-function fileOf(layer, z, x, y) {
+/** The name a tile is kept under, or null for a layer or a tile that does not exist. */
+function nameOf(layer, z, x, y) {
     const l = LAYERS[layer];
     if (!l || !Number.isInteger(z) || z < 0 || z > l.maxZoom) return null;
     const n = 2 ** z;
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= n || y >= n) return null;
-    return path.join(storageDir(), layer, String(z), String(x), `${y}.${l.ext}`);
+    return `${layer}/${z}/${x}/${y}.${l.ext}`;
 }
 
 /* One fetch per tile at a time: a map asks for the same tile from several browsers at once. */
 const inFlight = new Map();
 
 /**
- * Fetch a tile from its server and keep it. Resolves to the file, or rejects.
+ * Fetch a tile from its server and keep it. Resolves to what to serve, or rejects.
  *
- * @returns {Promise<string>}
+ * @returns {Promise<{file: string}|{bytes: Buffer}>}
  */
-function fetchAndKeep(layer, z, x, y, file) {
-    if (inFlight.has(file)) return inFlight.get(file);
+function fetchAndKeep(layer, z, x, y, name) {
+    if (inFlight.has(name)) return inFlight.get(name);
     const work = (async () => {
         const response = await fetch(LAYERS[layer].url(z, x, y), {
             headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -97,46 +91,64 @@ function fetchAndKeep(layer, z, x, y, file) {
         // A real picture only: an error page or a refusal is never kept in a tile's place.
         if (!response.ok || !type.startsWith('image/')) throw new Error(`${layer} tile ${z}/${x}/${y}: ${response.status} ${type}`);
         const bytes = Buffer.from(await response.arrayBuffer());
-        // Counted before this tile lands, so the first count from the disk does not include it twice.
-        await currentUsage();
-        await fs.promises.mkdir(path.dirname(file), { recursive: true });
-        // Written beside and renamed, so a reader never meets half a tile.
-        const part = `${file}.${process.pid}.part`;
-        await fs.promises.writeFile(part, bytes);
-        // A refreshed tile replaces one already counted: only the difference is new.
-        const before = await fs.promises.stat(file).catch(() => null);
-        await fs.promises.rename(part, file);
-        await added(bytes.length - (before ? before.size : 0), before ? 0 : 1);
-        return file;
-    })().finally(() => inFlight.delete(file));
-    inFlight.set(file, work);
+        try {
+            return await storage().keep(name, bytes, `image/${typeOf(layer)}`);
+        } catch (error) {
+            // The map draws whether or not the tile could be kept.
+            if (error instanceof fileServer.FileServerError) return { bytes };
+            throw error;
+        }
+    })().finally(() => inFlight.delete(name));
+    inFlight.set(name, work);
     return work;
 }
 
+const typeOf = (layer) => (LAYERS[layer].ext === 'jpg' ? 'jpeg' : 'png');
+
 /**
- * The file to serve for a tile: the kept one, fetching it first when there is none.
+ * What to serve for a tile: the kept one, fetching it first when there is none.
  *
  * @param {string} layer - One of LAYERS.
  * @param {number} z
  * @param {number} x
  * @param {number} y
- * @returns {Promise<{file: string, type: string}|null>} null for a tile that does not exist.
+ * @param {Object} [options]
+ * @param {boolean} [options.mayRedirect] - The asker is a browser, which can be sent to the file server.
+ * @returns {Promise<{type: string, file?: string, bytes?: Buffer, redirect?: string}|null>} null
+ *   for a tile that does not exist.
  * @throws {Error} When there is no kept tile and the tile server cannot give one.
  */
-async function tile(layer, z, x, y) {
-    const file = fileOf(layer, z, x, y);
-    if (!file) return null;
-    const type = LAYERS[layer].ext === 'jpg' ? 'jpeg' : 'png';
+async function tile(layer, z, x, y, { mayRedirect = false } = {}) {
+    const name = nameOf(layer, z, x, y);
+    if (!name) return null;
+    const type = typeOf(layer);
+    const store = storage();
     let kept = null;
-    try { kept = await fs.promises.stat(file); } catch (e) { kept = null; }
-    if (!kept) return { file: await fetchAndKeep(layer, z, x, y, file), type };
-    if (Date.now() - kept.mtimeMs > REFRESH_DAYS * 864e5) {
-        fetchAndKeep(layer, z, x, y, file).catch(() => { /* the kept one goes on being served */ });
+    try {
+        const redirect = mayRedirect ? await store.directAddress(name) : null;
+        if (redirect) {
+            const storedAt = await store.storedAt(name);
+            kept = storedAt && { storedAt, redirect };
+        } else {
+            kept = await store.find(name);
+        }
+    } catch (error) {
+        if (!(error instanceof fileServer.FileServerError)) throw error;
     }
-    return { file, type };
+    if (!kept) return { ...(await fetchAndKeep(layer, z, x, y, name)), type };
+    if (Date.now() - kept.storedAt > REFRESH_DAYS * 864e5) {
+        fetchAndKeep(layer, z, x, y, name).catch(() => { /* the kept one goes on being served */ });
+    }
+    const { storedAt, ...serve } = kept;
+    return { ...serve, type };
 }
 
 /* ---------------------------------------------------------------- the size cap */
+
+const maxBytesNow = async () => (await readSettings()).maxBytes;
+const disk = onDisk(maxBytesNow);
+const server = onFileServer(maxBytesNow);
+const storage = () => (fileServer.isSetUp() ? server : disk);
 
 let settings = null;          // { maxBytes, changedAt, changedBy, readAt }
 async function readSettings(fresh = false) {
@@ -153,74 +165,19 @@ async function readSettings(fresh = false) {
     return settings;
 }
 
-/** Every kept tile, with its size and when it was kept. */
-async function keptTiles() {
-    const out = [];
-    async function walk(dir) {
-        let entries;
-        try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
-        for (const entry of entries) {
-            const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) await walk(full);
-            else if (!entry.name.endsWith('.part')) {
-                const stat = await fs.promises.stat(full).catch(() => null);
-                if (stat) out.push({ file: full, size: stat.size, mtimeMs: stat.mtimeMs });
-            }
-        }
-    }
-    await walk(storageDir());
-    return out;
-}
-
-/* What the kept tiles use, counted once from the disk and kept up to date after. */
-let usage = null;             // { bytes, tiles }
-async function currentUsage() {
-    if (!usage) {
-        const all = await keptTiles();
-        usage = { bytes: all.reduce((n, t) => n + t.size, 0), tiles: all.length };
-    }
-    return usage;
-}
-
-let enforcing = null;
-async function added(bytes, tiles) {
-    const now = await currentUsage();
-    now.bytes += bytes; now.tiles += tiles;
-    if (now.bytes > (await readSettings()).maxBytes) enforce().catch(() => { /* tried again on the next tile */ });
-}
-
 /**
- * Remove the oldest kept tiles until they use REDUCE_TO of the limit; nothing when under it.
- *
- * @returns {Promise<{evicted: number, bytesFreed: number}>}
+ * The limit, what the tiles use now, and where they are: what the admin page shows. The use is
+ * null when the file server is not answering.
  */
-function enforce() {
-    if (enforcing) return enforcing;
-    enforcing = (async () => {
-        const { maxBytes } = await readSettings();
-        const all = await keptTiles();
-        let bytes = all.reduce((n, t) => n + t.size, 0);
-        let evicted = 0, bytesFreed = 0;
-        if (bytes > maxBytes) {
-            const target = maxBytes * REDUCE_TO;
-            all.sort((a, b) => a.mtimeMs - b.mtimeMs);
-            for (const t of all) {
-                if (bytes <= target) break;
-                try { await fs.promises.unlink(t.file); } catch (e) { continue; }
-                bytes -= t.size; bytesFreed += t.size; evicted += 1;
-            }
-        }
-        usage = { bytes, tiles: all.length - evicted };
-        return { evicted, bytesFreed };
-    })().finally(() => { enforcing = null; });
-    return enforcing;
-}
-
-/** The limit, what the tiles use now, and where they are: what the admin panel shows. */
 async function status() {
     const s = await readSettings(true);
-    const now = await currentUsage();
-    return { maxBytes: s.maxBytes, totalBytes: now.bytes, tiles: now.tiles, changedAt: s.changedAt, storageLocation: storageDir() };
+    const store = storage();
+    let now = { bytes: null, tiles: null };
+    try { now = await store.usage(); } catch (error) { if (!(error instanceof fileServer.FileServerError)) throw error; }
+    return {
+        maxBytes: s.maxBytes, totalBytes: now.bytes, tiles: now.tiles, changedAt: s.changedAt,
+        storageLocation: store.location(), onFileServer: store === server,
+    };
 }
 
 /**
@@ -228,7 +185,8 @@ async function status() {
  *
  * @param {number} maxBytes - At least 100 MiB.
  * @param {number|null} userId - Who changed it.
- * @returns {Promise<Object>} {@link status}, with `eviction`.
+ * @returns {Promise<Object>} {@link status}, with `eviction`: null when the file server was not
+ *   answering, which is told the new limit when it does.
  * @throws {TypeError} For a limit that is not a whole number of bytes, 100 MiB or more.
  */
 async function updateSettings(maxBytes, userId) {
@@ -239,8 +197,9 @@ async function updateSettings(maxBytes, userId) {
         'UPDATE map_tile_settings SET max_bytes = :maxBytes, changed_by_user_id = :userId, changed_at = NOW() WHERE id = 1',
         { replacements: { maxBytes, userId: userId ?? null } });
     await readSettings(true);
-    const eviction = await enforce();
+    let eviction = null;
+    try { eviction = await storage().enforce(); } catch (error) { if (!(error instanceof fileServer.FileServerError)) throw error; }
     return { ...(await status()), eviction };
 }
 
-module.exports = { tile, LAYERS, storageDir, status, updateSettings, enforce };
+module.exports = { tile, LAYERS, status, updateSettings };
