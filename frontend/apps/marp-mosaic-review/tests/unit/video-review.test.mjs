@@ -81,4 +81,6 @@ test('#372: the video page names its session by dive, line and id, whichever way
   assert.equal(sessionLine({ session_id: 4297, dive: '21', line: '620' }), 'Dive 21 · line 620 · session 4297');
   assert.equal(sessionLine({ session_id: 9, dive: null, line: '' }), 'session 9');
   assert.equal(sessionLine(undefined), '');
+  // The project leads, when the session names one (#415).
+  assert.equal(sessionLine({ session_id: 28133, project_name: 'CAMPA 2021', dive: '130', line: '1300' }), 'CAMPA 2021 · Dive 130 · line 1300 · session 28133');
 });

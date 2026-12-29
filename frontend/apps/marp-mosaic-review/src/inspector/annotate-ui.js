@@ -336,10 +336,12 @@ export function renderPanel(panel, model, on) {
   closer.addEventListener('click', on.close);
   head.append(closer);
 
+  /* What it is, when and how deep, who found it, its number: the Dive map's lines (#415), which
+     the page fills in once MARP has placed the observation on its track. */
+  const info = element('div', 'panel-info');
+  info.dataset.id = row.observation_id;
+  if (on.info) on.info(info, row);
   const facts = element('dl', 'panel-facts');
-  const fact = (term, value) => facts.append(element('dt', null, term), element('dd', null, value));
-  fact('Obs ID', `${row.obs_id ?? '?'}  ·  ${row.observation_id}`);
-  if (session) fact('Session', [session.dive, session.line].filter(Boolean).join(' · ') || String(session.session_id));
 
   const count = document.createElement('input');
   count.type = 'number';
@@ -391,7 +393,7 @@ export function renderPanel(panel, model, on) {
   if (canDelete) action('Delete observation…', 'remove', on.remove);
 
   const reviewing = reviewControls(row, review, on);
-  panel.replaceChildren(head, facts, ...(reviewing ? [reviewing] : []),
+  panel.replaceChildren(head, info, facts, ...(reviewing ? [reviewing] : []),
     element('div', 'panel-label', 'Keyframes'), list, actions);
   panel.hidden = false;
 }

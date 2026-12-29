@@ -32,6 +32,10 @@ import { drawBox, tabWidths, tabRects } from './draw-boxes.js';
 import { clockAt, clockLine, positionText, readingOffered, readingBody, timeText } from '../model/video-clock.js';
 import { createHabitatStrip } from './habitat-strip.js';
 import { colourOf, cutChoice, cutterAfter, stripLayout, mergesInto, HABITAT_BOX } from '../model/habitat-timeline.js';
+import { createSidePanel } from './side-panel.js';
+import { createShuttle } from './shuttle-device.js';
+import { annotationRows, isWrite, saveState, infoLines } from '../model/video-panel.js';
+import { filterChips, lineChoices, withFilter } from '../model/video-filters.js';
 
 /* The video's own lines live in the observation panel (#367), which is out of the document while
    no observation is selected; a lookup by id finds them there too, or Set clock is null. */
@@ -63,9 +67,10 @@ const playTime = playerRoot.querySelector('.marp-time');
 if (playTime) playTime.insertAdjacentElement('afterend', $('clockNow'));
 // And which session this is, after it (#372).
 if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
-// And which kinds of box are drawn (#393).
-if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('boxKinds'));
-if (playTime) $('boxKinds').insertAdjacentElement('afterend', $('toMap'));
+/* The side panel's menu button, after the session (#415). Which kinds of box are drawn, Show on
+   map, the data table and the ShuttleXpress set-up live in the side panel, leaving the controls
+   to the video; they are moved there once the panel is built. */
+if (playTime) $('sessionNow').insertAdjacentElement('afterend', $('panelToggle'));
 const videoInfo = document.createElement('section');
 videoInfo.className = 'panel-video';
 videoInfo.append($('inspectDetail'), $('clockState'), $('setClock'), $('clockForm'));
@@ -74,6 +79,7 @@ playerRoot.appendChild($('boxMenu'));
 // The add popup and the observation panel go fullscreen with the player too.
 playerRoot.appendChild($('addPopup'));
 playerRoot.appendChild($('obsPanel'));
+playerRoot.appendChild($('shuttleDialog'));
 /* Typing is not the player's; everything else still is.
    These panels sit inside the player's element, so a species name typed into the search used
    to reach its keyboard shortcuts and change the playback speed (2026-10-06). Stopping every
@@ -88,7 +94,7 @@ const typingIn = (target) => Boolean(target && (target.matches('input, textarea,
 function returnKeyboard() {
   if (!typingIn(document.activeElement)) playerRoot.focus({ preventScroll: true });
 }
-for (const id of ['addPopup', 'obsPanel', 'boxMenu']) {
+for (const id of ['addPopup', 'obsPanel', 'boxMenu', 'shuttleDialog', 'sidePanel']) {
   for (const type of ['keydown', 'keyup', 'keypress']) {
     $(id).addEventListener(type, (event) => { if (typingIn(event.target)) event.stopPropagation(); });
   }
@@ -131,6 +137,10 @@ let lastRequest = null;
 
 /* When the picture on screen was taken, so a resize redraws the boxes for it. */
 let shownAt = null;
+
+/* An annotation chosen from the side panel or a ShuttleXpress button (#415): selected once its
+   box is drawn at its start, which may be after the keyframes there arrive. */
+let pendingPick = null;
 
 /* The moment to step onto once the first seek -- a frame short of it -- has painted. */
 let thenTo = null;
@@ -236,6 +246,17 @@ function drawBoxes(overlay, element, pictureWidth, pictureHeight, t) {
     }
   }
 
+  if (pendingPick != null) {
+    const picked = entries.find((entry) => entry.box.observation_id === pendingPick);
+    if (picked) {
+      pendingPick = null;
+      if (editor.enabled && picked.key !== editor.selectedKey) {
+        editor.select(picked.key);
+        return;
+      }
+    }
+  }
+
   // Boxes drawn in one place -- habitat stretches all share the habitat crop -- lay their
   // labels side by side, so each one can be read (#352); a habitat label in its own column.
   const shifts = sharedTabShifts(entries.map((entry) => ({
@@ -276,6 +297,7 @@ function redraw() {
   const canvas = $('player').querySelector('.marp-canvas');
   if (canvas) drawBoxes($('boxes'), canvas, canvas.width, canvas.height, t);
   strip.playhead(t);
+  followList(t);
   sayFrameClock(t);
 }
 
@@ -303,6 +325,13 @@ function diveSecondAt(t) {
   if (!clock || !clock.recorded_start || !Number.isFinite(t)) return null;
   return Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
 }
+/* "Data table": the dive's seconds in their own window, at the second on screen (#415) -- the
+   window the Dive map's own Data table links use, so an open one is reused. */
+$('toTable').addEventListener('click', () => {
+  if (!diveSync) return;
+  const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
+  window.open(`/apps/dashboard/dive-map-table.html?dive=${diveSync.diveId}${Number.isInteger(second) ? `&second=${second}` : ''}`, 'marp-dive-table');
+});
 /* "Show on map": the map centres on the second on screen, the table lights it; the video stays. */
 $('toMap').addEventListener('click', () => {
   const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
@@ -312,6 +341,7 @@ $('toMap').addEventListener('click', () => {
 });
 function sayDiveSecond(t) {
   $('toMap').hidden = !diveSync;
+  $('toTable').hidden = !diveSync;
   if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
   const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
   if (second === diveSecondSent) return;
@@ -427,6 +457,7 @@ function watch(engine) {
     }
     followPlayhead(shownAt);
     strip.playhead(shownAt);
+    followList(shownAt);
     sayFrameClock(shownAt);
     drawBoxes($('boxes'), canvas, canvas.width, canvas.height, shownAt);
     if (showing && Math.abs(shownAt - showing.moment) < 0.25) status('');
@@ -495,6 +526,10 @@ async function show(request) {
     video,
     observations: answer.observations,
     rows,
+    // Observations with no box (#415): listed and marked on the timeline, never drawn.
+    unboxed: new Map((answer.unboxed || []).map((u) => [u.observation_id, u])),
+    // The session the habitat timeline shows, which its tick box hides with its lanes.
+    habitatSession: answer.habitat ? answer.habitat.session_id : null,
     // A picture of a dataset opens at its own frame (#271), to fix the box there.
     moment: Number.isInteger(request.frame) && video.frame_rate ? request.frame / video.frame_rate : answer.opened.moment_s,
     selectOpened: request.observationId != null,
@@ -502,6 +537,15 @@ async function show(request) {
     openedSession: answer.opened.session_id,
     server
   };
+  // A new video: every session ticked again, and the last one's details gone.
+  hiddenSessions.clear();
+  syncKinds();
+  habitatsShown = null;
+  syncLanes();
+  showSessions();
+  showFilters();
+  refreshList();
+  side.details(null);
   // Which session this is, by the timecode (#372).
   $('sessionNow').textContent = sessionLine(showing.sessions.find((s) => s.session_id === showing.openedSession));
   if (answer.truncated) status(`Only the first ${answer.observations.length} matching observations are drawn.`);
@@ -558,8 +602,16 @@ async function followQuery(filters) {
   strip.set(read.answer.habitat);
   showing = {
     ...showing, filters: filters || {}, observations: read.answer.observations, rows: read.rows,
-    sessions: read.answer.sessions || showing.sessions
+    unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
+    sessions: read.answer.sessions || showing.sessions,
+    habitatSession: read.answer.habitat ? read.answer.habitat.session_id : null
   };
+  syncKinds();
+  habitatsShown = null;
+  showSessions();
+  showFilters();
+  syncLanes();
+  refreshList();
   followPlayhead(shownAt ?? (player.engine && player.engine.currentTime));
   redraw();
 }
@@ -580,8 +632,10 @@ async function rereadRows() {
   strip.set(read.answer.habitat);
   showing = {
     ...showing, observations: read.answer.observations, rows: read.rows,
+    unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
     sessions: read.answer.sessions || showing.sessions
   };
+  refreshList();
 }
 
 /* Open the video at the moment, or seek to it when that video is already open. */
@@ -693,7 +747,7 @@ const editor = createBoxEditor({
     // take a press on it, now that the panel can be dragged over the picture (#364). Nor the
     // timeline's menu, which sits over the picture beside the panel rather than in the controls.
     isControls: (target) => Boolean(target && target.closest
-      && target.closest('.marp-controls-bar, .marp-settings-menu, .marp-zoom-chip, .annotate-panel, .annotate-popup, .hstrip-menu')),
+      && target.closest('.marp-controls-bar, .marp-settings-menu, .marp-zoom-chip, .annotate-panel, .annotate-popup, .hstrip-menu, .shuttle-dialog')),
     // A habitat stretch's box is the habitat crop: never dragged or resized (#359).
     boxFixed: (id) => inHabitatSession(id),
     // Ctrl or Shift on a box picks it to be cut, and its menu offers the cut (#360).
@@ -702,6 +756,8 @@ const editor = createBoxEditor({
     onDrawn: openAdd,
     selectionChanged: (key) => {
       updatePanel();
+      side.selected(key ? Number(key.split('_')[0]) : null);
+      if (key) side.details(null);
       strip.selected(key ? Number(key.split('_')[0]) : null);
       cutterFollows(key ? Number(key.split('_')[0]) : null);
     }
@@ -763,6 +819,7 @@ async function saveStretch(bar, span, merging) {
 function forgetObservation(id) {
   const gone = showing.observations.find((o) => o.observation_id === id);
   showing = { ...showing, observations: showing.observations.filter((o) => o.observation_id !== id) };
+  refreshList();
   showing.rows.delete(id);
   // The one the page was opened on: anchor on another, or nothing more can be added (2026-11-23).
   if (id === showing.observationId) {
@@ -894,7 +951,7 @@ async function cut({ target, by }) {
    review's once reviewed (#337). */
 function boxColour(id, comname) {
   if (inHabitatSession(id)) return colourOf(comname);
-  const row = showing && showing.rows.get(id);
+  const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
   return reviewColour(row && row.review_decision) || speciesColour(comname);
 }
 
@@ -913,28 +970,38 @@ function habitatSlots(context, area, scale) {
 }
 
 /* Whether an observation is a habitat stretch: in a session of the habitat type. */
-/* Fish, inverts and habitat can each be turned off (#393), kept in this browser. A box is the
-   kind its session is; one of any other kind is always drawn. */
-const BOX_KINDS = 'marp-video-box-kinds';
-const hiddenKinds = new Set((() => { try { return JSON.parse(localStorage.getItem(BOX_KINDS) || '[]'); } catch { return []; } })());
+/* Fish, inverts and habitat follow the Filters section's Kind (#415), which replaced their own
+   buttons: a kind the filter leaves out is not drawn, listed or marked, and Habitat left out
+   hides the habitat lanes and names too -- the lanes are the whole session, whatever the
+   filters, so this is what takes them away. A box of any other kind is always drawn. */
+const hiddenKinds = new Set();
+const KIND_OF_TYPE = (type) => (/habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
+function syncKinds() {
+  hiddenKinds.clear();
+  const types = showing && Array.isArray(showing.filters.sessionType) ? showing.filters.sessionType : [];
+  if (!types.length) return;
+  const kept = new Set(types.map(KIND_OF_TYPE));
+  for (const kind of ['fish', 'invert', 'habitat']) if (!kept.has(kind)) hiddenKinds.add(kind);
+}
 function kindOf(id) {
-  const row = showing && showing.rows.get(id);
+  const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
   const session = row && showing.sessions.find((s) => s.session_id === row.session_id);
   const type = String(session?.type || '');
-  return /habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null;
+  return KIND_OF_TYPE(type);
 }
-const kindShown = (id) => !hiddenKinds.has(kindOf(id));
-for (const button of $('boxKinds').querySelectorAll('[data-kind]')) {
-  button.setAttribute('aria-pressed', String(!hiddenKinds.has(button.dataset.kind)));
-  button.addEventListener('click', () => {
-    const kind = button.dataset.kind;
-    if (hiddenKinds.has(kind)) hiddenKinds.delete(kind); else hiddenKinds.add(kind);
-    button.setAttribute('aria-pressed', String(!hiddenKinds.has(kind)));
-    try { localStorage.setItem(BOX_KINDS, JSON.stringify([...hiddenKinds])); } catch { /* not kept */ }
-    habitatsShown = null;
-    redraw();
-  });
-}
+/* Sessions unticked in the side panel's Sessions list (#415): their observations are drawn and
+   listed nowhere. Every session starts ticked, and a new video starts again with all ticked. */
+const hiddenSessions = new Set();
+const sessionOf = (id) => {
+  const row = showing && (showing.rows.get(id) || showing.unboxed?.get(id));
+  return row ? row.session_id : null;
+};
+const habitatSessionShown = () => !(showing && showing.habitatSession != null && hiddenSessions.has(showing.habitatSession));
+const kindShown = (id) => !hiddenKinds.has(kindOf(id)) && !hiddenSessions.has(sessionOf(id));
+/* The habitat lanes: with Habitat not filtered out and the habitat session ticked. */
+const syncLanes = () => strip.lanes(!hiddenKinds.has('habitat') && habitatSessionShown());
+/* The old buttons stay out of sight: the Kind filter does their work. */
+$('boxKinds').hidden = true;
 
 function inHabitatSession(id) {
   const row = showing && showing.rows.get(id);
@@ -949,7 +1016,7 @@ function inHabitatSession(id) {
 let habitatsShown = '';
 function showHabitatsNow(overlay, area, scale, t) {
   const list = $('habitatNow');
-  const names = hiddenKinds.has('habitat') ? [] : strip.habitatsAt(t);
+  const names = hiddenKinds.has('habitat') || !habitatSessionShown() ? [] : strip.habitatsAt(t);
   list.hidden = !names.length;
   if (!names.length) return;
   list.style.left = `${overlay.offsetLeft + area.left + 18 * scale}px`;
@@ -1012,6 +1079,7 @@ function placeNew(answer, said) {
   const row = answer.observation;
   if (!showing.rows.has(row.observation_id)) showing.observations.push(row);
   showing.rows.set(row.observation_id, row);
+  refreshList();
   editor.clearDraft();
   status(said);
   setTimeout(() => editor.select(`${row.observation_id}_${answer.keyframes[0].subset}`), 0);
@@ -1120,6 +1188,7 @@ async function recordReview(row, { kind, reason = null, takeBack = false }) {
     row.review_decision = decision;
     row.flag_reason = decision === 'flagged' ? reason : null;
     strip.review(id, decision, row.flag_reason);
+    refreshList();
     status(takeBack ? 'Decision taken back.'
       : decision === 'reviewed' ? 'Marked reviewed.' : `Flagged: ${reason}.`);
     redraw();
@@ -1142,12 +1211,13 @@ function updatePanel() {
   if (!row || !editor.enabled) {
     showTitle();
     renderPanel($('obsPanel'), null);
+    placeVideoInfo();
     return;
   }
   showTitle();
   const drawnRow = drawable.find((o) => o.observation_id === id);
   // The video's own lines, at the panel's foot, after it is drawn afresh (#367).
-  queueMicrotask(() => { if (!$('obsPanel').hidden) $('obsPanel').append(videoInfo); });
+  queueMicrotask(placeVideoInfo);
   const keyframes = drawnRow ? drawnRow.tracks.flat().sort((a, b) => a.t - b.t) : [];
   renderPanel($('obsPanel'), {
     row,
@@ -1162,6 +1232,7 @@ function updatePanel() {
     timeOf: (t) => timeText(clock, t)
   }, {
     close: () => { editor.select(null); returnKeyboard(); },
+    info: fillInfo,
     review: (kind, reason) => recordReview(row, { kind, reason }),
     takeBack: () => recordReview(row, { takeBack: true }),
     seek: (t) => {
@@ -1284,6 +1355,8 @@ function sayClock() {
   $('clockState').textContent = clockVideo ? line.text : '';
   $('clockState').classList.toggle('unset', Boolean(clockVideo) && line.unset);
   $('setClock').hidden = !clockVideo || !canAnnotate;
+  // The list's times are on the clock too (#415): drawn before it was known, they were positions.
+  refreshList();
 }
 
 async function showClock(videoSource, mine) {
@@ -1393,7 +1466,7 @@ window.addEventListener('resize', redraw);
 $('player').addEventListener('marpzoom', () => redraw());
 
 // Entering or leaving fullscreen moves the picture; redraw once the layout has settled.
-document.addEventListener('fullscreenchange', () => requestAnimationFrame(redraw));
+document.addEventListener('fullscreenchange', () => { dockPanel(); requestAnimationFrame(redraw); });
 
 if (typeof BroadcastChannel !== 'undefined') {
   new BroadcastChannel(VIDEO_WINDOW).addEventListener('message', (event) => {
@@ -1443,7 +1516,7 @@ const PANEL_PLACE = 'marp-video-panel-place';
     const saved = JSON.parse(localStorage.getItem(PANEL_PLACE) || 'null');
     if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
       // Put back once it is on screen with a size, and kept inside the player as it resizes.
-      new MutationObserver(() => { if (!panel.hidden && !panel.dataset.placed) { panel.dataset.placed = '1'; put(saved); } })
+      new MutationObserver(() => { if (!panel.hidden && !panel.dataset.placed && !panel.classList.contains('docked')) { panel.dataset.placed = '1'; put(saved); } })
         .observe(panel, { attributes: true, attributeFilter: ['hidden'] });
     }
   } catch {
@@ -1451,7 +1524,7 @@ const PANEL_PLACE = 'marp-video-panel-place';
   }
 
   panel.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || !event.target.closest('.annotate-head') || event.target.closest('button')) return;
+    if (event.button !== 0 || panel.classList.contains('docked') || !event.target.closest('.annotate-head') || event.target.closest('button')) return;
     dragging = { pointer: event.pointerId, x: event.clientX, y: event.clientY, left: panel.offsetLeft, top: panel.offsetTop };
     panel.setPointerCapture(event.pointerId);
     panel.classList.add('moving');
@@ -1474,5 +1547,382 @@ const PANEL_PLACE = 'marp-video-panel-place';
   };
   panel.addEventListener('pointerup', drop);
   panel.addEventListener('pointercancel', drop);
-  window.addEventListener('resize', () => { if (panel.dataset.placed) put({ left: panel.offsetLeft, top: panel.offsetTop }); });
+  window.addEventListener('resize', () => { if (panel.dataset.placed && !panel.classList.contains('docked')) put({ left: panel.offsetLeft, top: panel.offsetTop }); });
 }
+
+/* ------------------------------------------------- the side panel and the ShuttleXpress (#415) */
+
+const side = createSidePanel($('sidePanel'), {
+  pick: pickAnnotation,
+  fold: () => setPanelOpen(false),
+  // A session ticked or unticked: its observations come and go from the picture, the list and
+  // the timeline, and the habitat lanes with the habitat session.
+  setFilter(key, value) { useFilters(withFilter(showing ? showing.filters : {}, key, value)); },
+  clearFilters() { useFilters({}); },
+  filtersOpened: () => readChoices(),
+  showSession(id, shown) {
+    if (shown) hiddenSessions.delete(id); else hiddenSessions.add(id);
+    showSessions();
+    habitatsShown = null;
+    syncLanes();
+    refreshList();
+    redraw();
+  }
+});
+side.toolsSlot.append($('toMap'), $('toTable'), $('shuttleButton'));
+syncLanes();
+
+/* Shown or folded away, and remembered in this browser -- except on a phone on its side, where
+   the panel opens over the picture and so starts folded. */
+const PANEL_OPEN = 'marp-video-panel-open';
+const sideways = () => window.matchMedia('(orientation: landscape) and (max-height: 520px)').matches;
+let panelOpen = (() => {
+  if (sideways()) return false;
+  try { return localStorage.getItem(PANEL_OPEN) !== 'no'; } catch { return true; }
+})();
+
+function setPanelOpen(open, { remember = true } = {}) {
+  panelOpen = open;
+  document.body.classList.toggle('panel-open', open);
+  $('panelToggle').setAttribute('aria-pressed', String(open));
+  if (remember && !sideways()) {
+    try { localStorage.setItem(PANEL_OPEN, open ? 'yes' : 'no'); } catch { /* not kept */ }
+  }
+  dockPanel();
+  // The picture changes size with the panel; the boxes follow once the layout has settled.
+  requestAnimationFrame(redraw);
+}
+
+/* The selected annotation's details live in the side panel while it is open, and float over the
+   picture, as they always have, when it is folded away or the player is fullscreen. */
+function dockPanel() {
+  const panel = $('obsPanel');
+  // Fullscreen is the whole layout, panel included; anything else fullscreen leaves it behind.
+  const full = document.fullscreenElement;
+  const docked = panelOpen && (!full || full.contains($('sidePanel')));
+  if (docked && panel.parentElement !== side.selectedSlot) {
+    side.selectedSlot.append(panel);
+    panel.classList.add('docked');
+  } else if (!docked && panel.parentElement !== playerRoot) {
+    playerRoot.appendChild(panel);
+    panel.classList.remove('docked');
+  }
+  placeVideoInfo();
+}
+
+/* The video's own lines -- its file, its clock, Set clock -- at the panel's foot when docked,
+   at the floating panel's foot otherwise (#367). */
+function placeVideoInfo() {
+  const panel = $('obsPanel');
+  if (panel.classList.contains('docked') || panel.hidden) side.videoSlot.append(videoInfo);
+  else panel.append(videoInfo);
+}
+
+$('panelToggle').addEventListener('click', () => { setPanelOpen(!panelOpen); returnKeyboard(); });
+
+/* The player's fullscreen button takes the side panel with it (#415): the menu button stayed in
+   the controls, but the panel it opens was left outside the fullscreen player, so it did
+   nothing. The whole layout goes fullscreen instead, and the panel folds and opens as it does
+   in the window. */
+{
+  const layout = document.querySelector('.inspect-layout');
+  if (layout && typeof player.toggleFullscreen === 'function') {
+    player.toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : layout.requestFullscreen());
+  }
+}
+window.addEventListener('orientationchange', () => setPanelOpen(sideways() ? false : panelOpen, { remember: false }));
+
+/* The list and the timeline's markers, from what the page is showing, once per frame at most. */
+let listQueued = false;
+function refreshList() {
+  if (listQueued) return;
+  listQueued = true;
+  requestAnimationFrame(() => {
+    listQueued = false;
+    const listed = listedNow();
+    listTimes = listed.map((o) => ({ id: o.observation_id, t: Number(o.start_s) || 0 }));
+    listedAt = undefined;
+    const name = (o) => o.comname || 'Unknown';
+    side.rows(listed.map((o) => ({
+      id: o.observation_id,
+      name: name(o),
+      ref: String(o.obs_id ?? o.observation_id),
+      time: timeText(clock, o.start_s),
+      colour: boxColour(o.observation_id, o.comname),
+      boxed: o.boxed !== false
+    })));
+    strip.marks(listed.map((o) => ({
+      id: o.observation_id,
+      t: o.start_s,
+      colour: boxColour(o.observation_id, o.comname),
+      name: `${name(o)} · ${timeText(clock, o.start_s)}${o.boxed === false ? ' · no box' : ''}`,
+      boxed: o.boxed !== false
+    })));
+    followList(shownAt ?? (player.engine ? player.engine.currentTime : NaN));
+  });
+}
+
+/* The list follows the video (#415): the latest observation at or before the frame on screen is
+   lit and kept in view -- unless the reviewer has just scrolled the list, which the panel
+   respects for a few seconds. Found by halving, because this runs on every frame. */
+let listTimes = [];
+let listedAt;
+function followList(t) {
+  if (!Number.isFinite(t) || !listTimes.length) return;
+  const edge = t + 0.02;
+  let lo = 0;
+  let hi = listTimes.length - 1;
+  let at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (listTimes[mid].t <= edge) { at = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  const id = at >= 0 ? listTimes[at].id : null;
+  if (id === listedAt) return;
+  listedAt = id;
+  side.current(id);
+}
+
+/* An observation's lines, as the Dive map's pop-up gives them, into `element` (#415). Each is
+   asked for once; a second look at one is answered from what was kept. */
+const placedKept = new Map();
+function fillInfo(element, row) {
+  const id = row.observation_id;
+  const draw = (placed) => {
+    // Gone by the time the answer came: the panel was redrawn for another observation.
+    if (Number(element.dataset.id) !== id) return;
+    const { scientific, lines } = infoLines(placed, { ...row, when: timeText(clock, row.start_s) });
+    element.replaceChildren();
+    if (scientific) {
+      const latin = document.createElement('em');
+      latin.className = 'panel-scientific';
+      latin.textContent = scientific;
+      element.append(latin);
+    }
+    for (const line of lines) {
+      const div = document.createElement('div');
+      div.className = line.muted ? 'panel-line muted' : 'panel-line';
+      div.textContent = line.text;
+      element.append(div);
+    }
+  };
+  element.dataset.id = id;
+  if (placedKept.has(id)) { draw(placedKept.get(id)); return; }
+  draw(null);
+  if (!placedKept.has(id)) {
+    MarpApi.placedObservation(id)
+      .then((placed) => { placedKept.set(id, placed); draw(placed); })
+      // Not on a transect with position data: what the video's row knows stays.
+      .catch(() => { placedKept.set(id, null); });
+  }
+}
+
+/* The side panel's Sessions list (#415): one tick box per session in this video -- its kind, who
+   did it, when it was added to MARP -- and the dive and line when the video holds more than one. */
+function showSessions() {
+  if (!showing) { side.sessions([]); return; }
+  const lines = new Set(showing.sessions.map((x) => `${x.dive}|${x.line}`));
+  side.sessions(showing.sessions.map((x) => ({
+    id: x.session_id,
+    title: [x.type || 'Session', x.recorded_by || 'no recorder named'].join(' · '),
+    detail: [
+      lines.size > 1 ? [x.dive && `dive ${x.dive}`, x.line && `line ${x.line}`].filter(Boolean).join(' ') : null,
+      x.added_at ? `added ${String(x.added_at).slice(0, 10)}` : null,
+      `${x.observations} observation${x.observations === 1 ? '' : 's'}`,
+      `session ${x.session_id}`
+    ].filter(Boolean).join(' · '),
+    checked: !hiddenSessions.has(x.session_id)
+  })));
+}
+
+/* The Filters section (#415): the filters in force as chips, and this line's choices, read once
+   per video with no filters at all so a species the filters hide can still be picked. */
+const choicesKept = new Map();
+function showFilters() {
+  if (!showing) return;
+  const names = {
+    species: new Map(), model: new Map(),
+    session: new Map(showing.sessions.map((x) => [x.session_id, sessionLine(x)]))
+  };
+  const choices = choicesKept.get(showing.video.video_source) || null;
+  // Named at once from what is on screen; the line's full choices add the rest when read.
+  for (const seen of [...showing.observations, ...(showing.unboxed ? showing.unboxed.values() : [])]) {
+    if (seen.species_id != null && seen.comname) names.species.set(Number(seen.species_id), seen.comname);
+    if (seen.ml_model_id != null && seen.model_name) names.model.set(Number(seen.ml_model_id), seen.model_name);
+  }
+  for (const option of (choices ? choices.species : [])) names.species.set(Number(option.value), option.label);
+  for (const option of (choices ? choices.model : [])) names.model.set(Number(option.value), option.label);
+  side.filters({ filters: showing.filters, chips: filterChips(showing.filters, names), choices });
+}
+
+async function readChoices() {
+  if (!showing) return;
+  const source = showing.video.video_source;
+  if (!choicesKept.has(source)) {
+    showFilters();
+    try {
+      const read = await readObservations(showing, {});
+      choicesKept.set(source, lineChoices([...read.answer.observations, ...(read.answer.unboxed || [])]));
+    } catch (error) {
+      status(`This line's choices could not be read: ${error.message}`);
+      return;
+    }
+  }
+  if (showing && showing.video.video_source === source) showFilters();
+}
+
+/* New filters for this line: what is drawn, listed and marked follows, as when the Mosaic changes
+   its question -- for this window only; the Mosaic and the Dive map keep their own. */
+async function useFilters(filters) {
+  await followQuery(filters);
+  showFilters();
+}
+
+/* Every observation the list shows: the boxed ones and those with no box, earliest first. */
+function listedNow() {
+  if (!showing) return [];
+  return annotationRows([...showing.observations, ...(showing.unboxed ? showing.unboxed.values() : [])],
+    { isHabitat: inHabitatSession, shown: kindShown });
+}
+
+/* An observation chosen in the list, on the timeline or by a button: there, and selected. One
+   with no box has nothing on the picture to select, so its details show in the panel instead. */
+function pickAnnotation(id) {
+  const boxed = showing && showing.rows.get(id);
+  const row = boxed || (showing && showing.unboxed?.get(id));
+  if (!row || !player.engine) return;
+  player.engine.pause();
+  player.engine.currentTime = frameTime(row.start_s, showing.video.frame_rate || 25);
+  if (boxed) {
+    pendingPick = id;
+    side.details(null);
+  } else {
+    pendingPick = null;
+    if (editor.enabled) editor.select(null);
+    side.details({
+      name: row.comname || 'Unknown',
+      colour: boxColour(row.observation_id, row.comname),
+      fill: (element) => fillInfo(element, row),
+      note: 'No box: recorded at this moment in the video.'
+    });
+  }
+  side.selected(id);
+  strip.selected(id);
+  returnKeyboard();
+}
+
+/* The annotation before or after the frame on screen. */
+function goNeighbour(direction) {
+  if (!showing) return;
+  const t = pictureAt();
+  const listed = listedNow();
+  const target = direction > 0
+    ? listed.find((o) => o.start_s > t + 0.04)
+    : [...listed].reverse().find((o) => o.start_s < t - 0.04);
+  if (target) pickAnnotation(target.observation_id);
+}
+
+/* "Saving…", "Saved" or "Not saved", from every change the page sends. */
+const saving = { inFlight: 0, failed: false, any: false };
+window.addEventListener('marp-request', (event) => {
+  const { method, path, phase, ok } = event.detail || {};
+  if (!isWrite(method, path)) return;
+  if (phase === 'start') {
+    saving.inFlight += 1;
+    saving.any = true;
+  } else {
+    saving.inFlight = Math.max(0, saving.inFlight - 1);
+    saving.failed = !ok;
+  }
+  side.save(saveState(saving));
+});
+
+const setRate = (rate) => {
+  if (typeof player.setPlaybackRate === 'function') player.setPlaybackRate(rate);
+  else player.engine.playbackRate = rate;
+};
+
+function stepFrames(frames) {
+  if (!player.engine) return;
+  player.engine.pause();
+  if (typeof player.stepFrame === 'function') player.stepFrame(frames);
+  else player.engine.currentTime = Math.max(0, player.engine.currentTime + frames / (showing?.video.frame_rate || 25));
+}
+
+/* A kind in or out of the Kind filter (#415), as the Fish, Inverts and Habitat buttons were: out
+   of every session type on this video, or back in; all of them in is no filter at all. */
+function toggleKind(kind) {
+  if (!showing) return;
+  const all = [...new Set(showing.sessions.map((x) => x.type).filter(Boolean))];
+  const now = Array.isArray(showing.filters.sessionType) && showing.filters.sessionType.length ? showing.filters.sessionType : all;
+  const has = now.some((type) => KIND_OF_TYPE(type) === kind);
+  const next = has ? now.filter((type) => KIND_OF_TYPE(type) !== kind) : [...now, ...all.filter((type) => KIND_OF_TYPE(type) === kind)];
+  useFilters(withFilter(showing.filters, 'sessionType', next.length === all.length ? [] : next));
+}
+
+/* What a ShuttleXpress button does, by the action the person gave it. */
+function runAction(id) {
+  const press = (element) => {
+    if (!element || element.hidden || element.disabled) return false;
+    element.click();
+    return true;
+  };
+  switch (id) {
+    case 'playPause':
+      if (player.engine) { if (player.engine.paused) player.engine.play(); else player.engine.pause(); }
+      break;
+    case 'previous': goNeighbour(-1); break;
+    case 'next': goNeighbour(1); break;
+    case 'stepBack': stepFrames(-1); break;
+    case 'stepForward': stepFrames(1); break;
+    case 'slower':
+    case 'faster':
+      // One step of the player's own speeds, as its arrow keys do: through pause into reverse.
+      if (!player.engine) break;
+      if (typeof player.stepPlaybackRate === 'function') player.stepPlaybackRate(id === 'faster' ? 1 : -1);
+      break;
+    case 'normalSpeed':
+      if (player.engine) { setRate(1); player.engine.play(); }
+      break;
+    case 'setEnd':
+    case 'picture':
+    case 'rename':
+      if (!press($('obsPanel').hidden ? null : $('obsPanel').querySelector(`[data-action="${id}"]`))) status('Select an annotation first.');
+      break;
+    case 'toMap':
+      if (!press($('toMap'))) status('Show on map works when the video was opened from the Dive map.');
+      break;
+    case 'fish':
+    case 'invert':
+    case 'habitat':
+      toggleKind(id);
+      break;
+    case 'panel': setPanelOpen(!panelOpen); break;
+    default: break;
+  }
+}
+
+createShuttle({ button: $('shuttleButton'), dialog: $('shuttleDialog') }, {
+  step: stepFrames,
+  speed(rate) {
+    if (!player.engine) return;
+    if (!rate) {
+      // Let go: paused, and the next play at normal speed.
+      player.engine.pause();
+      setRate(1);
+      return;
+    }
+    setRate(rate);
+    player.engine.play();
+  },
+  run: runAction,
+  load: () => MarpApi.preference('video.shuttle'),
+  store: (value) => MarpApi.savePreference('video.shuttle', value)
+    .catch((error) => status(`The ShuttleXpress set-up was not saved: ${error.message}`)),
+  reset: () => MarpApi.forgetPreference('video.shuttle')
+    .then(() => status('ShuttleXpress buttons back to the default.'))
+    .catch((error) => status(`The ShuttleXpress buttons were not reset: ${error.message}`)),
+  typing: typingIn
+});
+
+setPanelOpen(panelOpen, { remember: false });

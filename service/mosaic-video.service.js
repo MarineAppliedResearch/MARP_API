@@ -117,6 +117,7 @@ async function videoObservations(body = {}) {
         video,
         opened: { observation_id: id, session_id: opened.session_id, moment_s: ms === null ? null : ms / 1000 },
         observations: [],
+        unboxed: [],
         truncated: false,
     };
     if (!opened.video_source) {
@@ -139,16 +140,21 @@ async function videoObservations(body = {}) {
     answer.truncated = rows.length > MAX_VIDEO_OBSERVATIONS;
     // GUI rows count at 25, GPU rows at the video's nominal rate (#231).
     answer.sessions = opened.video_source ? await sessionsInVideo(opened.video_source) : [];
-    answer.habitat = await habitatStretches(opened, nominal);
+    answer.habitat = await habitatStretches(
+        await habitatSessionOf({ videoSource: opened.video_source, sessionId: opened.session_id }),
+        opened.video_source, id, nominal);
     /* Opened on a habitat stretch, the picture leaves out every other habitat session in the
        video. Each covers the whole video, so drawn together they stacked one substrate box
        per session at every moment, while the timeline showed the opened one only. Fish,
        invertebrates and the rest are untouched. Isaac, 2026-11-23. */
     const drawn = answer.habitat
         ? rows.slice(0, MAX_VIDEO_OBSERVATIONS).filter((row) =>
-            row.session_type !== HABITAT_SESSION_TYPE || row.session_id === opened.session_id)
+            row.session_type !== HABITAT_SESSION_TYPE || row.session_id === answer.habitat.session_id)
         : rows.slice(0, MAX_VIDEO_OBSERVATIONS);
     answer.observations = drawn.map((row) => pageRow(row, nominal));
+    const unboxed = await unboxedIn(filters, opened.video_source);
+    answer.unboxed = unboxed.rows;
+    answer.unboxed_truncated = unboxed.truncated;
     return answer;
 }
 
@@ -181,7 +187,14 @@ async function recordingObservations(body, filters) {
         throw error;
     }
     answer.truncated = rows.length > MAX_VIDEO_OBSERVATIONS;
-    answer.observations = rows.slice(0, MAX_VIDEO_OBSERVATIONS).map((row) => pageRow(row, nominal));
+    answer.habitat = await habitatStretches(await habitatSessionOf({ videoSource: source, moment }), source, null, nominal);
+    // As opened on an observation: the timeline's habitat session is the one drawn (2026-11-23).
+    const kept = rows.slice(0, MAX_VIDEO_OBSERVATIONS).filter((row) => !answer.habitat
+        || row.session_type !== HABITAT_SESSION_TYPE || row.session_id === answer.habitat.session_id);
+    answer.observations = kept.map((row) => pageRow(row, nominal));
+    const unboxed = await unboxedIn(filters, source);
+    answer.unboxed = unboxed.rows;
+    answer.unboxed_truncated = unboxed.truncated;
     return answer;
 }
 
@@ -213,6 +226,13 @@ function pageRow(row, nominal) {
         // The scientific review, so the page can show and change it (#337).
         review_decision: row.review_decision || null,
         flag_reason: row.flag_reason || null,
+        // Who found it, for the panel (#415): a model and its confidence, or the person.
+        machine: Boolean(row.machine),
+        confidence: row.confidence == null ? null : Number(row.confidence),
+        model_name: row.model_name || null,
+        recorded_by: row.recorded_by || null,
+        session_type: row.session_type || null,
+        ml_model_id: row.ml_model_id ?? null,
         start_s: Number(row.first_framenum) / rate,
         end_s: Number(row.last_framenum) / rate,
         // No `end` keyframe: still being made, so the page draws its last box forward
@@ -222,30 +242,115 @@ function pageRow(row, nominal) {
 }
 
 /**
- * Every stretch of the opened observation's habitat session in this video, for the page's
- * habitat timeline (#287, A1 and A2): the whole session, whatever the Mosaic is filtered to,
- * so the strip always shows every stretch and what has been reviewed. Null when the opened
- * observation is not in a habitat session.
+ * The observations in a video the query matches that have no box (#415), for the page's list
+ * and timeline: each at its position in the video, never drawn on the picture.
  *
  * @async
- * @param {Object} opened - `{ observation_id, video_source, session_id }`.
+ * @param {Object} filters - The Mosaic's filters.
+ * @param {string} videoSource
+ * @returns {Promise<{rows: Array<Object>, truncated: boolean}>}
+ */
+async function unboxedIn(filters, videoSource) {
+    const { sql, bind } = mosaicRepository.buildUnboxedVideoObservationsQuery({ filters, videoSource, limit: MAX_VIDEO_OBSERVATIONS });
+    const rows = await db.sequelize.query(sql, { bind, type: QueryTypes.SELECT });
+    return {
+        truncated: rows.length > MAX_VIDEO_OBSERVATIONS,
+        rows: rows.slice(0, MAX_VIDEO_OBSERVATIONS).flatMap((row) => {
+            const ms = parseTimeSpan(row.media_position);
+            // With no position in the video there is nowhere to put it.
+            if (ms === null) return [];
+            return [{
+                observation_id: row.observation_id,
+                species_id: row.species_id,
+                comname: row.comname,
+                obs_id: row.obs_id,
+                count: row.count,
+                session_id: row.session_id,
+                session_type: row.session_type,
+                version: row.version,
+                review_decision: row.review_decision || null,
+                flag_reason: row.flag_reason || null,
+                machine: Boolean(row.machine),
+                confidence: row.confidence == null ? null : Number(row.confidence),
+                model_name: row.model_name || null,
+                recorded_by: row.recorded_by || null,
+                ml_model_id: row.ml_model_id ?? null,
+                start_s: ms / 1000,
+                boxed: false,
+            }];
+        }),
+    };
+}
+
+/**
+ * Which habitat session the page's timeline shows (#287, #415): the opened observation's own,
+ * when it is a habitat stretch; otherwise the habitat session of the same project, dive and line
+ * in this video -- a fish or an invertebrate opened on a line still gets that line's habitat to
+ * see and edit. Opened at a moment with no observation, the habitat session with a stretch
+ * nearest that moment. Null when the video has none.
+ *
+ * @async
+ * @param {Object} where - `{ videoSource, sessionId, moment }`.
+ * @returns {Promise<number|null>}
+ */
+async function habitatSessionOf({ videoSource, sessionId, moment = null }) {
+    if (!videoSource) return null;
+    if (sessionId != null) {
+        const [own] = await db.sequelize.query(
+            'SELECT session_id, type, project_id, dive, line FROM sessions WHERE session_id = :id',
+            { replacements: { id: sessionId }, type: QueryTypes.SELECT }
+        );
+        if (!own) return null;
+        if (own.type === HABITAT_SESSION_TYPE) return own.session_id;
+        if (own.dive == null && own.line == null) return null;
+        // The line's, with the most stretches in this video should there be two.
+        const [line] = await db.sequelize.query(
+            `SELECT s.session_id FROM sessions s JOIN observations o ON o.session_id = s.session_id
+              WHERE s.type = :type AND o.video_source = :videoSource
+                AND s.project_id IS NOT DISTINCT FROM :project AND s.dive IS NOT DISTINCT FROM :dive
+                AND s.line IS NOT DISTINCT FROM :line
+              GROUP BY s.session_id ORDER BY count(*) DESC, s.session_id LIMIT 1`,
+            { replacements: { type: HABITAT_SESSION_TYPE, videoSource, project: own.project_id, dive: own.dive, line: own.line }, type: QueryTypes.SELECT }
+        );
+        return line ? line.session_id : null;
+    }
+    // No observation opened: the stretches nearest the moment say which line it is.
+    const rows = await db.sequelize.query(
+        `SELECT s.session_id, o."mediaPosition" AS media_position FROM sessions s
+           JOIN observations o ON o.session_id = s.session_id
+          WHERE s.type = :type AND o.video_source = :videoSource`,
+        { replacements: { type: HABITAT_SESSION_TYPE, videoSource }, type: QueryTypes.SELECT }
+    );
+    let best = null;
+    for (const row of rows) {
+        const ms = parseTimeSpan(row.media_position);
+        if (ms === null) continue;
+        const gap = Math.abs(ms / 1000 - (Number(moment) || 0));
+        if (!best || gap < best.gap) best = { gap, sessionId: row.session_id };
+    }
+    return best ? best.sessionId : null;
+}
+
+/**
+ * Every stretch of a habitat session in this video, for the page's habitat timeline (#287, A1
+ * and A2): the whole session, whatever the Mosaic is filtered to, so the strip always shows every
+ * stretch and what has been reviewed. Null when there is no habitat session to show.
+ *
+ * @async
+ * @param {number|null} sessionId - From {@link habitatSessionOf}.
+ * @param {string} videoSource
+ * @param {number|null} include - The opened observation, if any.
  * @param {number} nominal - The video's nominal rate.
  * @returns {Promise<Object|null>} `{ session_id, stretches }`, in the page's row shape.
  */
-async function habitatStretches(opened, nominal) {
-    if (opened.session_id == null) return null;
-    const [session] = await db.sequelize.query(
-        'SELECT type FROM sessions WHERE session_id = :id',
-        { replacements: { id: opened.session_id }, type: QueryTypes.SELECT }
-    );
-    if (!session || session.type !== HABITAT_SESSION_TYPE) return null;
+async function habitatStretches(sessionId, videoSource, include, nominal) {
+    if (sessionId == null) return null;
     const { sql, bind } = mosaicRepository.buildVideoObservationsQuery({
-        filters: { session: [opened.session_id] }, videoSource: opened.video_source,
-        include: opened.observation_id, limit: MAX_VIDEO_OBSERVATIONS,
+        filters: { session: [sessionId] }, videoSource, include, limit: MAX_VIDEO_OBSERVATIONS,
     });
     const rows = await db.sequelize.query(sql, { bind, type: QueryTypes.SELECT });
     return {
-        session_id: opened.session_id,
+        session_id: sessionId,
         stretches: rows.slice(0, MAX_VIDEO_OBSERVATIONS).map((row) => pageRow(row, nominal)),
         truncated: rows.length > MAX_VIDEO_OBSERVATIONS,
     };
@@ -375,17 +480,22 @@ async function videoKeyframes(body = {}) {
  * @async
  * @param {string} videoSource
  * @param {Object} [transaction]
- * @returns {Promise<Array<Object>>} `{ session_id, project_id, dive, line, type, observations, species_list }`.
+ * @returns {Promise<Array<Object>>} `{ session_id, project_id, dive, line, type, observations, species_list, recorded_by, added_at, project_name }`.
  */
 function sessionsInVideo(videoSource, transaction) {
     return db.sequelize.query(
         // The species list its type names, the same expression the Mosaic's rows carry, so a
         // new observation's species is searched where its correction would be.
+        // Who did it and when it was added, for the page's list of sessions to show or hide (#415).
         `SELECT s.session_id, s.project_id, s.dive, s.line, s.type, count(*)::int AS observations,
-                ${mosaicRepository.SPECIES_LIST_CASE} AS species_list
+                ${mosaicRepository.SPECIES_LIST_CASE} AS species_list,
+                COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by, s."createdAt" AS added_at,
+                pr.name AS project_name
            FROM observations o JOIN sessions s ON s.session_id = o.session_id
+           LEFT JOIN users u ON u.user_id = s.user_id
+           LEFT JOIN projects pr ON pr.project_id = s.project_id
           WHERE o.video_source = :videoSource
-          GROUP BY s.session_id ORDER BY s.session_id`,
+          GROUP BY s.session_id, u.user_id, pr.project_id ORDER BY s.session_id`,
         { replacements: { videoSource }, type: QueryTypes.SELECT, transaction }
     );
 }

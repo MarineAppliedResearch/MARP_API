@@ -163,7 +163,10 @@ export function sessionLine(session) {
   if (!session) return '';
   const dive = session.dive == null || String(session.dive).trim() === '' ? null : String(session.dive).trim();
   const line = session.line == null || String(session.line).trim() === '' ? null : String(session.line).trim();
+  // The project first, so the line can be told from the same dive and line of another cruise (#415).
+  const project = session.project_name == null || String(session.project_name).trim() === '' ? null : String(session.project_name).trim();
   return [
+    project,
     dive && (/^dive\b/i.test(dive) ? dive : `Dive ${dive}`),
     line && `line ${line}`,
     `session ${session.session_id}`

@@ -197,6 +197,28 @@ export const MarpApi = {
     });
   },
 
+  /* One of the signed-in person's own settings (#415), or null when never saved. */
+  async preference(name, { signal } = {}) {
+    const answer = await request(`/me/preferences/${encodeURIComponent(name)}`, { signal });
+    return answer ? answer.value : null;
+  },
+
+  /* Save one of the signed-in person's own settings (#415). */
+  async savePreference(name, value, { signal } = {}) {
+    return request(`/me/preferences/${encodeURIComponent(name)}`, { method: 'PUT', body: { value }, signal });
+  },
+
+  /* One observation placed on its track, as the Dive map shows it (#415); 404 when it is not
+     on a transect with position data. */
+  async placedObservation(observationId, { signal } = {}) {
+    return request(`/position/observations/${encodeURIComponent(observationId)}`, { signal });
+  },
+
+  /* Forget one of the signed-in person's own settings, back to the default (#415). */
+  async forgetPreference(name, { signal } = {}) {
+    return request(`/me/preferences/${encodeURIComponent(name)}`, { method: 'DELETE', signal });
+  },
+
   /* A video's clock (#76): when its recording started, and the file name's suggestion. */
   async videoClock(videoSource, { signal } = {}) {
     return request(`/videos/clock?video_source=${encodeURIComponent(videoSource)}`, { signal });

@@ -30,6 +30,12 @@
     <button type="button" data-kind="invert" aria-pressed="true" title="Show or hide the invertebrate boxes">Inverts</button>
     <button type="button" data-kind="habitat" aria-pressed="true" title="Show or hide the habitat boxes and names">Habitat</button>
   </span>
+  <!-- The side panel shown or folded away (#415), and the ShuttleXpress set-up. Both move into the
+       player's controls with the rest of this header. -->
+  <button id="panelToggle" class="inspect-panel-toggle" type="button" aria-pressed="true" aria-label="Show or hide the side panel" title="Show or hide the side panel">&#9776;</button>
+  <!-- The Dive map's data table at the second on screen (#415); with Show on map, in the side panel. -->
+  <button id="toTable" class="inspect-to-table" type="button" hidden title="Open this dive's data table at the second on screen">Data table</button>
+  <button id="shuttleButton" class="inspect-shuttle" type="button" title="Set up the ShuttleXpress">Shuttle</button>
   <button id="setClock" class="inspect-clock-button" type="button" hidden>Set clock</button>
   <form id="clockForm" class="inspect-clock-form" hidden>
     <span id="clockAt"></span>
@@ -40,6 +46,7 @@
     <button id="clockCancel" type="button">Cancel</button>
   </form>
 </header>
+<div class="inspect-layout">
 <main class="inspect-stage">
   <div id="player" class="inspect-player"></div>
   <canvas id="boxes" class="inspect-boxes" aria-hidden="true"></canvas>
@@ -51,6 +58,8 @@
   <div id="addPopup" class="annotate-popup" role="dialog" aria-label="Species" hidden></div>
   <!-- The selected box's observation (#181 R7). -->
   <aside id="obsPanel" class="annotate-panel" aria-label="Observation" hidden></aside>
+  <!-- The ShuttleXpress set-up (#415), inside the player so it shows fullscreen too. -->
+  <div id="shuttleDialog" class="shuttle-dialog" role="dialog" aria-label="ShuttleXpress" hidden></div>
   <p id="inspectStatus" class="inspect-status" role="status"></p>
   <form id="signIn" class="inspect-signin" hidden>
     <p>Sign in to the video server with your own Jellyfin account.</p>
@@ -60,6 +69,9 @@
     <p id="signInError" class="inspect-error" role="alert"></p>
   </form>
 </main>
+<!-- The observations in this video, boxed or not, the selected one, and whether the work is saved (#415). -->
+<aside id="sidePanel" class="side-panel" aria-label="Observations"></aside>
+</div>
 <!-- A habitat session's stretches along the whole video, as the annotation GUI shows them (#287). -->
 <section id="habitatStrip" class="hstrip" aria-label="Habitat timeline" hidden></section>
 <script type="module" src="./src/inspector/main.js"></script>

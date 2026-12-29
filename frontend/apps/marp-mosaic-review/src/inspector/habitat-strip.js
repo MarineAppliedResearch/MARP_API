@@ -16,6 +16,10 @@
  *   track above the lanes shows which part of the video is on screen.
  * - **Zoomed in, it follows the playhead** (R7) while the video plays.
  *
+ * - **The annotations ride along above the lanes** (#415): a marker per observation at its
+ *   start, in its colour, in the same view, so a zoom or a pan moves both. Click one to go
+ *   there and select it.
+ *
  * Bars are placed in percentages of the part of the video on screen, so a resize costs nothing.
  */
 
@@ -44,10 +48,14 @@ const WHEEL_ZOOM = 0.0015;
  * @param {Function} host.canDrag - Whether this reviewer may change stretches.
  * @param {Function} host.save - `(bar, {start, end}, merging)`: write the new span; resolves when done.
  * @param {HTMLElement} [host.menuIn] - Where the right-click menu goes; the strip itself if absent.
- * @returns {Object} `{ set, playhead, review, selected }`.
+ * @returns {Object} `{ set, marks, playhead, review, selected }`.
  */
 export function createHabitatStrip(root, host) {
   let habitat = null;
+  // The annotations' markers (#415): `{ id, t, colour, name }`.
+  let marks = [];
+  // The habitat button off hides the lanes (#415); the markers stay.
+  let lanesShown = true;
   let layout = { rows: [], bars: [] };
   let drawnFor = NaN;
   let view = null;
@@ -67,6 +75,9 @@ export function createHabitatStrip(root, host) {
   overview.append(shown);
   const lanes = document.createElement('div');
   lanes.className = 'hstrip-lanes';
+  const markLane = document.createElement('div');
+  markLane.className = 'hstrip-marks';
+  markLane.setAttribute('aria-label', 'Annotations along the video');
   const playhead = document.createElement('div');
   playhead.className = 'hstrip-playhead';
   // A bar's right-click menu, the box menu's look (#353).
@@ -74,7 +85,7 @@ export function createHabitatStrip(root, host) {
   menu.className = 'inspect-menu hstrip-menu';
   menu.setAttribute('role', 'menu');
   menu.hidden = true;
-  root.append(overview, lanes);
+  root.append(overview, markLane, lanes);
   // Beside the observation panel, not inside the controls: there it was drawn under the panel.
   (host.menuIn || root).append(menu);
 
@@ -123,9 +134,13 @@ export function createHabitatStrip(root, host) {
     if (length !== drawnFor) view = Number.isFinite(length) && length > 0 ? wholeView(length) : null;
     drawnFor = length;
     lanes.replaceChildren();
-    // Nothing on screen until there are bars to draw: no empty band while the video loads.
-    root.hidden = !habitat || !view;
+    markLane.replaceChildren();
+    // Nothing on screen until there is something to draw: no empty band while the video loads.
+    const showLanes = Boolean(habitat) && lanesShown;
+    root.hidden = (!showLanes && !marks.length) || !view;
     if (root.hidden) return;
+    markLane.hidden = !marks.length;
+    lanes.hidden = !showLanes;
 
     overview.hidden = isWhole(view, length);
     shown.style.left = `${(100 * view.from) / length}%`;
@@ -149,12 +164,28 @@ export function createHabitatStrip(root, host) {
       place(element, bar.start, bar.end);
       lanes.append(element);
     }
-    lanes.append(playhead);
+    for (const mark of marks) {
+      if (mark.t < view.from || mark.t > view.to) continue;
+      const element = document.createElement('button');
+      element.type = 'button';
+      element.className = `hstrip-mark${mark.id === selectedId ? ' selected' : ''}${mark.boxed === false ? ' unboxed' : ''}`;
+      element.dataset.id = mark.id;
+      element.style.left = `${at(mark.t)}%`;
+      element.style.setProperty('--colour', mark.colour);
+      element.title = mark.name;
+      element.setAttribute('aria-label', mark.name);
+      markLane.append(element);
+    }
+    // The playhead runs through the lanes when there are any, the markers when not.
+    (showLanes ? lanes : markLane).append(playhead);
     placePlayhead();
   }
 
+  /* The lanes and the markers share one width; whichever is on screen measures it. */
+  const track = () => (lanes.hidden ? markLane : lanes);
+
   function timeAt(clientX) {
-    const rect = lanes.getBoundingClientRect();
+    const rect = track().getBoundingClientRect();
     const along = Math.min(Math.max(clientX - rect.left, 0), rect.width) / rect.width;
     return view.from + along * (view.to - view.from);
   }
@@ -250,18 +281,37 @@ export function createHabitatStrip(root, host) {
 
   /* -------------------------------------------------------------- zooming (R6) */
 
-  lanes.addEventListener('wheel', (event) => {
+  function onWheel(event) {
     if (!view) return;
     event.preventDefault();
     const length = duration();
     // A trackpad's sideways swipe pans; the wheel, or an up-and-down swipe, zooms.
     if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-      const rect = lanes.getBoundingClientRect();
+      const rect = track().getBoundingClientRect();
       setView(panView(view, length, (event.deltaX / rect.width) * (view.to - view.from)));
       return;
     }
     setView(zoomView(view, length, timeAt(event.clientX), Math.exp(event.deltaY * WHEEL_ZOOM)));
-  }, { passive: false });
+  }
+  lanes.addEventListener('wheel', onWheel, { passive: false });
+  // The markers zoom the same view, so the two never disagree.
+  markLane.addEventListener('wheel', onWheel, { passive: false });
+
+  /* A marker clicked: there, and that observation selected. Anywhere else on the markers'
+     lane goes to that moment, as a click on the lanes does. */
+  markLane.addEventListener('click', (event) => {
+    if (!view) return;
+    const element = event.target.closest('.hstrip-mark');
+    const mark = element && marks.find((m) => m.id === Number(element.dataset.id));
+    host.seek(mark ? mark.t : timeAt(event.clientX));
+    if (!mark) return;
+    selectedId = mark.id;
+    host.select(mark.id);
+    render();
+  });
+  markLane.addEventListener('dblclick', (event) => {
+    if (view && !event.target.closest('.hstrip-mark')) setView(wholeView(duration()));
+  });
 
   lanes.addEventListener('dblclick', (event) => {
     if (!view || barAt(event.target).bar) return;
@@ -414,7 +464,7 @@ export function createHabitatStrip(root, host) {
     },
     /** Every frame: move the playhead, and draw the bars once the video's length is known. */
     playhead(t) {
-      if (!habitat) return;
+      if (!habitat && !marks.length) return;
       // While it is being dragged the line is where the pointer is, not where the last
       // decoded frame was, or it jumps back under the pointer (#374).
       if (drag && drag.scrub) return;
@@ -432,6 +482,17 @@ export function createHabitatStrip(root, host) {
         }
       }
       placePlayhead();
+    },
+    /** The annotations' markers (#415), `{ id, t, colour, name }`, replacing those before. */
+    marks(next) {
+      marks = next || [];
+      if (!drag) render();
+    },
+    /** The habitat lanes shown or hidden, with the habitat boxes (#415). */
+    lanes(shown) {
+      if (lanesShown === Boolean(shown)) return;
+      lanesShown = Boolean(shown);
+      if (!drag) render();
     },
     /** A review made on this page (R4): the bar shows it at once. */
     review(id, decision, reason) {

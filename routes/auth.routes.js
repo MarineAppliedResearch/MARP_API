@@ -35,6 +35,10 @@ const AUTH_TAG = 'V2 · Auth';
 const loginRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
+  // Only wrong passwords count. A correct sign-in is never what is being guessed, and counting
+  // it locked a person -- and every browser test -- out for fifteen minutes after ten good
+  // sign-ins (Isaac, 2026-12-29).
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   // Return the project's standardized error envelope instead of
