@@ -430,8 +430,8 @@
       let band = bandOf(depths[0]);
       const flush = () => {
         if (run.length < 2) return;
-        L.polyline(run, { color: band < 0 ? '#94a3b8' : VIRIDIS[band], weight, opacity: 0.95 })
-          .on('click', (e) => onClick(e)).addTo(group);
+        // Not clickable: it lies over the observations, and would take their clicks.
+        L.polyline(run, { color: band < 0 ? '#94a3b8' : VIRIDIS[band], weight, opacity: 0.95, interactive: false }).addTo(group);
       };
       for (let i = 1; i < c.length; i++) {
         if (hidden(i)) { flush(); run = []; continue; }
@@ -539,18 +539,20 @@
       const cb = e.target.closest?.('[data-line-toggle]');
       if (cb) setLineShown(Number(cb.dataset.lineToggle), cb.checked);
     });
-    const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#38bdf8' : /invert/i.test(type) ? '#f472b6' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
+    // Deep, cool colours: the habitat bands are pale and mostly warm, so a dark blue or violet
+    // mark reads on top of them without an outline.
+    const OBS_COLOUR = (type) => (/fish/i.test(type) ? '#1d4ed8' : /invert/i.test(type) ? '#a21caf' : /habitat|substrate/i.test(type) ? '#4ade80' : '#e2e8f0');
     /**
      * A spot observation's colour: inverts in the pink family, each species its own hue in it, so
      * several invert models' groups stay apart while still reading as inverts. The same species
      * is always the same hue (from its name). Everything else keeps its type's colour.
      */
-    // The invert species on the map now, each given its own hue, spread evenly from violet-pink to
-    // rose so no two land on top of each other; set whenever the observations are drawn.
+    // The invert species on the map now, each given its own hue, spread evenly from violet to
+    // magenta -- dark enough to read on the habitat, short of red so it never sinks into rock.
     let invertHues = new Map();
     function spreadInvertHues(list) {
       const names = [...new Set(list.filter((o) => /invert/i.test(o.sessionType || '')).map((o) => String(o.comname || o.scientific || '')))].sort();
-      invertHues = new Map(names.map((n, i) => [n, `hsl(${Math.round(285 + (names.length > 1 ? (70 * i) / (names.length - 1) : 35))}, 85%, ${i % 2 ? 70 : 60}%)`]));
+      invertHues = new Map(names.map((n, i) => [n, `hsl(${Math.round(265 + (names.length > 1 ? (55 * i) / (names.length - 1) : 28))}, 85%, ${i % 2 ? 46 : 36}%)`]));
     }
     const SPOT_COLOUR = (o) => (/invert/i.test(o.sessionType || '')
       ? invertHues.get(String(o.comname || o.scientific || '')) || OBS_COLOUR(o.sessionType)
@@ -880,8 +882,7 @@
       || (!o.reportGroup && /invert/i.test(o.sessionType || '') && /\bstar\b/i.test(o.comname || '') && !/coral/i.test(o.comname || ''));
     function drawSpot(o, layer) {
       const Shape = isSeaStar(o) ? StarMarker : /invert/i.test(o.sessionType || '') ? TriangleMarker : L.CircleMarker;
-      // A thin dark edge so a pale colour still reads on top of the habitat bands.
-      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 1, color: '#0b1220', opacity: 0.9, fillOpacity: 0.9, fillColor: SPOT_COLOUR(o) });
+      const marker = new Shape([o.lat, o.lon], { radius: 4, weight: 0, fillOpacity: 0.9, fillColor: SPOT_COLOUR(o) });
       marker.spot = o;
       marker.on('click', () => tellRecord(o));
       return marker.bindPopup(() => {
@@ -1001,9 +1002,9 @@
         + '<span class="swatch ms-1" style="background:#f59e0b"></span>SMCA '
         + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
         + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
-        + '<div class="mt-1">Observations: <span class="swatch" style="background:#38bdf8;border-radius:50%"></span>fish '
-        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(285,85%,66%),hsl(320,85%,66%),hsl(354,85%,66%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species) '
-        + '<span class="swatch ms-1" style="background:hsl(320,85%,66%);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)"></span>sea stars</div>'
+        + '<div class="mt-1">Observations: <span class="swatch" style="background:#1d4ed8;border-radius:50%"></span>fish '
+        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(265,85%,41%),hsl(292,85%,41%),hsl(320,85%,41%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species) '
+        + '<span class="swatch ms-1" style="background:hsl(292,85%,41%);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)"></span>sea stars</div>'
         + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>');
     legend.addTo(map);
 
