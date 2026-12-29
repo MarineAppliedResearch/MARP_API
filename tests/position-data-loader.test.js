@@ -18,6 +18,8 @@ const {
     readCsv, headerKey, fromSec, fromAccessDate, fromDateAndTime, endAfter, segmentTypes, gulfProjectName, utmZone, utmToLatLon,
     timeOfDay, loose, personName, fileKey, archiveObservation, ObservationImporter, utmZoneOf,
     realSec, DayRollover, ontoDive, span, isTransitLabel,
+    lineHaves,
+    rowHaves,
 } = require('../scripts/load-position-data');
 
 describe('the clock', () => {
@@ -292,5 +294,48 @@ describe('the Stingray survey (persecond)', () => {
         const r = { osd_datetime: '', filename_datetime: '2026-11-10 09:57:50' };
         expect(pictureTime(r, null).toISOString()).toBe('2026-11-10T09:57:50.000Z');
         expect(pictureTime({ osd_datetime: '', filename_datetime: '' }, null)).toBeNull();
+    });
+});
+
+describe('the MPA survey database, against what MARP already has (#393)', () => {
+    // MARP's seconds are Unix seconds, as `extract(epoch ...)` gives them.
+    const E = 946684800;
+    const at = (sec) => new Date((sec + E) * 1000);
+    // MARP holds Fish on dive 16 line S4, and on line R1 at second 1000 (an Access copy's label).
+    const has = lineHaves([
+        { type: 'Fish', dive: '16', line: 'S4', at: E + 900 },
+        { type: 'Fish', dive: '16', line: 'R1', at: E + 1000 },
+        { type: 'Invert', dive: '16', line: 'S4', at: null },
+    ]);
+    test('a line MARP has of that kind adds nothing, whatever the second', () => {
+        expect(has('Fish', { dive: '16', line: 'S4', observedAt: at(5000) })).toBe(true);
+        expect(has('Invert', { dive: '16', line: 'S4', observedAt: null })).toBe(true);
+    });
+    test('a line MARP labelled differently is found by the dive and the time', () => {
+        expect(has('Fish', { dive: '16', line: 'X9', observedAt: at(1020) })).toBe(true);
+    });
+    test('a line MARP has nothing of, of that kind, is added', () => {
+        expect(has('Fish', { dive: '16', line: 'X9', observedAt: at(2000) })).toBe(false);
+        expect(has('Habitat', { dive: '16', line: 'S4', observedAt: at(900) })).toBe(false);
+        expect(has('Fish', { dive: '17', line: 'S4', observedAt: at(900) })).toBe(false);
+    });
+});
+
+describe('the unlabelled rows, matched record by record (#393)', () => {
+    const E = 946684800;
+    const at = (sec) => new Date((sec + E) * 1000);
+    // MARP holds one Leather star at second 1000 (boxed in the video page), and nothing else on the line.
+    const fresh = () => rowHaves([{ type: 'Invert', dive: '19', at: E + 1000, taxserial: null, comname: 'Leather star' }]);
+    test('the record MARP has is found within a second, once', () => {
+        const has = fresh();
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Leather star' })).toBe(true);
+        // A second Leather star at that moment is a second animal.
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Leather star' })).toBe(false);
+    });
+    test('the rest of its line is not held back by it', () => {
+        const has = fresh();
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1001), comname: 'Bat star' })).toBe(false);
+        expect(has('Invert', { dive: '19', line: '250', observedAt: at(1300), comname: 'Leather star' })).toBe(false);
+        expect(has('Habitat', { dive: '19', line: '250', observedAt: at(1000), comname: 'Leather star' })).toBe(false);
     });
 });

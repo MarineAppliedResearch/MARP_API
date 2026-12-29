@@ -1062,7 +1062,7 @@
     function render(ids) {
       diveLayer.clearLayers(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
-      depthLines.length = 0; scope = null; shownIds = ids;
+      depthLines.length = 0; tucked.length = 0; scope = null; shownIds = ids;
       dives = [];
       if (!ids.length) return;
 
@@ -1088,7 +1088,7 @@
             L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85, dashArray: VIDEO_DASH[video] || null, lineCap: 'round' } })
               .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
                 `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}`).openOn(map))
-              .addTo(diveLayer);
+              .addTo(diveLayer).diveId = p.diveId;
             addDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
               .setContent(`${title}${readingAt(f, e.latlng)}${open()}`).openOn(map));
           } else if (p.kind === 'site') {
@@ -1102,6 +1102,7 @@
             }).bindTooltip(`${esc(p.code)}${p.name ? ' · ' + esc(p.name) : ''} — ${esc(projectName)}`)
               .bindPopup(head + `<div>${esc(p.designation || 'no designation')}${p.protectionType ? ' · ' + esc(p.protectionType) : ''}</div>` + tail)
               .addTo(siteLayer);
+            marker.siteKey = `${id}|${p.code}`;   // which a query keeps (showOnlyDives)
             if (!p.designation) undesignated.push({ marker, lon, lat, head, tail });
           }
         }
@@ -1245,6 +1246,8 @@
       diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
       const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
+      showOnlyDives(s.filtered ? new Set(fc.transects.map((t) => t.diveId)) : null,
+        s.filtered ? new Set(fc.transects.filter((t) => t.siteCode).map((t) => `${t.projectId}|${t.siteCode}`)) : null);
       live.follow();
 
       activeDiveDepth = L.featureGroup().addTo(depthLayer);
@@ -1270,7 +1273,7 @@
           <div class="d-flex justify-content-between gap-2"><strong>${esc(title)}</strong>
             <span class="small text-nowrap"><a href="${esc(mosaicQueryUrl(s))}" target="${MOSAIC_WINDOW}" title="Every observation here, in the Mosaic"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>
               · <a href="#" data-close-scope>close</a></span></div>
-          ${s.filtered ? `<div>${hits.toLocaleString()} matching observation(s), ${individuals.toLocaleString()} counted</div>` : ''}
+          ${s.filtered ? `<div title="Each record's count added up: a record of 3 counts 3">${individuals.toLocaleString()} counted, in ${hits.toLocaleString()} matching record(s)</div>` : ''}
           <div class="muted">${fc.transects.length.toLocaleString()} transect(s) in ${groups.size} dive(s) of ${projectsIn} project(s)${fc.step > 5 ? ` · tracks drawn every ${fc.step} s` : ''}</div>
           ${[...groups].map(([k, ts]) => `<div class="mt-1 small"><strong>${esc(k)}</strong></div>`
             + ts.map((t) => `<div class="transect" data-scope-transect="${t.id}">
@@ -1278,7 +1281,7 @@
                 ${t.kind === 'transit' ? '<span class="badge bg-secondary badge-kind">transit</span>' : ''}
                 ${t.kind === 'line' ? '<span class="badge badge-kind" style="background:#7c3aed">line</span>' : ''}
                 ${videoBadge(lineVideo(t), t.videoMissing)}
-                <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `${t.hits.toLocaleString()} match(es)` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
+                <span class="muted">${mins(t.startUtc, t.endUtc)} · ${s.filtered ? `<span title="${t.hits.toLocaleString()} matching record(s); each one's count added up">${t.individuals.toLocaleString()} counted · ${t.hits.toLocaleString()} record(s)</span>` : `${t.sessions} session(s)`}${s.tracks.has(t.id) ? '' : ' · no positions'}</span></div>`).join('')).join('')}
           <div class="muted mt-1" id="obsHint"></div></div>`);
       const box = document.getElementById('scopeBox');
       box.querySelector('[data-close-scope]').addEventListener('click', (e) => {
@@ -1322,8 +1325,27 @@
     map.on('moveend', () => { if (scope) loadScopeObservations().catch(showError); });
 
     /** Close the open site, project or query, and bring the dive tracks back up. */
+    /* During a query, only the dives it matched: the rest leave the map (tracks and depth lines) and
+       the dive list until it is closed, rather than staying faded behind it, and so do the sites with
+       no matching line -- every project's sites left in place looked like nothing had been searched
+       (2026-12-28). `keepSites` holds "projectId|site code". */
+    const tucked = [];   // { group, layer } taken off the map for a query
+    function showOnlyDives(keep, keepSites = null) {
+      for (const { group, layer } of tucked.splice(0)) group.addLayer(layer);
+      document.querySelectorAll('.dive[data-dive]').forEach((el) => { el.hidden = Boolean(keep) && !keep.has(Number(el.dataset.dive)); });
+      if (!keep) return;
+      diveLayer.eachLayer((l) => { if (l.diveId != null && !keep.has(l.diveId)) tucked.push({ group: diveLayer, layer: l }); });
+      if (keepSites) siteLayer.eachLayer((l) => { if (l.siteKey && !keepSites.has(l.siteKey)) tucked.push({ group: siteLayer, layer: l }); });
+      for (const x of depthLines) {
+        const id = x.feature.properties.diveId;
+        if (x.feature.properties.kind === 'dive' && x.group === depthLayer && id != null && !keep.has(id)) tucked.push({ group: depthLayer, layer: x.layer });
+      }
+      for (const { group, layer } of tucked) group.removeLayer(layer);
+    }
+
     function closeScope() {
       closeOpen(); live.follow(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; obsLayer.clearLayers();
+      showOnlyDives(null);
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
     }
@@ -1334,11 +1356,12 @@
         const p = f.properties;
         if (!p.hits) continue;
         const c = f.geometry.coordinates[Math.floor(f.geometry.coordinates.length / 2)];
-        const marker = L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
-          .bindTooltip(`${p.hits.toLocaleString()} match(es) · ${esc(p.projectName)} · transect ${esc(p.label)}`)
+        // Sized and labelled by what was counted, not by how many records: a record can count several.
+        const marker = L.circleMarker([c[1], c[0]], { radius: Math.min(22, 4 + 2 * Math.sqrt(p.individuals || p.hits)), weight: 1.5, color: '#0b1220', fillColor: '#fb923c', fillOpacity: 0.85 })
+          .bindTooltip(`${p.individuals.toLocaleString()} counted · ${p.hits.toLocaleString()} record(s) · ${esc(p.projectName)} · transect ${esc(p.label)}`)
           .bindPopup(`<div class="muted">${esc(p.projectName)} · dive ${esc(p.diveNumber)}</div>`
             + `<strong>Transect ${esc(p.label)}</strong> · ${esc(p.siteCode || 'no site')}`
-            + `<div>${p.hits.toLocaleString()} matching observation(s), ${p.individuals.toLocaleString()} counted</div>`
+            + `<div>${p.individuals.toLocaleString()} counted, in ${p.hits.toLocaleString()} matching record(s)</div>`
             + `<div class="muted">${utc(p.startUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
             + `<div class="mt-1"><a href="#" data-zoom-hits="${c[1]},${c[0]}">Zoom in to see them</a>`
             + ` · <a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a></div>`);
