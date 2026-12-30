@@ -1294,6 +1294,20 @@
   }
 
   /**
+   * `GET /api/v2/gpu/worker-versions/copies` -- how fetching them is going (MARP#40).
+   *
+   * @returns {Promise<Object>} `{files, bytes, have, have_bytes, collecting, cancelled, arriving, failed}`.
+   */
+  function workerCopies() {
+    return request('/gpu/worker-versions/copies');
+  }
+
+  /** `DELETE /api/v2/gpu/worker-versions/copies` -- stop fetching them. Answers as `workerCopies` does (MARP#40). */
+  function stopWorkerCopies() {
+    return request('/gpu/worker-versions/copies', { method: 'DELETE' });
+  }
+
+  /**
    * Gives MARP a worker version: its own files, then the `release.json` that names them (MARP#40).
    *
    * @param {Array<File>} files - What the worker's build made, `release.json` among them.
@@ -2276,6 +2290,8 @@
     approveWorkerRelease,
     workerInstallers,
     copyWorkerFiles,
+    workerCopies,
+    stopWorkerCopies,
     addWorkerVersion,
     ApiError,
     /* Exposed for the checks, not for the screens. A screen reading these is a

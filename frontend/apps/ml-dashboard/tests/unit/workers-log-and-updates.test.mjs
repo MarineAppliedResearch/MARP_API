@@ -74,7 +74,7 @@ test('a new version is offered to every worker with one press', async (t) => {
   notice.querySelector('[data-approve-release]').click();
   await settle();
   assert.deepEqual(approved, ['0.1.40']);
-  assert.match(notice.textContent, /1 of 2 reachable workers has it/);
+  assert.match(notice.textContent, /Updating to 0\.1\.40: 1 of 2 workers done/);
 });
 
 test('somebody who may not approve one, and a pool that has it, see nothing', async (t) => {
@@ -110,9 +110,9 @@ test('installers are for anybody, and adding a version is for an administrator',
   assert.equal(reader.into.querySelector('button'), null);
 
   const admin = await draw(['admin']);
-  assert.match(admin.into.textContent, /2 of the 3 files an install downloads \(16\.3 GB of 19\.1 GB\)/);
-  assert.match(admin.into.textContent, /1 file could not be fetched: <b>torch<\/b>\.whl/);
-  assert.ok(admin.into.querySelector('[data-copy-worker-files]'));
+  assert.match(admin.into.textContent, /Download failed16\.3 GB of 19\.1 GBRestart/);
+  assert.match(admin.into.querySelector('[data-worker-copies]').title, /2 of 3 files here\n<b>torch<\/b>\.whl failed: x/);
+  assert.equal(admin.into.querySelector('[data-copies="cancel"]'), null, 'nothing is going, so there is nothing to cancel');
   const input = admin.into.querySelector('[data-worker-version-files]');
   Object.defineProperty(input, 'files', { value: [{ name: 'release.json' }, { name: 'setup.exe' }] });
   input.dispatchEvent(new admin.screen.window.Event('change'));
@@ -122,4 +122,62 @@ test('installers are for anybody, and adding a version is for an administrator',
   // Nothing here yet, and nobody who could change that.
   const none = await draw(['jobs:read'], { workerInstallers: async () => [] });
   assert.equal(none.into.hidden, true);
+});
+
+test('a download under way is followed, and can be cancelled and started again', async (t) => {
+  const said = [];
+  const base = { files: 3, bytes: 9e9, have: 1, have_bytes: 1e9, collecting: true, cancelled: false, failed: [] };
+  let now = { ...base, arriving: [{ name: '<i>torch</i>.whl', size_bytes: 3e9, received: 5e8 }] };
+  const screen = await drawScreen('workers.html', {
+    listWorkers: async () => [worker(1)], listJobs: jobs, whoAmI: async () => ({ user: { permissions: ['admin'] } }),
+    newestWorkerRelease: async () => ({ version: '0.1.41', approved: true, copies: now }), workerInstallers: async () => [],
+    workerCopies: async () => { said.push('look'); if (now === null) throw new Error('away'); return now; },
+    stopWorkerCopies: async () => { said.push('stop'); now = { ...base, collecting: false, cancelled: true, arriving: [] }; return now; },
+    copyWorkerFiles: async () => { said.push('start'); now = { ...base, arriving: [] }; },
+  });
+  t.after(screen.close);
+  await settle();
+  const into = screen.document.querySelector('[data-worker-copies]');
+  const press = async (what) => { into.querySelector(`[data-copies="${what}"]`).click(); await settle(); };
+  const asks = [];
+  screen.window.confirm = (text) => { asks.push(text); return asks.length > 1; };
+
+  // The panel says how far it is. Which files is in the popup.
+  assert.equal(into.textContent, 'Downloading worker files1.5 GB of 9.0 GBCancelRestart');
+  assert.match(into.title, /1 of 3 files here\n<i>torch<\/i>\.whl: 500 MB of 3\.0 GB/);
+  assert.equal(into.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '16');
+
+  // It moves without anybody touching the page, and says how fast.
+  now = { ...now, arriving: [{ ...now.arriving[0], received: 1.5e9 }] };
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.match(into.textContent, /2\.5 GB of 9\.0 GB · [\d.]+ MB\/s · 1 min left/);
+
+  // Said no, so nothing happens. Then yes.
+  said.length = 0;
+  await press('cancel');
+  assert.deepEqual(said, []);
+  await press('cancel');
+  assert.deepEqual(said, ['stop', 'look']);
+  assert.match(into.textContent, /Download cancelled/);
+  assert.equal(into.querySelector('[data-copies="cancel"]'), null);
+
+  // Starting again needs no asking. Restarting one that is going stops it first.
+  said.length = 0;
+  await press('restart');
+  assert.deepEqual(said, ['start', 'look']);
+  assert.equal(asks.length, 2);
+  await press('restart');
+  assert.deepEqual(said, ['start', 'look', 'stop', 'start', 'look']);
+
+  // MARP not answering does not end it, and once everything is here it stops asking.
+  now = null;
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.match(into.textContent, /MARP is not answering/);
+  now = { ...base, have: 3, have_bytes: 9e9, collecting: false, arriving: [] };
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.match(into.textContent, /Worker files downloaded9\.0 GB/);
+  assert.equal(into.querySelector('button'), null);
+  said.length = 0;
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.deepEqual(said, []);
 });
