@@ -64,13 +64,22 @@ window.MarpFileServers = (() => {
         if (s.state === 'waiting') return ['Waiting', 'wait', 'It has joined. Nothing is stored on it until you use it'];
         if (s.state === 'standby') return ['Standby', '', 'Used when there is no other file server'];
         if (s.state === 'removed') return ['Removed', '', 'Nothing is stored on it, and it cannot join again'];
+        const { update } = s;
+        if (update && update.state === 'restarting' && Date.now() - new Date(s.lastSeenAt) < 60000) return ['Updating', 'wait', 'Changing to a newer version. It takes a few seconds'];
         if (!s.answering) return ['Not answering', 'bad', s.error || ''];
         if (s.storage && s.storage.state !== 'running') return ['Storage restarting', 'bad', ''];
+        const total = s.disk?.totalBytes || 0;
+        const left = total ? s.disk.freeBytes - s.disk.keepFreeBytes : Infinity;
+        if (left <= 0) return ['Disk full', 'bad', 'It takes no more files until there is room'];
+        if (left < Math.min(total / 50, 50 * 1024 ** 3)) return ['Disk nearly full', 'bad', `It takes ${tools.formatBytes(left)} more, and then no files`];
+        if (update && update.state === 'failed') return ['Update failed', 'bad', `${update.reason}. It goes on with the version it had, and tries again by itself`];
+        if (update && update.state === 'fetching') return ['Updating', 'wait', 'Getting a newer version from MARP. Files can be used all the while'];
         if (s.missed) return ['Catching up', 'wait', `${s.missed.toLocaleString()} files changed while it was away`];
         const tasks = now.groups.flatMap((g) => g.members.filter((m) => m.id === s.id && m.task).map((m) => m.task));
         if (tasks.includes('leave')) return ['Moving files off', 'wait', 'Each file goes once another server has it'];
         if (tasks.length) return ['Copying files', 'wait', 'Files can be used all the while'];
         if (!now.groups.some((g) => g.members.some((m) => m.id === s.id))) return ['Empty', '', 'No files are kept on it. It can be removed'];
+        if (update && update.state === 'by hand' && update.behind) return ['Needs updating', 'wait', 'It does not update itself, because it was not started as a service'];
         return ['Running', 'good', ''];
     }
 
@@ -111,7 +120,7 @@ window.MarpFileServers = (() => {
                 diskOf(s),
                 s.state === 'used' ? stat('Files here', 'files', 'What this MARP keeps on it', s.files === null ? '—' : `${s.files.toLocaleString()} · ${tools.formatBytes(s.bytes)}`) : null,
                 stat('Phoned home', 'telephone-inbound', 'The last time it reported to this MARP', ago(s.lastSeenAt)),
-                stat('Version', 'tag', s.startedAt ? `Running since ${new Date(s.startedAt).toLocaleString()}` : 'The file server\'s version', s.version)));
+                stat('Version', 'tag', s.startedAt ? `Running since ${new Date(s.startedAt).toLocaleString()}` : 'The file server\'s version', s.released ? `${s.version} · ${new Date(s.released).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : s.version)));
         if (s.state === 'used' && open.has(s.id)) box.append(settingsOf(s, path));
         return box;
     }
@@ -189,9 +198,10 @@ window.MarpFileServers = (() => {
         const used = now.servers.filter((s) => s.state === 'used');
         const waiting = now.servers.filter((s) => s.state === 'waiting').length;
         const down = used.filter((s) => !s.answering).length;
+        const trouble = used.filter((s) => stateOf(s)[1] === 'bad').length;
         const all = byId('fsState');
-        all.textContent = waiting ? `${waiting} waiting` : !used.length ? 'Not set up' : used.length === 1 && used[0].builtIn && !down ? 'On this MARP' : down ? `${down} of ${used.length} not answering` : used.length > 1 ? `${used.length} running` : 'Running';
-        all.dataset.state = waiting ? 'wait' : !used.length ? '' : down ? 'bad' : 'good';
+        all.textContent = waiting ? `${waiting} waiting` : !used.length ? 'Not set up' : used.length === 1 && used[0].builtIn && !trouble ? 'On this MARP' : down ? `${down} of ${used.length} not answering` : trouble ? `${trouble} of ${used.length} need${trouble === 1 ? 's' : ''} attention` : used.length > 1 ? `${used.length} running` : 'Running';
+        all.dataset.state = waiting ? 'wait' : !used.length ? '' : down || trouble ? 'bad' : 'good';
         all.title = used.length ? '' : 'MARP keeps files on its own disk';
         const order = { waiting: 0, used: 1, standby: 2, removed: 3 };
         byId('fsServers').replaceChildren(...[...now.servers].sort((a, b) => order[a.state] - order[b.state] || a.id - b.id).map(serverBox));

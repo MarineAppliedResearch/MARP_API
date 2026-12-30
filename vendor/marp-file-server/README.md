@@ -144,15 +144,20 @@ Set `MARP_FILES_COPY_DIR` to a folder on another disk, and every file that is ke
 | `npm run copies -- restore-deleted <kind> <path>` | Puts one of those back |
 | `npm run copies -- adopt` | Gives the folder to this server, after it has been rebuilt |
 
-## Starting with the computer
+## Looking after itself
 
-```bash
-npm run service -- install    # as an administrator on Windows, with sudo on Linux
-npm run service -- status
-npm run service -- remove     # no files are touched
+```
+npm run service -- install    # once. Windows or Linux asks you to allow it
 ```
 
-It starts with the computer, without anybody signing in, and starts again if it ever stops. It runs as whoever installed it. Its log is `server.log` in the data folder.
+After that nobody has to sign in to the computer for it:
+
+- **It starts with the computer,** without anybody signed in, and starts again if it ever stops. On Windows, when it listens to more than its own computer, this also lets others through the firewall to its port.
+- **It keeps itself up to date.** MARP carries a whole copy of this program. When MARP has a newer one, the file server fetches it from there, checks every file, waits for a quiet moment and changes to it. That takes a few seconds. Only the MARP that manages it is listened to. Between two computers this needs https, which MARP has by default.
+- **It goes back by itself.** A new version that does not start, or that MARP does not answer, is given up, and the one before it runs again. MARP's admin page says why.
+- **It tells MARP how it is,** so a problem shows there.
+
+`npm run service -- status` shows the service and `remove` takes it away. No files are touched. `MARP_FILES_UPDATES=no` in `.env` leaves updating to you. In the data folder, `server.log` is what the file server says and `keeper.log` what the part that looks after it says.
 
 ## Backups
 

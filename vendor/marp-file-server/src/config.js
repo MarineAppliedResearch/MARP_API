@@ -51,6 +51,9 @@ export function readConfig(env = process.env) {
     marpUrl,
     allowUntrustedCert: env.MARP_ALLOW_UNTRUSTED_CERT === 'yes',
     minFreeBytes: number('MARP_FILES_MIN_FREE_GB', 20, 0, 1_000_000) * 1024 ** 3,
+    // Set by the keeper, for a version that came from MARP.
+    engineDir: env.MARP_FILES_ENGINE_DIR || null,
+    updates: env.MARP_FILES_UPDATES !== 'no',
     enginePort: number('MARP_FILES_ENGINE_PORT', 21330, 1024, 65527),
   };
   if (problems.length) throw new Error(`The settings need fixing:\n  - ${problems.join('\n  - ')}`);

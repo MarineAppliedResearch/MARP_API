@@ -21,8 +21,10 @@ const { Client } = require('./client');
 const { GROUPS } = require('./groups');
 const { seal, unseal } = require('./secret');
 const standby = require('./standby');
+const updates = require('./updates');
 
 const HEARTBEAT_SECONDS = 10;
+const UPDATE_STATES = new Set(['current', 'fetching', 'restarting', 'failed', 'by hand']);
 const HERE_MS = 45000;               // heard from within this long is here now
 
 const bad = (message) => { throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message); };
@@ -59,6 +61,9 @@ function reported(body, from) {
         name: text(body, 'name', 255), version: text(body, 'version', 64, false), storage_state: text(body, 'storage_state', 32, false),
         address: origin(`${body.secure ? 'https' : 'http'}://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`), certificate,
         disk_total_bytes: bytes(disk.total_bytes), disk_free_bytes: bytes(disk.free_bytes), disk_keep_free_bytes: bytes(disk.keep_free_bytes),
+        // One from before there were updates says none of this.
+        program_commit: /^[0-9a-f]{40}$/.test(body.commit) ? body.commit : null, program_release: bytes(body.release),
+        update_state: UPDATE_STATES.has(body.update_state) ? body.update_state : null, update_reason: body.update_reason ? String(body.update_reason).slice(0, 500) : null,
     };
 }
 
@@ -114,8 +119,20 @@ async function heartbeat(tokenId, body, from) {
     const row = tokenId ? await repository.byToken(tokenId) : null;
     if (!row) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'This credential does not belong to a file server.');
     if (row.state === 'removed') throw new ApiError(410, 'REMOVED', 'An administrator removed this file server.');
-    await repository.update(row.id, changes(row, reported(body, from)), { seen: true });
-    return { state: row.state, marp_name: marpName(), heartbeat_seconds: HEARTBEAT_SECONDS };
+    const report = reported(body, from);
+    await repository.update(row.id, changes(row, report), { seen: true });
+    updates.heard(row.id, report.update_state);
+    const program = updates.offerTo(row, report);
+    return { state: row.state, marp_name: marpName(), heartbeat_seconds: HEARTBEAT_SECONDS, ...(program ? { program } : {}) };
+}
+
+/** The version of the file server MARP carries, for one that is in use here. */
+async function programFor(tokenId) {
+    const row = tokenId ? await repository.byToken(tokenId) : null;
+    if (!row || row.state !== 'used') throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'Only a file server in use here may fetch that.');
+    const program = updates.carried();
+    if (!program) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'This MARP carries none.');
+    return program;
 }
 
 /* ------------------------------------------------------------------------ the admin page */
@@ -137,6 +154,8 @@ async function overview() {
             storage: now.storage ?? (s.storage_state ? { state: s.storage_state } : null),
             disk: now.disk ?? { totalBytes: number(s.disk_total_bytes), freeBytes: number(s.disk_free_bytes), keepFreeBytes: number(s.disk_keep_free_bytes) },
             secondCopy: now.secondCopy ?? null, missed: s.missed ?? 0,
+            update: s.built_in || !s.update_state ? null : { state: s.update_state, reason: s.update_reason, behind: Boolean(updates.carried()) && updates.carried().release > number(s.program_release) },
+            released: number(s.program_release) ? new Date(number(s.program_release) * 1000) : null,
             phoneHome: mine ? mine.phoneHome : null, manages: Boolean(mine && mine.manages) && !s.built_in,
             files: mine ? mine.files : null, bytes: mine ? mine.bytes : null,
             otherMarps: mine && mine.manages ? marps.filter((m) => m !== mine) : [],
@@ -312,4 +331,4 @@ const addMarp = async (id, body) => onServer(await mustGet(id), (client) => clie
 const changeMarp = async (id, marp, body) => onServer(await mustGet(id), (client) => client.askJson('PUT', `/v1/marps/${encodeURIComponent(marp)}`, body));
 const removeMarp = async (id, marp) => onServer(await mustGet(id), (client) => client.ask('DELETE', `/v1/marps/${encodeURIComponent(marp)}`, { accept: [] }));
 
-module.exports = { join, heartbeat, overview, use, remove, allowBack, empty, arrange, change, addMarp, changeMarp, removeMarp, HEARTBEAT_SECONDS };
+module.exports = { join, heartbeat, programFor, overview, use, remove, allowBack, empty, arrange, change, addMarp, changeMarp, removeMarp, HEARTBEAT_SECONDS };

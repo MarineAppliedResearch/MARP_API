@@ -103,7 +103,7 @@ scripts = """
 }
 
 /** A process's command line, or null when it is not running. */
-async function commandLine(pid) {
+export async function commandLine(pid) {
   try {
     if (process.platform !== 'win32') return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ') || null;
     const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
