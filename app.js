@@ -31,7 +31,7 @@
  * @constant
  */
 const express = require('express');
-const workerReleases = require('./config/worker-releases');
+const workerFiles = require('./service/worker-files.service');
 
 
 /**
@@ -541,20 +541,19 @@ app.use('/assets', express.static(path.join(frontendSharedDirectory, 'assets'), 
 app.use('/shared', express.static(frontendSharedDirectory, { index: false }));
 
 /**
- * Worker release archives MARP publishes itself (#253).
+ * The worker's own packages, and MARP's copy of what installing one downloads (MARP#40).
  *
- * **Unauthenticated, deliberately.** A worker downloading an update has a credential, but a
- * release is a public build artifact and the thing that makes it safe to install is the
- * SHA-256 the coordinator already told the worker to expect -- not who asked for the bytes.
- * Requiring the credential here would also mean the updater could not be a plain download.
+ * **Unauthenticated, deliberately.** A computer installing a worker has no credential yet, and
+ * these are public files. What makes one safe to run is the SHA-256 the installer or the
+ * coordinator already told it to expect, not who asked for the bytes. An installer, which can
+ * carry a code that joins a worker, is never sent from here.
  *
- * `index: false` so the directory cannot be listed: what exists is answered by the releases
- * table, not by reading a folder.
+ * The name at the end is for whoever reads the address. Only the SHA-256 is looked at.
  */
-app.use(
-    workerReleases.SERVE_PATH,
-    express.static(workerReleases.STORAGE_DIR, { index: false, fallthrough: false })
-);
+app.get(`${workerFiles.SERVE_PATH}/:sha256/:name`, (req, res, next) => {
+    workerFiles.sendPublic(req, res, req.params.sha256)
+        .then((sent) => { if (!sent) res.status(404).type('text').send('MARP does not have that file.'); }, next);
+});
 
 // The admin page needs the stricter admin-only check, registered before
 // the broader dashboard guard below so it runs first for this one file.

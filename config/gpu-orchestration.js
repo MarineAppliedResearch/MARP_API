@@ -150,6 +150,25 @@ const MAX_JOB_NAME_LENGTH = 255;
 const SAMPLE_RETENTION_DAYS = 30;
 
 /**
+ * How a worker's own log is taken and kept (#424).
+ *
+ * `KEEP_DAYS` and `KEEP_LINES` both apply, per machine: the first so that nothing is kept for
+ * ever, the second so that a machine with a fault that logs all day cannot fill the database.
+ * `MAX_BATCH` is the worker's own batch size, and `MAX_MESSAGE` leaves room for a traceback.
+ *
+ * @constant
+ * @type {Object<string, *>}
+ */
+const WORKER_LOG = Object.freeze({
+    KEEP_DAYS: 30,
+    KEEP_LINES: 5000,
+    MAX_BATCH: 200,
+    MAX_MESSAGE: 8000,
+    LEVELS: Object.freeze(['info', 'warning', 'error', 'critical']),
+    PROBLEM_LEVELS: Object.freeze(['warning', 'error', 'critical']),
+});
+
+/**
  * Longest phase name a worker may report. Phase vocabularies belong to each job
  * type, so the coordinator bounds the string without closing the vocabulary.
  *
@@ -565,6 +584,7 @@ module.exports = {
     MAX_WORKER_NAME_LENGTH,
     MAX_JOB_NAME_LENGTH,
     SAMPLE_RETENTION_DAYS,
+    WORKER_LOG,
     MAX_WORKER_LOCAL_ID_LENGTH,
     MAX_PROGRESS_PHASE_LENGTH,
     MAX_EVENTS_PER_BATCH,
