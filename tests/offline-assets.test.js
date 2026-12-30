@@ -25,6 +25,7 @@ const SKIP_DIRS = new Set(['node_modules', 'vendor', 'tools', 'tests', 'test', '
 const ALLOWED = [
     [/^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/, 'this machine'],
     [/^http:\/\/www\.w3\.org\//, 'an XML namespace (SVG), an identifier the browser never fetches'],
+    [/^http:\/\/schemas\.openxmlformats\.org\//, 'the XML namespaces of an Excel file, never fetched either'],
     [/^https:\/\/jellyfin\.local\//, 'made-up addresses in the mock data of the ML dashboard'],
     [/^https:\/\/…/, 'placeholder text in a mockup'],
 ];

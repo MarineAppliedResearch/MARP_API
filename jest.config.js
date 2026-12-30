@@ -33,6 +33,12 @@ module.exports = {
   roots: ['<rootDir>/tests'],
 
   /**
+   * Jest's own files only. A `.spec.mjs` is Playwright's, which Jest cannot read. Said here
+   * because `--testPathIgnorePatterns` on a command line replaces the list below.
+   */
+  testMatch: ['**/*.test.js'],
+
+  /**
    * The walkthrough lives under tests/ but belongs to Playwright, not Jest. Without
    * this, Jest collects `tests/walkthrough/run.spec.mjs`, fails to make sense of a
    * Playwright spec, and reports a failing suite that has nothing to do with the API.
