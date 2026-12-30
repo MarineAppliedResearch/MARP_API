@@ -15,7 +15,7 @@
 
 'use strict';
 
-const GROUPS = ['map-tiles', 'review-pictures', 'species-pictures', 'raw-files', 'models', 'gpu-files', 'datasets'];
+const GROUPS = ['map-tiles', 'review-pictures', 'species-pictures', 'raw-files', 'models', 'gpu-files', 'datasets', 'worker-files'];
 
 module.exports = {
     async up(queryInterface) {

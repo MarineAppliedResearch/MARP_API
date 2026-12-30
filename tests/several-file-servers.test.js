@@ -54,6 +54,12 @@ const N = Array.from({ length: 30 }, (_, i) => `dive/${String(i).padStart(2, '0'
 const putAll = () => Promise.all(N.map((name) => files.put('raw-files', name, Buffer.from(`file ${name}`))));
 const onEach = (kind = 'raw-files') => [a.names(kind), b.names(kind)];
 
+test('every kind of file MARP stores belongs to a group, so it is moved and shown with the rest', () => {
+    const { GROUPS } = require('../service/file-servers/groups');
+    // Map tiles are stored by their own service.
+    expect(Object.values(GROUPS).flatMap((g) => g.kinds).sort()).toEqual([...Object.keys(files.KINDS), 'map-tiles'].sort());
+});
+
 describe('joining, as a GPU worker does', () => {
     test('it needs no code, waits, and is not contacted or used until an administrator says so', async () => {
         const res = await join(a);
