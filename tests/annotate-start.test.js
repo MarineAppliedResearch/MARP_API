@@ -2,7 +2,8 @@
  * The Start work screen's rules (#418), in frontend/apps/dashboard/annotate-start.js.
  */
 const {
-    SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+    SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
+    projectByName, diveChoices, lineChoices, secondOf, myLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
 } = require('../frontend/apps/dashboard/annotate-start');
 
 describe('Start work (#418)', () => {
@@ -80,5 +81,60 @@ describe('Start work (#418)', () => {
         expect(address.startsWith('/apps/marp-mosaic-review/inspect.html#')).toBe(true);
         expect(JSON.parse(decodeURIComponent(address.split('#')[1])))
             .toEqual({ type: 'show', videoSource: 'a.mp4', moment: 0, sessionIds: [3, 4], filters: {} });
+    });
+
+    it('finds a project by the name typed, whatever its spacing or case; none means a new one', () => {
+        const projects = [{ project_id: 43, name: 'CAMPA 2021 ' }];
+        expect(projectByName(projects, 'campa2021')).toBe(projects[0]);
+        expect(projectByName(projects, 'CAMPA 2027')).toBeNull();
+        expect(projectByName(projects, '  ')).toBeNull();
+    });
+
+    const dives = [{ diveNumber: '130', startUtc: '2021-06-24T22:06:57Z', transects: [
+        { label: '1300', siteName: 'Point Arena Reference', startUtc: '2021-06-24T23:14:12.000Z' },
+        { label: '980', siteName: 'Point Arena Reference', startUtc: '2021-06-24T23:50:00.000Z' }] }];
+
+    it('offers the dives in the position data with date and site, and dives sessions name', () => {
+        const choices = diveChoices(dives, [{ dive: '9', line: '1' }, { dive: '130', line: '1300' }]);
+        expect(choices.map((c) => [c.value, c.label])).toEqual([['9', '9'], ['130', '130 · 2021-06-24 · Point Arena Reference']]);
+    });
+
+    it('offers a dive\'s lines from the position data with site and start, and lines sessions name', () => {
+        const choices = lineChoices(dives[0], [{ dive: '130', line: '5' }, { dive: '131', line: '7' }], '130');
+        expect(choices.map((c) => [c.value, c.label])).toEqual([
+            ['5', '5'], ['980', '980 · Point Arena Reference · 23:50:00 UTC'], ['1300', '1300 · Point Arena Reference · 23:14:12 UTC']]);
+        expect(lineChoices(null, [], '1')).toEqual([]);
+    });
+
+    it('counts a moment as the position data does, in seconds since 2000', () => {
+        expect(secondOf('2021-06-24T23:14:12.000Z')).toBe(677891652);
+        expect(secondOf('not a time')).toBeNull();
+    });
+
+    it('lists the person\'s own lines, newest first, each with its sessions', () => {
+        const rows = myLines([
+            { session_id: 3, user_id: 7, dive: '130', line: '1300', type: 'Habitat', createdAt: '2026-12-01' },
+            { session_id: 2, user_id: 7, dive: '130', line: '1300', type: 'Fish', createdAt: '2026-12-02' },
+            { session_id: 4, user_id: 7, dive: '131', line: '1', type: 'Fish', createdAt: '2026-11-01' },
+            { session_id: 5, user_id: 8, dive: '200', line: '2', type: 'Fish', createdAt: '2026-12-30' },
+        ], 7);
+        expect(rows.map((r) => [r.dive, r.line, r.sessions.map((s) => s.session_id)])).toEqual([['130', '1300', [2, 3]], ['131', '1', [4]]]);
+    });
+
+    it('finds the project\'s video library and its dive folder, and knows a recording from a folder or subtitle', () => {
+        const libraries = [{ id: 'a', name: 'CAMPA2020' }, { id: 'b', name: 'CAMPA2021' }];
+        expect(libraryFor(libraries, 'CAMPA 2021').id).toBe('b');
+        expect(libraryFor(libraries, 'Nothing')).toBeNull();
+        const folders = [{ name: 'Dive 13', isFolder: true }, { name: 'Dive 130', isFolder: true }, { name: 'Dive 167 CLUMP RECOVERY', isFolder: true }];
+        expect(diveFolderFor(folders, '130').name).toBe('Dive 130');
+        expect(diveFolderFor(folders, '167').name).toBe('Dive 167 CLUMP RECOVERY');
+        expect(diveFolderFor(folders, '1')).toBeNull();
+        expect([isVideo({ name: 'a.mp4' }), isVideo({ name: 'a.srt' }), isVideo({ isFolder: true, name: 'x.mp4' }), isVideo({ mediaType: 'Video', name: 'b' })])
+            .toEqual([true, false, false, true]);
+    });
+
+    it('opens the video at the moment a line starts', () => {
+        const address = videoAddress({ videoSource: 'a.mp4', sessionIds: [3], moment: 11.6 });
+        expect(JSON.parse(decodeURIComponent(address.split('#')[1])).moment).toBe(11.6);
     });
 });

@@ -123,14 +123,107 @@
         return [...counts].sort((a, b) => b[1] - a[1]).map(([v]) => v);
     }
 
-    /* The video page's address: the recording at its start, with the sessions, in the hash. */
-    function videoAddress({ videoSource, sessionIds }) {
-        const request = { type: 'show', videoSource, moment: 0, sessionIds: [...sessionIds], filters: {} };
+    const squash = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const numeric = (a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b), undefined, { numeric: true });
+
+    /* A project by the name typed, ignoring case and spaces: none means a new project. */
+    function projectByName(projects, name) {
+        const want = squash(name);
+        return want ? (projects || []).find((p) => squash(p.name) === want) || null : null;
+    }
+
+    /*
+     * The dives to choose from: the project's dives in the position data (with their date and
+     * site), and any dive a session already names. Typing one that is in neither still works.
+     */
+    function diveChoices(positionDives, sessions) {
+        const out = new Map();
+        for (const d of positionDives || []) {
+            const value = String(d.diveNumber ?? '').trim();
+            if (!value) continue;
+            const site = [...new Set((d.transects || []).map((t) => t.siteName).filter(Boolean))][0] || d.siteName || '';
+            out.set(value, { value, label: [value, String(d.startUtc || '').slice(0, 10), site].filter(Boolean).join(' · '), dive: d });
+        }
+        for (const s of sessions || []) {
+            const value = String(s.dive ?? '').trim();
+            if (value && !out.has(value)) out.set(value, { value, label: value, dive: null });
+        }
+        return [...out.values()].sort((a, b) => numeric(a.value, b.value));
+    }
+
+    /* The lines of a dive: its lines in the position data, and any a session names on it. */
+    function lineChoices(positionDive, sessions, dive) {
+        const out = new Map();
+        for (const t of (positionDive && positionDive.transects) || []) {
+            const value = String(t.label ?? '').trim();
+            if (!value) continue;
+            const at = String(t.startUtc || '').slice(11, 19);
+            out.set(value, { value, label: [value, t.siteName, at && `${at} UTC`].filter(Boolean).join(' · '), transect: t });
+        }
+        for (const s of sessions || []) {
+            if (String(s.dive ?? '').trim().toLowerCase() !== String(dive ?? '').trim().toLowerCase()) continue;
+            const value = String(s.line ?? '').trim();
+            if (value && !out.has(value)) out.set(value, { value, label: value, transect: null });
+        }
+        return [...out.values()].sort((a, b) => numeric(a.value, b.value));
+    }
+
+    /* A moment as the position data counts it: seconds since 2000-01-01 UTC. */
+    function secondOf(utc) {
+        const ms = Date.parse(utc);
+        return Number.isFinite(ms) ? Math.round((ms - Date.UTC(2000, 0, 1)) / 1000) : null;
+    }
+
+    /*
+     * The person's own sessions, one row per line: the line, its sessions by type, and when it
+     * was last added to. Newest first, which is what a biologist comes back to.
+     */
+    function myLines(sessions, userId) {
+        const lines = new Map();
+        for (const s of sessions || []) {
+            if (s.user_id !== userId) continue;
+            const key = `${String(s.dive).trim()}\u0000${String(s.line).trim()}`;
+            if (!lines.has(key)) lines.set(key, { dive: String(s.dive).trim(), line: String(s.line).trim(), sessions: [], last: '' });
+            const row = lines.get(key);
+            row.sessions.push(s);
+            const when = String(s.updatedAt || s.createdAt || '');
+            if (when > row.last) row.last = when;
+        }
+        for (const row of lines.values()) row.sessions.sort((a, b) => a.session_id - b.session_id);
+        return [...lines.values()].sort((a, b) => b.last.localeCompare(a.last));
+    }
+
+    /* The video library for a project: the library whose name is the project's, spaces aside. */
+    function libraryFor(libraries, projectName) {
+        const want = squash(projectName);
+        if (!want) return null;
+        const list = libraries || [];
+        return list.find((l) => squash(l.name) === want) || list.find((l) => squash(l.name).startsWith(want) || want.startsWith(squash(l.name))) || null;
+    }
+
+    /* A dive's folder in a library: "Dive 130", or "Dive 130 CLUMP RECOVERY". */
+    function diveFolderFor(folders, dive) {
+        const n = String(dive ?? '').trim();
+        if (!n) return null;
+        const pattern = new RegExp(`^dive\\s*0*${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\b|$)`, 'i');
+        return (folders || []).find((f) => f.isFolder && pattern.test(String(f.name).trim())) || null;
+    }
+
+    /* A recording, not a folder or a subtitle file. */
+    function isVideo(item) {
+        if (!item || item.isFolder) return false;
+        return item.mediaType === 'Video' || /\.(mp4|mov|m4v|mkv|avi|mts)$/i.test(String(item.path || item.name || ''));
+    }
+
+    /* The video page's address: the recording at a moment, with the sessions, in the hash. */
+    function videoAddress({ videoSource, sessionIds, moment = 0 }) {
+        const request = { type: 'show', videoSource, moment: Number(moment) || 0, sessionIds: [...sessionIds], filters: {} };
         return `/apps/marp-mosaic-review/inspect.html#${encodeURIComponent(JSON.stringify(request))}`;
     }
 
     const api = {
-        SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+        SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
+        projectByName, diveChoices, lineChoices, secondOf, myLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
     };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateStart = api;
