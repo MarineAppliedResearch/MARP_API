@@ -126,6 +126,53 @@ describe('a worker MARP hosts', () => {
         expect((await newest()).copies).toMatchObject({ files: 2, have: 2, failed: [] });
     });
 
+    it('says what is on its way, and can be stopped and started again', async () => {
+        // One file comes at once. The other gives half of itself and then nothing, until it is stopped.
+        const quick = file('quick.whl', `quick ${runId}`);
+        const slow = file('slow.whl', `slow ${runId}`);
+        const half = Math.floor(slow.size_bytes / 2);
+        sites({ [quick.name]: quick.bytes });
+        const usual = global.fetch;
+        global.fetch = async (url, options) => {
+            if (!String(url).endsWith(slow.name)) return usual(url);
+            return new Response(new ReadableStream({ start(to) {
+                to.enqueue(slow.bytes.subarray(0, half));
+                options.signal.addEventListener('abort', () => to.error(options.signal.reason));
+            } }));
+        };
+        const before = (await db.worker_versions.findOne({ where: { version } })).manifest;
+        await db.worker_versions.update({ manifest: { ...before, downloads: [quick, slow].map((one) => ({ ...about(one), url: `https://files.example.org/${one.name}` })) } }, { where: { version } });
+        const copies = '/api/v2/gpu/worker-versions/copies';
+        const parts = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('marp-worker-file-'));
+        const partsBefore = parts();
+        try {
+            expect((await global.api.post(copies)).status).toBe(202);
+            let now;
+            for (let i = 0; i < 100 && !(now?.have === 1 && now.arriving[0]?.received); i += 1) {
+                await new Promise((done) => { setTimeout(done, 20); });
+                now = (await global.api.get(copies)).body;
+            }
+            expect(now).toMatchObject({ files: 2, have: 1, collecting: true, cancelled: false, failed: [],
+                arriving: [{ name: slow.name, size_bytes: slow.size_bytes, received: half }] });
+
+            // Stopped: what was whole is kept, the rest is gone, and nothing is called a failure.
+            const stopped = await global.api.delete(copies);
+            expect(stopped.body).toMatchObject({ have: 1, collecting: false, cancelled: true, arriving: [], failed: [] });
+            expect(parts()).toEqual(partsBefore);
+            expect((await global.api.delete(copies)).status).toBe(200);           // with nothing going
+
+            sites({ [slow.name]: slow.bytes });
+            await global.api.post(copies);
+            await workerFiles.collect();
+            expect(asked).toEqual([slow.name]);
+            expect((await global.api.get(copies)).body).toMatchObject({ have: 2, collecting: false, cancelled: false });
+            expect((await request(app).delete(copies)).status).toBe(401);
+        } finally {
+            await workerFiles.stopCollecting();
+            await db.worker_versions.update({ manifest: before }, { where: { version } });
+        }
+    });
+
     it('gives those files to anybody, whole or in part, and an installer only to somebody signed in', async () => {
         const at = `/worker-files/${torch.sha256}/${encodeURIComponent(torch.name)}`;
         const whole = await request(app).get(at).buffer(true).parse((res, done) => { const all = []; res.on('data', (c) => all.push(c)); res.on('end', () => done(null, Buffer.concat(all))); });

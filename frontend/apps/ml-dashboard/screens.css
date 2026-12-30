@@ -1183,6 +1183,11 @@ body.viewing { overflow: hidden; }
 .worker-release[hidden] { display: none; }
 .worker-release p { margin: 0; }
 .worker-release .btn + .btn { margin-left: 6px; }
+/* MARP's download of what an install needs, under the line that offers the installer. */
+.worker-copies { flex: 1 0 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; }
+.worker-copies[hidden] { display: none; }
+.worker-copies .figures { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .worker-copies b { flex: 1; } .worker-copies .figures { order: 1; flex: 1 0 100%; } }
 
 /* **A control is drawn only for somebody who may use it** (#319): `data-control` is
    hidden until the page knows the signed-in person holds `jobs:write`. Somebody who can

@@ -10098,18 +10098,18 @@ async function renderWorkerRelease() {
       && worker.activity !== 'retired' && worker.activity !== 'offline');
     const have = pool.filter((worker) => worker.worker_version === newest.version).length;
     into.hidden = have === pool.length;
-    into.innerHTML = `<p>Workers are offered version <b>${version}</b> and take it when their jobs are done. `
-      + `${have} of ${countOf(pool.length, 'reachable worker')} ${have === 1 ? 'has' : 'have'} it.</p>`;
+    into.title = 'Workers take it when their jobs are done. Only the ones MARP can reach are counted.';
+    into.innerHTML = `<p>Updating to <b>${version}</b>: ${have} of ${countOf(pool.length, 'worker')} done</p>`;
   };
   if (newest.approved) { taken(); return; }
 
   into.hidden = false;
-  into.innerHTML = `<p>Worker version <b>${version}</b> is ready and not yet offered to the workers.</p>`
-    + `<button class="btn sm primary" type="button" data-approve-release>Update every worker to ${version}</button>`;
+  into.innerHTML = `<p>Worker <b>${version}</b> is ready</p>`
+    + '<button class="btn sm primary" type="button" data-approve-release title="Each worker prepares it while it works, and starts it when its jobs are done. '
+    + `One it does not start on goes back to the version it has.">Update every worker to ${version}</button>`;
   $('[data-approve-release]', into).addEventListener('click', async (event) => {
     const button = event.currentTarget;
-    if (!window.confirm(`Update every worker to version ${newest.version}?\n\nEach one prepares it while it works, and starts it when its jobs are done. `
-      + 'A worker it does not start on goes back to the version it has.')) return;
+    if (!window.confirm(`Update every worker to ${newest.version}?`)) return;
     button.disabled = true;
     try {
       await window.MarpApi.approveWorkerRelease(newest.version);
@@ -10119,6 +10119,111 @@ async function renderWorkerRelease() {
       window.alert(`Could not offer the update: ${error.message || error}`);
     }
   });
+}
+
+/** How often a download under way is asked about. */
+const COPIES_EVERY_MS = 2000;
+
+/**
+ * How MARP's download of what a worker install needs is going, kept up to date while it runs
+ * (MARP#40), with a way to stop it and to start it again.
+ *
+ * Its speed is measured here, over the last half minute, from what each answer says has arrived.
+ *
+ * @param {Element} into - Where it is drawn.
+ * @param {Object} first - What `MarpApi.workerCopies` answers, as it was when the page was drawn.
+ * @returns {void}
+ */
+function watchWorkerCopies(into, first) {
+  const size = (bytes) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
+  let seen = [];
+  let timer = null;
+  let busy = false;
+
+  const timeLeft = (left, speed) => {
+    const minutes = Math.max(1, Math.round(left / speed / 60));
+    return minutes < 90 ? `${minutes} min left` : `${Math.round(minutes / 60)} h left`;
+  };
+
+  const draw = (copies) => {
+    const arriving = copies.arriving || [];
+    const arrived = copies.have_bytes + arriving.reduce((sum, one) => sum + one.received, 0);
+    const whole = copies.have === copies.files;
+    into.hidden = !copies.files;
+    if (into.hidden) return;
+
+    const figures = [whole ? size(copies.bytes) : `${size(arrived)} of ${size(copies.bytes)}`];
+    if (copies.collecting) {
+      const now = Date.now();
+      // A file that had to be begun again takes the total back, and the old speed with it.
+      if (seen.length && arrived < seen[seen.length - 1].arrived) seen = [];
+      seen = [...seen.filter((one) => now - one.at < 30000), { at: now, arrived }];
+      const speed = seen.length > 1 ? (arrived - seen[0].arrived) / ((now - seen[0].at) / 1000) : 0;
+      if (speed > 0) figures.push(`${(speed / 1e6).toFixed(1)} MB/s`, timeLeft(copies.bytes - arrived, speed));
+    } else seen = [];
+
+    const failed = copies.failed || [];
+    const [state, title] = whole ? ['done', 'Worker files downloaded']
+      : copies.collecting ? ['running', 'Downloading worker files']
+        : failed.length ? ['failed', 'Download failed']
+          : copies.cancelled ? ['cancelled', 'Download cancelled'] : ['issues', 'Download stopped'];
+    const pct = copies.bytes ? Math.min(whole ? 100 : 99, Math.floor((arrived / copies.bytes) * 100)) : 0;
+
+    /* Everything beyond the figures is in the popup, so the panel stays two lines. */
+    into.title = ['What a worker install downloads. MARP keeps a copy in case one of the sites is down.',
+      `${copies.have} of ${countOf(copies.files, 'file')} here`,
+      ...arriving.map((one) => `${one.name}: ${size(one.received)} of ${size(one.size_bytes)}`),
+      ...failed.map((one) => `${one.name} failed: ${one.error}`)].join('\n');
+    /* Drawn afresh each time, so whoever is on a button with the keyboard is put back on it. */
+    const held = into.contains(document.activeElement) ? document.activeElement.dataset.copies : null;
+    into.dataset.state = state;
+    into.innerHTML = `<b>${title}</b><span class="figures">${figures.join(' · ')}</span>`
+      + (whole ? '' : `<span>${copies.collecting ? '<button class="btn sm" type="button" data-copies="cancel" title="Finished files are kept">Cancel</button>' : ''}`
+        + '<button class="btn sm" type="button" data-copies="restart" title="Finished files are kept">Restart</button></span>'
+        + `<span class="bar wide" role="progressbar" aria-label="Downloaded" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></span>`);
+    for (const button of $$('[data-copies]', into)) button.disabled = busy;
+    if (held) $(`[data-copies="${held}"]`, into)?.focus();
+  };
+
+  const show = (copies) => {
+    clearTimeout(timer);
+    draw(copies);
+    if (copies.collecting) timer = setTimeout(look, COPIES_EVERY_MS);
+  };
+  /* An answer that does not come is no reason to stop looking: MARP may be restarting. */
+  async function look() {
+    if (!into.isConnected || busy) return;
+    let copies = null;
+    try { copies = await window.MarpApi.workerCopies(); } catch { /* asked again below */ }
+    if (!into.isConnected || busy) return;
+    if (copies) { show(copies); return; }
+    // Said, because the figures above are now the last ones there were.
+    $('.figures', into).textContent = 'MARP is not answering';
+    timer = setTimeout(look, COPIES_EVERY_MS);
+  }
+
+  into.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-copies]');
+    if (!button || busy) return;
+    const restart = button.dataset.copies === 'restart';
+    const going = into.dataset.state === 'running';
+    if (going && !window.confirm(restart ? 'Restart the download?' : 'Cancel the download?')) return;
+    busy = true;
+    clearTimeout(timer);
+    for (const one of $$('[data-copies]', into)) one.disabled = true;
+    try {
+      if (going) await window.MarpApi.stopWorkerCopies();
+      if (restart) await window.MarpApi.copyWorkerFiles();
+    } catch (error) {
+      window.alert(`Could not ${restart ? 'start' : 'cancel'} the download: ${error.message || error}`);
+    }
+    busy = false;
+    seen = [];
+    for (const one of $$('[data-copies]', into)) one.disabled = false;
+    await look();
+  });
+
+  show(first);
 }
 
 /**
@@ -10148,22 +10253,15 @@ async function renderWorkerInstall() {
   const names = { windows: 'Windows', linux: 'Linux' };
   const links = installers.map(({ platform, version }) => `<a href="/api/v2/gpu/worker-installers/${encodeURIComponent(platform)}" download>`
     + `${escapeHtml(names[platform] || platform)} (${escapeHtml(version)})</a>`);
-  const said = [links.length ? `Install a worker: ${links.join(', ')}.` : 'MARP has no worker installer yet.'];
-  if (copies && copies.files) {
-    const size = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
-    said.push(copies.have === copies.files
-      ? `MARP has its own copy of everything an install downloads (${size(copies.bytes)}).`
-      : `MARP has its own copy of ${copies.have} of the ${copies.files} files an install downloads (${size(copies.have_bytes)} of ${size(copies.bytes)})${copies.collecting ? ', and is fetching the rest' : ''}.`);
-    if (copies.failed.length) said.push(`${countOf(copies.failed.length, 'file')} could not be fetched: ${escapeHtml(copies.failed.map((one) => one.name).slice(0, 3).join(', '))}.`);
-  }
   into.hidden = false;
-  into.innerHTML = `<p>${said.join(' ')}</p>` + (copies ? '<span>'
-    + (copies.have < copies.files && !copies.collecting ? '<button class="btn sm" type="button" data-copy-worker-files>Fetch the rest</button>' : '')
-    + '<button class="btn sm" type="button" data-add-worker-version>Add a version…</button>'
-    + '<input type="file" multiple hidden data-worker-version-files aria-label="Files of the worker version"></span>' : '');
+  into.innerHTML = `<p>${links.length ? `Installer: ${links.join(', ')}` : 'No installer yet'}</p>` + (copies
+    ? '<span><button class="btn sm" type="button" data-add-worker-version>Add a version…</button>'
+      + '<input type="file" multiple hidden data-worker-version-files aria-label="Files of the worker version"></span>'
+      + '<div class="worker-copies" data-worker-copies hidden></div>' : '');
   if (!copies) return;
+  watchWorkerCopies($('[data-worker-copies]', into), copies);
 
-  /* One at a time, and what went wrong is said rather than left as a button that did nothing. */
+  /* What went wrong is said rather than left as a button that did nothing. */
   const run = async (button, work, failed) => {
     button.disabled = true;
     try {
@@ -10174,8 +10272,6 @@ async function renderWorkerInstall() {
       window.alert(`${failed}: ${error.message || error}`);
     }
   };
-  const again = $('[data-copy-worker-files]', into);
-  if (again) again.addEventListener('click', () => run(again, () => window.MarpApi.copyWorkerFiles(), 'Could not start'));
   const add = $('[data-add-worker-version]', into);
   const files = $('[data-worker-version-files]', into);
   add.addEventListener('click', () => files.click());

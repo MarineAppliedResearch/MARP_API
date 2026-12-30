@@ -56,10 +56,11 @@ const refuse = (message) => new ApiError(400, ERROR_CODES.VALIDATION_ERROR, mess
  * @param {import('stream').Readable} stream - The bytes.
  * @param {string} sha256 - What they must hash to.
  * @param {number} [size] - How many there must be, where that is known.
+ * @param {(bytes: number) => void} [arrived] - Told how many bytes there are so far.
  * @returns {Promise<number>} How many bytes were stored.
  * @throws {ApiError} When they are something else. Nothing is kept.
  */
-async function keep(stream, sha256, size = null) {
+async function keep(stream, sha256, size = null, arrived = null) {
     const file = path.join(os.tmpdir(), `marp-worker-file-${crypto.randomUUID()}.part`);
     const hash = crypto.createHash('sha256');
     let bytes = 0;
@@ -68,6 +69,7 @@ async function keep(stream, sha256, size = null) {
             bytes += chunk.length;
             if (bytes > (size ?? MOST_BYTES)) return done(refuse('The file is larger than it should be.'));
             hash.update(chunk);
+            if (arrived) arrived(bytes);
             return done(null, chunk);
         },
     });
@@ -243,6 +245,10 @@ async function sendInstaller(req, res, platform) {
 let collecting = null;                    // the promise of a collection under way
 let again = false;                        // a version was added while it was going
 let failures = [];                        // what the last one could not get: { name, error }
+let round = null;                         // the promise of the pass it is on
+let stopping = null;                      // the AbortController of that pass
+let cancelled = false;                    // somebody stopped the last one
+const arriving = new Map();               // sha256 -> { name, size_bytes, received }, the files on their way
 
 /** Every download the newest versions need, once each. */
 async function needed() {
@@ -251,18 +257,24 @@ async function needed() {
     return [...files.values()];
 }
 
-async function fetchOne(file) {
-    for (let tried = 1; ; tried += 1) {
-        try {
-            const answer = await fetch(file.url, { signal: AbortSignal.timeout(FETCH_MS) });
-            if (!answer.ok) throw new Error(`it answered ${answer.status}`);
-            await keep(Readable.fromWeb(answer.body), file.sha256, file.size_bytes);
-            return;
-        } catch (error) {
-            if (tried >= TRIES) throw error;
-            await new Promise((done) => setTimeout(done, 2000 * tried));
+async function fetchOne(file, stopped) {
+    const { name, size_bytes } = file;
+    try {
+        for (let tried = 1; ; tried += 1) {
+            const now = { name, size_bytes, received: 0 };
+            arriving.set(file.sha256, now);
+            try {
+                const answer = await fetch(file.url, { signal: AbortSignal.any([stopped, AbortSignal.timeout(FETCH_MS)]) });
+                if (!answer.ok) throw new Error(`it answered ${answer.status}`);
+                await keep(Readable.fromWeb(answer.body), file.sha256, size_bytes, (bytes) => { now.received = bytes; });
+                return;
+            } catch (error) {
+                if (tried >= TRIES || stopped.aborted) throw error;
+                await new Promise((done) => setTimeout(done, 2000 * tried));
+                stopped.throwIfAborted();
+            }
         }
-    }
+    } finally { arriving.delete(file.sha256); }
 }
 
 /**
@@ -275,21 +287,28 @@ function collect() {
     if (collecting) again = true;
     else {
         const once = async () => {
+            stopping = new AbortController();
+            const stopped = stopping.signal;
+            cancelled = false;
             const files = await needed();
             const missing = new Set(files.length ? await storedFiles.missing(KIND, files.map((one) => one.sha256)) : []);
             const left = files.filter((one) => missing.has(one.sha256));
             const failed = [];
             await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-                for (let file = left.shift(); file; file = left.shift()) {
-                    try { await fetchOne(file); } catch (error) { failed.push({ name: file.name, error: error.cause?.message || error.message }); }
+                for (let file = left.shift(); file && !stopped.aborted; file = left.shift()) {
+                    try { await fetchOne(file, stopped); } catch (error) {
+                        // One that was stopped did not go wrong.
+                        if (!stopped.aborted) failed.push({ name: file.name, error: error.cause?.message || error.message });
+                    }
                 }
             }));
+            cancelled = stopped.aborted;
             failures = failed;
-            return { had: files.length - missing.size, fetched: missing.size - failed.length, failed };
+            return { had: files.length - missing.size, fetched: missing.size - failed.length - left.length, failed };
         };
         collecting = (async () => {
             let done;
-            do { again = false; done = await once(); } while (again);
+            do { again = false; round = once(); done = await round; } while (again);
             return done;
         })().finally(() => { collecting = null; });
     }
@@ -297,18 +316,38 @@ function collect() {
 }
 
 /**
- * How much of what an install needs MARP has a copy of.
+ * Stops fetching. Whole files are kept; the ones part way through are not. Asking for them again
+ * with `collect` carries on with what is still missing.
  *
- * @returns {Promise<{files: number, bytes: number, have: number, have_bytes: number, collecting: boolean, failed: Array}>}
+ * @returns {Promise<void>} Once nothing is being fetched.
+ */
+async function stopCollecting() {
+    if (!collecting) return;
+    again = false;
+    stopping?.abort();
+    // Not `collecting`: somebody may have asked for it again already.
+    await round?.catch(() => {});
+}
+
+/**
+ * How much of what an install needs MARP has a copy of, and what is on its way.
+ *
+ * `cancelled` says somebody stopped it. That lasts until MARP restarts, which fetches what is missing.
+ *
+ * @returns {Promise<{files: number, bytes: number, have: number, have_bytes: number, collecting: boolean, cancelled: boolean,
+ *     arriving: Array<{name: string, size_bytes: number, received: number}>, failed: Array}>}
  */
 async function copies() {
     const files = await needed();
     const missing = new Set(files.length ? await storedFiles.missing(KIND, files.map((one) => one.sha256)) : []);
     const have = files.filter((one) => !missing.has(one.sha256));
     const bytes = (list) => list.reduce((sum, one) => sum + one.size_bytes, 0);
-    return { files: files.length, bytes: bytes(files), have: have.length, have_bytes: bytes(have), collecting: collecting !== null, failed: collecting ? [] : failures };
+    return { files: files.length, bytes: bytes(files), have: have.length, have_bytes: bytes(have),
+        collecting: collecting !== null, cancelled: !collecting && cancelled,
+        // One that has just been stored is counted above already.
+        arriving: [...arriving].filter(([sha256]) => missing.has(sha256)).map(([, one]) => ({ ...one })), failed: collecting ? [] : failures };
 }
 
 module.exports = {
-    KIND, SERVE_PATH, PLAIN_NAME, receive, addVersion, newestVersions, withPackage, addressOf, sendPublic, installers, sendInstaller, collect, copies,
+    KIND, SERVE_PATH, PLAIN_NAME, receive, addVersion, newestVersions, withPackage, addressOf, sendPublic, installers, sendInstaller, collect, stopCollecting, copies,
 };
