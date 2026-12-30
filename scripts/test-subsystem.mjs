@@ -260,7 +260,7 @@ const SUBSYSTEMS = {
     auth: {
         describe: 'authentication, users, and service tokens',
         // #393: processors-list -- the GUI's processor picker leaves out accounts that cannot sign in.
-        suites: ['auth', 'users', 'v2_users', 'v2_tokens', 'processors-list', 'user-preferences'],
+        suites: ['auth', 'users', 'v2_users', 'v2_tokens', 'processors-list', 'user-preferences', 'permission-presets'],
     },
     core: {
         describe: 'projects, sessions, tasks, schema, and data integrity',

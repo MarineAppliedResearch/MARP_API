@@ -1,7 +1,7 @@
 /**
  * Playwright for the platform-level walkthroughs.
  *
- * Only the walkthrough project lives here. The API's own suite is Jest against a real
+ * The walkthrough project lives here, and the annotation workstation's browser tests (#418). The API's own suite is Jest against a real
  * database, and each frontend application carries its own Playwright config -- see
  * frontend/apps/marp-mosaic-review. This config exists so the *site* can be filmed:
  * the entry page, signing in, and the dashboard, which no single application owns.
@@ -17,6 +17,21 @@ export default {
   expect: { timeout: 15_000 },
   reporter: 'line',
   projects: [
+    /* The annotation workstation's browser tests (#418): Start work, the video, the picker, the
+       data screen and the Dive map, against a server of their own on the testing database.
+       Run with `npm run test:browser:annotate`, which provisions, serves and stops it. */
+    {
+      name: 'annotate',
+      testDir: './tests/browser',
+      timeout: 300_000,
+      use: {
+        baseURL: process.env.MARP_API_BASE || 'http://127.0.0.1:0',
+        viewport: { width: 1280, height: 800 },
+        trace: 'retain-on-failure',
+        screenshot: 'only-on-failure',
+        actionTimeout: 20_000,
+      },
+    },
     {
       name: 'walkthrough',
       use: {
