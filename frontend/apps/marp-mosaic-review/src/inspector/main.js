@@ -422,6 +422,8 @@ diveChannel?.addEventListener('message', (event) => {
     else goToSecond(m.diveId, m.second, m.filters);
   }
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
+  // A map just opened or refreshed asks where the video is: say it again, even if it has not moved.
+  if (m.type === 'where' && player.engine) { diveSecondSent = null; sayDiveSecond(shownAt ?? player.engine.currentTime); }
 });
 
 /* ---------------------------------------------------------------- the old keys (#418) */

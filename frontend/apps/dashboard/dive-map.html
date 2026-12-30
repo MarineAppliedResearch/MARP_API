@@ -706,6 +706,8 @@
     // Opened beside a session's windows (#418): the first place the video reports is zoomed in to,
     // close enough to see each observation (Isaac, 2026-12-30), not the whole dive.
     let zoomToFirstVideo = new URLSearchParams(location.search).has('sessions');
+    // Opened or refreshed beside a session: ask the video where it is, so the arrow is there at once.
+    if (zoomToFirstVideo) setTimeout(() => SYNC?.postMessage({ type: 'where', from: 'dive-map' }), 1500);
     let videoShownAt = null;
     async function showVideoAt(diveId, second, { centre = false, frame = null } = {}) {
       // The frame changes many times a second and the place once: only the label follows it then.
@@ -1163,7 +1165,12 @@
     async function applySelection() {
       const ids = checkedProjects();
       describeQueryWhere();
-      history.replaceState(null, '', ids.length ? `?project=${ids.join(',')}` : location.pathname);
+      // Only the projects change in the address: the dive and the session's lists stay, so a
+      // refresh of a session's map is still that session's map (Isaac, 2026-12-30).
+      const address = new URLSearchParams(location.search);
+      if (ids.length) address.set('project', ids.join(',')); else address.delete('project');
+      const query = address.toString().replace(/%2C/gi, ',');
+      history.replaceState(null, '', query ? `?${query}` : location.pathname);
       $('error').hidden = true;
       const missing = ids.filter((id) => !projectData.has(id));
       if (missing.length) {
