@@ -703,12 +703,19 @@
     }
     // Travelling across the screen: the label above; travelling up or down it: to the right.
     const labelPlace = (heading) => (heading && !heading.across ? { direction: 'right', offset: [18, 0] } : { direction: 'top', offset: [0, -18] });
+    // Opened beside a session's windows (#418): the first place the video reports is zoomed in to,
+    // close enough to see each observation (Isaac, 2026-12-30), not the whole dive.
+    let zoomToFirstVideo = new URLSearchParams(location.search).has('sessions');
+    let videoShownAt = null;
     async function showVideoAt(diveId, second, { centre = false, frame = null } = {}) {
+      // The frame changes many times a second and the place once: only the label follows it then.
+      const label = `<i class="bi bi-camera-video"></i> Video ${utc(new Date((second + 946684800) * 1000).toISOString()).slice(11)}${Number.isInteger(frame) ? ` · frame ${frame}` : ''}`;
+      if (videoMarker && !centre && videoShownAt === `${diveId}:${second}`) { videoMarker.setTooltipContent(label); return; }
       const track = await trackOf(diveId);
       const at = track && placeOn(track, second);
       if (!at) return;
-      // The frame number with the time (Isaac, 2026-12-30), when the video says it.
-      const label = `<i class="bi bi-camera-video"></i> Video ${utc(new Date((second + 946684800) * 1000).toISOString()).slice(11)}${Number.isInteger(frame) ? ` · frame ${frame.toLocaleString()}` : ''}`;
+      videoShownAt = `${diveId}:${second}`;
+      if (zoomToFirstVideo) { zoomToFirstVideo = false; centre = true; }
       const heading = headingAt(track, second) || lastHeading;
       lastHeading = heading;
       const place = labelPlace(heading);
@@ -720,7 +727,7 @@
       } else videoMarker.setTooltipContent(label);
       // Keep it in view while the video plays; a row viewed or a moment sent from the video is centred.
       // Sent to it ("Show on map", a row's View): close enough in to see the records there.
-      if (centre) map.setView(at, Math.max(map.getZoom(), OBS_ZOOM + 1), { animate: true });
+      if (centre) { while (map._animatingZoom) await new Promise((r) => map.once('zoomend', r)); map.setView(at, Math.max(map.getZoom(), OBS_ZOOM + 1), { animate: true }); }
       else if (!map.getBounds().pad(-0.1).contains(at)) map.panTo(at, { animate: true });
     }
     SYNC?.addEventListener('message', (e) => {

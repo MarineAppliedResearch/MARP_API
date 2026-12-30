@@ -340,7 +340,7 @@ function sayFrameClock(t) {
   $('clockNow').textContent = now ? now.slice(11) : '';
   $('clockNow').title = now ? `This frame: ${now}` : '';
   const frame = frameAt(t);
-  frameNow.textContent = frame == null ? '' : `frame ${frame.toLocaleString()}`;
+  frameNow.textContent = frame == null ? '' : `frame ${frame}`;
   sayDiveSecond(t);
 }
 
@@ -353,6 +353,7 @@ let diveSync = null;
 const diveChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-dive-map') : null;
 const diveMe = Math.random().toString(36).slice(2);
 let diveSecondSent = null;
+let diveFrameSentAt = 0;
 /* The second on screen, by the video's clock, or null without one. */
 function diveSecondAt(t) {
   if (!clock || !clock.recorded_start || !Number.isFinite(t)) return null;
@@ -372,19 +373,28 @@ $('toMap').addEventListener('click', () => {
   diveChannel.postMessage({ type: 'focus', diveId: diveSync.diveId, second, frame: player.engine ? frameAt(shownAt ?? player.engine.currentTime) : null, from: diveMe });
   diveChannel.postMessage({ type: 'mark', diveId: diveSync.diveId, seconds: [second], from: diveMe });
 });
-// The frame on screen, at the video's own rate.
+/* Which frame of its second this one is (Isaac, 2026-12-30): 0 up to the frame rate, as a
+   timecode's last field counts -- of the clock's second when the video has a clock, else of the
+   video's own. */
 function frameAt(t) {
   const rate = showing && showing.video && Number(showing.video.frame_rate);
-  return rate > 0 && Number.isFinite(t) ? Math.round(t * rate) : null;
+  if (!(rate > 0) || !Number.isFinite(t)) return null;
+  const ms = clock && clock.recorded_start ? Date.parse(clock.recorded_start) + t * 1000 : t * 1000;
+  const into = ((ms % 1000) + 1000) % 1000 / 1000;
+  return Math.min(Math.ceil(rate) - 1, Math.floor(into * rate + 1e-6));
 }
 function sayDiveSecond(t) {
   $('toMap').hidden = !diveSync;
   $('toTable').hidden = !diveSync;
   if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
   const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
-  if (second === diveSecondSent) return;
-  diveSecondSent = second;
-  diveChannel.postMessage({ type: 'playhead', diveId: diveSync.diveId, second, frame: frameAt(t), from: diveMe });
+  // Each frame of the second, so the map's label counts with the video -- at most ten a second.
+  const frame = frameAt(t);
+  const key = `${second}:${frame}`;
+  if (key === diveSecondSent || (second === Number(String(diveSecondSent).split(':')[0]) && performance.now() - diveFrameSentAt < 100)) return;
+  diveSecondSent = key;
+  diveFrameSentAt = performance.now();
+  diveChannel.postMessage({ type: 'playhead', diveId: diveSync.diveId, second, frame, from: diveMe });
 }
 /* The recording running at a second of the dive, found by its clock, opened there. */
 async function goToSecond(diveId, second, filters) {
