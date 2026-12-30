@@ -176,7 +176,7 @@
         $('tiles').replaceChildren(...(items.length ? items.map((item) => {
             const url = P.pictureOf(item.entry);
             const pic = el('div', 'pic');
-            if (url) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = url; pic.append(img); } else pic.append(icon('image'));
+            if (url) { const img = document.createElement('img'); img.decoding = 'async'; img.alt = ''; img.src = url; pic.append(img); } else pic.append(icon('image'));
             const tile = button('sp-tile', [pic, el('div', 'sp-name', item.name)], () => (state.editing ? choose(item.entry.id) : record(tile, item.entry)), item.entry.comname);
             if (state.editing) editableTile(tile, item);
             return tile;
@@ -602,6 +602,68 @@
         } catch (error) { editSaid(`Not made the default: ${error.message}`, true); }
     }
 
+    /*
+     * Add a species to the list being arranged (Isaac, 2026-12-30): search every species MARP has,
+     * on any list, and copy one here; or, when it is not there, make a new one. It starts on the
+     * tab being looked at. Needs species:write.
+     */
+    function addSpeciesGroup(s) {
+        const here = tabsOf(s)[state.tab];
+        const tab = here && !here.hidden ? here.name : (s.tabs[0] && s.tabs[0].name) || 'Home';
+        const sub = tab === 'Home' ? ((here && here.subs[state.sub] && here.subs[state.sub].name) || P.HOME_SUBTABS[0]) : tab;
+        const where = tab === sub ? tab : `${tab} › ${sub}`;
+        const find = el('input', 'inp');
+        find.type = 'search';
+        find.placeholder = 'Find a species in MARP';
+        find.title = 'Type part of a common or scientific name, from any list';
+        const results = el('div', 'lay-results');
+        const newOne = button('btn sm', [icon('plus-lg'), ' Make a new one'], () => showForm(), `Not in MARP: make a new species on ${s.list.replace(/_/g, ' ')}`);
+        const form = el('div', 'lay-new');
+        form.hidden = true;
+
+        async function added(created) {
+            const all = await api(`/species/list/${encodeURIComponent(s.list)}`);
+            for (const x of state.sessions.filter((y) => y.list === s.list)) { x.raw = P.forSessionType(x.session.type, all); rebuild(x); }
+            state.chosen = created.id;
+            draw();
+            editSaid(`${created.comname} added to ${where}`);
+        }
+        async function add(body) {
+            try { await added(await api(`/species/list/${encodeURIComponent(s.list)}/entries`, { method: 'POST', body: { ...body, tab, sub } })); }
+            catch (error) { editSaid(`Not added: ${error.message}`, true); }
+        }
+        let asking = 0;
+        find.addEventListener('input', async () => {
+            const q = find.value.trim();
+            const mine = ++asking;
+            if (q.length < 2) { results.replaceChildren(); return; }
+            const found = await api(`/species/search?q=${encodeURIComponent(q)}`).catch(() => []);
+            if (mine !== asking) return;
+            const rows = (Array.isArray(found) ? found : []).slice(0, 12).map((x) => {
+                const onThis = x.species_list === s.list;
+                const entry = onThis && s.entries.find((e) => e.id === x.id);
+                const go = onThis
+                    ? button('btn sm', 'Show it', () => { state.chosen = x.id; draw(); }, entry && P.placesOf(entry).length ? 'It is on this list: open it to move or copy it' : 'It is on this list but on no tab: open it to put it on one')
+                    : button('btn sm primary', [icon('plus-lg'), ` Add to ${where}`], () => add({ from: x.id }), `Copy it from ${x.species_list.replace(/_/g, ' ')} onto ${s.list.replace(/_/g, ' ')}, with its pictures`);
+                return el('div', 'lay-result', [el('b', null, x.comname), el('i', null, x.species || ''), el('small', null, x.species_list.replace(/_/g, ' ')), go]);
+            });
+            results.replaceChildren(...rows, rows.length ? '' : el('span', 'lay-said', 'Not in MARP. Make a new one.'));
+        });
+        function showForm() {
+            form.hidden = false;
+            const com = el('input', 'inp'); com.placeholder = 'Common name'; com.value = find.value.trim(); com.title = 'The name biologists use';
+            const sci = el('input', 'inp'); sci.placeholder = 'Scientific name'; sci.title = 'Genus and species, if known';
+            const tsn = el('input', 'inp'); tsn.placeholder = 'ITIS number'; tsn.inputMode = 'numeric'; tsn.title = 'Its ITIS serial number, if it has one';
+            const make = button('btn sm primary', [icon('check2'), ` Make it on ${where}`], () => {
+                if (!com.value.trim()) { editSaid('A new species needs a common name', true); return; }
+                add({ comname: com.value.trim(), species: sci.value.trim(), itisTsn: tsn.value.trim() || null });
+            }, `Make this species on ${s.list.replace(/_/g, ' ')}, starting on ${where}`);
+            form.replaceChildren(com, sci, tsn, make);
+            com.focus();
+        }
+        return el('div', 'lay-group lay-add-species', [el('span', null, `Add a species to ${where}`), el('div', 'lay-add', [find, newOne]), results, form]);
+    }
+
     function drawEdit() {
         const bar = $('editBar');
         document.body.classList.toggle('editing', state.editing);
@@ -617,6 +679,7 @@
         if (!entry) {
             parts.push(el('div', 'lay-group', [el('b', null, `Arranging ${s.list.replace(/_/g, ' ')}`),
                 el('span', null, 'Drag a tile onto another to put it there. Click a tile to rename it, change its picture or its tabs.')]));
+            if (state.canPromote) parts.push(addSpeciesGroup(s));
         } else {
             const t = tileOf(s, entry.id);
             const name = el('input', 'inp');
@@ -899,6 +962,25 @@
         }
         draw();
         channel?.postMessage({ type: 'hello' });
+        warmPictures();
+    }
+
+    /*
+     * Every tab's pictures, fetched quietly once the first tab is drawn (Isaac, 2026-12-30: they
+     * must load fast), so turning to another tab or session shows them at once from the browser's
+     * cache. Six at a time, so the tab on screen is not held up.
+     */
+    function warmPictures() {
+        const urls = [...new Set(state.sessions.flatMap((x) => (x.entries || []).map((e) => P.pictureOf(e)))
+            .filter((u) => u && u.startsWith('/api/')))];
+        let next = 0;
+        const one = () => {
+            if (next >= urls.length) return;
+            const img = new Image();
+            img.onload = img.onerror = one;
+            img.src = urls[next++];
+        };
+        for (let i = 0; i < 6; i += 1) one();
     }
     window.addEventListener('hashchange', () => { state.at = 0; state.tab = 0; state.sub = 0; load(); });
     // Where this window is, kept on the person's account for the next start (#418).

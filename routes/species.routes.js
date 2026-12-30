@@ -15,6 +15,7 @@
 const path = require('path');
 
 const multer = require('multer');
+const speciesEntries = require('../service/species-entries.service');
 const sharp = require('sharp');
 
 const speciesController = require('../controller/species.controller');
@@ -765,6 +766,47 @@ function registerSpeciesRoutes(app) {
         }),
     });
 
+    /*
+     * A species picture as a tile shows it (#418, Isaac 2026-12-30: the picker's pictures must load
+     * fast). The same size as the stored picture, as WebP: a fifth of the PNG or less, so a tab of
+     * them arrives quickly over a slow link. Made once and kept in memory -- a few megabytes for all.
+     */
+    const tileCache = new Map();
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'species:read',
+        path: '/api/species/pictures/:pictureId/tile',
+        summary: 'Fetch a species picture at tile size, compressed',
+        description: "The picture at its stored width as WebP, for the species picker's tiles. Cached by the client through an immutable ETag, as the full-size picture is.",
+        tags: ['V1 · Species'],
+        parameters: [{ in: 'path', name: 'pictureId', required: true, schema: { type: 'integer' }, description: 'Identifier of the picture.' }],
+        responses: {
+            200: { description: 'The picture, as WebP.', content: { 'image/webp': { schema: { type: 'string', format: 'binary' } } } },
+            304: { description: 'Not modified.' },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const etag = `"species-picture-tile-${Number(req.params.pictureId)}"`;
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            res.setHeader('ETag', etag);
+            if (req.headers['if-none-match'] === etag) { res.status(304).end(); return; }
+            let tile = tileCache.get(Number(req.params.pictureId));
+            if (!tile) {
+                const picture = await speciesController.getPictureById(req.params.pictureId);
+                const original = picture && await storedFiles.read(PICTURES, picture.filename);
+                if (!original) {
+                    for (const header of ['Cache-Control', 'ETag']) res.removeHeader(header);
+                    throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, `Species picture ${req.params.pictureId} was not found.`);
+                }
+                tile = await sharp(original).resize({ width: PICTURE_WIDTH * 2, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+                tileCache.set(Number(req.params.pictureId), tile);
+            }
+            res.type('image/webp');
+            res.send(tile);
+        }),
+    });
+
     registerVersionedRoute(app, {
         method: 'put',
         permission: 'species:write',
@@ -926,6 +968,42 @@ function registerSpeciesRoutes(app) {
         handler: asyncHandler(async (req, res) => {
             const data = await speciesController.getSpeciesById(req.params.id);
             res.json(data);
+        }),
+    });
+
+    /*
+     * A species added to a list from the species picker's Edit layout (#418): one MARP has on
+     * another list copied here with its pictures, or a new one made here.
+     */
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'species:write',
+        path: '/api/species/list/:list/entries',
+        summary: 'Add a species to a list',
+        description: 'With `from`, copies that species entry -- from any list -- onto this one, pictures included; an animal on two lists is two entries, one each. Without it, makes a new entry from `comname`, `species` and `itisTsn`. A new entry with no ITIS number gets the next free negative taxserial on the list and no itis_tsn. It starts on `tab` (and on Home, `sub`).',
+        tags: ['V1 · Species'],
+        parameters: [{ in: 'path', name: 'list', required: true, schema: { type: 'string' }, description: 'The list, e.g. Inverts.' }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: {
+            from: { type: 'integer', description: 'A species entry to copy onto this list.' },
+            comname: { type: 'string' }, species: { type: 'string' }, itisTsn: { type: 'integer', nullable: true },
+            tab: { type: 'string' }, sub: { type: 'string' },
+        } } } } },
+        responses: {
+            200: { description: 'The new entry.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Species' } } } },
+            400: { $ref: '#/components/responses/BadRequest' },
+            404: { $ref: '#/components/responses/NotFoundError' },
+            409: { description: 'It is on the list already.' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            try {
+                res.json(await speciesEntries.addToList(req.params.list, req.body || {}, req.user ? req.user.user_id : null));
+            } catch (error) {
+                if (error.status === 400) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, error.message);
+                if (error.status === 404) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, error.message);
+                if (error.status === 409) throw new ApiError(409, ERROR_CODES.CONFLICT || 'CONFLICT', error.message);
+                throw error;
+            }
         }),
     });
 

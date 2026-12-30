@@ -126,6 +126,16 @@
     .lay-bar .lay-pic { display: inline-grid; justify-items: center; gap: 2px; }
     .lay-bar .lay-pics button.lay-star { width: auto; height: auto; border: 0; background: none; color: var(--amber-300); font-size: 13px; padding: 0 4px; }
     .lay-bar .lay-pics button.btn.sm { width: auto; height: 45px; padding: 0 12px; border-width: 1px; }
+    /* Adding a species: what MARP has on any list, or a new one. */
+    .lay-bar .lay-add-species { min-width: 360px; }
+    .lay-bar .lay-results { display: grid; gap: 3px; max-height: 150px; overflow-y: auto; }
+    .lay-bar .lay-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: center; padding: 3px 6px; border-radius: 4px; background: var(--sunk); font-size: 12px; }
+    .lay-bar .lay-result b { color: var(--white); }
+    .lay-bar .lay-result i { color: var(--muted); grid-column: 1; }
+    .lay-bar .lay-result small { color: var(--faint); grid-column: 1; }
+    .lay-bar .lay-result .btn { grid-column: 2; grid-row: 1 / span 3; }
+    .lay-bar .lay-new { display: flex; flex-wrap: wrap; gap: 6px; }
+    .lay-bar .lay-new .inp { width: 150px; }
     /* Cropping a new picture to the tiles' shape. */
     .sp-crop { border: 1px solid var(--hairline-2); border-radius: var(--r); background: var(--rail); color: var(--text); padding: 12px; }
     .sp-crop::backdrop { background: rgba(2, 8, 20, .7); }
