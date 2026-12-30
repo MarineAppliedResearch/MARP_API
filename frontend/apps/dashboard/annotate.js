@@ -963,15 +963,36 @@
      * how to allow them, rather than nothing happening.
      */
     const WINDOW_NAMES = { video: 'video', picker: 'species picker', data: 'data screen', map: 'dive map' };
+
+    /*
+     * The four windows close together (Isaac, 2026-12-30): closing any one of them closes the
+     * rest, so ending a session is one click. This page opened them, so it can close them; it
+     * looks twice a second. A reload or a video moving to another file is not a close.
+     */
+    let workWindows = [];
+    let watching = 0;
+    function watchWindows(wins) {
+        clearInterval(watching);
+        workWindows = wins;
+        if (wins.length < 2) return;
+        watching = setInterval(() => {
+            if (!workWindows.some((w) => w.closed)) return;
+            clearInterval(watching);
+            for (const w of workWindows) if (!w.closed) w.close();
+            workWindows = [];
+        }, 500);
+    }
     function openVideo() {
         if (!state.opened) return;
         try { localStorage.setItem('marp.annotate.opened', JSON.stringify(state.opened)); } catch { /* Not kept. */ }
         const { all, home } = screens();
         const blocked = [];
+        const opened = [];
         const open = (which, url) => {
             const place = W.placeFor(which, places[which], all, home);
             const win = window.open(url, W.WINDOWS[which].name, W.features(which, place));
             if (!win) { blocked.push(WINDOW_NAMES[which]); return; }
+            opened.push(win);
             // A window already open from last time is moved there too.
             try { win.moveTo(place.left, place.top); win.resizeTo(place.width, place.height + (win.outerHeight - win.innerHeight || 0)); } catch { /* Left where it is. */ }
         };
@@ -981,6 +1002,7 @@
         open('data', `/apps/dashboard/annotate-data.html#${sessions}`);
         const show = (state.opened.showIds || []).length ? `&show=${state.opened.showIds.join(',')}` : '';
         if (state.opened.diveId) open('map', `/apps/dashboard/dive-map.html?project=${state.opened.projectId}&dive=${state.opened.diveId}&sessions=${state.opened.sessionIds.join(',')}${show}`);
+        watchWindows(opened);
         $('reopen').hidden = false;
         warn('pageError', blocked.length
             ? `Chrome blocked the ${blocked.join(', ').replace(/, ([^,]*)$/, ' and $1')} ${blocked.length === 1 ? 'window' : 'windows'}. Click the blocked-window icon at the right of the address bar, choose "Always allow pop-ups and redirects", then press Open the windows again.`
