@@ -91,7 +91,7 @@ export async function start(config, { say = console.log, keeper = null } = {}) {
   });
   home.start();
   const first = areas.manager;
-  return { server, engine, store, areas, home, usage: first?.usage, uploads: first?.uploads, copies: first?.copies, stop, port };
+  return { server, engine, store, areas, home, usage: first?.usage, uploads: first?.uploads, backups: first?.backups, stop, port };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

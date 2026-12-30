@@ -1,6 +1,6 @@
 /**
  * The admin page's File servers section (MARP#40): the servers that have joined, what each is
- * doing, and which files are kept where.
+ * doing, which files are kept where, and where they are backed up.
  *
  * Every change is answered with how everything is afterwards, and the page draws that.
  */
@@ -46,10 +46,15 @@ window.MarpFileServers = (() => {
         const response = await fetch(`/api/v2/admin/file-servers${path}`, {
             method, credentials: 'same-origin', ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
         });
-        if (!response.ok) throw new Error(await tools.readErrorMessage(response));
+        if (!response.ok) await refused(response);
         now = await response.json();
         draw();
         return now;
+    }
+    /** What MARP said when it would not, with anything more it told. */
+    async function refused(response) {
+        const { error = {} } = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(error.message || `Request failed (${response.status}).`), { code: error.code, details: error.details });
     }
     function say(where, message) { byId(where).hidden = !message; byId(where).textContent = message || ''; }
     /** Does something, and says so beside it when it could not. */
@@ -166,6 +171,152 @@ window.MarpFileServers = (() => {
         return more;
     }
 
+    /* ------------------------------------------------------------------------- backups */
+
+    const DRIVES = { disk: 'device-hdd', removable: 'usb-drive', network: 'hdd-network', 'google drive': 'google' };
+    const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+    const everyBackup = () => now.servers.filter((s) => s.state === 'used').flatMap((s) => s.backups.map((b) => ({ ...b, server: s })));
+
+    function backupState(b) {
+        if (b.restoring?.going) return ['Restoring', 'wait', `${b.restoring.done.toLocaleString()} of ${b.restoring.of.toLocaleString()} files`];
+        if (b.state === 'unavailable') return ['Not connected', 'bad', `${b.reason}. It carries on when the drive is back`];
+        if (b.state === 'full') return ['Full', 'bad', `${plural(b.waiting, 'file')} still to copy. It carries on when there is room`];
+        if (b.state === 'starting') return ['Starting', 'wait', ''];
+        if (b.damaged.length) return ['Damaged files', 'bad', `Damaged on the file server: ${b.damaged.slice(0, 5).join(', ')}`];
+        if (b.missing) return [`${b.missing.toLocaleString()} missing`, 'bad', `${plural(b.missing, 'file')} here ${b.missing === 1 ? 'is' : 'are'} not on the file server any more`];
+        if (b.failed.files) return ['Some not copied', 'bad', `${plural(b.failed.files, 'file')}. ${b.failed.reason}`];
+        if (!b.kinds.length) return ['Nothing chosen', '', 'Choose files for it below'];
+        if (b.waiting) return ['Backing up', 'wait', `${plural(b.waiting, 'file')} to go`];
+        return ['Up to date', 'good', ''];
+    }
+
+    function backupSpace(b) {
+        const google = b.kind === 'google drive';
+        const box = stat(google ? 'Free on this computer' : 'Free on the drive', DRIVES[b.kind] || 'device-hdd', google ? 'Google Drive does not say how much is left in your account. Files wait on this computer\'s disk until they are sent' : 'It stops when the drive is full, and carries on when there is room', b.totalBytes ? `${tools.formatBytes(b.freeBytes)} of ${tools.formatBytes(b.totalBytes)}` : null);
+        if (!b.totalBytes) return box;
+        const used = 100 * (1 - b.freeBytes / b.totalBytes);
+        const bar = el('div', { class: 'storage-bar', role: 'progressbar', 'aria-label': 'Drive used', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(used) }, el('span'));
+        bar.firstChild.style.width = `${used}%`;
+        box.append(bar);
+        return box;
+    }
+
+    function backupBox(b) {
+        const [label, state, why] = backupState(b);
+        const path = `/${b.server.id}/backups/${b.id}`;
+        const act = (what) => () => trying(() => send(`${path}/${what}`, 'POST'), 'fsBackupError');
+        const actions = el('div', { class: 'fs-actions' });
+        if ((b.missing || b.damaged.length) && !b.restoring?.going && ['running', 'full'].includes(b.state)) actions.append(button('Restore', 'arrow-counterclockwise', 'Put them back on the file server. A good file there is never replaced', act('restore'), 'btn-primary'));
+        if (b.server.choosesBackups) actions.append(button('Stop', 'x-lg', 'Stop backing up here. What is there stays there', () => { if (window.confirm(`Stop backing up to ${b.name}? What is there stays there.`)) act('remove')(); }));
+        const restored = b.restoring && !b.restoring.going ? stat('Restored', 'arrow-counterclockwise', b.restoring.reason || 'The last time', `${b.restoring.done.toLocaleString()}${b.restoring.failed ? ` · ${b.restoring.failed.toLocaleString()} failed` : ''}`) : null;
+        return el('div', { class: 'fs-server' },
+            el('div', { class: 'fs-head' }, icon(DRIVES[b.kind] || 'device-hdd'), el('span', { class: 'fs-name' }, b.name), badge(label, state, why), b.sameDisk ? badge('Same disk', 'wait', 'It is on the same disk as the files, so both would be lost together') : null, actions),
+            el('div', { class: 'storage-stats' },
+                stat('Folder', 'folder', now.servers.length > 1 ? `On ${b.server.name}` : 'On the file server\'s computer', b.folder),
+                backupSpace(b),
+                stat('Backed up', 'files', 'This MARP\'s files there', `${b.files.toLocaleString()} · ${tools.formatBytes(b.bytes)}`),
+                stat('Still to copy', 'hourglass-split', 'They are copied in the background', b.waiting.toLocaleString()),
+                restored));
+    }
+
+    function drawBackups(used) {
+        const all = everyBackup();
+        const can = used.filter((s) => s.choosesBackups);
+        byId('fsBackups').hidden = !can.length && !all.length;
+        const add = byId('fsBackupAdd');
+        add.hidden = !can.length;
+        add.onclick = () => picker.open(can);
+        byId('fsBackupList').replaceChildren(...all.map(backupBox));
+        const states = all.map((b) => backupState(b)[1]);
+        const badgeFor = byId('fsBackupState');
+        const [text, state] = !all.length ? ['None', 'bad'] : states.includes('bad') ? ['Needs attention', 'bad'] : states.includes('wait') ? ['Backing up', 'wait'] : states.includes('good') ? ['Up to date', 'good'] : ['Nothing chosen', ''];
+        badgeFor.textContent = text; badgeFor.dataset.state = state;
+    }
+
+    /** Choosing a folder on a file server's computer. */
+    const picker = (() => {
+        let server = null;
+        let at = null;                   // the folder being looked at, or null for the drives
+        const dialog = () => window.bootstrap.Modal.getOrCreateInstance(byId('fsPicker'));
+
+        async function ask(path = '', options = {}) {
+            const response = await fetch(`/api/v2/admin/file-servers/${server.id}/folders${path}`, { credentials: 'same-origin', ...options });
+            if (!response.ok) await refused(response);
+            return response.json();
+        }
+        const busyWhile = async (work) => {
+            byId('fsPicker').setAttribute('aria-busy', 'true');
+            for (const id of ['fsPickUse', 'fsPickNew']) byId(id).disabled = true;
+            try { return await trying(work, 'fsPickError'); } finally { byId('fsPicker').removeAttribute('aria-busy'); buttons(); }
+        };
+        const buttons = () => { for (const id of ['fsPickUse', 'fsPickNew']) byId(id).disabled = !at; };
+        const row = (picture, name, more, onclick, title) => el('button', { type: 'button', class: 'fs-folder', onclick, disabled: !onclick, title }, icon(picture), el('span', { class: 'fs-name' }, name), el('span', { class: 'fs-folder-more' }, more || ''));
+
+        function show(answer) {
+            byId('fsPickFound').hidden = true;
+            byId('fsPickMake').hidden = true;
+            const list = byId('fsPickList');
+            if (answer.drives) {
+                at = null;
+                byId('fsPickAt').textContent = `Drives on ${server.name}`;
+                byId('fsPickFree').textContent = '';
+                list.replaceChildren(...answer.drives.map((d) => row(DRIVES[d.kind] || 'device-hdd', d.name ? `${d.name} (${d.path.replace(/\\$/, '')})` : d.path.replace(/\\$/, '') || d.path,
+                    d.totalBytes ? `${tools.formatBytes(d.freeBytes)} free` : 'Not connected', d.totalBytes ? () => go(d.path) : null,
+                    d.kind === 'google drive' ? 'Google Drive says how much is free on this computer, not in your account' : '')));
+            } else {
+                at = answer;
+                byId('fsPickAt').textContent = answer.folder;
+                byId('fsPickFree').textContent = answer.freeBytes === null ? '' : `${tools.formatBytes(answer.freeBytes)} free`;
+                list.replaceChildren(row('arrow-90deg-up', answer.up ? 'Up' : 'Drives', '', () => go(answer.up)), ...answer.folders.map((f) => row('folder', f.name, '', () => go(f.folder))));
+            }
+            list.scrollTop = 0;
+            buttons();
+        }
+        const go = (folder) => busyWhile(async () => show(await ask(folder ? `?in=${encodeURIComponent(folder)}` : '')));
+
+        /** @param {string|null} [carryOn] an earlier backup to carry on with, or null to begin another. */
+        const use = (carryOn) => busyWhile(async () => {
+            try {
+                await send(`/${server.id}/backups`, 'POST', { folder: at.folder, ...(carryOn === undefined ? {} : { carryOn }) });
+                dialog().hide();
+            } catch (error) {
+                if (error.code !== 'BACKUP_FOUND') throw error;
+                const found = byId('fsPickFound');
+                found.hidden = false;
+                found.replaceChildren(el('div', { class: 'storage-label', title: 'Carry on with it when this file server was set up again, and its files can then be restored. Do not when another file server still uses it' }, icon('info-circle'), ' There is a backup here already'),
+                    ...(error.details || []).map((f) => el('div', { class: 'fs-marp' }, el('span', { class: 'fs-name' }, f.dir), el('span', { class: 'small' }, f.lastBackedUpAt ? `Last used ${new Date(f.lastBackedUpAt).toLocaleString()}` : ''), button('Carry on with it', 'check-lg', 'It becomes this file server\'s', () => use(f.dir)))),
+                    button('Start a new one', 'plus-lg', 'Beside it. What is there is not touched', () => use(null)));
+            }
+        });
+
+        function open(servers) {
+            server = servers[0];
+            say('fsPickError', '');
+            const choose = byId('fsPickServer');
+            choose.hidden = servers.length < 2;
+            choose.replaceChildren(...servers.map((s) => el('option', { value: s.id }, s.name)));
+            choose.onchange = () => { server = servers.find((s) => s.id === Number(choose.value)); go(null); };
+            byId('fsPickList').replaceChildren();
+            byId('fsPickUse').onclick = () => use();
+            byId('fsPickNew').onclick = () => { byId('fsPickMake').hidden = false; byId('fsPickName').value = ''; byId('fsPickName').focus(); };
+            byId('fsPickMake').onsubmit = (event) => { event.preventDefault(); const name = byId('fsPickName').value.trim(); busyWhile(async () => show(await ask('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ in: at.folder, name }) }))); };
+            dialog().show();
+            go(null);
+        }
+        return { open };
+    })();
+
+    /** One tick for each place the servers of a group back up to. */
+    function backupTicks(g) {
+        const keepers = g.members.filter((m) => m.task !== 'leave').map((m) => m.id);
+        const ticks = everyBackup().filter((b) => keepers.includes(b.server.id)).map((b) => {
+            const id = `fsBackup-${b.server.id}-${b.id}-${g.name}`;
+            const input = el('input', { class: 'form-check-input', type: 'checkbox', id, checked: b.groups.includes(g.name), onchange: () => trying(() => send(`/${b.server.id}/backups/${b.id}`, 'PUT', { groups: input.checked ? [...b.groups, g.name] : b.groups.filter((n) => n !== g.name) }), 'fsGroupError') });
+            return el('div', { class: 'form-check mb-0 text-nowrap', title: input.checked ? 'Untick to stop. What is there stays there' : g.limited ? 'These can be made again, so they need no backup' : 'Not backed up here' }, input, el('label', { class: 'form-check-label', for: id }, b.name));
+        });
+        return ticks.length ? ticks : [el('span', { class: 'storage-label', title: g.limited ? 'These can be made again, so they need no backup' : 'Add a place for backups above' }, 'Nowhere')];
+    }
+
     /* ------------------------------------------------------------ where files are kept */
 
     const MODES = { spread: ['Spread', 'Each file is on one of them, so there is more room'], mirror: ['Mirror', 'Each file is on all of them, so they share the work and one can be away'] };
@@ -173,7 +324,7 @@ window.MarpFileServers = (() => {
 
     function drawGroups(used) {
         byId('fileServerGroups').hidden = !used.length;
-        byId('fsGroupHead').replaceChildren(el('th', {}, 'Files'), ...used.map((s) => el('th', {}, s.name)), el('th', {}, 'Kept as'), el('th'));
+        byId('fsGroupHead').replaceChildren(el('th', {}, 'Files'), ...used.map((s) => el('th', {}, s.name)), el('th', {}, 'Kept as'), el('th', { title: 'Copies on other drives' }, 'Backed up to'), el('th'));
         byId('fsGroupRows').replaceChildren(...now.groups.map((g) => {
             const saved = { mode: g.mode, servers: g.members.filter((m) => m.task !== 'leave').map((m) => m.id) };
             const draft = drafts[g.name] || saved;
@@ -188,7 +339,7 @@ window.MarpFileServers = (() => {
             const mode = el('select', { class: 'form-select form-select-sm', style: 'min-width: 7rem', 'aria-label': `How ${g.label} are kept`, title: one ? 'Choose two servers or more' : MODES[draft.mode][1], disabled: one && !changed, onchange: (event) => edit({ mode: event.target.value }) },
                 ...Object.entries(MODES).map(([value, [text, why]]) => el('option', { value, title: why, selected: value === draft.mode }, text)));
             const save = () => trying(async () => { await send(`/groups/${g.name}`, 'PUT', draft); delete drafts[g.name]; draw(); }, 'fsGroupError');
-            return el('tr', {}, el('td', { title: g.limited ? 'These have a size limit, set below. Spread, it is for all the servers together; mirrored, for each' : 'Kept for good' }, g.label, g.older ? el('span', { class: 'small ms-2', title: `${g.older.done.toLocaleString()} of ${g.older.of.toLocaleString()} files from before there was a file server. They can be used all the while` }, `sending ${Math.floor(100 * g.older.done / g.older.of)}%`) : null), ...boxes, el('td', {}, mode),
+            return el('tr', {}, el('td', { title: g.limited ? 'These have a size limit, set below. Spread, it is for all the servers together; mirrored, for each' : 'Kept for good' }, g.label, g.older ? el('span', { class: 'small ms-2', title: `${g.older.done.toLocaleString()} of ${g.older.of.toLocaleString()} files from before there was a file server. They can be used all the while` }, `sending ${Math.floor(100 * g.older.done / g.older.of)}%`) : null), ...boxes, el('td', {}, mode), el('td', {}, ...backupTicks(g)),
                 el('td', { class: 'text-end text-nowrap' }, changed ? button('Save', 'check-lg', draft.servers.length ? 'Files move in the background, and can be used all the while' : 'Choose at least one', save, 'btn-primary') : null, changed ? el('button', { type: 'button', class: 'btn btn-outline-secondary btn-sm ms-1', title: 'Undo', 'aria-label': 'Undo', onclick: () => { delete drafts[g.name]; draw(); } }, icon('arrow-counterclockwise')) : null));
         }));
     }
@@ -205,6 +356,7 @@ window.MarpFileServers = (() => {
         all.title = used.length ? '' : 'MARP keeps files on its own disk';
         const order = { waiting: 0, used: 1, standby: 2, removed: 3 };
         byId('fsServers').replaceChildren(...[...now.servers].sort((a, b) => order[a.state] - order[b.state] || a.id - b.id).map(serverBox));
+        drawBackups(used);
         drawGroups(used);
     }
 

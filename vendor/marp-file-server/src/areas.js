@@ -2,7 +2,7 @@
  * The MARPs this file server works for, each with an area of its own.
  *
  * An area is everything that belongs to one MARP: its key, its kinds and limits, its files, its
- * unfinished uploads and its second copies. Nothing is shared between two of them but the disk,
+ * unfinished uploads and its backups. Nothing is shared between two of them but the disk,
  * so neither can see, change or count what the other keeps.
  *
  * The first may be named in `.env`, as it always could. Others are added while it runs. **The
@@ -17,7 +17,7 @@ import { statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { api, refuse } from './api.js';
 import { askMarp, createAuth } from './auth.js';
-import { Copies } from './copies.js';
+import { Backups, Locations } from './backups.js';
 import { Files } from './files.js';
 import { Kinds, writeWhole } from './kinds.js';
 import { Removals } from './removals.js';
@@ -49,6 +49,7 @@ export class Areas {
     this.records = existsSync(this.path) ? JSON.parse(readFileSync(this.path, 'utf8')) : [];
     this.open = new Map();
     this.localKey = this.#localKey();
+    this.locations = new Locations({ configDir, dataDir: config.dataDir, minFreeBytes: config.minFreeBytes, drives: config.drives });
     this.changed = () => {};
   }
 
@@ -87,22 +88,22 @@ export class Areas {
     const store = own ? this.store : this.store.forArea(record.id);
     const kinds = new Kinds(configDir);
     const removals = new Removals(join(configDir, 'removals.jsonl'));
-    const usage = new Usage({ store, kinds, removals, viewsFile: join(configDir, 'views.jsonl'), viewGapMs: config.viewGapMs, say });
-    const copies = new Copies({
-      dir: config.copyDir ? (own ? config.copyDir : join(config.copyDir, '_marps', record.id)) : null, root: config.copyDir ?? null,
-      dataDir: config.dataDir, configDir, serverId: own ? parts.id : `${parts.id} ${record.id}`, store, kinds, retryMs: config.copyRetryMs, say,
+    const usage = new Usage({ store, kinds, removals, gone: (kind, paths) => backups.rotated(kind, paths), viewsFile: join(configDir, 'views.jsonl'), viewGapMs: config.viewGapMs, say });
+    const backups = new Backups({
+      locations: this.locations, configDir, owner: { server: parts.id, area: record.id }, marp: () => ({ name: record.name ?? null, address: record.url }),
+      store, kinds, usage, files: () => files, retryMs: config.backupRetryMs, saveMs: config.backupSaveMs, say,
     });
-    const files = new Files({ store, usage, copies });
+    const files = new Files({ store, usage, backups });
     const uploads = new Uploads({
       dir: join(dataDir, 'uploads'), files, minFreeBytes: config.minFreeBytes, say,
       freeBytes: async () => { const s = await statfs(config.dataDir); return s.bavail * s.bsize; },
     });
-    const area = { record, kinds, usage, copies, files, uploads, home: { state: 'not phoned yet', at: null } };
+    const area = { record, kinds, usage, backups, files, uploads, home: { state: 'not phoned yet', at: null } };
     area.whoIs = createAuth({ key: record.key, ask: askMarp(() => ({ marpUrl: record.url, certificate: record.certificate, allowUntrustedCert: own && config.allowUntrustedCert })) });
-    area.routes = api({ ...parts, store, kinds, usage, files, uploads, removals, copies, areas: this, area, say, dataDir: config.dataDir, minFreeBytes: config.minFreeBytes });
+    area.routes = api({ ...parts, store, kinds, usage, files, uploads, removals, backups, locations: this.locations, areas: this, area, say, dataDir: config.dataDir, minFreeBytes: config.minFreeBytes });
     await usage.load();
     uploads.load();
-    copies.start();
+    backups.start();
     this.open.set(record.id, area);
     return area;
   }
@@ -132,7 +133,7 @@ export class Areas {
 
   get(id) { return this.open.get(id) || null; }
 
-  /** The MARP that manages this server: the first it ever worked for. */
+  /** The MARP that manages this server: the first it ever worked for, unless it was handed over. */
   get manager() { return this.records[0] ? this.open.get(this.records[0].id) : null; }
 
   /** What may be said of a MARP. Never its key or credential. */
@@ -175,11 +176,27 @@ export class Areas {
     return this.describe(area);
   }
 
+  /** Has another MARP manage this server instead. */
+  handOver(id) {
+    const at = this.records.findIndex((r) => r.id === id);
+    if (at < 0) throw refuse(404, 'NOT_FOUND', 'This file server does not work for such a MARP.');
+    this.records.unshift(...this.records.splice(at, 1));
+    this.save();
+    return this.describe(this.get(id));
+  }
+
+  /** Stops backing up to a location, for every MARP. */
+  async forgetLocation(id) {
+    for (const area of this.open.values()) await area.backups.drop(id);
+    this.locations.remove(id);
+  }
+
   /** Stops working for a MARP. Not while it has files here: those are somebody's. */
   async remove(id) {
     const area = this.get(id);
     if (!area) throw refuse(404, 'NOT_FOUND', 'This file server does not work for such a MARP.');
     if (area === this.manager) throw refuse(409, 'MANAGES', 'That MARP manages this file server, so it cannot be taken off it.');
+    if (id === FIRST && this.config.marpUrl) throw refuse(409, 'SET_IN_ENV', 'That MARP is MARP_URL in the file server\'s .env. Take it out of there.');
     if (this.describe(area).files) throw refuse(409, 'HOLDS_FILES', 'That MARP has files here. They have to go first.');
     this.records = this.records.filter((r) => r.id !== id);
     this.open.delete(id);
@@ -190,7 +207,7 @@ export class Areas {
   async #close(area) {
     await area.uploads.close();
     await area.usage.close();
-    await area.copies.stop();
+    await area.backups.stop();
     await area.usage.saveViews();
   }
 

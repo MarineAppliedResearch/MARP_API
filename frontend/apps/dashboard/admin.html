@@ -63,7 +63,7 @@
     .storage-bar { height: 8px; margin-top: .6rem; border-radius: 4px; background: var(--navy-800); overflow: hidden; }
     .storage-bar span { display: block; height: 100%; width: 0; background: var(--accent); }
     #fileServerCard .form-check-input:checked, #fileServerGroups .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
-    #fileServerCard .btn-primary, #fileServerGroups .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--navy-800); }
+    #fileServerCard .btn-primary, #fsBackups .btn-primary, #fileServerGroups .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--navy-800); }
     .fs-how { padding: .75rem 1rem; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--navy-800); }
     .fs-how code { color: var(--mint-300); overflow-wrap: anywhere; }
     .fs-server { padding: 1rem; border: 1px solid var(--border); border-radius: 8px; }
@@ -77,6 +77,17 @@
     .fs-marp { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .4rem 0; }
     .fs-groups th, .fs-groups td { background: transparent; color: var(--text); border-color: var(--border); }
     .fs-groups th { color: var(--muted); font-size: .8rem; font-weight: 500; }
+    .fs-folders { height: 18rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--navy-800); }
+    .fs-folder { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .55rem .9rem; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); text-align: left; }
+    .fs-folder:hover:not(:disabled), .fs-folder:focus-visible { background: var(--navy-700, rgba(255,255,255,.06)); }
+    .fs-folder:disabled { opacity: .5; }
+    .fs-folder .bi { color: var(--accent); }
+    .fs-folder-more { margin-left: auto; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+    #fsPicker[aria-busy] .fs-folders { opacity: .6; }
+    #fsPicker .modal-content { background: var(--navy-850); color: var(--text); border-color: var(--border); }
+    #fsPicker .modal-header, #fsPicker .modal-footer { border-color: var(--border); }
+    #fsPickMake[hidden] { display: none !important; }
+    #fsPicker .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--navy-800); }
     .storage-badge[data-state="wait"] { color: var(--amber-300); border-color: var(--amber-300); }
   </style>
 </head>
@@ -222,6 +233,16 @@
       <div id="fsServers"></div>
     </div>
 
+    <div class="card p-3 mt-3" id="fsBackups" hidden>
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="card-title mb-0"><i class="bi bi-shield-check"></i> Backups
+          <span class="badge ms-2 storage-badge" id="fsBackupState">—</span></div>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fsBackupAdd" title="Choose a drive or folder on the file server's computer. MARP's database is not part of these backups"><i class="bi bi-plus-lg"></i> Add a place</button>
+      </div>
+      <p class="text-danger small" id="fsBackupError" role="alert" hidden></p>
+      <div id="fsBackupList"></div>
+    </div>
+
     <div class="card p-3 mt-3" id="fileServerGroups" hidden>
       <div class="card-title mb-3"><i class="bi bi-diagram-3"></i> Where files are kept</div>
       <p class="text-danger small" id="fsGroupError" role="alert" hidden></p>
@@ -258,7 +279,7 @@
       <p class="text-danger small" id="positionalStorageError" role="alert" hidden></p>
       <div class="storage-stats" aria-live="polite">
         <div title="The folder on this server"><div class="storage-label"><i class="bi bi-folder"></i> Kept at</div><div class="storage-value" id="positionalStoragePath">—</div></div>
-        <div title="A second copy of every upload. Set with POSITIONAL_BACKUP_DIR in MARP&#39;s .env file"><div class="storage-label"><i class="bi bi-shield-check"></i> Backup</div><div class="storage-value" id="positionalBackupPath">—</div></div>
+        <div title="Where a second copy of each goes. Chosen under Backups, above"><div class="storage-label"><i class="bi bi-shield-check"></i> Backup</div><div class="storage-value" id="positionalBackupPath">—</div></div>
       </div>
     </div>
 
@@ -352,6 +373,34 @@
 
     <div class="footer text-center pt-4 pb-2">MARP admin · user management</div>
   </main>
+
+  <!-- Choosing where backups go -->
+  <div class="modal fade" id="fsPicker" tabindex="-1" aria-hidden="true" aria-labelledby="fsPickTitle">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="fsPickTitle"><i class="bi bi-shield-check"></i> Back up to</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <select class="form-select form-select-sm mb-3" id="fsPickServer" aria-label="File server" hidden></select>
+          <div class="d-flex justify-content-between gap-3 mb-2"><span class="fs-name" id="fsPickAt"></span><span class="storage-label text-nowrap" id="fsPickFree"></span></div>
+          <p class="text-danger small" id="fsPickError" role="alert" hidden></p>
+          <div class="fs-folders" id="fsPickList"></div>
+          <form class="d-flex gap-2 mt-3" id="fsPickMake" hidden>
+            <input class="form-control form-control-sm" id="fsPickName" maxlength="100" placeholder="New folder" aria-label="Name of the new folder" required>
+            <button class="btn btn-outline-secondary btn-sm" type="submit">Make</button>
+          </form>
+          <div class="fs-how mt-3 mb-0" id="fsPickFound" hidden></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary me-auto" id="fsPickNew" disabled><i class="bi bi-folder-plus"></i> New folder</button>
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-primary" id="fsPickUse" title="A folder called MARP backup is made in it" disabled>Use this folder</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Add/Edit user modal -->
   <div class="modal fade" id="userModal" tabindex="-1" aria-hidden="true">
