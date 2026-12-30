@@ -118,7 +118,7 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
         method: 'post',
         path: '/api/v2/gpu/worker-releases/published',
         summary: 'Offer a worker version to every worker',
-        description: 'Approves a version MARP hosts for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.',
+        description: 'Approves a version MARP hosts for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version again asks those that do not have it once more. A worker from before 0.1.40 cannot update itself and is not asked. Requires `admin`.',
         tags: [TAG],
         requestBody: {
             required: false,
@@ -128,7 +128,7 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
             } } },
         },
         responses: {
-            200: { description: '`{version, releases}`, one release per runtime.' },
+            200: { description: '`{version, releases, asked}`: one release per runtime, and how many workers were asked.' },
             404: { description: 'MARP does not have that version.' },
         },
         handler: [requirePermission('admin'), asyncHandler(async (req, res) => {

@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const db = require('../model');
 const { WORKER_LOG } = require('../config/gpu-orchestration');
+const { isBefore, updatesItself } = require('../config/worker-releases');
 
 const WORKER_APP_NAME = 'MARP Inference Workers';
 const WORKER_PERMISSIONS = ['workers:enrol', 'jobs:execute', 'jobs:write'];
@@ -173,6 +174,34 @@ class WorkerProvisioningRepository {
             }
             return rows;
         });
+    }
+
+    /**
+     * Asks every worker behind a version, and able to update itself, to take it now (#424).
+     *
+     * Being offered it is enough for one that has not tried it. This is for one that tried and
+     * failed, which leaves it alone until it is asked by name. Those that cannot are not asked:
+     * a worker from before 0.1.40 would stop its jobs, and fail.
+     *
+     * @param {string} version - The version.
+     * @param {Array<Object>} releases - Its releases, one per runtime.
+     * @returns {Promise<number>} How many were asked.
+     */
+    async askWorkersToTake(version, releases) {
+        const workers = await db.gpu_workers.findAll({
+            where: { state: { [db.Sequelize.Op.ne]: 'retired' } },
+            attributes: ['id', 'worker_version', 'platform', 'architecture', 'compute_runtime'],
+        });
+        let asked = 0;
+        for (const worker of workers) {
+            if (!updatesItself(worker) || !isBefore(worker.worker_version, version)) continue;
+            const release = releases.find((one) => one.platform === worker.platform
+                && one.architecture === worker.architecture && one.compute_runtime === worker.compute_runtime);
+            if (!release) continue;
+            await worker.update({ desired_release_id: release.id, update_state: 'update_requested', update_message: null });
+            asked += 1;
+        }
+        return asked;
     }
 
     /**

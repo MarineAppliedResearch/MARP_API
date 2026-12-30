@@ -74,7 +74,44 @@ test('a new version is offered to every worker with one press', async (t) => {
   notice.querySelector('[data-approve-release]').click();
   await settle();
   assert.deepEqual(approved, ['0.1.40']);
-  assert.match(notice.textContent, /Updating to 0\.1\.40: 1 of 2 workers done/);
+  assert.match(notice.textContent, /0\.1\.40: 1 of 2 workers updated/);
+});
+
+test('after the press, it says who is left and why, and can be pressed again', async (t) => {
+  const approved = [];
+  let pool = [worker(1, { name: 'VP2', worker_version: '0.1.41', updates_itself: true }), worker(2, { name: '<i>ABYSS</i>', worker_version: '0.1.36', updates_itself: false })];
+  const screen = await drawScreen('workers.html', {
+    listWorkers: async () => pool, listJobs: jobs, whoAmI: async () => ({ user: { permissions: ['admin'] } }),
+    newestWorkerRelease: async () => ({ version: '0.1.41', approved: true }),
+    approveWorkerRelease: async (version) => { approved.push(version); return { version, releases: [], asked: 1 }; },
+  });
+  t.after(screen.close);
+  await settle();
+  screen.window.confirm = () => true;
+  const notice = screen.document.querySelector('[data-worker-release]');
+
+  // One that cannot update itself: said, and no button that would do nothing.
+  assert.equal(notice.textContent, '0.1.41: 1 of 2 workers updated · <i>ABYSS</i>: run the installer');
+  assert.match(notice.title, /<i>ABYSS<\/i>: has 0\.1\.36/);
+  assert.equal(notice.querySelector('button'), null);
+
+  // One that tried and failed can be asked again.
+  pool = [pool[0], worker(3, { name: 'REEF', worker_version: '0.1.40', updates_itself: true, update_state: 'failed', update_message: 'disk full' })];
+  const again = await drawScreen('workers.html', {
+    listWorkers: async () => pool, listJobs: jobs, whoAmI: async () => ({ user: { permissions: ['admin'] } }),
+    newestWorkerRelease: async () => ({ version: '0.1.41', approved: true }),
+    approveWorkerRelease: async (version) => { approved.push(version); return { version, releases: [], asked: 1 }; },
+  });
+  t.after(again.close);
+  await settle();
+  again.window.confirm = () => true;
+  const line = again.document.querySelector('[data-worker-release]');
+  assert.equal(line.textContent, '0.1.41: 1 of 2 workers updated · REEF: failedUpdate again');
+  assert.match(line.title, /REEF: has 0\.1\.40, disk full/);
+  line.querySelector('[data-approve-release]').click();
+  await settle();
+  assert.deepEqual(approved, ['0.1.41']);
+  assert.equal(line.querySelector('[data-approve-release]').disabled, false);
 });
 
 test('somebody who may not approve one, and a pool that has it, see nothing', async (t) => {

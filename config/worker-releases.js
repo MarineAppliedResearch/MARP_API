@@ -48,6 +48,37 @@ const SOURCES = [
         .filter(Boolean),
 ];
 
+/** The first worker that can take a version MARP offers. One before it needs the installer run once. */
+const UPDATES_ITSELF_FROM = '0.1.40';
+
+const numbers = (version) => (String(version || '').split('+')[0].match(/\d+/g) || []).map(Number);
+
+/**
+ * Whether one worker version comes before another, by its numbers: 0.1.9 is before 0.1.10.
+ *
+ * @param {string|null} version
+ * @param {string} other
+ * @returns {boolean} False when `version` has no numbers in it.
+ */
+function isBefore(version, other) {
+    const [a, b] = [numbers(version), numbers(other)];
+    if (!a.length) return false;
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+        if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+    }
+    return false;
+}
+
+/**
+ * Whether a worker can update itself. Only the Windows one does so far.
+ *
+ * @param {Object} worker - Its `worker_version` and `platform`.
+ * @returns {boolean}
+ */
+function updatesItself({ worker_version: version, platform }) {
+    return numbers(version).length > 0 && !isBefore(version, UPDATES_ITSELF_FROM) && platform !== 'linux';
+}
+
 /**
  * Whether a download URL is one MARP will let a worker fetch from.
  *
@@ -70,6 +101,8 @@ function sourceRefusal() {
 }
 
 module.exports = {
+    isBefore,
+    updatesItself,
     GITHUB_SOURCE,
     SOURCES,
     isAllowedSource,
