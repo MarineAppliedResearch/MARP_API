@@ -1254,6 +1254,35 @@
   }
 
   /**
+   * `GET /api/v2/gpu/worker-logs` -- what the workers say about themselves (#424).
+   *
+   * @param {Object} query - `{worker_id, problems, before, limit}`, all optional.
+   * @returns {Promise<Object>} `{lines, next_before}`, newest first.
+   */
+  function listWorkerLogs(query) {
+    return request('/gpu/worker-logs', { query });
+  }
+
+  /**
+   * `GET /api/v2/gpu/worker-releases/published` -- the newest worker version on GitHub (#424).
+   *
+   * @returns {Promise<Object>} `{version, approved}`; `version` is null when there is none.
+   */
+  function newestWorkerRelease() {
+    return request('/gpu/worker-releases/published');
+  }
+
+  /**
+   * `POST /api/v2/gpu/worker-releases/published` -- offer a version to every worker (#424).
+   *
+   * @param {string} version - The version.
+   * @returns {Promise<Object>} `{version, releases}`.
+   */
+  function approveWorkerRelease(version) {
+    return request('/gpu/worker-releases/published', { method: 'POST', body: { version } });
+  }
+
+  /**
    * `POST /api/v2/gpu/workers/:id/control` -- pause now, drain, resume or retire (#319).
    *
    * @param {number} id - The worker.
@@ -2214,6 +2243,9 @@
     setNeverTogether,
     uploadModel,
     clearWorkerDatasetCache,
+    listWorkerLogs,
+    newestWorkerRelease,
+    approveWorkerRelease,
     ApiError,
     /* Exposed for the checks, not for the screens. A screen reading these is a
        screen that has learned something the real API will not tell it. */

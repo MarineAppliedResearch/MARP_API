@@ -9925,7 +9925,8 @@ function workerRows(view) {
     + datasetCacheSection(worker)
     /* Filled when the row is opened rather than with the table: a series per machine for
        thirteen machines, most of which nobody expands, is a read for nothing. */
-    + '</div><div class="worker-readings" data-worker-readings>'
+    + `</div><div class="sect worker-log" data-worker-log="${worker.worker_id}"><h3>Log</h3></div>`
+    + '<div class="worker-readings" data-worker-readings>'
     + '<p class="hint">Reading this machine…</p></div>'
     + '</div></td></tr>';
 
@@ -9988,6 +9989,134 @@ function wireWorkerReadings(head) {
      delegated listener, so a click handler here would read `aria-expanded` before it had
      been flipped. */
   new MutationObserver(draw).observe(head, { attributes: true, attributeFilter: ['aria-expanded'] });
+}
+
+/** What a line's level is called, and the state whose colour it takes. */
+const LOG_LEVELS = {
+  info: ['idle', ''], warning: ['queued', 'Warning'], error: ['failed', 'Error'], critical: ['failed', 'Stopped'],
+};
+
+/**
+ * Lines of a worker's log, as list items (#424).
+ *
+ * @param {Object[]} lines - From `GET /gpu/worker-logs`.
+ * @returns {string} HTML. What a worker said is text, never markup.
+ */
+function workerLogLines(lines) {
+  return lines.map((line) => {
+    const [state, word] = LOG_LEVELS[line.level] || LOG_LEVELS.info;
+    return `<li data-level="${escapeHtml(line.level)}"><time datetime="${escapeHtml(line.at)}" title="${escapeHtml(new Date(line.at).toLocaleString())}">`
+      + `${sinceText(line.at)}</time>${word ? `<span class="st" data-state="${state}">${word}</span>` : ''}`
+      + `<span class="said">${escapeHtml(line.message)}</span></li>`;
+  }).join('');
+}
+
+/**
+ * Fills a worker's log when its row is opened (#424).
+ *
+ * Read again on each opening: somebody opens it because something is happening now. Every
+ * line is asked for a hundred at a time, and Show earlier asks for the hundred before.
+ *
+ * @param {Element} head - The worker's head row.
+ * @returns {void}
+ */
+function wireWorkerLog(head) {
+  const detail = head.nextElementSibling;
+  const into = detail && $('[data-worker-log]', detail);
+  if (!into || !window.MarpApi) return;
+
+  let problems = false;
+
+  const read = async (before) => {
+    const answer = await window.MarpApi.listWorkerLogs({
+      worker_id: into.dataset.workerLog, limit: 100, ...(problems ? { problems: true } : {}), ...(before ? { before } : {}),
+    });
+    const list = $('ul', into);
+    if (before) list.insertAdjacentHTML('beforeend', workerLogLines(answer.lines));
+    else list.innerHTML = workerLogLines(answer.lines);
+    $('[data-log-empty]', into).hidden = Boolean(list.children.length);
+    $('[data-log-empty]', into).textContent = problems ? 'No problems logged.' : 'This worker has sent no log. Workers send one from version 0.1.40.';
+    const more = $('[data-log-more]', into);
+    more.hidden = answer.next_before === null;
+    more.dataset.before = answer.next_before ?? '';
+  };
+
+  const say = (error) => {
+    $('[data-log-empty]', into).hidden = false;
+    $('[data-log-empty]', into).textContent = `Could not read the log (${error.status || 'no answer'}).`;
+  };
+
+  const draw = () => {
+    if (head.getAttribute('aria-expanded') !== 'true') return;
+    into.innerHTML = '<div class="log-head"><h3>Log</h3>'
+      + `<label><input type="checkbox" data-log-problems${problems ? ' checked' : ''}> Problems only</label></div>`
+      + '<p class="hint" data-log-empty>Reading the log…</p><ul class="log-lines"></ul>'
+      + '<button class="btn sm" type="button" data-log-more hidden>Show earlier</button>';
+    $('[data-log-problems]', into).addEventListener('change', (event) => {
+      problems = event.target.checked;
+      read().catch(say);
+    });
+    $('[data-log-more]', into).addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try { await read(Number(button.dataset.before)); } catch (error) { say(error); } finally { button.disabled = false; }
+    });
+    read().catch(say);
+  };
+
+  new MutationObserver(draw).observe(head, { attributes: true, attributeFilter: ['aria-expanded'] });
+}
+
+/**
+ * A published worker version, and the button that offers it to every worker (#424).
+ *
+ * Shown to somebody who may approve one, and only while there is something to say: a version
+ * nobody has approved, or one that some workers have still to take. Workers update
+ * themselves; what is decided here is which version they may have.
+ *
+ * @returns {Promise<void>}
+ */
+async function renderWorkerRelease() {
+  const into = $('[data-worker-release]');
+  if (!into || !window.MarpApi) return;
+
+  let newest;
+  try {
+    const me = await window.MarpApi.whoAmI();
+    if (!((me && me.user && me.user.permissions) || []).includes('admin')) return;
+    newest = await window.MarpApi.newestWorkerRelease();
+  } catch {
+    // Not somebody who may, or GitHub is not answering: neither is worth a message here.
+    return;
+  }
+  if (!newest.version) return;
+  const version = escapeHtml(newest.version);
+
+  const taken = () => {
+    const pool = (workersPool || []).filter((worker) => worker.activity !== 'retired' && worker.activity !== 'offline');
+    const have = pool.filter((worker) => worker.worker_version === newest.version).length;
+    into.hidden = have === pool.length;
+    into.innerHTML = `<p>Workers are offered version <b>${version}</b> and take it when their jobs are done. `
+      + `${have} of ${countOf(pool.length, 'reachable worker')} ${have === 1 ? 'has' : 'have'} it.</p>`;
+  };
+  if (newest.approved) { taken(); return; }
+
+  into.hidden = false;
+  into.innerHTML = `<p>Worker version <b>${version}</b> is published and not yet offered to the workers.</p>`
+    + `<button class="btn sm primary" type="button" data-approve-release>Update every worker to ${version}</button>`;
+  $('[data-approve-release]', into).addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    if (!window.confirm(`Update every worker to version ${newest.version}?\n\nEach one prepares it while it works, and starts it when its jobs are done. `
+      + 'A worker it does not start on goes back to the version it has.')) return;
+    button.disabled = true;
+    try {
+      await window.MarpApi.approveWorkerRelease(newest.version);
+      taken();
+    } catch (error) {
+      button.disabled = false;
+      window.alert(`Could not offer the update: ${error.message || error}`);
+    }
+  });
 }
 
 /** Narrows, sorts and pages the pool, then draws it. */
@@ -10194,7 +10323,10 @@ function applyWorkersQuery() {
     if (head.nextElementSibling) head.nextElementSibling.dataset.gone = 'yes';
   }
 
-  for (const head of $$(':scope > tr[data-worker]', body)) wireWorkerReadings(head);
+  for (const head of $$(':scope > tr[data-worker]', body)) {
+    wireWorkerReadings(head);
+    wireWorkerLog(head);
+  }
 
   renderWorkersFold(gone.length);
 
@@ -10355,6 +10487,7 @@ async function renderWorkersTable() {
     renderWorkersSummary(pool, jobs.jobs);
     applyWorkersQuery();
     fillPoolPower(pool);
+    renderWorkerRelease();
 
     /* **A pool screen that does not move is the one that misleads most**: a worker going
        offline looks exactly like a worker that was offline when the tab was opened. The

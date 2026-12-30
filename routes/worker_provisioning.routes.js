@@ -103,6 +103,94 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
 
     registerOpenApiRoute(app, {
         method: 'get',
+        path: '/api/v2/gpu/worker-releases/published',
+        summary: 'See the newest published worker version',
+        description: 'Asks GitHub which worker version was published last and says whether workers are being offered it. `version` is null when none has been published. Requires `admin`.',
+        tags: [TAG],
+        responses: { 200: { description: '`{version, approved}`.' }, 502: { description: 'GitHub did not answer.' } },
+        handler: [requirePermission('admin'), asyncHandler(async (_req, res) => {
+            res.json(await controller.newestPublished());
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'post',
+        path: '/api/v2/gpu/worker-releases/published',
+        summary: 'Offer a published worker version to every worker',
+        description: 'Reads the version\'s own `release.json` from its GitHub release and approves it for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.',
+        tags: [TAG],
+        requestBody: {
+            required: false,
+            content: { 'application/json': { schema: {
+                type: 'object',
+                properties: { version: { type: 'string', maxLength: 64, description: 'The newest published when left out.' } },
+            } } },
+        },
+        responses: {
+            200: { description: '`{version, releases}`, one release per runtime.' },
+            404: { description: 'That version has not been published.' },
+            502: { description: 'GitHub did not answer, or the release does not describe itself.' },
+        },
+        handler: [requirePermission('admin'), asyncHandler(async (req, res) => {
+            res.json(await controller.approvePublished(req.body || {}, userId(req)));
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'post',
+        path: '/api/v2/gpu/workers/:id/logs',
+        summary: 'Send lines of a worker\'s log',
+        description: 'Records what a worker says about itself. A line is keyed on the run and its number in it, so a batch sent twice is recorded once. Kept for a limited time and number per worker. Requires `jobs:execute` and the credential bound to this worker.',
+        tags: [TAG],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'integer' } }],
+        requestBody: {
+            required: true,
+            content: { 'application/json': { schema: {
+                type: 'object',
+                required: ['lines'],
+                properties: {
+                    worker_version: { type: 'string', maxLength: 64 },
+                    lines: { type: 'array', maxItems: 200, items: {
+                        type: 'object',
+                        required: ['run', 'seq', 'at', 'level', 'message'],
+                        properties: {
+                            run: { type: 'string', maxLength: 40, description: 'One start of the worker.' },
+                            seq: { type: 'integer', minimum: 0 },
+                            at: { type: 'string', format: 'date-time' },
+                            level: { type: 'string', enum: ['info', 'warning', 'error', 'critical'] },
+                            message: { type: 'string' },
+                        },
+                    } },
+                },
+            } } },
+        },
+        responses: { 200: { description: '`{stored}`, how many lines were new.' } },
+        handler: [requirePermission('jobs:execute'), asyncHandler(async (req, res) => {
+            await controller.authorizeWorker(req.params.id, req.principal);
+            res.json(await controller.recordLogs(req.params.id, req.body || {}));
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'get',
+        path: '/api/v2/gpu/worker-logs',
+        summary: 'Read workers\' logs',
+        description: 'What the workers have said about themselves, newest first, for one worker or all of them. Pass the answer\'s `next_before` as `before` for the lines before these.',
+        tags: [TAG],
+        parameters: [
+            { in: 'query', name: 'worker_id', required: false, schema: { type: 'integer' }, description: 'One worker; all of them when left out.' },
+            { in: 'query', name: 'problems', required: false, schema: { type: 'boolean' }, description: 'Only warnings and errors.' },
+            { in: 'query', name: 'before', required: false, schema: { type: 'integer' }, description: 'Only lines recorded before this one.' },
+            { in: 'query', name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 500, default: 100 } },
+        ],
+        responses: { 200: { description: '`{lines, next_before}`.' } },
+        handler: [requirePermission('jobs:read'), asyncHandler(async (req, res) => {
+            res.json(await controller.readLogs(req.query));
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'get',
         path: '/api/v2/gpu/workers/:id/update',
         summary: 'Inspect one worker update state',
         description: 'Returns the installed release, durable state, last message, and selected target. Requires `admin`.',

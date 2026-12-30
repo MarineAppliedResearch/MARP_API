@@ -64,6 +64,22 @@ const SOURCES = [
 ];
 
 /**
+ * Where a published version describes itself (#424).
+ *
+ * The worker's release job on GitHub puts a `release.json` beside the package, naming the
+ * version, the file, its size and SHA-256, and the runtimes it serves. Approving a version is
+ * therefore a matter of saying which one, with nothing to copy by hand.
+ *
+ * @param {string|null} version - A version, or null for the newest one published.
+ * @returns {string} The address of its `release.json`.
+ */
+function manifestUrl(version) {
+    return version
+        ? `${GITHUB_SOURCE}v${encodeURIComponent(version)}/release.json`
+        : 'https://github.com/MarineAppliedResearch/marp-inference-worker/releases/latest/download/release.json';
+}
+
+/**
  * Whether a download URL is one MARP will let a worker fetch from.
  *
  * @param {string} downloadUrl - The absolute URL from the release row.
@@ -90,5 +106,6 @@ module.exports = {
     SOURCES,
     STORAGE_DIR,
     isAllowedSource,
+    manifestUrl,
     sourceRefusal,
 };
