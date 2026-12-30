@@ -67,13 +67,13 @@ module.exports = function registerFileServerRoutes(app) {
         ...one, requestBody: body({ name: string('What to call it.'), address: string('Address and port.', { nullable: true }), publicUrl: string('Address and port.', { nullable: true }), phoneHome: { type: 'boolean', description: 'It reports to this MARP every few seconds.' } }),
     }, ({ id }, wanted, user) => joining.change(id, wanted, user));
     admin('post', '/:id/use', 'Start using a file server that has joined', 'MARP first checks that it can reach it. It then takes new files of every group that is spread.', one, ({ id }, _, user) => joining.use(id, user));
-    admin('post', '/:id/empty', 'Hand a file server\'s files to the others', 'In the background. Each file is deleted from it once another has it.', one, ({ id }, _, user) => joining.empty(id, user));
+    admin('post', '/:id/empty', 'Hand a file server\'s files to the others', 'In the background. Each file is deleted from it once another has it. The files of the last one go to MARP itself.', one, ({ id }, _, user) => joining.empty(id, user));
     admin('post', '/:id/remove', 'Remove a file server', 'Refused while it holds files of this MARP. It stays removed however often it asks to join.', one, ({ id }, _, user) => joining.remove(id, user));
     admin('post', '/:id/allow', 'Let a removed file server wait to be used again', 'It is used once an administrator says so.', one, ({ id }, _, user) => joining.allowBack(id, user));
     admin('put', '/groups/:group', 'Say which file servers keep a group of files', '`spread` puts each file on one of them, for more room. `mirror` puts each file on all of them, so they share the work. Files move in the background, and can be used all the while.', {
         parameters: [{ in: 'path', name: 'group', required: true, schema: { type: 'string' }, example: 'raw-files' }],
         requestBody: body({ mode: string('One, or all.', { enum: ['spread', 'mirror'] }), servers: { type: 'array', items: { type: 'integer' } } }, ['mode', 'servers']),
-    }, ({ group }, wanted, user) => joining.arrange(group, wanted, user));
+    }, ({ group }, wanted, user) => joining.arrange(group, wanted, user, { byHand: true }));
 
     const marpParameter = { in: 'path', name: 'marp', required: true, schema: { type: 'string' }, description: 'The other MARP, by its id on that file server.' };
     admin('post', '/:id/marps', 'Have a file server work for another MARP too', 'That MARP gets an area of its own there, and neither sees the other\'s files. An administrator there still has to use it. Only for a file server this MARP manages.', { ...one, requestBody: body({ address: string('The other MARP\'s address and port.', { example: 'https://192.0.2.10:3000' }) }, ['address']) }, ({ id }, wanted) => joining.addMarp(id, wanted));

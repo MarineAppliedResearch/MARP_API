@@ -1,8 +1,8 @@
 /**
  * Every file MARP keeps, whichever machine it is on (MARP#40).
  *
- * With a file server, or several, files are stored there. Without one, they are
- * in this server's own folders, as they always were. Nothing outside this module needs to know
+ * With a file server, or several, files are stored there. Where there is none at
+ * all, they are in this server's own folders. Nothing outside this module needs to know
  * which.
  *
  * **A file not yet copied to the file server is found in its old folder.** So a MARP can start
@@ -329,7 +329,7 @@ async function remove(kind, name) {
 const removeLocal = (kind, name) => fs.promises.rm(localPath(kind, name), { force: true });
 
 /** Where a kind is kept, for the admin page. */
-const location = (kind) => (onFileServer() ? 'File server' : path.resolve(KINDS[kind].dir()));
+const location = (kind) => (onFileServer() ? fileServer.placeOf(kind) : path.resolve(KINDS[kind].dir()));
 
 module.exports = {
     KINDS, FileServerError, onFileServer, put, take, copyIn, read, stat, has, missing, send, withFile, cached,

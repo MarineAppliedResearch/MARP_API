@@ -43,9 +43,10 @@ class Client {
      * @param {string} about.url - Its address and port.
      * @param {string} about.key - What it knows this MARP by.
      * @param {string|null} [about.certificate] - Its own, when no public authority vouches for it.
+     * @param {() => Promise<void>} [about.whenUp] - Waited for before each request, for one MARP starts itself.
      */
-    constructor({ id = 0, name = 'File server', url, key, certificate = null, allowUntrustedCert = false }) {
-        Object.assign(this, { id, name, url: new URL(url), key });
+    constructor({ id = 0, name = 'File server', url, key, certificate = null, allowUntrustedCert = false, whenUp = null }) {
+        Object.assign(this, { id, name, url: new URL(url), key, whenUp });
         this.downUntil = 0;
         this.busy = 0;                   // files being read from it now
         this.agent = this.url.protocol === 'https:'
@@ -55,7 +56,10 @@ class Client {
 
     get isDown() { return Date.now() < this.downUntil; }
 
-    #refuseWhenDown() { if (this.isDown) throw new FileServerError('The file server is not answering.'); }
+    async #refuseWhenDown() {
+        await this.whenUp?.();
+        if (this.isDown) throw new FileServerError('The file server is not answering.');
+    }
 
     #failed(error) {
         this.downUntil = Date.now() + DOWN_MS;
@@ -74,7 +78,7 @@ class Client {
      */
     async ask(method, path, options = {}) {
         const { headers = {}, body = null, accept = [404], again = false, timeout = TIMEOUT_MS } = options;
-        this.#refuseWhenDown();
+        await this.#refuseWhenDown();
         return new Promise((resolve, reject) => {
             const fail = (error) => reject(this.#failed(error));
             const req = this.#request(new URL(path, this.url), { method, timeout, headers: { ...headers, ...(body ? { 'content-length': body.length } : {}) } }, (res) => {
@@ -125,7 +129,7 @@ class Client {
      * @returns {Promise<{status: number, headers: Object, stream: import('stream').Readable}|null>}
      */
     async open(kind, path, { method = 'GET', headers = {} } = {}, again = false) {
-        this.#refuseWhenDown();
+        await this.#refuseWhenDown();
         return new Promise((resolve, reject) => {
             const req = this.#request(new URL(address(kind, path), this.url), { method, headers }, (res) => {
                 req.setTimeout(0);           // whoever reads it may be slow; that is not the file server's doing
@@ -156,7 +160,7 @@ class Client {
 
     /** Store what another file server is sending, without holding it here. */
     async putStream(kind, path, stream, { type, size, sha256 }) {
-        this.#refuseWhenDown();
+        await this.#refuseWhenDown();
         await new Promise((resolve, reject) => {
             const req = this.#request(new URL(address(kind, path), this.url), { method: 'PUT', headers: { 'content-type': type, 'content-length': size, 'x-marp-sha256': sha256 } }, (res) => {
                 const chunks = [];

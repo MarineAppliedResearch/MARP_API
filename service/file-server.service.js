@@ -1,9 +1,9 @@
 /**
  * Every MARP File Server this MARP uses, as if they were one (MARP#40).
  *
- * MARP decides what is kept and where; the file servers keep it. With none, MARP keeps files
- * itself, as it always has. One can be named in .env (MARP_FILES_URL and MARP_FILES_KEY), and
- * others join by themselves and are used once an administrator says so.
+ * MARP decides what is kept and where; the file servers keep it. One can be named in .env
+ * (MARP_FILES_URL and MARP_FILES_KEY), and others join by themselves and are used once an
+ * administrator says so. With none, MARP runs one itself (`file-servers/standby.js`).
  *
  * For each group of files an administrator picks the servers, and one of:
  * - **spread**: each file is on one of them, so there is more room.
@@ -19,6 +19,7 @@
 
 'use strict';
 
+const builtIn = require('./file-servers/built-in');
 const { Client, FileServerError } = require('./file-servers/client');
 const { GROUPS, groupOf } = require('./file-servers/groups');
 const { unseal } = require('./file-servers/secret');
@@ -41,8 +42,8 @@ let known = { servers: new Map(), groups: new Map(), at: 0, env: null };
 const clients = new Map();           // kept from one load to the next, with their open connections
 let loading = null;
 
-function clientFor(row, env) {
-    const about = row.from_env
+function clientFor(row, env, own) {
+    const about = row.built_in ? { ...own, whenUp: builtIn.whenUp } : row.from_env
         ? { ...env, certificate: row.certificate, allowUntrustedCert: process.env.MARP_FILES_ALLOW_UNTRUSTED_CERT === 'yes' }
         : { url: row.address, key: unseal(row.sealed_key), certificate: row.certificate };
     if (!about.url || !about.key) return null;
@@ -56,12 +57,13 @@ function clientFor(row, env) {
 
 async function load() {
     const env = envServer();
+    const own = builtIn.connection();
     const found = await repository().load(Boolean(env));
     const rows = found.servers.length || !env ? found.servers : [{ id: 0, from_env: true, name: 'File server', state: 'used' }];
     const servers = new Map();
     for (const row of rows) {
-        if (row.from_env && !env) continue;
-        servers.set(row.id, { ...row, client: row.state === 'used' ? clientFor(row, env) : null, missed: found.missed.get(row.id) || 0 });
+        if ((row.from_env && !env) || (row.built_in && !own)) continue;
+        servers.set(row.id, { ...row, client: row.state === 'used' ? clientFor(row, env, own) : null, missed: found.missed.get(row.id) || 0 });
     }
     const used = [...servers.values()].filter((s) => s.state === 'used');
     const groups = new Map();
@@ -69,7 +71,7 @@ async function load() {
         const members = found.members.filter((m) => m.group_name === name && servers.get(m.file_server_id)?.state === 'used')
             .map((m) => ({ server: servers.get(m.file_server_id), task: m.task, taskAt: m.task_at, taskDone: Number(m.task_done) }));
         groups.set(name, {
-            name, mode: found.groups.find((g) => g.name === name)?.mode || 'spread',
+            name, explicit: members.length > 0, mode: found.groups.find((g) => g.name === name)?.mode || 'spread',
             members: members.length ? members : used.map((server) => ({ server, task: null, taskAt: null, taskDone: 0 })),
         });
     }
@@ -101,6 +103,9 @@ const writersOf = (kind) => holdersOf(kind).filter((m) => m.task !== 'leave');
 
 /** A mirror becoming spread. Until each has dropped what is not its part, all need the whole limit. */
 const isThinning = (kind) => holdersOf(kind).some((m) => m.task === 'thin');
+
+/** What to call where a kind is kept: the names of its servers. */
+const placeOf = (kind) => writersOf(kind).map((m) => m.server.name).join(', ') || 'File server';
 
 /** Changes when the servers for a kind do, and so when they have to be told things again. */
 const arrangement = (kind) => `${isMirror(kind) || isThinning(kind) ? 'whole' : 'part'} ${writersOf(kind).map((m) => `${m.server.id}:${m.server.disk_total_bytes ?? ''}`).join(' ')}`;
@@ -428,7 +433,7 @@ async function safety(kind) {
 }
 
 module.exports = {
-    FileServerError, ready, isSetUp, isMirror, arrangement, find, open, direct, put, putFile, remove, missing,
+    FileServerError, ready, isSetUp, isMirror, arrangement, placeOf, find, open, direct, put, putFile, remove, missing,
     setKind, setLimit, usage, limitUse, removalsOf, writeRemovals, look, safety,
     // For the mover, which works on the servers one by one.
     holdersOf, clientOf, isUp, byRoom, alone, tryAnother,

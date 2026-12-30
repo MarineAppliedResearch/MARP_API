@@ -81,7 +81,7 @@ async function locations() {
     await fileServer.ready();
     if (!storedFiles.onFileServer()) return { storageLocation: storageDir(), backupLocation: backupDir() };
     const { safe, mirrored, folder } = await fileServer.safety(KIND);
-    return { storageLocation: 'File server', backupLocation: mirrored ? 'On another file server' : safe ? folder : null };
+    return { storageLocation: fileServer.placeOf(KIND), backupLocation: mirrored ? 'On another file server' : safe ? folder : null };
 }
 
 module.exports = { keep, has, read, locations, keyFor, storageDir, backupDir };

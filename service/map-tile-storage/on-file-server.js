@@ -57,6 +57,6 @@ module.exports = function onFileServer(maxBytes) {
             return { bytes, tiles: files };
         },
 
-        location: () => 'File server',
+        location: () => fileServer.placeOf(KIND),
     };
 };

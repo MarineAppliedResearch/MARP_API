@@ -48,11 +48,21 @@ async function load(fromEnv) {
 const get = async (id) => (await read('SELECT * FROM file_servers WHERE id = :id', { id }))[0] || null;
 const byArea = async (uid, area) => (await read('SELECT * FROM file_servers WHERE server_uid = :uid AND area = :area', { uid, area }))[0] || null;
 const byToken = async (tokenId) => (await read('SELECT * FROM file_servers WHERE service_token_id = :tokenId', { tokenId }))[0] || null;
+/** MARP's own file server. With `make`, it gets a row the first time. Null before the migration has run. */
+async function builtInRow(make = false) {
+    try {
+        const find = async () => (await read('SELECT * FROM file_servers WHERE built_in'))[0] || null;
+        const row = await find();
+        if (row || !make) return row;
+        await run("INSERT INTO file_servers (built_in, name, name_is_set) VALUES (TRUE, 'This MARP', TRUE) ON CONFLICT DO NOTHING");
+        return await find();
+    } catch (error) { if (noTables(error)) return null; throw error; }
+}
 const envRow = async () => (await read('SELECT * FROM file_servers WHERE from_env'))[0] || null;
 
 const REPORTED = ['name', 'address', 'certificate', 'version', 'storage_state', 'disk_total_bytes', 'disk_free_bytes', 'disk_keep_free_bytes'];
 /** Set columns of one server. Only names written here ever reach the statement. */
-const WRITABLE = new Set([...REPORTED, 'server_uid', 'area', 'state', 'address_is_set', 'name_is_set', 'sealed_key', 'public_url', 'removals_server', 'removals_after', 'service_token_id', 'changed_by_user_id']);
+const WRITABLE = new Set([...REPORTED, 'server_uid', 'area', 'state', 'address_is_set', 'name_is_set', 'sealed_key', 'public_url', 'removals_server', 'removals_after', 'chosen', 'emptied', 'service_token_id', 'changed_by_user_id']);
 async function update(id, fields, { seen = false, transaction } = {}) {
     const names = Object.keys(fields).filter((name) => fields[name] !== undefined);
     for (const name of names) if (!WRITABLE.has(name)) throw new Error(`file_servers.${name} is not one to write.`);
@@ -72,7 +82,7 @@ async function join(row, fields) {
     return db.sequelize.transaction(async (transaction) => {
         let id = row && row.id;
         if (!id) {
-            const [{ waiting }] = await read("SELECT COUNT(*) AS waiting FROM file_servers WHERE state = 'waiting'", {}, transaction);
+            const [{ waiting }] = await read("SELECT COUNT(*) AS waiting FROM file_servers WHERE state = 'waiting' AND NOT built_in", {}, transaction);
             if (Number(waiting) >= MOST_WAITING) return null;
             const [made] = await read('INSERT INTO file_servers (name, server_uid, area) VALUES (:name, :server_uid, :area) RETURNING id', { name: fields.name, server_uid: fields.server_uid, area: fields.area }, transaction);
             id = made.id;
@@ -123,4 +133,4 @@ const wasMissed = async (id, kind, path) => {
 const caughtUp = (id, kind, path, number) => run('DELETE FROM file_server_missed WHERE file_server_id = :id AND kind = :kind AND path = :path AND number = :number', { id, kind, path, number });
 const forgetMissed = (id, kinds) => run('DELETE FROM file_server_missed WHERE file_server_id = :id AND kind IN (:kinds)', { id, kinds });
 
-module.exports = { load, get, byArea, byToken, envRow, update, join, arrange, progress, finish, miss, missed, wasMissed, caughtUp, forgetMissed };
+module.exports = { load, get, byArea, byToken, envRow, builtInRow, update, join, arrange, progress, finish, miss, missed, wasMissed, caughtUp, forgetMissed };

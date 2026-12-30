@@ -2,7 +2,8 @@
  * MARP can use several file servers (MARP#40).
  *
  * - `file_servers`: every one it knows. The one in .env has a row too, with `from_env` set, and its
- *   address and key stay in .env.
+ *   address and key stay in .env. MARP's own has `built_in` set, and is used when there is no other,
+ *   or beside others when an administrator has `chosen` it. `emptied` is one being taken away.
  * - `file_server_groups` and `file_server_members`: which servers keep which files, and whether
  *   each file is on one of them (spread) or on all of them (mirror). `task` is what a server
  *   still has to do to fit that: take files in, hand them over, or drop what another also has.
@@ -26,6 +27,9 @@ module.exports = {
                 server_uid TEXT,
                 area TEXT,
                 from_env BOOLEAN NOT NULL DEFAULT FALSE,
+                built_in BOOLEAN NOT NULL DEFAULT FALSE,
+                chosen BOOLEAN NOT NULL DEFAULT FALSE,
+                emptied BOOLEAN NOT NULL DEFAULT FALSE,
                 name TEXT NOT NULL,
                 name_is_set BOOLEAN NOT NULL DEFAULT FALSE,
                 state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'used', 'removed')),
@@ -49,6 +53,7 @@ module.exports = {
                 UNIQUE (server_uid, area)
             )`);
             await run('CREATE UNIQUE INDEX file_servers_one_from_env ON file_servers (from_env) WHERE from_env');
+            await run('CREATE UNIQUE INDEX file_servers_one_built_in ON file_servers (built_in) WHERE built_in');
             await run(`CREATE TABLE file_server_groups (
                 name TEXT PRIMARY KEY,
                 mode TEXT NOT NULL DEFAULT 'spread' CHECK (mode IN ('spread', 'mirror')),

@@ -652,8 +652,8 @@
       bar.firstElementChild.style.width = `${percent}%`;
       bar.setAttribute('aria-valuenow', Math.round(percent));
       const where = document.getElementById('mapTileWhere');
-      where.textContent = settings.onFileServer ? 'File server' : 'This server';
-      where.title = settings.onFileServer ? 'The tiles are kept on the file server' : `The tiles are kept in ${settings.storageLocation}`;
+      where.textContent = settings.onFileServer ? settings.storageLocation : 'This server';
+      where.title = settings.onFileServer ? 'Where the tiles are kept' : `The tiles are kept in ${settings.storageLocation}`;
       if (settings.eviction) {
         setText('mapTileResult', settings.eviction.evicted
           ? `Saved. ${settings.eviction.evicted.toLocaleString()} tiles removed (${formatBytes(settings.eviction.bytesFreed)})`

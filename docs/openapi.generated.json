@@ -12618,7 +12618,7 @@
     "/v2/admin/file-servers/{id}/empty": {
       "post": {
         "summary": "Hand a file server's files to the others",
-        "description": "In the background. Each file is deleted from it once another has it. Requires the `admin` permission.",
+        "description": "In the background. Each file is deleted from it once another has it. The files of the last one go to MARP itself. Requires the `admin` permission.",
         "tags": [
           "File storage"
         ],

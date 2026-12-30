@@ -62,6 +62,7 @@ window.MarpFileServers = (() => {
 
     function stateOf(s) {
         if (s.state === 'waiting') return ['Waiting', 'wait', 'It has joined. Nothing is stored on it until you use it'];
+        if (s.state === 'standby') return ['Standby', '', 'Used when there is no other file server'];
         if (s.state === 'removed') return ['Removed', '', 'Nothing is stored on it, and it cannot join again'];
         if (!s.answering) return ['Not answering', 'bad', s.error || ''];
         if (s.storage && s.storage.state !== 'running') return ['Storage restarting', 'bad', ''];
@@ -95,17 +96,18 @@ window.MarpFileServers = (() => {
         const others = now.servers.filter((o) => o.state === 'used' && o.id !== s.id);
         const member = now.groups.some((g) => g.members.some((m) => m.id === s.id && m.task !== 'leave'));
         const actions = el('div', { class: 'fs-actions' });
+        if (s.state === 'standby') actions.append(button('Use', 'check-lg', 'Keep files here too, beside the others', act('use')));
         if (s.state === 'waiting') actions.append(button('Use', 'check-lg', 'Start keeping files on it', act('use'), 'btn-primary'), button('Remove', 'x-lg', 'It should not be here', act('remove')));
         if (s.state === 'removed') actions.append(button('Allow', 'arrow-counterclockwise', 'Let it wait to be used again', act('allow')));
         if (s.state === 'used') {
-            if (member && others.length) actions.append(button('Empty', 'box-arrow-right', 'Move its files to the other servers, so that it can be taken away', () => { if (window.confirm(`Move every file from ${s.name} to the other file servers?`)) act('empty')(); }));
-            if (!member && !s.fromEnv) actions.append(button('Remove', 'x-lg', 'Stop using it', act('remove')));
-            actions.append(button('Settings', 'gear', 'Its name, addresses and other MARPs', () => { if (!open.delete(s.id)) open.add(s.id); draw(); }));
+            if (member && (others.length || (!s.builtIn && now.servers.some((o) => o.builtIn)))) actions.append(button('Empty', 'box-arrow-right', 'Move its files to the other servers, so that it can be taken away', () => { if (window.confirm(others.length ? `Move every file from ${s.name} to the other file servers?` : `Move every file from ${s.name} to MARP itself?`)) act('empty')(); }));
+            if (!member && !s.fromEnv && !s.builtIn) actions.append(button('Remove', 'x-lg', 'Stop using it', act('remove')));
+            if (!s.builtIn) actions.append(button('Settings', 'gear', 'Its name, addresses and other MARPs', () => { if (!open.delete(s.id)) open.add(s.id); draw(); }));
         }
         const box = el('div', { class: 'fs-server', state: s.state },
-            el('div', { class: 'fs-head' }, icon('server'), el('span', { class: 'fs-name' }, s.name), badge(label, state, why), actions),
+            el('div', { class: 'fs-head' }, icon(s.builtIn ? 'pc-display' : 'server'), el('span', { class: 'fs-name' }, s.name), badge(label, state, why), actions),
             el('div', { class: 'storage-stats' },
-                stat('Address', 'link-45deg', s.fromEnv ? 'Set in MARP\'s .env file' : 'Where MARP reaches it', s.address),
+                stat('Address', 'link-45deg', s.builtIn ? 'It runs on the same computer as MARP, and only MARP can reach it' : s.fromEnv ? 'Set in MARP\'s .env file' : 'Where MARP reaches it', s.address),
                 diskOf(s),
                 s.state === 'used' ? stat('Files here', 'files', 'What this MARP keeps on it', s.files === null ? '—' : `${s.files.toLocaleString()} · ${tools.formatBytes(s.bytes)}`) : null,
                 stat('Phoned home', 'telephone-inbound', 'The last time it reported to this MARP', ago(s.lastSeenAt)),
@@ -188,10 +190,10 @@ window.MarpFileServers = (() => {
         const waiting = now.servers.filter((s) => s.state === 'waiting').length;
         const down = used.filter((s) => !s.answering).length;
         const all = byId('fsState');
-        all.textContent = waiting ? `${waiting} waiting` : !used.length ? 'Not set up' : down ? `${down} of ${used.length} not answering` : used.length > 1 ? `${used.length} running` : 'Running';
+        all.textContent = waiting ? `${waiting} waiting` : !used.length ? 'Not set up' : used.length === 1 && used[0].builtIn && !down ? 'On this MARP' : down ? `${down} of ${used.length} not answering` : used.length > 1 ? `${used.length} running` : 'Running';
         all.dataset.state = waiting ? 'wait' : !used.length ? '' : down ? 'bad' : 'good';
         all.title = used.length ? '' : 'MARP keeps files on its own disk';
-        const order = { waiting: 0, used: 1, removed: 2 };
+        const order = { waiting: 0, used: 1, standby: 2, removed: 3 };
         byId('fsServers').replaceChildren(...[...now.servers].sort((a, b) => order[a.state] - order[b.state] || a.id - b.id).map(serverBox));
         drawGroups(used);
     }

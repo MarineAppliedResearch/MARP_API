@@ -221,6 +221,7 @@ async function lookAtUse(groups) {
 }
 
 async function pass() {
+    await trying('MARP\'s own file server', () => require('./standby').settle());
     const { servers, groups } = await fileServer.ready();
     const used = [...servers.values()].filter((s) => s.state === 'used');
     for (const server of used) await trying(`Asking ${server.name} how it is`, () => look(server));
@@ -239,7 +240,13 @@ async function pass() {
         }
     }
     if (used.some((s) => s.missed)) await fileServer.ready(true);
+    // Once, when it is MARP's own that keeps them now. It goes on beside the next passes.
+    if (!tookIn && used.length === 1 && used[0].built_in) {
+        tookIn = true;
+        trying('Moving pictures out of their old folders', () => require('./take-in').takeIn().catch((error) => { tookIn = false; throw error; }));
+    }
 }
+let tookIn = false;
 
 /** One pass now, or the one that is under way. */
 function run() {
@@ -249,6 +256,8 @@ function run() {
 
 function start() {
     stopping = false;
+    require('./built-in').expect();
+    run();
     clearInterval(timer);
     timer = setInterval(run, EVERY_MS);
     timer.unref();

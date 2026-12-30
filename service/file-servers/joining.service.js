@@ -16,9 +16,11 @@ const os = require('os');
 const { ApiError, ERROR_CODES } = require('../../middleware/error-contract.middleware');
 const repository = require('../../repository/file-server.repository');
 const fileServer = require('../file-server.service');
+const builtIn = require('./built-in');
 const { Client } = require('./client');
 const { GROUPS } = require('./groups');
 const { seal, unseal } = require('./secret');
+const standby = require('./standby');
 
 const HEARTBEAT_SECONDS = 10;
 const HERE_MS = 45000;               // heard from within this long is here now
@@ -63,7 +65,7 @@ function reported(body, from) {
 /** What a report may change. A name or address an administrator has set stays as it is. */
 function changes(row, report) {
     const { address, name, ...rest } = report;
-    return { ...rest, ...(row.from_env || row.address_is_set ? {} : { address }), ...(row.name_is_set ? {} : { name }) };
+    return { ...rest, ...(row.from_env || row.built_in || row.address_is_set ? {} : { address }), ...(row.name_is_set ? {} : { name }) };
 }
 
 /**
@@ -84,15 +86,17 @@ async function join(body, from) {
     if (sameKey(key, env) && process.env.MARP_FILES_URL) {
         await fileServer.ready(true);                          // which gives it its row
         row = await repository.envRow();
+    } else if (sameKey(key, builtIn.connection()?.key)) {
+        row = await repository.builtInRow(true);
     } else {
         row = await repository.byArea(uid, area);
-        const had = row && !row.from_env ? unseal(row.sealed_key) : null;
-        if (row && row.from_env) conflict('That file server is the one in .env, with another key.');
+        const had = row && !row.from_env && !row.built_in ? unseal(row.sealed_key) : null;
+        if (row && (row.from_env || row.built_in)) conflict('That file server is set up on MARP itself, with another key.');
         // Whoever knows its id could otherwise take its place, and be sent its files.
         if (row && row.state === 'used' && !sameKey(key, had) && !await isIt(row, key)) conflict('That file server has joined already with another key. An administrator has to remove it first.');
     }
     const joined = await repository.join(row, {
-        server_uid: uid, area, ...(row ? changes(row, report) : report), ...(row && row.from_env ? {} : { sealed_key: seal(key) }),
+        server_uid: uid, area, ...(row ? changes(row, report) : report), ...(row && (row.from_env || row.built_in) ? {} : { sealed_key: seal(key) }),
     });
     if (!joined) throw new ApiError(429, ERROR_CODES.RATE_LIMITED, 'Too many file servers are waiting already. An administrator has to use or remove some.');
     await fileServer.ready(true);
@@ -128,12 +132,12 @@ async function overview() {
         const mine = marps && (marps.find((m) => m.id === s.area) || (marps.length === 1 ? marps[0] : null));
         const at = s.last_seen_at ? new Date(s.last_seen_at) : null;
         return {
-            id: s.id, name: s.name, state: s.state, fromEnv: s.from_env, address: used && s.client ? s.client.url.origin : s.address, addressIsSet: s.address_is_set, publicUrl: s.public_url ?? null,
-            answering: used ? now.answering : Boolean(at) && Date.now() - at < HERE_MS, error: now.error ?? null, lastSeenAt: at, version: now.version ?? s.version, startedAt: now.startedAt ?? null,
+            id: s.id, name: s.name, state: s.built_in && !used ? 'standby' : s.state, fromEnv: s.from_env, builtIn: s.built_in, address: used && s.client ? s.client.url.origin : s.address, addressIsSet: s.address_is_set, publicUrl: s.public_url ?? null,
+            answering: used ? now.answering : Boolean(at) && Date.now() - at < HERE_MS, error: (s.built_in && builtIn.status().problem) || now.error || null, lastSeenAt: at, version: now.version ?? s.version, startedAt: now.startedAt ?? null,
             storage: now.storage ?? (s.storage_state ? { state: s.storage_state } : null),
             disk: now.disk ?? { totalBytes: number(s.disk_total_bytes), freeBytes: number(s.disk_free_bytes), keepFreeBytes: number(s.disk_keep_free_bytes) },
             secondCopy: now.secondCopy ?? null, missed: s.missed ?? 0,
-            phoneHome: mine ? mine.phoneHome : null, manages: Boolean(mine && mine.manages),
+            phoneHome: mine ? mine.phoneHome : null, manages: Boolean(mine && mine.manages) && !s.built_in,
             files: mine ? mine.files : null, bytes: mine ? mine.bytes : null,
             otherMarps: mine && mine.manages ? marps.filter((m) => m !== mine) : [],
         };
@@ -159,6 +163,14 @@ async function mustGet(id) {
 async function use(id, userId) {
     const row = await mustGet(id);
     if (row.state === 'used') return;
+    if (row.built_in) {
+        if (!await builtIn.start()) conflict(`It could not be started. ${builtIn.status().problem}`);
+        await repository.update(row.id, { state: 'used', chosen: true, changed_by_user_id: userId });
+        const { groups } = await fileServer.ready(true);
+        for (const group of groups.values()) if (group.mode === 'spread' && !isMemberOf(group, row.id)) await repository.arrange(group.name, group.mode, [...memberRows(group), { id: row.id }], userId);
+        await fileServer.ready(true);
+        return;
+    }
     const key = unseal(row.sealed_key);
     if (!key) conflict('It has to join again first.');
     // Asked before it is trusted with anything: that MARP reaches it, and that it is the one that joined.
@@ -166,21 +178,25 @@ async function use(id, userId) {
     try { status = await new Client({ url: row.address, key, certificate: row.certificate }).status(); } catch (error) { conflict(`MARP cannot reach it at ${row.address}. ${error.message}`); }
     if (status.id !== row.server_uid) conflict('Another file server is at that address.');
     const { groups, servers } = await fileServer.ready();
-    const usedBefore = [...servers.values()].some((s) => s.state === 'used');
-    await repository.update(row.id, { state: 'used', changed_by_user_id: userId, disk_total_bytes: status.disk?.totalBytes, disk_free_bytes: status.disk?.freeBytes, disk_keep_free_bytes: status.disk?.keepFreeBytes });
+    const usedBefore = [...servers.values()].some((s) => s.state === 'used' && !s.built_in);
+    await repository.update(row.id, { state: 'used', emptied: false, changed_by_user_id: userId, disk_total_bytes: status.disk?.totalBytes, disk_free_bytes: status.disk?.freeBytes, disk_keep_free_bytes: status.disk?.keepFreeBytes });
     for (const group of groups.values()) {
         if (usedBefore && group.mode === 'mirror') continue;
         await repository.arrange(group.name, group.mode, [...memberRows(group), { id: row.id }], userId);
     }
     await fileServer.ready(true);
+    // MARP's own has done its part. If it is busy starting, the next pass sees to it.
+    await Promise.race([standby.settle(), new Promise((done) => { setTimeout(done, 5000).unref(); })]);
 }
 
 const memberRows = (group) => group.members.map((m) => ({ id: m.server.id, task: m.task, task_at: m.taskAt, task_done: m.taskDone }));
+const isMemberOf = (group, id) => group.explicit && group.members.some((m) => m.server.id === id);
 const isMember = (groups, id) => [...groups.values()].some((g) => g.members.some((m) => m.server.id === id));
 
 /** Remove one that holds nothing of this MARP's. It may be allowed back. */
 async function remove(id, userId) {
     const row = await mustGet(id);
+    if (row.built_in) conflict('That is MARP itself.');
     if (row.from_env) conflict('That file server is in .env. Take MARP_FILES_URL out of there.');
     if (row.state === 'used') {
         const { groups } = await fileServer.ready();
@@ -202,8 +218,23 @@ async function allowBack(id, userId) {
 async function empty(id, userId) {
     const row = await mustGet(id);
     const { groups, servers } = await fileServer.ready();
-    const others = [...servers.values()].filter((s) => s.state === 'used' && s.id !== row.id);
-    if (row.state !== 'used' || !others.length) conflict('There is no other file server to hand its files to.');
+    let others = [...servers.values()].filter((s) => s.state === 'used' && s.id !== row.id && !s.emptied);
+    if (row.built_in) {
+        if (!others.length) conflict('There is no other file server to hand its files to.');
+        await repository.update(row.id, { chosen: false, changed_by_user_id: userId });
+        await fileServer.ready(true);
+        await standby.settle();
+        return;
+    }
+    if (row.state !== 'used') conflict('It is not in use.');
+    if (!others.length) {
+        // It is the last one, so its files come to MARP itself.
+        await repository.update(row.id, { emptied: true });
+        const own = builtIn.program().file ? await standby.bring() : null;
+        if (!own) { await repository.update(row.id, { emptied: false }); conflict(`There is no other file server to hand its files to, and MARP's own is not running. ${builtIn.program().reason || builtIn.status().problem || ''}`); }
+        others = [{ id: own }];
+    }
+    await repository.update(row.id, { emptied: true });
     for (const group of groups.values()) {
         const left = group.members.filter((m) => m.server.id !== row.id && m.task !== 'leave').map((m) => m.server.id);
         if (group.members.some((m) => m.server.id === row.id)) await arrange(group.name, { mode: group.mode, servers: left.length ? left : others.map((s) => s.id) }, userId);
@@ -215,7 +246,7 @@ async function empty(id, userId) {
  *
  * @param {{mode: 'spread'|'mirror', servers: number[]}} wanted
  */
-async function arrange(name, { mode, servers: ids }, userId) {
+async function arrange(name, { mode, servers: ids }, userId, { byHand = false } = {}) {
     const { groups, servers } = await fileServer.ready(true);
     const group = groups.get(name);
     if (!group) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'There is no such group of files.');
@@ -234,6 +265,13 @@ async function arrange(name, { mode, servers: ids }, userId) {
     });
     for (const m of was.values()) if (!ids.includes(m.id)) members.push(m.task === 'leave' ? m : { id: m.id, task: 'leave' });
     await repository.arrange(name, mode, members, userId);
+    if (byHand) {
+        for (const id of ids) {
+            const { built_in: own, emptied } = servers.get(id);
+            if (own && ids.length > 1) await repository.update(id, { chosen: true });
+            if (emptied) await repository.update(id, { emptied: false });
+        }
+    }
     await fileServer.ready(true);
 }
 
@@ -244,7 +282,7 @@ async function change(id, body, userId) {
     if (body.name !== undefined) Object.assign(fields, { name: text(body, 'name', 100), name_is_set: true });
     if (body.publicUrl !== undefined) fields.public_url = body.publicUrl ? origin(body.publicUrl, { secure: true }) : null;
     if (body.address !== undefined) {
-        if (row.from_env) conflict('Its address is MARP_FILES_URL in .env.');
+        if (row.from_env || row.built_in) conflict('Its address is not set here.');
         // Null goes back to the address it calls from, with its next report.
         Object.assign(fields, body.address ? { address: origin(body.address), address_is_set: true } : { address_is_set: false });
         if (body.address && row.state === 'used') {
