@@ -440,6 +440,8 @@
     async function load() {
         const ids = sessionIds().filter(Number.isInteger);
         if (!ids.length) { warn('No sessions: open the data screen from the Session Viewer.'); drawLink(); return; }
+        // One of a session's windows: closing it closes the others, and theirs closes this.
+        window.AnnotateWindows.closeTogether(ids, 'data');
         try {
             const [projects, ...sessions] = await Promise.all([api('/projects').catch(() => []), ...ids.map((id) => api(`/session/${id}`))]);
             const lists = new Map();

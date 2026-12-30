@@ -756,6 +756,8 @@
     const WORK_SESSIONS = new Set((new URLSearchParams(location.search).get('sessions') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0));
     // `&show=`: other sessions on the line ticked on the Session Viewer to be shown alongside.
     const SHOWN = new Set((new URLSearchParams(location.search).get('show') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0));
+    // One of a session's windows: closing it closes the others, and theirs closes this (#418).
+    if (WORK_SESSIONS.size) window.AnnotateWindows.closeTogether([...WORK_SESSIONS], 'map');
     const workOnly = (rows) => (WORK_SESSIONS.size ? rows.filter((o) => WORK_SESSIONS.has(o.sessionId) || SHOWN.has(o.sessionId)) : rows);
     const WORK = WORK_SESSIONS.size && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-work') : null;
     /* A ring that opens out and fades where a record has just landed: a 4-pixel spot alone is easy to miss. */

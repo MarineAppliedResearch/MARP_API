@@ -81,6 +81,33 @@
         try { if (typeof window.getScreenDetails === 'function') window.getScreenDetails().catch(() => {}); } catch { /* Not offered. */ }
     }
 
+    /*
+     * A session's windows close together (Isaac, 2026-12-30): closing the video, the species
+     * picker, the data screen or the dive map closes the others opened for the same sessions on
+     * this computer -- whether or not the Session Viewer that opened them is still there. Each
+     * says it is here when it loads and gone when it unloads; the others close unless it is back
+     * within a few seconds, which is a refresh, not a close.
+     */
+    const AWAIT_RETURN_MS = 4000;
+    let together = null;
+    function closeTogether(sessionIds, who) {
+        if (typeof BroadcastChannel === 'undefined' || !Array.isArray(sessionIds) || !sessionIds.length) return;
+        const key = sessionIds.map(Number).filter(Number.isInteger).sort((a, b) => a - b).join(',');
+        if (!key) return;
+        if (!together) {
+            together = { key, who, id: Math.random().toString(36).slice(2), channel: new BroadcastChannel('marp-work-windows'), waiting: new Map() };
+            together.channel.onmessage = (e) => {
+                const m = e.data;
+                if (!m || m.key !== together.key || m.id === together.id) return;
+                if (m.type === 'gone' && !together.waiting.has(m.who)) together.waiting.set(m.who, setTimeout(() => window.close(), AWAIT_RETURN_MS));
+                if (m.type === 'here') { clearTimeout(together.waiting.get(m.who)); together.waiting.delete(m.who); }
+            };
+            window.addEventListener('pagehide', () => together.channel.postMessage({ type: 'gone', key: together.key, who: together.who, id: together.id }));
+        } else if (together.key === key) return;
+        together.key = key;
+        together.channel.postMessage({ type: 'here', key, who, id: together.id });
+    }
+
     /* A personal setting, saved through MARP. */
     function savePreference(key, value) {
         return fetch(`/api/v2/me/preferences/${encodeURIComponent(key)}`, {
@@ -101,7 +128,7 @@
     }
     const typing = (target) => Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
 
-    const api = { WINDOWS, placeOf, features, defaultPlace, fits, placeFor, remember, askToPlace, savePreference, isVideoKey, typing };
+    const api = { WINDOWS, placeOf, features, defaultPlace, fits, placeFor, closeTogether, remember, askToPlace, savePreference, isVideoKey, typing };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateWindows = api;
 }(typeof self !== 'undefined' ? self : this));

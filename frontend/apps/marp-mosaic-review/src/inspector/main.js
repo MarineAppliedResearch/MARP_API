@@ -636,6 +636,8 @@ async function readObservations(target, filters) {
 async function show(request) {
   const mine = ++latest;
   lastRequest = request;
+  // One of a session's windows: closing it closes the others, and theirs closes this (#418).
+  if (request.sessionIds) window.AnnotateWindows?.closeTogether(request.sessionIds, 'video');
   status('Finding the video…', { stay: true });
 
   let read;
