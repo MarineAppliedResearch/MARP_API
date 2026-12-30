@@ -566,9 +566,11 @@
     let activeTransects = new Map();  // the open dive's transect features, by id, for the live view
     // Habitat is a range along the track, coloured by what was recorded.
     const HABITAT_COLOUR = {
-      Rock: '#ef4444', Boulder: '#f97316', Cobble: '#eab308', Gravel: '#a3e635', Sand: '#fde68a', Mud: '#92400e',
+      // The video's colours, which are the annotation GUI's (habitat-timeline.js): Rock was red here
+      // and Mud the brown the video gives Rock, so the map read as the wrong habitat (2026-12-30).
+      Rock: '#8b5a2b', Boulder: '#9e9e9e', Cobble: '#f28fb8', Gravel: '#a3e635', Sand: '#f2d45c', Mud: '#c9a227',
       'Rubble 1': '#facc15', 'Rubble 2': '#fbbf24', 'TYPE 1': '#c084fc', 'TYPE 2': '#818cf8', 'TYPE 3': '#38bdf8', 'TYPE 4': '#2dd4bf',
-      'Off Transect': '#64748b', Stop: '#94a3b8', Pull: '#94a3b8',
+      'Off Transect': '#ff8570', 'Off Bottom': '#ff8570', Stop: '#a81c1c', Pull: '#e04f45',
     };
     const habitatColour = (name) => HABITAT_COLOUR[(name || '').trim()] || '#4ade80';
     const isHabitat = (o) => /habitat/i.test(o.sessionType || '');
