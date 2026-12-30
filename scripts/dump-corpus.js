@@ -57,6 +57,7 @@ const {
     countCorpus,
     countThumbnailFiles,
 } = require('../db/corpus');
+const storedFiles = require('../service/stored-files');
 
 /** Exit code for every refusal, so a caller can tell "no" from "broke". */
 const EXIT_REFUSED = 1;
@@ -241,7 +242,9 @@ async function main() {
         await client.end();
     }
 
-    const thumbnailFiles = countThumbnailFiles(THUMBNAIL_STORAGE_DIR);
+    const onFileServer = storedFiles.onFileServer();
+    const wanted = onFileServer ? await picturesToFetch() : null;
+    const thumbnailFiles = onFileServer ? wanted.length : countThumbnailFiles(THUMBNAIL_STORAGE_DIR);
 
     console.log(`Dumping ${config.database}`);
     for (const table of CORPUS_TABLES) {
@@ -260,7 +263,9 @@ async function main() {
 
     const thumbnailDestination = path.join(destination, THUMBNAILS_DIRNAME);
     console.log(`==> thumbnails -> ${thumbnailDestination}`);
-    if (thumbnailFiles > 0) {
+    if (onFileServer) {
+        await fetchPictures(wanted, thumbnailDestination);
+    } else if (thumbnailFiles > 0) {
         fs.cpSync(THUMBNAIL_STORAGE_DIR, thumbnailDestination, { recursive: true });
     } else {
         // Created empty rather than skipped, so `load` always has a directory to
@@ -316,6 +321,39 @@ async function main() {
     console.log('');
     console.log('Or load this one straight into an empty database:');
     console.log(`  marp db load "${path.join(destination, DUMP_FILENAME)}" "${thumbnailDestination}" ${FLAG.apply}`);
+}
+
+/**
+ * The pictures this database's rows name, when they are on a file server (MARP#40). Any still in
+ * the old folder count too. A row whose picture is nowhere is left out: that one is made again.
+ */
+async function picturesToFetch() {
+    const client = new Client({
+        host: config.host,
+        port: config.port,
+        database: config.database,
+        user: config.username,
+        password: config.password,
+    });
+    await client.connect();
+    try {
+        const { rows } = await client.query(`select distinct filename from observation_thumbnails where status = 'ready' and filename is not null`);
+        const names = rows.map((row) => row.filename);
+        const gone = new Set(await storedFiles.missing('thumbnails', names));
+        return names.filter((name) => !gone.has(name));
+    } finally { await client.end(); }
+}
+
+async function fetchPictures(names, destination) {
+    fs.mkdirSync(destination, { recursive: true });
+    let next = 0;
+    await Promise.all(Array.from({ length: 32 }, async () => {
+        while (next < names.length) {
+            const name = names[next++];
+            const bytes = await storedFiles.read('thumbnails', name);
+            if (bytes) fs.writeFileSync(path.join(destination, name), bytes);
+        }
+    }));
 }
 
 main().catch((error) => {

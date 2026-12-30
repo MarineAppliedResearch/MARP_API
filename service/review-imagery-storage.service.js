@@ -180,7 +180,7 @@ async function recordGone(names) {
     for (const [kind, filenames] of names) {
         // What is left of them in the old folder goes too, or the limit would not be one.
         for (const name of filenames) await storedFiles.removeLocal(kind, name);
-        for (const name of await storedFiles.missing(kind, [...filenames])) gone += await repository.markFileEvicted(rowKind(kind), name) ? 1 : 0;
+        gone += await repository.markFilesEvicted(rowKind(kind), await storedFiles.missing(kind, [...filenames]));
     }
     return gone;
 }
@@ -219,7 +219,7 @@ function takeRemovals() {
 async function lookForEvery() {
     let gone = 0;
     for (const kind of ['thumbnails', 'full-frames']) {
-        for (const name of await storedFiles.missing(kind, await repository.readyFilenames(rowKind(kind)))) gone += await repository.markFileEvicted(rowKind(kind), name) ? 1 : 0;
+        gone += await repository.markFilesEvicted(rowKind(kind), await storedFiles.missing(kind, await repository.readyFilenames(rowKind(kind))));
     }
     return gone;
 }

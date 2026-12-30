@@ -13,7 +13,8 @@
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
-const db = require('../model');
+// Only when a setting is read, so a script that stores files needs no database.
+const database = () => require('../model');
 
 const TIMEOUT_MS = 10000;
 const DOWN_MS = 10000;               // after no answer, it is not asked again for this long
@@ -226,8 +227,8 @@ async function readSettings(fresh = false) {
     if (!fresh && settings && Date.now() - settings.readAt < SETTINGS_SECONDS * 1000) return settings;
     let publicUrl = null;
     try {
-        const [row] = await db.sequelize.query('SELECT public_url FROM file_server_settings WHERE id = 1',
-            { type: db.Sequelize.QueryTypes.SELECT });
+        const [row] = await database().sequelize.query('SELECT public_url FROM file_server_settings WHERE id = 1',
+            { type: database().Sequelize.QueryTypes.SELECT });
         publicUrl = (row && row.public_url) || null;
     } catch (e) { /* the migration has not run: MARP passes files on */ }
     settings = { publicUrl, readAt: Date.now() };
@@ -256,7 +257,7 @@ async function setPublicUrl(value, userId) {
         if (url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new TypeError('Give only the address and port, such as https://files.example.org:3100');
         publicUrl = url.origin;
     }
-    await db.sequelize.query(
+    await database().sequelize.query(
         'UPDATE file_server_settings SET public_url = :publicUrl, changed_by_user_id = :userId, changed_at = NOW() WHERE id = 1',
         { replacements: { publicUrl, userId: userId ?? null } });
     await readSettings(true);

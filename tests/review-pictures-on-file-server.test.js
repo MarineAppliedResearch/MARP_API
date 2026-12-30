@@ -15,6 +15,7 @@ jest.mock('../repository/review-imagery.repository', () => ({
     readRemovals: async () => ({ ...mockRows.removals }),
     writeRemovals: async (server, after) => { mockRows.removals = { server, after }; },
     readyFilenames: async (kind) => mockRows.ready[kind],
+    markFilesEvicted: async (kind, names) => { mockRows.evicted.push(...names.map((name) => `${kind} ${name}`)); return names.length; },
     markFileEvicted: async (kind, name) => { mockRows.evicted.push(`${kind} ${name}`); return 1; },
     referenceCount: async () => 0,
     touch: async () => {},
