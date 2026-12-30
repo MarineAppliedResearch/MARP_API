@@ -54,6 +54,7 @@
     .line-label { background: rgba(10,20,35,.85); color: #f8fafc; border: 1px solid rgba(253,224,71,.6); border-radius: 4px;
       font-size: .72rem; font-weight: 600; padding: 1px 6px; box-shadow: none; white-space: nowrap; }
     .line-label::before { display: none; }
+    .video-arrow { background: none; border: 0; }
     .legend { background: rgba(10,20,35,.85); color: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-size: .8rem; line-height: 1.5; }
     .legend i { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
     .leaflet-popup-content { font-size: .85rem; }
@@ -678,20 +679,44 @@
       const f = times[hi] === times[lo] ? 0 : Math.min(1, Math.max(0, (second - times[lo]) / (times[hi] - times[lo])));
       return [c[lo][1] + f * (c[hi][1] - c[lo][1]), c[lo][0] + f * (c[hi][0] - c[lo][0])];
     }
-    // Where the video is: a ringed camera, as on the cleaning map.
+    /*
+     * Where the video is. A hollow arrow pointing the way the ROV is going (Isaac, 2026-12-30),
+     * from its track five seconds either side; a ring while the track cannot say. The time label
+     * sits off to the side of the travel, so it does not cover the line being driven along.
+     */
     const videoLayer = L.layerGroup().addTo(map);
     let videoMarker = null;
+    let lastHeading = null;
+    function headingAt(track, second) {
+      const a = placeOn(track, second - 5), b = placeOn(track, second + 5);
+      if (!a || !b || L.latLng(a).distanceTo(L.latLng(b)) < 0.5) return null;   // still: no direction to show
+      const pa = map.project(L.latLng(a), 20), pb = map.project(L.latLng(b), 20);
+      const dx = pb.x - pa.x, dy = pb.y - pa.y;
+      return { deg: Math.atan2(dx, -dy) * 180 / Math.PI, across: Math.abs(dx) > Math.abs(dy) };
+    }
+    const OUTLINE = (d, w, c) => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round"/>`;
+    function videoIcon(heading) {
+      const shape = heading ? 'M0,-11 L8,9 L0,4 L-8,9 Z' : 'M9,0 A9,9 0 1,1 -9,0 A9,9 0 1,1 9,0 Z';
+      return L.divIcon({ className: 'video-arrow', iconSize: [30, 30], iconAnchor: [15, 15],
+        html: `<svg viewBox="-15 -15 30 30" width="30" height="30"${heading ? ` style="transform:rotate(${heading.deg.toFixed(1)}deg)"` : ''}>`
+          + OUTLINE(shape, 5, '#0b1220') + OUTLINE(shape, 2.5, '#f8fafc') + '</svg>' });
+    }
+    // Travelling across the screen: the label above; travelling up or down it: to the right.
+    const labelPlace = (heading) => (heading && !heading.across ? { direction: 'right', offset: [18, 0] } : { direction: 'top', offset: [0, -18] });
     async function showVideoAt(diveId, second, { centre = false } = {}) {
       const track = await trackOf(diveId);
       const at = track && placeOn(track, second);
       if (!at) return;
       const label = `<i class="bi bi-camera-video"></i> Video ${utc(new Date((second + 946684800) * 1000).toISOString()).slice(11)}`;
-      if (!videoMarker) {
-        videoMarker = L.circleMarker(at, { radius: 9, color: '#0b1220', weight: 5, fill: false, interactive: false }).addTo(videoLayer);
-        videoMarker.ring = L.circleMarker(at, { radius: 9, color: '#f8fafc', weight: 2.5, fill: false, interactive: false }).addTo(videoLayer)
-          .bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -10], className: 'line-label' });
-      }
-      videoMarker.setLatLng(at); videoMarker.ring.setLatLng(at); videoMarker.ring.setTooltipContent(label);
+      const heading = headingAt(track, second) || lastHeading;
+      lastHeading = heading;
+      const place = labelPlace(heading);
+      if (!videoMarker) videoMarker = L.marker(at, { icon: videoIcon(heading), interactive: false, keyboard: false, zIndexOffset: 1000 }).addTo(videoLayer);
+      else { videoMarker.setLatLng(at); videoMarker.setIcon(videoIcon(heading)); }
+      const tip = videoMarker.getTooltip();
+      if (!tip || tip.options.direction !== place.direction) {
+        videoMarker.unbindTooltip().bindTooltip(label, { permanent: true, ...place, className: 'line-label' });
+      } else videoMarker.setTooltipContent(label);
       // Keep it in view while the video plays; a row viewed or a moment sent from the video is centred.
       // Sent to it ("Show on map", a row's View): close enough in to see the records there.
       if (centre) map.setView(at, Math.max(map.getZoom(), OBS_ZOOM + 1), { animate: true });
