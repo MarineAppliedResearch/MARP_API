@@ -94,6 +94,7 @@ async function globalSetup() {
     // test about the file server starts a stand-in and points itself at that (MARP#40).
     process.env.MARP_FILES_URL = '';
     process.env.MARP_FILES_KEY = '';
+    process.env.MARP_FILES_BUILT_IN = 'no';
 
     await settleStaleWorkers();
 }

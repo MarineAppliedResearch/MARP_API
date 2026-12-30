@@ -10,11 +10,12 @@
 const crypto = require('crypto');
 const http = require('http');
 
-const KEY = 'k'.repeat(40);
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
-async function fakeFileServer() {
-    const held = { kinds: new Map(), files: new Map(), limits: new Map(), uploads: new Map(), removed: [], id: 'server-1', down: false, cut: null, complete: true, keys: new Set(), asked: [] };
+/** @param {string} [name] - For when there are several, each with its own key. */
+async function fakeFileServer(name = 'server-1') {
+    const KEY = name.padEnd(40, 'k');
+    const held = { kinds: new Map(), files: new Map(), limits: new Map(), uploads: new Map(), removed: [], id: name, area: `area-of-${name}`, down: false, full: false, marps: [], cut: null, complete: true, keys: new Set(), asked: [] };
     const of = (kind) => { if (!held.files.has(kind)) held.files.set(kind, new Map()); return held.files.get(kind); };
 
     const server = http.createServer(async (req, res) => {
@@ -47,7 +48,9 @@ async function fakeFileServer() {
         const body = Buffer.concat(chunks);
         const json = () => JSON.parse(body);
 
-        if (area === 'status') return answer(200, { id: held.id, version: '1', startedAt: 'x', storage: { state: 'running' }, disk: { freeBytes: 5 }, secondCopy: held.secondCopy ?? { state: 'off' } });
+        if (area === 'status') return answer(200, { id: held.id, version: '1', startedAt: 'x', storage: { state: 'running' }, area: held.area, manages: true, disk: held.disk ?? { totalBytes: 1000e9, freeBytes: 500e9, keepFreeBytes: 0 }, secondCopy: held.secondCopy ?? { state: 'off' } });
+        if (area === 'marps') return answer(200, { marps: [{ id: held.area, address: 'x', manages: true, phoneHome: true, files: 0, bytes: 0, home: {} }] });
+        if (area === 'kinds' && req.method === 'GET') return answer(200, { kinds: [...held.kinds].map(([k, about]) => ({ name: k, ...about, files: of(k).size, bytes: [...of(k).values()].reduce((n, f) => n + f.bytes.length, 0), lastRotation: null })) });
         if (area === 'kinds' && req.method === 'PUT') { held.kinds.set(kind, json()); return answer(200, { removed: { files: 0, bytes: 0 } }); }
         if (area === 'limits' && req.method === 'GET') return answer(200, { limits: [...held.limits].map(([name, l]) => ({ name, ...l, bytes: l.kinds.reduce((n, k) => n + [...of(k).values()].reduce((m, f) => m + f.bytes.length, 0), 0), lastRotation: null })) });
         if (area === 'limits') { if (json().kinds.some((k) => !held.kinds.has(k))) return refuse(404, 'NO_SUCH_KIND'); held.limits.set(kind, json()); return answer(200, { removed: { files: 0, bytes: 0, more: false } }); }
@@ -66,10 +69,17 @@ async function fakeFileServer() {
         if (area === 'uploads') { const { chunks: _, ...upload } = held.uploads.get(kind); return answer(200, upload); }
         if (!held.kinds.has(kind)) return refuse(404, 'NO_SUCH_KIND');
         if (area === 'check') return answer(200, { missing: json().paths.filter((p) => !of(kind).has(p)) });
+        if (area === 'files' && !path && req.method === 'GET') {
+            const names = [...of(kind).keys()].sort().filter((n) => n > (url.searchParams.get('after') || ''));
+            const page = names.slice(0, held.page ?? 1000);
+            return answer(200, { files: page.map((p) => ({ path: p, size: of(kind).get(p).bytes.length })), next: page.length < names.length ? page.at(-1) : null });
+        }
+        if (area === 'delete' && json().paths) { const { paths } = json(); return answer(200, { deleted: paths.filter((p) => of(kind).delete(p)).length, more: false }); }
         if (area === 'delete') { const { prefix } = json(); const gone = [...of(kind).keys()].filter((p) => p.startsWith(prefix)); gone.forEach((p) => of(kind).delete(p)); return answer(200, { deleted: gone.length, more: false }); }
         if (area !== 'files') return refuse(404, 'NOT_FOUND');
 
         if (req.method === 'PUT') {
+            if (held.full) return refuse(507, 'DISK_FULL');
             if (req.headers['x-marp-sha256'] && req.headers['x-marp-sha256'] !== sha256(body)) return refuse(400, 'UPLOAD_DAMAGED');
             of(kind).set(path, { bytes: body, type: req.headers['content-type'], at: new Date() });
             return answer(201);
@@ -77,7 +87,7 @@ async function fakeFileServer() {
         if (req.method === 'DELETE') { of(kind).delete(path); return answer(204); }
         const file = of(kind).get(path);
         if (!file) return refuse(404, 'NOT_FOUND');
-        const headers = { 'content-type': file.type, 'x-marp-sha256': sha256(file.bytes), 'last-modified': file.at.toUTCString(), 'accept-ranges': 'bytes' };
+        const headers = { 'content-type': file.type, 'x-marp-sha256': file.shown ?? sha256(file.bytes), 'last-modified': file.at.toUTCString(), 'accept-ranges': 'bytes' };
         const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
         if (!range) return answer(200, file.bytes, { ...headers, 'content-length': file.bytes.length });
         const [from, to] = [Number(range[1]), range[2] ? Number(range[2]) : file.bytes.length - 1];
@@ -99,4 +109,10 @@ async function fakeFileServer() {
     });
 }
 
-module.exports = { fakeFileServer, sha256 };
+/** As when somebody opens the admin page: each is asked now, even if it did not answer a moment ago. */
+async function lookAgain() {
+    const fileServer = require('../../service/file-server.service');
+    for (const server of (await fileServer.ready(true)).servers.values()) await fileServer.look(server);
+}
+
+module.exports = { fakeFileServer, sha256, lookAgain };

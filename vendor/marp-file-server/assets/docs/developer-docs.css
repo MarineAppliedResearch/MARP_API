@@ -1,0 +1,32 @@
+/* The developer documentation, in MARP's colours. The values are from MARP's tokens.css. */
+:root { color-scheme: dark; --navy-1000: #01050d; --navy-950: #020814; --navy-900: #03101f; --navy-800: #07233a; --cyan-300: #64f6f2; --cyan-400: #22d7dc; --white: #f7fbff; --text: #c7d4dd; --muted: #8198a8; --border: rgba(42, 214, 220, .28); --line: rgba(42, 214, 220, .1); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--navy-1000); color: var(--text); font: 16px/1.6 Inter, Aptos, "Segoe UI", Helvetica, Arial, sans-serif; }
+a { color: var(--cyan-300); }
+.marp-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 1rem; height: 56px; padding: 0 1.5rem; background: var(--navy-950); border-bottom: 1px solid var(--border); }
+.marp-bar__brand { display: flex; }
+.marp-bar__here { color: var(--white); font-weight: 600; }
+.marp-bar__links { margin-left: auto; display: flex; gap: 1.25rem; }
+.docs { display: grid; grid-template-columns: 230px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
+nav { position: sticky; top: 56px; align-self: start; max-height: calc(100vh - 56px); overflow: auto; padding: 1.5rem 1rem; border-right: 1px solid var(--line); }
+nav h2 { margin: 1.25rem .6rem .25rem; color: var(--muted); font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; }
+nav a { display: block; padding: .25rem .6rem; border-radius: 6px; color: var(--text); text-decoration: none; font-size: .92rem; }
+nav a:hover { background: var(--navy-900); }
+nav a.here { background: var(--navy-800); color: var(--white); }
+main { padding: 1.5rem 2.5rem 5rem; min-width: 0; }
+h1, h2, h3 { color: var(--white); line-height: 1.25; }
+h1 { font-size: 1.9rem; }
+main h2 { margin-top: 2.5rem; padding-bottom: .35rem; border-bottom: 1px solid var(--line); }
+h3 small { color: var(--muted); font-weight: 400; font-size: .8rem; }
+section { margin-top: 1.5rem; padding-top: .25rem; border-top: 1px solid var(--line); scroll-margin-top: 70px; }
+code { padding: .1em .35em; border-radius: 4px; background: var(--navy-800); color: var(--cyan-300); font: .88em Consolas, "SF Mono", Menlo, monospace; }
+pre { overflow: auto; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--navy-950); }
+pre code { padding: 0; background: none; color: var(--text); }
+pre.line { padding: .6rem 1rem; }
+table { display: block; overflow-x: auto; border-collapse: collapse; margin: 1rem 0; }
+th, td { padding: .5rem .8rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { color: var(--white); }
+.logo { max-width: min(420px, 100%); height: auto; }
+details { margin-top: 2rem; }
+summary { cursor: pointer; color: var(--cyan-300); }
+@media (max-width: 760px) { .docs { grid-template-columns: 1fr; } nav { position: static; max-height: none; border: 0; } main { padding: 1rem; } }

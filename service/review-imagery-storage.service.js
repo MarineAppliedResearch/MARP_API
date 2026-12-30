@@ -29,6 +29,7 @@ function numberSettings(row) {
 }
 
 async function status() {
+    await fileServer.ready();
     const [rawSettings, rawUsage] = await Promise.all([
         repository.readSettings(), repository.usage()
     ]);
@@ -153,7 +154,7 @@ async function removeIfUnreferenced(kind, filename) {
 /* ------------------------------------------------------------- with a file server */
 
 const LIMIT = 'review-pictures';
-let toldLimit = null;                 // what the file server was last told, by this MARP
+let toldLimit = null;                 // what the file servers were last told, by this MARP
 
 /** The admin page's settings, as the file server puts them. */
 function limitOf({ maxBytes, lowWatermarkPercent, evictionOrder }) {
@@ -165,13 +166,14 @@ function limitOf({ maxBytes, lowWatermarkPercent, evictionOrder }) {
     };
 }
 
-/** Tell the file server the limit when it has changed, or when this file server has never heard it. */
-async function tellLimit(settings) {
-    const limit = limitOf(settings);
-    const wanted = JSON.stringify(limit);
-    if (toldLimit === wanted && (await fileServer.limits()).some((l) => l.name === LIMIT)) return;
-    await storedFiles.withKind('thumbnails', () => storedFiles.withKind('full-frames', () => fileServer.setLimit(LIMIT, limit)));
-    toldLimit = wanted;
+/** Tell the file servers the limit when it or they have changed, or when one has never heard it. */
+async function tellLimit() {
+    const limit = limitOf(numberSettings(await repository.readSettings()));
+    await fileServer.ready();
+    const wanted = `${JSON.stringify(limit)} ${fileServer.arrangement('thumbnails')}`;
+    if (toldLimit === wanted && (await fileServer.limitUse(LIMIT, 'thumbnails')).told) return;
+    const { all } = await storedFiles.withKind('thumbnails', () => storedFiles.withKind('full-frames', () => fileServer.setLimit(LIMIT, limit)));
+    toldLimit = all ? wanted : null;
 }
 
 /** Say in their rows that pictures are gone, unless one has been made again since. */
@@ -186,33 +188,43 @@ async function recordGone(names) {
 }
 
 let reading = null;
-/** Ask the file server what it removed since last time. One at a time. */
+/** Ask each file server what it removed since last time. One at a time. */
 function takeRemovals() {
     reading ??= (async () => {
-        const at = await repository.readRemovals();
-        let after = at.server ? at.after : 0;
         let gone = 0;
-        for (;;) {
-            const page = await fileServer.removals(after);
-            const known = page.server === at.server;
-            // Another file server, or one that has forgotten some: every picture is looked for.
-            if (at.server && (!known || !page.complete)) gone += await lookForEvery();
-            else {
-                const names = new Map();
-                for (const { kind, path } of page.removed) {
-                    if (kind !== 'thumbnails' && kind !== 'full-frames') continue;
-                    if (!names.has(kind)) names.set(kind, new Set());
-                    names.get(kind).add(path);
-                }
-                gone += await recordGone(names);
-            }
-            after = page.last;
-            at.server = page.server;
-            await repository.writeRemovals(page.server, after);
-            if (!page.more) return gone;
+        let away = null;
+        for (const one of await fileServer.removalsOf('thumbnails')) {
+            // One that is away is asked next time, and the others are not held up by it.
+            try { gone += await removalsFrom(one); } catch (error) { if (!(error instanceof fileServer.FileServerError)) throw error; away = error; }
         }
+        if (away) throw away;
+        return gone;
     })().finally(() => { reading = null; });
     return reading;
+}
+
+async function removalsFrom(at) {
+    let after = at.server ? at.after : 0;
+    let gone = 0;
+    for (;;) {
+        const page = await at.read(after);
+        const known = page.server === at.server;
+        // Another file server, or one that has forgotten some: every picture is looked for.
+        if (at.server && (!known || !page.complete)) gone += await lookForEvery();
+        else {
+            const names = new Map();
+            for (const { kind, path } of page.removed) {
+                if (kind !== 'thumbnails' && kind !== 'full-frames') continue;
+                if (!names.has(kind)) names.set(kind, new Set());
+                names.get(kind).add(path);
+            }
+            gone += await recordGone(names);
+        }
+        after = page.last;
+        at.server = page.server;
+        await fileServer.writeRemovals(at.id, page.server, after);
+        if (!page.more) return gone;
+    }
 }
 
 /** Look for every picture a row names, and say which are gone. */
@@ -225,11 +237,12 @@ async function lookForEvery() {
 }
 
 async function enforceLimit() {
+    await fileServer.ready();
     if (storedFiles.onFileServer()) {
-        await tellLimit(numberSettings(await repository.readSettings()));
+        await tellLimit();
         const evicted = await takeRemovals();
-        const used = (await fileServer.limits()).find((l) => l.name === LIMIT);
-        return { evicted, bytesFreed: used?.lastRotation?.bytes ?? 0, totalBytes: used?.bytes ?? 0 };
+        const used = await fileServer.limitUse(LIMIT, 'thumbnails');
+        return { evicted, bytesFreed: used.lastRotation?.bytes ?? 0, totalBytes: used.bytes };
     }
     const current = await status();
     if (current.totalBytes <= current.maxBytes) {
@@ -258,6 +271,7 @@ async function enforceLimit() {
 }
 
 module.exports = {
+    tellLimit,
     evictArtifact: evict,
     enforceLimit,
     removeIfUnreferenced,

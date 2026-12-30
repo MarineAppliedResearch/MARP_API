@@ -122,16 +122,13 @@ async function tile(layer, z, x, y, { mayRedirect = false } = {}) {
     const name = nameOf(layer, z, x, y);
     if (!name) return null;
     const type = typeOf(layer);
+    await fileServer.ready();
     const store = storage();
     let kept = null;
     try {
-        const redirect = mayRedirect ? await store.directAddress(name) : null;
-        if (redirect) {
-            const storedAt = await store.storedAt(name);
-            kept = storedAt && { storedAt, redirect };
-        } else {
-            kept = await store.find(name);
-        }
+        const direct = mayRedirect && store.direct ? await store.direct(name) : { url: null };
+        if (direct?.url) kept = { storedAt: direct.storedAt, redirect: direct.url };
+        else if (direct) kept = await store.find(name);
     } catch (error) {
         if (!(error instanceof fileServer.FileServerError)) throw error;
     }
@@ -139,7 +136,7 @@ async function tile(layer, z, x, y, { mayRedirect = false } = {}) {
     if (Date.now() - kept.storedAt > REFRESH_DAYS * 864e5) {
         fetchAndKeep(layer, z, x, y, name).catch(() => { /* the kept one goes on being served */ });
     }
-    const { storedAt, ...serve } = kept;
+    const { storedAt, size, sha256, ...serve } = kept;
     return { ...serve, type };
 }
 
@@ -171,6 +168,7 @@ async function readSettings(fresh = false) {
  */
 async function status() {
     const s = await readSettings(true);
+    await fileServer.ready();
     const store = storage();
     let now = { bytes: null, tiles: null };
     try { now = await store.usage(); } catch (error) { if (!(error instanceof fileServer.FileServerError)) throw error; }
@@ -202,4 +200,7 @@ async function updateSettings(maxBytes, userId) {
     return { ...(await status()), eviction };
 }
 
-module.exports = { tile, LAYERS, status, updateSettings };
+/** Tell the file servers the limit now, when it or they have changed. */
+const tell = () => server.tell();
+
+module.exports = { tile, LAYERS, status, updateSettings, tell };

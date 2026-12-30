@@ -12,13 +12,16 @@ jest.mock('../repository/review-imagery.repository', () => ({
     readSettings: async () => mockRows.settings,
     writeSettings: async ({ maxBytes, lowWatermarkPercent, evictionOrder }) => { mockRows.settings = { max_bytes: maxBytes, low_watermark_percent: lowWatermarkPercent, eviction_order: evictionOrder }; },
     usage: async () => ({ thumbnail_bytes: 10, full_frame_bytes: 20 }),
-    readRemovals: async () => ({ ...mockRows.removals }),
-    writeRemovals: async (server, after) => { mockRows.removals = { server, after }; },
     readyFilenames: async (kind) => mockRows.ready[kind],
     markFilesEvicted: async (kind, names) => { mockRows.evicted.push(...names.map((name) => `${kind} ${name}`)); return names.length; },
     markFileEvicted: async (kind, name) => { mockRows.evicted.push(`${kind} ${name}`); return 1; },
     referenceCount: async () => 0,
     touch: async () => {},
+}));
+
+jest.mock('../repository/file-server.repository', () => ({
+    load: async () => ({ servers: [{ id: 1, from_env: true, name: 'File server', state: 'used', removals_server: mockRows.removals.server, removals_after: mockRows.removals.after }], groups: [], members: [], missed: new Map() }),
+    update: async (id, { removals_server: server, removals_after: after }) => { mockRows.removals = { server, after }; },
 }));
 
 let held, pictures;
@@ -77,7 +80,7 @@ describe('review pictures on the file server', () => {
         const answer = await pictures.updateSettings({ maxBytes: 700, lowWatermarkPercent: 90, evictionOrder: 'oldest_first' }, null);
         expect(answer).toMatchObject({ maxBytes: 700, eviction: null, onFileServer: true });
         held.down = false;
-        await require('../service/file-server.service').status();
+        await require('./support/fake-file-server').lookAgain();
         await pictures.enforceLimit();
         expect(held.limits.get('review-pictures').maxBytes).toBe(700);
     });

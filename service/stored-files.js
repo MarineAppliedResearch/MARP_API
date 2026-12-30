@@ -1,8 +1,8 @@
 /**
  * Every file MARP keeps, whichever machine it is on (MARP#40).
  *
- * With a file server set up (MARP_FILES_URL), files are stored there. Without one, they are
- * in this server's own folders, as they always were. Nothing outside this module needs to know
+ * With a file server, or several, files are stored there. Where there is none at
+ * all, they are in this server's own folders. Nothing outside this module needs to know
  * which.
  *
  * **A file not yet copied to the file server is found in its old folder.** So a MARP can start
@@ -52,7 +52,9 @@ const KINDS = {
 };
 
 const { FileServerError } = fileServer;
+/** As it was last known. A function that is about to store or look for something asks `usesFileServer`. */
 const onFileServer = () => fileServer.isSetUp();
+const usesFileServer = async () => { await fileServer.ready(); return onFileServer(); };
 
 /** A file's place in its old folder. A name can never climb out of it. */
 function localPath(kind, name) {
@@ -65,18 +67,21 @@ const localStat = (kind, name) => fs.promises.stat(localPath(kind, name)).then((
 
 /* ------------------------------------------------------------ what the file server is told */
 
-const told = new Map();                      // kind -> the promise of having told it
+const TELL_AGAIN_MS = 30000;                 // when one of several was away
+const told = new Map();                      // kind -> which servers, and the promise of having told them
 function tell(kind) {
-    if (!told.has(kind)) {
-        const work = fileServer.setKind(kind, KINDS[kind].about);
-        told.set(kind, work);
-        work.catch(() => told.delete(kind));
-    }
-    return told.get(kind);
+    const servers = fileServer.arrangement(kind);
+    const last = told.get(kind);
+    if (last && last.servers === servers && Date.now() < last.until) return last.work;
+    const now = { servers, until: Infinity, work: fileServer.setKind(kind, KINDS[kind].about) };
+    told.set(kind, now);
+    now.work.then(({ all }) => { if (!all) now.until = Date.now() + TELL_AGAIN_MS; }, () => { if (told.get(kind) === now) told.delete(kind); });
+    return now.work;
 }
 
 /** Runs something that needs a kind to be there, telling the file server of it when it is new. */
 async function withKind(kind, work) {
+    await fileServer.ready();
     await tell(kind);
     try {
         return await work();
@@ -117,7 +122,7 @@ async function putLocal(kind, name, write) {
  * @throws {FileServerError} When the file server could not take it. Nothing was stored.
  */
 async function put(kind, name, bytes, type = 'application/octet-stream') {
-    if (!onFileServer()) return putLocal(kind, name, (part) => fs.promises.writeFile(part, bytes));
+    if (!await usesFileServer()) return putLocal(kind, name, (part) => fs.promises.writeFile(part, bytes));
     localPath(kind, name);                   // the same names are refused either way
     await withKind(kind, () => fileServer.put(kind, name, bytes, type, sha256Of(bytes)));
     // A copy left from before the file server must not be what is found if this one goes.
@@ -130,7 +135,7 @@ async function put(kind, name, bytes, type = 'application/octet-stream') {
  * @param {string} [options.sha256] - When it is already known.
  */
 async function take(kind, name, file, { type = 'application/octet-stream', sha256 = null } = {}) {
-    if (!onFileServer()) {
+    if (!await usesFileServer()) {
         const into = localPath(kind, name);
         await fs.promises.mkdir(path.dirname(into), { recursive: true });
         return fs.promises.rename(file, into).catch(async (error) => {
@@ -145,7 +150,7 @@ async function take(kind, name, file, { type = 'application/octet-stream', sha25
 
 /** Store a copy of a file that is on this disk, leaving it where it is. */
 async function copyIn(kind, name, file, { type = 'application/octet-stream', sha256 = null } = {}) {
-    if (!onFileServer()) return putLocal(kind, name, (part) => fs.promises.copyFile(file, part));
+    if (!await usesFileServer()) return putLocal(kind, name, (part) => fs.promises.copyFile(file, part));
     const { size } = await fs.promises.stat(file);
     return withKind(kind, async () => {
         if (size <= LARGE_BYTES) return fileServer.put(kind, name, await fs.promises.readFile(file), type, sha256 || await sha256OfFile(file));
@@ -158,7 +163,7 @@ async function copyIn(kind, name, file, { type = 'application/octet-stream', sha
 const NOT_SET_UP = new Set(['NO_SUCH_KIND']);
 /** Asks the file server, then the old folder. */
 async function first(kind, name, ask, local) {
-    if (onFileServer()) {
+    if (await usesFileServer()) {
         let down = null;
         try {
             const found = await ask();
@@ -196,7 +201,7 @@ const has = (kind, name) => stat(kind, name).then(Boolean);
 /** Which of many files are nowhere. */
 async function missing(kind, names) {
     let left = names;
-    if (onFileServer()) left = await withKind(kind, () => fileServer.missing(kind, names));
+    if (await usesFileServer()) left = await withKind(kind, () => fileServer.missing(kind, names));
     const gone = [];
     for (const name of left) if (!await localStat(kind, name)) gone.push(name);
     return gone;
@@ -216,9 +221,10 @@ const SINGLE_RANGE = /^bytes=\d*-\d*$/;
  * @throws {FileServerError} When the file server is down and the file is not here either.
  */
 async function send(req, res, kind, name, { mayRedirect = false } = {}) {
-    const direct = mayRedirect && onFileServer() ? await fileServer.directAddress(kind, name) : null;
     const found = await first(kind, name, async () => {
-        if (direct) return await fileServer.find(kind, name, { bytes: false }) && { redirect: direct };
+        const direct = mayRedirect ? await fileServer.direct(kind, name) : { url: null };
+        if (!direct) return null;
+        if (direct.url) return { redirect: direct.url };
         return fileServer.open(kind, name, { headers: SINGLE_RANGE.test(req.headers.range || '') ? { range: req.headers.range } : {} });
     }, () => ({ file: localPath(kind, name) }));
     if (!found) return false;
@@ -268,7 +274,7 @@ const fetching = new Map();
  * @returns {Promise<string|null>} Its path, for reading only and only now. Null when there is none.
  */
 async function cached(kind, name) {
-    if (!onFileServer() || await localStat(kind, name)) return await localStat(kind, name) ? localPath(kind, name) : null;
+    if (!await usesFileServer() || await localStat(kind, name)) return await localStat(kind, name) ? localPath(kind, name) : null;
     const file = path.join(CACHE_DIR(), kind, name);
     if (!fetching.has(file)) {
         fetching.set(file, (async () => {
@@ -311,13 +317,13 @@ async function makeRoom(more) {
 
 /** Remove a folder of files, wherever they are. */
 async function removeFolder(kind, folder) {
-    if (onFileServer()) await withKind(kind, () => fileServer.removeFolder(kind, `${folder}/`));
+    if (await usesFileServer()) await withKind(kind, () => fileServer.remove(kind, `${folder}/`));
     await fs.promises.rm(localPath(kind, folder), { recursive: true, force: true });
 }
 
 /** Remove a file from wherever it is. One that is not there is not an error. */
 async function remove(kind, name) {
-    if (onFileServer()) await withKind(kind, () => fileServer.remove(kind, name));
+    if (await usesFileServer()) await withKind(kind, () => fileServer.remove(kind, name));
     await fs.promises.rm(localPath(kind, name), { force: true });
 }
 
@@ -325,9 +331,9 @@ async function remove(kind, name) {
 const removeLocal = (kind, name) => fs.promises.rm(localPath(kind, name), { force: true });
 
 /** Where a kind is kept, for the admin page. */
-const location = (kind) => (onFileServer() ? 'File server' : path.resolve(KINDS[kind].dir()));
+const location = (kind) => (onFileServer() ? fileServer.placeOf(kind) : path.resolve(KINDS[kind].dir()));
 
 module.exports = {
     KINDS, FileServerError, onFileServer, put, take, copyIn, read, stat, has, missing, send, withFile, cached,
-    remove, removeFolder, removeLocal, location, withKind, localPath,
+    remove, removeFolder, removeLocal, location, withKind, tell, localPath,
 };

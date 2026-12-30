@@ -316,6 +316,9 @@ const SUBSYSTEMS = {
             'stored-files',
             'review-pictures-on-file-server',
             'large-files-on-file-server',
+            // MARP#40: several of them, spread or mirrored, and how they join.
+            'several-file-servers',
+            'built-in-file-server',
             // #405: positional processing -- reading raw ROV files with a biologist's column
             // mapping, and storing the readings.
             'positional-read',

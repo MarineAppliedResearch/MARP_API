@@ -1,0 +1,215 @@
+/**
+ * The admin page's File servers section (MARP#40): the servers that have joined, what each is
+ * doing, and which files are kept where.
+ *
+ * Every change is answered with how everything is afterwards, and the page draws that.
+ */
+
+'use strict';
+
+window.MarpFileServers = (() => {
+    const EVERY_MS = 10000;
+    const byId = (id) => document.getElementById(id);
+    let tools;                        // formatBytes, readErrorMessage, onRefresh
+    let now = null;                   // the last answer
+    const open = new Set();           // servers whose settings are showing
+    let drafts = {};                  // group -> { mode, servers }, changed and not saved yet
+
+    /** An element, its attributes and what is in it. Text is only ever text. */
+    function el(tag, attributes = {}, ...inside) {
+        const node = document.createElement(tag);
+        for (const [name, value] of Object.entries(attributes)) {
+            if (value === null || value === undefined || value === false) continue;
+            if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+            else if (name === 'state') node.dataset.state = value;
+            else node.setAttribute(name, value === true ? '' : value);
+        }
+        node.append(...inside.filter((x) => x !== null && x !== undefined));
+        return node;
+    }
+    const icon = (name) => el('i', { class: `bi bi-${name}`, 'aria-hidden': 'true' });
+    const button = (label, picture, title, onclick, look = 'btn-outline-secondary') => el('button', { type: 'button', class: `btn ${look} btn-sm`, title, onclick }, icon(picture), ` ${label}`);
+    const badge = (text, state, title) => el('span', { class: 'badge storage-badge', state, title }, text);
+    const stat = (label, picture, title, value) => el('div', { title }, el('div', { class: 'storage-label' }, icon(picture), ` ${label}`), el('div', { class: 'storage-value' }, value ?? '—'));
+
+    function ago(time) {
+        if (!time) return '—';
+        const seconds = Math.max(0, Math.round((Date.now() - new Date(time)) / 1000));
+        if (seconds < 90) return `${seconds} s ago`;
+        if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
+        return new Date(time).toLocaleString();
+    }
+
+    /* ---------------------------------------------------------------- asking MARP */
+
+    async function send(path, method = 'GET', body = undefined) {
+        const response = await fetch(`/api/v2/admin/file-servers${path}`, {
+            method, credentials: 'same-origin', ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        });
+        if (!response.ok) throw new Error(await tools.readErrorMessage(response));
+        now = await response.json();
+        draw();
+        return now;
+    }
+    function say(where, message) { byId(where).hidden = !message; byId(where).textContent = message || ''; }
+    /** Does something, and says so beside it when it could not. */
+    async function trying(work, where = 'fsError') {
+        say(where, '');
+        try { await work(); return true; } catch (error) { say(where, error.message); draw(); return false; }
+    }
+
+    /* ------------------------------------------------------------------ one server */
+
+    function stateOf(s) {
+        if (s.state === 'waiting') return ['Waiting', 'wait', 'It has joined. Nothing is stored on it until you use it'];
+        if (s.state === 'standby') return ['Standby', '', 'Used when there is no other file server'];
+        if (s.state === 'removed') return ['Removed', '', 'Nothing is stored on it, and it cannot join again'];
+        if (!s.answering) return ['Not answering', 'bad', s.error || ''];
+        if (s.storage && s.storage.state !== 'running') return ['Storage restarting', 'bad', ''];
+        if (s.missed) return ['Catching up', 'wait', `${s.missed.toLocaleString()} files changed while it was away`];
+        const tasks = now.groups.flatMap((g) => g.members.filter((m) => m.id === s.id && m.task).map((m) => m.task));
+        if (tasks.includes('leave')) return ['Moving files off', 'wait', 'Each file goes once another server has it'];
+        if (tasks.length) return ['Copying files', 'wait', 'Files can be used all the while'];
+        if (!now.groups.some((g) => g.members.some((m) => m.id === s.id))) return ['Empty', '', 'No files are kept on it. It can be removed'];
+        return ['Running', 'good', ''];
+    }
+
+    function diskOf({ disk }) {
+        if (!disk || !disk.totalBytes) return stat('Free disk', 'device-hdd', 'Free space on the disk the files are on');
+        const used = 1 - disk.freeBytes / disk.totalBytes;
+        const box = stat('Free disk', 'device-hdd', `It stops taking files when ${tools.formatBytes(disk.keepFreeBytes)} is left`, `${tools.formatBytes(disk.freeBytes)} of ${tools.formatBytes(disk.totalBytes)}`);
+        const bar = el('div', { class: 'storage-bar', role: 'progressbar', 'aria-label': 'Disk used', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(used * 100) }, el('span'));
+        bar.firstChild.style.width = `${used * 100}%`;
+        box.append(bar);
+        return box;
+    }
+
+    function phoneSwitch(id, on, title, change) {
+        const input = el('input', { class: 'form-check-input', type: 'checkbox', role: 'switch', id, checked: on, onchange: () => change(input.checked) });
+        return el('div', { class: 'form-check form-switch mb-0', title }, input, el('label', { class: 'form-check-label small', for: id }, 'Phones home'));
+    }
+
+    function serverBox(s) {
+        const [label, state, why] = stateOf(s);
+        const path = `/${s.id}`;
+        const act = (what) => () => trying(() => send(`${path}/${what}`, 'POST'));
+        const others = now.servers.filter((o) => o.state === 'used' && o.id !== s.id);
+        const member = now.groups.some((g) => g.members.some((m) => m.id === s.id && m.task !== 'leave'));
+        const actions = el('div', { class: 'fs-actions' });
+        if (s.state === 'standby') actions.append(button('Use', 'check-lg', 'Keep files here too, beside the others', act('use')));
+        if (s.state === 'waiting') actions.append(button('Use', 'check-lg', 'Start keeping files on it', act('use'), 'btn-primary'), button('Remove', 'x-lg', 'It should not be here', act('remove')));
+        if (s.state === 'removed') actions.append(button('Allow', 'arrow-counterclockwise', 'Let it wait to be used again', act('allow')));
+        if (s.state === 'used') {
+            if (member && (others.length || (!s.builtIn && now.servers.some((o) => o.builtIn)))) actions.append(button('Empty', 'box-arrow-right', 'Move its files to the other servers, so that it can be taken away', () => { if (window.confirm(others.length ? `Move every file from ${s.name} to the other file servers?` : `Move every file from ${s.name} to MARP itself?`)) act('empty')(); }));
+            if (!member && !s.fromEnv && !s.builtIn) actions.append(button('Remove', 'x-lg', 'Stop using it', act('remove')));
+            if (!s.builtIn) actions.append(button('Settings', 'gear', 'Its name, addresses and other MARPs', () => { if (!open.delete(s.id)) open.add(s.id); draw(); }));
+        }
+        const box = el('div', { class: 'fs-server', state: s.state },
+            el('div', { class: 'fs-head' }, icon(s.builtIn ? 'pc-display' : 'server'), el('span', { class: 'fs-name' }, s.name), badge(label, state, why), actions),
+            el('div', { class: 'storage-stats' },
+                stat('Address', 'link-45deg', s.builtIn ? 'It runs on the same computer as MARP, and only MARP can reach it' : s.fromEnv ? 'Set in MARP\'s .env file' : 'Where MARP reaches it', s.address),
+                diskOf(s),
+                s.state === 'used' ? stat('Files here', 'files', 'What this MARP keeps on it', s.files === null ? '—' : `${s.files.toLocaleString()} · ${tools.formatBytes(s.bytes)}`) : null,
+                stat('Phoned home', 'telephone-inbound', 'The last time it reported to this MARP', ago(s.lastSeenAt)),
+                stat('Version', 'tag', s.startedAt ? `Running since ${new Date(s.startedAt).toLocaleString()}` : 'The file server\'s version', s.version)));
+        if (s.state === 'used' && open.has(s.id)) box.append(settingsOf(s, path));
+        return box;
+    }
+
+    /** Whether this browser can get files from an address. Only a browser can tell. */
+    async function reaches(publicUrl) {
+        const answers = await fetch(`${publicUrl.replace(/\/$/, '')}/healthz`, { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false);
+        if (!answers) throw new Error(`This browser could not reach ${publicUrl}, so files still go through MARP.`);
+    }
+
+    function settingsOf(s, path) {
+        const field = (id, label, title, value, more = {}) => {
+            const input = el('input', { class: 'form-control', id: `fs${id}${s.id}`, value: value || '', ...more });
+            return [input, el('div', { class: 'col-12 col-md-3' }, el('label', { class: 'form-label', for: input.id, title }, label, ' ', icon('info-circle')), input)];
+        };
+        const [name, nameBox] = field('Name', 'Name', 'What it is called here', s.name, { maxlength: 100 });
+        const [address, addressBox] = field('Address', 'Address for MARP', s.fromEnv ? 'Set in MARP\'s .env file' : 'Empty is wherever it phones from', s.fromEnv || s.addressIsSet ? s.address : '', { placeholder: s.address, disabled: s.fromEnv });
+        const [direct, directBox] = field('Direct', 'Address for browsers', 'Empty sends files through MARP. With an address, browsers get them from the file server itself', s.publicUrl, { type: 'url', placeholder: 'Through MARP' });
+        const save = async () => {
+            const wanted = { name: name.value.trim(), publicUrl: direct.value.trim() || null };
+            if (!s.fromEnv && address.value.trim() !== (s.addressIsSet ? s.address : '')) wanted.address = address.value.trim() || null;
+            if (wanted.publicUrl && wanted.publicUrl !== s.publicUrl) await reaches(wanted.publicUrl);
+            open.delete(s.id);
+            await send(path, 'PUT', wanted);
+        };
+        const form = el('form', { class: 'row g-3 align-items-end', onsubmit: (event) => { event.preventDefault(); trying(save); } }, nameBox, addressBox, directBox,
+            el('div', { class: 'col-12 col-md-3' }, el('button', { class: 'btn btn-primary w-100', type: 'submit' }, 'Save')));
+        const more = el('div', { class: 'fs-more' }, form);
+
+        const marps = el('div', { class: 'mt-3' }, el('div', { class: 'storage-label', title: 'Each keeps its own files on it, and none can see another\'s' }, icon('diagram-2'), ' MARPs it works for'));
+        const line = (what, state, detail, ...rest) => el('div', { class: 'fs-marp' }, el('span', { class: 'fs-name' }, what), badge(state, state === 'joined' ? 'good' : 'wait', detail), ...rest);
+        marps.append(line('This MARP', s.phoneHome === false ? 'not phoning' : 'joined', '', s.phoneHome === null ? null : phoneSwitch(`fsPhone${s.id}`, s.phoneHome, 'It reports here every few seconds. Without it, MARP asks it instead', (on) => trying(() => send(path, 'PUT', { phoneHome: on })))));
+        for (const m of s.otherMarps) {
+            marps.append(line(m.name ? `${m.name} · ${m.address}` : m.address, m.home.state, m.home.reason, el('span', { class: 'small' }, `${m.files.toLocaleString()} ${m.files === 1 ? 'file' : 'files'} · ${tools.formatBytes(m.bytes)}`),
+                phoneSwitch(`fsPhone${s.id}-${m.id}`, m.phoneHome, 'It reports to that MARP every few seconds', (on) => trying(() => send(`${path}/marps/${m.id}`, 'PUT', { phoneHome: on }))),
+                m.files ? null : button('Remove', 'x-lg', 'Stop working for that MARP', () => trying(() => send(`${path}/marps/${m.id}/remove`, 'POST')))));
+        }
+        if (s.manages) {
+            const other = el('input', { class: 'form-control form-control-sm', style: 'max-width: 20rem', type: 'url', placeholder: 'https://192.0.2.10:3000', 'aria-label': 'Address of another MARP', title: 'The address and port of another MARP. Somebody there then has to use it', required: true });
+            marps.append(el('form', { class: 'fs-marp', onsubmit: (event) => { event.preventDefault(); trying(() => send(`${path}/marps`, 'POST', { address: other.value.trim() })); } }, other, el('button', { class: 'btn btn-outline-secondary btn-sm', type: 'submit' }, icon('plus-lg'), ' Add a MARP')));
+        }
+        more.append(marps);
+        return more;
+    }
+
+    /* ------------------------------------------------------------ where files are kept */
+
+    const MODES = { spread: ['Spread', 'Each file is on one of them, so there is more room'], mirror: ['Mirror', 'Each file is on all of them, so they share the work and one can be away'] };
+    const TASKS = { fill: 'copying', leave: 'moving off', thin: 'tidying' };
+
+    function drawGroups(used) {
+        byId('fileServerGroups').hidden = !used.length;
+        byId('fsGroupHead').replaceChildren(el('th', {}, 'Files'), ...used.map((s) => el('th', {}, s.name)), el('th', {}, 'Kept as'), el('th'));
+        byId('fsGroupRows').replaceChildren(...now.groups.map((g) => {
+            const saved = { mode: g.mode, servers: g.members.filter((m) => m.task !== 'leave').map((m) => m.id) };
+            const draft = drafts[g.name] || saved;
+            const changed = draft.mode !== saved.mode || [...draft.servers].sort().join() !== [...saved.servers].sort().join();
+            const edit = (more) => { drafts[g.name] = { ...draft, ...more }; draw(); };
+            const boxes = used.map((s) => {
+                const task = g.members.find((m) => m.id === s.id && m.task);
+                return el('td', {}, el('input', { class: 'form-check-input', type: 'checkbox', checked: draft.servers.includes(s.id), 'aria-label': `${g.label} on ${s.name}`, onchange: (event) => edit({ servers: event.target.checked ? [...draft.servers, s.id] : draft.servers.filter((id) => id !== s.id) }) }),
+                    task ? el('span', { class: 'small ms-2', title: `${task.done.toLocaleString()} files so far` }, TASKS[task.task]) : null);
+            });
+            const one = draft.servers.length < 2;
+            const mode = el('select', { class: 'form-select form-select-sm', style: 'min-width: 7rem', 'aria-label': `How ${g.label} are kept`, title: one ? 'Choose two servers or more' : MODES[draft.mode][1], disabled: one && !changed, onchange: (event) => edit({ mode: event.target.value }) },
+                ...Object.entries(MODES).map(([value, [text, why]]) => el('option', { value, title: why, selected: value === draft.mode }, text)));
+            const save = () => trying(async () => { await send(`/groups/${g.name}`, 'PUT', draft); delete drafts[g.name]; draw(); }, 'fsGroupError');
+            return el('tr', {}, el('td', { title: g.limited ? 'These have a size limit, set below. Spread, it is for all the servers together; mirrored, for each' : 'Kept for good' }, g.label), ...boxes, el('td', {}, mode),
+                el('td', { class: 'text-end text-nowrap' }, changed ? button('Save', 'check-lg', draft.servers.length ? 'Files move in the background, and can be used all the while' : 'Choose at least one', save, 'btn-primary') : null, changed ? el('button', { type: 'button', class: 'btn btn-outline-secondary btn-sm ms-1', title: 'Undo', 'aria-label': 'Undo', onclick: () => { delete drafts[g.name]; draw(); } }, icon('arrow-counterclockwise')) : null));
+        }));
+    }
+
+    function draw() {
+        if (!now) return;
+        const used = now.servers.filter((s) => s.state === 'used');
+        const waiting = now.servers.filter((s) => s.state === 'waiting').length;
+        const down = used.filter((s) => !s.answering).length;
+        const all = byId('fsState');
+        all.textContent = waiting ? `${waiting} waiting` : !used.length ? 'Not set up' : used.length === 1 && used[0].builtIn && !down ? 'On this MARP' : down ? `${down} of ${used.length} not answering` : used.length > 1 ? `${used.length} running` : 'Running';
+        all.dataset.state = waiting ? 'wait' : !used.length ? '' : down ? 'bad' : 'good';
+        all.title = used.length ? '' : 'MARP keeps files on its own disk';
+        const order = { waiting: 0, used: 1, standby: 2, removed: 3 };
+        byId('fsServers').replaceChildren(...[...now.servers].sort((a, b) => order[a.state] - order[b.state] || a.id - b.id).map(serverBox));
+        drawGroups(used);
+    }
+
+    const busy = () => document.hidden || open.size || Object.keys(drafts).length;
+
+    function start(given) {
+        tools = given;
+        byId('fsCommand').textContent = `npm run marps -- add ${window.location.origin}`;
+        byId('fsConnect').addEventListener('click', () => { const how = byId('fsHow'); how.hidden = !how.hidden; byId('fsConnect').setAttribute('aria-expanded', String(!how.hidden)); });
+        byId('fsCopy').addEventListener('click', () => navigator.clipboard?.writeText(byId('fsCommand').textContent));
+        byId('fsRefresh').addEventListener('click', () => { drafts = {}; trying(() => send('')); tools.onRefresh(); });
+        trying(() => send(''));
+        // Not under somebody's hands.
+        setInterval(() => { if (!busy()) send('').catch(() => {}); }, EVERY_MS);
+    }
+
+    return { start };
+})();

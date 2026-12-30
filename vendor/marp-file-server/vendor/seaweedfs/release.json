@@ -1,0 +1,15 @@
+{
+  "version": "4.59",
+  "programs": {
+    "win32-x64": {
+      "packed": "weed-windows-x64.br",
+      "size": 176574976,
+      "sha256": "85ec650778470300e4636de79c039680a45ec231f0637cd7d3c0d4ce753ec6b0"
+    },
+    "linux-x64": {
+      "packed": "weed-linux-x64.br",
+      "size": 175202464,
+      "sha256": "9ba1eab118374fed1fd39ba864c4bad315f8496c9ff562b359248d35f004b662"
+    }
+  }
+}

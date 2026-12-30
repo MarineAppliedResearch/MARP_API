@@ -13,20 +13,23 @@ const KIND = 'map-tiles';
 
 /** @param {() => Promise<number>} maxBytes - The limit set on the admin page. */
 module.exports = function onFileServer(maxBytes) {
-    let told = null;                 // the limit it was last given, by this MARP
+    let told = { limit: null, servers: null, until: 0 };  // what they were last given, by this MARP
 
     async function tellLimit() {
         const limit = await maxBytes();
-        if (told === limit) return null;
+        await fileServer.ready();
+        const servers = fileServer.arrangement(KIND);
+        if (told.limit === limit && told.servers === servers && Date.now() < told.until) return null;
         const answer = await fileServer.setKind(KIND, { workersMayWrite: false, maxBytes: limit });
-        told = limit;
+        // One of several that was away is told a little later.
+        told = { limit, servers, until: answer.all ? Infinity : Date.now() + 30000 };
         return answer;
     }
 
     return {
         find: (name) => fileServer.find(KIND, name),
-        storedAt: async (name) => { const found = await fileServer.find(KIND, name, { bytes: false }); return found && found.storedAt; },
-        directAddress: (name) => fileServer.directAddress(KIND, name),
+        direct: (name) => fileServer.direct(KIND, name),
+        tell: tellLimit,
 
         async keep(name, bytes, type) {
             await tellLimit();
@@ -35,7 +38,7 @@ module.exports = function onFileServer(maxBytes) {
             } catch (error) {
                 // It has been set up afresh since it was last told.
                 if (error.code !== 'NO_SUCH_KIND') throw error;
-                told = null;
+                told.limit = null;
                 await tellLimit();
                 await fileServer.put(KIND, name, bytes, type);
             }
@@ -43,17 +46,17 @@ module.exports = function onFileServer(maxBytes) {
         },
 
         async enforce() {
-            told = null;
+            told.limit = null;
             const { removed } = await tellLimit();
             return { evicted: removed.files, bytesFreed: removed.bytes };
         },
 
         async usage() {
             await tellLimit();
-            const kind = (await fileServer.kinds()).find((k) => k.name === KIND);
-            return { bytes: kind ? kind.bytes : 0, tiles: kind ? kind.files : 0 };
+            const { files, bytes } = await fileServer.usage(KIND);
+            return { bytes, tiles: files };
         },
 
-        location: () => 'File server',
+        location: () => fileServer.placeOf(KIND),
     };
 };

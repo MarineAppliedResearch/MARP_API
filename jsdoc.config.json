@@ -4,7 +4,7 @@
       "."
     ],
     "includePattern": ".+\\.js$",
-    "excludePattern": "(^|/|\\\\)(node_modules|docs|coverage|dist|build)(/|\\\\)"
+    "excludePattern": "(^|/|\\\\)(node_modules|docs|coverage|dist|build|vendor(/|\\\\)marp-file-server)(/|\\\\)"
   },
   "opts": {
     "destination": "docs/developer",

@@ -103,7 +103,7 @@ describe('large files on the file server', () => {
             expect([refused.status, refused.body.error.code]).toEqual([503, 'UPSTREAM_ERROR']);
         } finally {
             held.down = false;
-            await require('../service/file-server.service').status();        // it is asked again at once
+            await require('./support/fake-file-server').lookAgain();
             await db.sequelize.query('DELETE FROM gpu_artifacts_staging WHERE sha256 = :name', { replacements: { name }, logging: false });
         }
     });

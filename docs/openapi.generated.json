@@ -12289,28 +12289,10 @@
         }
       }
     },
-    "/v2/admin/file-server": {
-      "get": {
-        "summary": "The file server: whether it is set up and answering, and its disk",
-        "description": "Answers even when the file server does not, with `answering` false and why. The key MARP and the file server share is never included. Requires the `admin` permission.",
-        "tags": [
-          "File storage"
-        ],
-        "responses": {
-          "200": {
-            "description": "`setUp`, `answering`, `address`, `publicUrl`, and when it answers `version`, `startedAt`, `storage` and `disk`."
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
-          }
-        }
-      },
-      "put": {
-        "summary": "Choose who sends files to browsers",
-        "description": "`publicUrl` is the https address where browsers can reach the file server, which then sends them files itself. Null has MARP pass files on. Requires the `admin` permission.",
+    "/v2/file-servers/join": {
+      "post": {
+        "summary": "Join a file server",
+        "description": "A file server says who it is and is given a credential of its own, once. It then waits on the admin page: until an administrator uses it, MARP stores nothing on it and does not connect to it. Joining again replaces the credential.",
         "tags": [
           "File storage"
         ],
@@ -12321,12 +12303,157 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "publicUrl"
+                  "server_id",
+                  "area",
+                  "key",
+                  "name",
+                  "port"
                 ],
                 "properties": {
-                  "publicUrl": {
+                  "server_id": {
                     "type": "string",
+                    "description": "Its own id, which never changes."
+                  },
+                  "area": {
+                    "type": "string",
+                    "description": "What it calls this MARP."
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "What it will know this MARP by, at least 32 characters."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "What it calls itself."
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "Its version."
+                  },
+                  "port": {
+                    "type": "integer",
+                    "description": "The port it listens on."
+                  },
+                  "secure": {
+                    "type": "boolean",
+                    "description": "It answers https."
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "Where to reach it, when that is not where it calls from.",
                     "nullable": true
+                  },
+                  "certificate": {
+                    "type": "string",
+                    "description": "Its own certificate, which MARP remembers.",
+                    "nullable": true
+                  },
+                  "disk": {
+                    "type": "object",
+                    "properties": {
+                      "total_bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "free_bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "keep_free_bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                      }
+                    }
+                  },
+                  "storage_state": {
+                    "type": "string",
+                    "description": "Its storage engine: `starting`, `running`, `restarting` or `stopped`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "`credential`, `state`, `marp_name` and `heartbeat_seconds`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "409": {
+            "description": "It joined before with another key, and is in use."
+          },
+          "429": {
+            "description": "Too many are waiting."
+          }
+        }
+      }
+    },
+    "/v2/file-servers/heartbeat": {
+      "post": {
+        "summary": "Say how a file server is",
+        "description": "Sent every `heartbeat_seconds` with the credential from joining.",
+        "tags": [
+          "File storage"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "port"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "What it calls itself."
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "Its version."
+                  },
+                  "port": {
+                    "type": "integer",
+                    "description": "The port it listens on."
+                  },
+                  "secure": {
+                    "type": "boolean",
+                    "description": "It answers https."
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "Where to reach it, when that is not where it calls from.",
+                    "nullable": true
+                  },
+                  "certificate": {
+                    "type": "string",
+                    "description": "Its own certificate, which MARP remembers.",
+                    "nullable": true
+                  },
+                  "disk": {
+                    "type": "object",
+                    "properties": {
+                      "total_bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "free_bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "keep_free_bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                      }
+                    }
+                  },
+                  "storage_state": {
+                    "type": "string",
+                    "description": "Its storage engine: `starting`, `running`, `restarting` or `stopped`."
                   }
                 }
               }
@@ -12335,18 +12462,527 @@
         },
         "responses": {
           "200": {
-            "description": "The new state."
+            "description": "`state` is `waiting` or `used`."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Not a file server's credential. It should join again."
+          },
+          "410": {
+            "description": "An administrator removed it."
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers": {
+      "get": {
+        "summary": "The file servers, and which files each keeps",
+        "description": "Answers even when they do not, with `answering` false and why. No key is ever included. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
           },
           "400": {
-            "description": "Not a usable address."
+            "$ref": "#/components/responses/BadRequestError"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
           }
         }
+      }
+    },
+    "/v2/admin/file-servers/{id}": {
+      "put": {
+        "summary": "Change a file server's settings",
+        "description": "Anything left out stays as it is. `publicUrl` is the https address where browsers can reach it, which then sends them files itself; null has MARP pass them on. `address` is where MARP reaches it; null is wherever it calls from. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "What to call it."
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "Address and port.",
+                    "nullable": true
+                  },
+                  "publicUrl": {
+                    "type": "string",
+                    "description": "Address and port.",
+                    "nullable": true
+                  },
+                  "phoneHome": {
+                    "type": "boolean",
+                    "description": "It reports to this MARP every few seconds."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/use": {
+      "post": {
+        "summary": "Start using a file server that has joined",
+        "description": "MARP first checks that it can reach it. It then takes new files of every group that is spread. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ]
+      }
+    },
+    "/v2/admin/file-servers/{id}/empty": {
+      "post": {
+        "summary": "Hand a file server's files to the others",
+        "description": "In the background. Each file is deleted from it once another has it. The files of the last one go to MARP itself. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ]
+      }
+    },
+    "/v2/admin/file-servers/{id}/remove": {
+      "post": {
+        "summary": "Remove a file server",
+        "description": "Refused while it holds files of this MARP. It stays removed however often it asks to join. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ]
+      }
+    },
+    "/v2/admin/file-servers/{id}/allow": {
+      "post": {
+        "summary": "Let a removed file server wait to be used again",
+        "description": "It is used once an administrator says so. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ]
+      }
+    },
+    "/v2/admin/file-servers/groups/{group}": {
+      "put": {
+        "summary": "Say which file servers keep a group of files",
+        "description": "`spread` puts each file on one of them, for more room. `mirror` puts each file on all of them, so they share the work. Files move in the background, and can be used all the while. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "raw-files"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "mode",
+                  "servers"
+                ],
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "description": "One, or all.",
+                    "enum": [
+                      "spread",
+                      "mirror"
+                    ]
+                  },
+                  "servers": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/marps": {
+      "post": {
+        "summary": "Have a file server work for another MARP too",
+        "description": "That MARP gets an area of its own there, and neither sees the other's files. An administrator there still has to use it. Only for a file server this MARP manages. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "address"
+                ],
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "description": "The other MARP's address and port.",
+                    "example": "https://192.0.2.10:3000"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/marps/{marp}": {
+      "put": {
+        "summary": "Change how a file server phones another MARP",
+        "description": "Whether it does, where that MARP has moved to, or that its new certificate is to be trusted. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          },
+          {
+            "in": "path",
+            "name": "marp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The other MARP, by its id on that file server."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "phoneHome": {
+                    "type": "boolean"
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "Its new address."
+                  },
+                  "trustAgain": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/marps/{marp}/remove": {
+      "post": {
+        "summary": "Have a file server stop working for another MARP",
+        "description": "Refused while that MARP has files there. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          },
+          {
+            "in": "path",
+            "name": "marp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The other MARP, by its id on that file server."
+          }
+        ]
       }
     },
     "/v2/reports": {
