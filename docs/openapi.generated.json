@@ -12368,6 +12368,25 @@
                   "storage_state": {
                     "type": "string",
                     "description": "Its storage engine: `starting`, `running`, `restarting` or `stopped`."
+                  },
+                  "commit": {
+                    "type": "string",
+                    "description": "Which version it runs.",
+                    "nullable": true
+                  },
+                  "release": {
+                    "type": "integer",
+                    "format": "int64",
+                    "description": "When that version was made, in seconds."
+                  },
+                  "update_state": {
+                    "type": "string",
+                    "description": "How updating goes: `current`, `fetching`, `restarting`, `failed`, or `by hand` when it does not update itself."
+                  },
+                  "update_reason": {
+                    "type": "string",
+                    "description": "Why it failed.",
+                    "nullable": true
                   }
                 }
               }
@@ -12454,6 +12473,25 @@
                   "storage_state": {
                     "type": "string",
                     "description": "Its storage engine: `starting`, `running`, `restarting` or `stopped`."
+                  },
+                  "commit": {
+                    "type": "string",
+                    "description": "Which version it runs.",
+                    "nullable": true
+                  },
+                  "release": {
+                    "type": "integer",
+                    "format": "int64",
+                    "description": "When that version was made, in seconds."
+                  },
+                  "update_state": {
+                    "type": "string",
+                    "description": "How updating goes: `current`, `fetching`, `restarting`, `failed`, or `by hand` when it does not update itself."
+                  },
+                  "update_reason": {
+                    "type": "string",
+                    "description": "Why it failed.",
+                    "nullable": true
                   }
                 }
               }
@@ -12462,7 +12500,7 @@
         },
         "responses": {
           "200": {
-            "description": "`state` is `waiting` or `used`."
+            "description": "`state` is `waiting` or `used`. `program`, when there is one, is a newer version of the file server to change to."
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -12472,6 +12510,65 @@
           },
           "410": {
             "description": "An administrator removed it."
+          }
+        }
+      }
+    },
+    "/v2/file-servers/program": {
+      "get": {
+        "summary": "The version of the file server that MARP carries",
+        "description": "For a file server in use here, which changes to it when it is newer than its own. A larger `release` is newer.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "`commit`, `release` and `files`, each with its `path`, `size` and `sha256`."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Not a file server in use here."
+          },
+          "404": {
+            "description": "This MARP carries none."
+          }
+        }
+      }
+    },
+    "/v2/file-servers/program/{sha256}": {
+      "get": {
+        "summary": "One file of it",
+        "description": "By its sha256, from the list.",
+        "tags": [
+          "File storage"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "description": "Not a file server in use here."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           }
         }
       }
