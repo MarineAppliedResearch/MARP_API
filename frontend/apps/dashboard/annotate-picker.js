@@ -504,6 +504,104 @@
         saveMine(s, P.reorder(s.raw, tiles, tab, sub, fromId, toId));
     }
 
+    /*
+     * A new picture for a species (Isaac, 2026-12-30): chosen from the computer, cropped to the
+     * tiles' shape by dragging it and zooming, and uploaded. MARP resizes it to the width every
+     * species picture has. Needs species:write, as making it everybody's default does.
+     */
+    const TILE_RATIO = 244 / 165;
+    function cropPicture(file) {
+        return new Promise((resolve) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            const dlg = el('dialog', 'sp-crop');
+            const VW = Math.min(640, Math.round(innerWidth * 0.8));
+            const VH = Math.round(VW / TILE_RATIO);
+            const view = Object.assign(document.createElement('canvas'), { width: VW, height: VH });
+            view.title = 'Drag the picture to place it; zoom with the slider or the mouse wheel';
+            const zoom = Object.assign(document.createElement('input'), { type: 'range', min: '1', max: '4', step: '0.01', value: '1' });
+            zoom.title = 'Zoom in or out';
+            const done = (blob) => { URL.revokeObjectURL(url); dlg.close(); dlg.remove(); resolve(blob); };
+            const use = button('btn primary', [icon('check2'), ' Upload this']);
+            use.title = 'Upload the part inside the frame';
+            const cancel = button('btn', 'Cancel', () => done(null), 'Upload nothing');
+            dlg.append(el('div', 'crop-head', [el('b', null, 'Crop the picture'), el('span', null, file.name)]), view,
+                el('div', 'crop-foot', [icon('zoom-out'), zoom, icon('zoom-in'), el('span', 'grow'), cancel, use]));
+            document.body.append(dlg);
+            const ctx = view.getContext('2d');
+            let cover = 1, scale = 1, x = 0, y = 0;
+            const clamp = () => {
+                const w = img.width * scale, h = img.height * scale;
+                x = Math.min(0, Math.max(VW - w, x));
+                y = Math.min(0, Math.max(VH - h, y));
+            };
+            const paint = () => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, VW, VH); ctx.drawImage(img, x, y, img.width * scale, img.height * scale); };
+            const zoomTo = (z, cx = VW / 2, cy = VH / 2) => {
+                const next = cover * Math.min(4, Math.max(1, z));
+                x = cx - (cx - x) * (next / scale);
+                y = cy - (cy - y) * (next / scale);
+                scale = next; zoom.value = String(scale / cover); clamp(); paint();
+            };
+            img.onload = () => {
+                cover = Math.max(VW / img.width, VH / img.height);
+                scale = cover; x = (VW - img.width * scale) / 2; y = (VH - img.height * scale) / 2;
+                clamp(); paint(); dlg.showModal();
+            };
+            img.onerror = () => { done(null); };
+            img.src = url;
+            zoom.addEventListener('input', () => zoomTo(Number(zoom.value)));
+            view.addEventListener('wheel', (e) => { e.preventDefault(); const r = view.getBoundingClientRect(); zoomTo(scale / cover * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+            view.addEventListener('pointerdown', (e) => {
+                view.setPointerCapture(e.pointerId);
+                const sx = e.clientX - x, sy = e.clientY - y;
+                const move = (m) => { x = m.clientX - sx; y = m.clientY - sy; clamp(); paint(); };
+                const up = () => { view.removeEventListener('pointermove', move); view.removeEventListener('pointerup', up); };
+                view.addEventListener('pointermove', move); view.addEventListener('pointerup', up);
+            });
+            dlg.addEventListener('cancel', () => done(null));
+            use.addEventListener('click', () => {
+                // Four times the tile's size: MARP resizes it down, and a crop this size keeps it sharp.
+                const out = Object.assign(document.createElement('canvas'), { width: 976, height: 660 });
+                const f = out.width / VW;
+                out.getContext('2d').drawImage(img, x * f, y * f, img.width * scale * f, img.height * scale * f);
+                out.toBlob((blob) => done(blob), 'image/jpeg', 0.92);
+            });
+        });
+    }
+
+    async function uploadPicture(s, entry) {
+        const chooser = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
+        chooser.addEventListener('change', async () => {
+            const file = chooser.files && chooser.files[0];
+            if (!file) return;
+            const blob = await cropPicture(file);
+            if (!blob) return;
+            const form = new FormData();
+            form.append('pictures', blob, `${(entry.comname || 'species').replace(/[^\w.-]+/g, '_')}.jpg`);
+            editSaid('Uploading…');
+            try {
+                const r = await fetch(`/api/v2/species/${entry.id}/pictures`, { method: 'POST', credentials: 'same-origin', body: form });
+                const json = await r.json().catch(() => null);
+                if (!r.ok) throw new Error((json && json.error && json.error.message) || `the server answered ${r.status}`);
+                const made = (Array.isArray(json) ? json : (json && json.pictures) || []);
+                entry.pictures = [...(entry.pictures || []), ...made];
+                draw();
+                editSaid('Uploaded. Click it to use it yourself, or make it everybody\'s default.');
+            } catch (error) { editSaid(`Not uploaded: ${error.message}`, true); }
+        });
+        chooser.click();
+    }
+
+    /* A picture as every species button shows it unless someone has chosen another for themselves. */
+    async function makeDefaultPicture(s, entry, picture) {
+        try {
+            await api(`/species/pictures/${picture.id}/default`, { method: 'PUT' });
+            for (const p of entry.pictures || []) p.is_default = p.id === picture.id;
+            draw();
+            editSaid(`Everybody's ${entry.comname} picture now`);
+        } catch (error) { editSaid(`Not made the default: ${error.message}`, true); }
+    }
+
     function drawEdit() {
         const bar = $('editBar');
         document.body.classList.toggle('editing', state.editing);
@@ -526,10 +624,15 @@
             name.addEventListener('change', () => setTile(s, entry.id, { name: name.value.trim() }));
             parts.push(el('div', 'lay-group', [el('span', null, `${entry.comname} · shown as`), name]));
             const pics = (entry.pictures || []).map((p) => {
-                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}?v=2`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture');
-                return b;
+                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}?v=2`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture on your own layout');
+                if (!state.canPromote) return b;
+                // Everybody's default: a star under each picture, filled on the one that is.
+                const star = button('lay-star', [icon(p.is_default ? 'star-fill' : 'star')], () => { if (!p.is_default) makeDefaultPicture(s, entry, p); },
+                    p.is_default ? "Everybody's default picture" : "Make this everybody's default picture");
+                return el('span', 'lay-pic', [b, star]);
             });
-            parts.push(el('div', 'lay-group', [el('span', null, pics.length ? 'Picture' : 'Picture: none uploaded'), el('div', 'lay-pics', pics)]));
+            const upload = state.canPromote ? button('btn sm', [icon('upload'), ' Upload…'], () => uploadPicture(s, entry), "Upload a new picture from this computer, cropped to the tile's shape") : null;
+            parts.push(el('div', 'lay-group', [el('span', null, pics.length ? 'Picture' : 'Picture: none uploaded'), el('div', 'lay-pics', [...pics, upload].filter(Boolean))]));
             const places = t.places.map((p, i) => el('span', 'lay-place', [document.createTextNode(p.tab === p.sub ? p.tab : `${p.tab} › ${p.sub}`),
                 button('', '×', () => setTile(s, entry.id, { places: t.places.filter((_, j) => j !== i) }), 'Take it off this tab')]));
             /*
