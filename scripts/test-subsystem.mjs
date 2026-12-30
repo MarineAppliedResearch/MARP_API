@@ -104,6 +104,10 @@ const SUBSYSTEMS = {
                at -- no seeding scopes that. */
             'gpu-job-delete',
             'worker-provisioning',
+            // #424: a worker's own log.
+            'gpu-worker-logs',
+            // MARP#40: worker versions hosted by MARP, and its copies of what an install downloads.
+            'worker-files',
             /* #268: the GPU reading a polling worker sends, which used to be dropped
                unless it was given work -- so the activity charts saw only leased minutes. */
             'gpu-idle-telemetry',
@@ -315,10 +319,21 @@ const SUBSYSTEMS = {
             'position-query',
             'position-live',
             'map-tile-cache',
+            // MARP#40: the same tiles on the file server.
+            'map-tile-file-server',
+            // MARP#40: every other file MARP keeps, here or on the file server.
+            'stored-files',
+            'review-pictures-on-file-server',
+            'large-files-on-file-server',
+            // MARP#40: several of them, spread or mirrored, and how they join.
+            'several-file-servers',
+            'built-in-file-server',
             // #405: positional processing -- reading raw ROV files with a biologist's column
             // mapping, and storing the readings.
             'positional-read',
             'positional-read-store',
+            // #405: raw ROV files are never removed, and a missing one is put back.
+            'positional-raw-files-kept',
             // #405: one dive's processing -- 5.8's steps, and the three its author decided to fix.
             'positional-process',
             // #405: fix steps -- a cruise's recorded fixes, applied in order on every run (R8).

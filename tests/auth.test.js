@@ -202,6 +202,11 @@ describe('Local authentication', () => {
 
     expect(againRes.body.server).toEqual(meRes.body.server);
 
+    const principalRes = await agent.get('/api/v2/auth/principal');
+
+    expect(principalRes.status).toBe(200);
+    expect(principalRes.body).toEqual({ principal: { type: 'user', id: userId, permissions: [] } });
+
     const logoutRes = await agent.post('/api/v2/auth/logout');
 
     expect(logoutRes.status).toBe(204);
@@ -209,6 +214,7 @@ describe('Local authentication', () => {
     const meAfterLogoutRes = await agent.get('/api/v2/auth/me');
 
     expect(meAfterLogoutRes.status).toBe(401);
+    expect((await agent.get('/api/v2/auth/principal')).status).toBe(401);
     expect(meAfterLogoutRes.body.error.code).toBe('UNAUTHORIZED');
   });
 

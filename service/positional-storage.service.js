@@ -1,19 +1,15 @@
 /**
  * Where uploaded raw ROV files are kept (#405, R3).
  *
- * Two places, behind one interface so a MARP file server can replace either later:
- * - **Rotating storage** on this server: the files of the last few cruises (projects), by when their
- *   files were uploaded, as many as the admin dashboard's setting says. Older cruises' files are
- *   removed from here and their `raw_files.storage_key` is cleared; a redo that needs one asks for
- *   it again.
- * - **Backup**: every uploaded file is also copied to the backup location (Cloudfish for now),
- *   and is never removed from there by MARP.
+ * MARP never removes a raw file: it is the original, and cannot be made again.
  *
- * POSITIONAL_STORAGE_DIR sets the rotating storage (default storage/positional, relative to the
- * repository); POSITIONAL_BACKUP_DIR the backup. With no backup location set, uploads still work
- * and say the backup was not made.
+ * With a file server they are kept there (MARP#40), and it makes the second copy, on another disk
+ * of its own. Without one there are two places here:
+ * - **This server**: POSITIONAL_STORAGE_DIR (default storage/positional, relative to the repository).
+ * - **Backup**: a second copy, in POSITIONAL_BACKUP_DIR. With none set, uploads still work and say
+ *   the backup was not made.
  *
- * @fileoverview Rotating storage and backup for raw positional files.
+ * @fileoverview Storage and backup for raw positional files.
  * @module service/positional-storage.service
  */
 
@@ -21,10 +17,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const db = require('../model');
+const fileServer = require('./file-server.service');
+const storedFiles = require('./stored-files');
 
-const { sequelize } = db;
 const REPO_ROOT = path.join(__dirname, '..');
+const KIND = 'raw-files';
 
 const dirFrom = (setting, fallback) => {
     const s = String(setting || '').trim() || fallback;
@@ -37,19 +34,27 @@ const backupDir = () => dirFrom(process.env.POSITIONAL_BACKUP_DIR, null);
 /** A file name safe on any disk, keeping it recognisable. */
 const safeName = (name) => String(name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120);
 
+/** Whether there are two copies: on a second disk, or on two file servers. A biologist is told when there are not. */
+async function secondCopy() {
+    const { safe, state } = await fileServer.safety(KIND);
+    if (safe) return { backedUp: true, backupProblem: null };
+    return { backedUp: false, backupProblem: state === 'unavailable'
+        ? 'This file has no second copy yet: the backup disk is not answering. It is copied when the disk is back.'
+        : 'This file was not backed up: the backup location has not been set up yet. Ask the MARP administrator.' };
+}
+
 /** The key a file is stored under: its project, its id and its name. */
 const keyFor = (projectId, rawFileId, name) => `project-${projectId}/${rawFileId}-${safeName(name)}`;
 
 /**
- * Keep one uploaded file: in rotating storage, and a copy in the backup location.
+ * Keep one uploaded file, with a second copy.
  *
  * @returns {Promise<{storageKey: string, backedUp: boolean, backupProblem: ?string}>}
  */
 async function keep(projectId, rawFileId, name, buffer) {
     const storageKey = keyFor(projectId, rawFileId, name);
-    const file = path.join(storageDir(), storageKey);
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await fs.promises.writeFile(file, buffer);
+    await storedFiles.put(KIND, storageKey, buffer);
+    if (storedFiles.onFileServer()) return { storageKey, ...await secondCopy() };
     const backup = backupDir();
     // Said to a biologist: the setting's name is for the administrator, on the admin page.
     if (!backup) return { storageKey, backedUp: false, backupProblem: 'This file was not backed up: the backup location has not been set up yet. Ask the MARP administrator.' };
@@ -63,46 +68,20 @@ async function keep(projectId, rawFileId, name, buffer) {
     }
 }
 
-/** A kept file's contents, or null when it has rotated out. */
+/** Whether a file is really there. */
+const has = async (storageKey) => (storageKey ? storedFiles.has(KIND, storageKey) : false);
+
+/** A kept file's contents, or null when it is not there. */
 async function read(storageKey) {
-    if (!storageKey) return null;
-    try { return await fs.promises.readFile(path.join(storageDir(), storageKey)); } catch { return null; }
+    return storageKey ? storedFiles.read(KIND, storageKey) : null;
 }
 
-/** The admin dashboard's setting: how many cruises' files rotating storage keeps. */
-async function settings() {
-    const [row] = await sequelize.query('SELECT keep_cruises, changed_at FROM positional_storage_settings WHERE id = 1',
-        { type: db.Sequelize.QueryTypes.SELECT });
-    return { keepCruises: row.keep_cruises, changedAt: row.changed_at, storageLocation: storageDir(), backupLocation: backupDir() };
+/** Where files are kept, for the admin page. */
+async function locations() {
+    await fileServer.ready();
+    if (!storedFiles.onFileServer()) return { storageLocation: storageDir(), backupLocation: backupDir() };
+    const { safe, mirrored, folder } = await fileServer.safety(KIND);
+    return { storageLocation: fileServer.placeOf(KIND), backupLocation: mirrored ? 'On another file server' : safe ? folder : null };
 }
 
-/** Change the setting, then rotate at once. */
-async function updateSettings(keepCruises, userId) {
-    if (!Number.isInteger(keepCruises) || keepCruises < 1) throw new TypeError('Keep at least one cruise.');
-    await sequelize.query('UPDATE positional_storage_settings SET keep_cruises = :k, changed_by_user_id = :u, changed_at = NOW() WHERE id = 1',
-        { replacements: { k: keepCruises, u: userId } });
-    return { ...(await settings()), rotation: await rotate() };
-}
-
-/**
- * Remove the files of every cruise but the newest `keep_cruises`, newest by latest upload. The
- * backup is not touched.
- *
- * @returns {Promise<{removedFiles: number, cruises: number[]}>}
- */
-async function rotate() {
-    const { keepCruises } = await settings();
-    const old = await sequelize.query(
-        `SELECT id, project_id, storage_key FROM raw_files
-          WHERE storage_key IS NOT NULL
-            AND project_id NOT IN (
-                SELECT project_id FROM raw_files GROUP BY project_id ORDER BY MAX(uploaded_at) DESC LIMIT :k)`,
-        { replacements: { k: keepCruises }, type: db.Sequelize.QueryTypes.SELECT });
-    for (const f of old) {
-        await fs.promises.rm(path.join(storageDir(), f.storage_key), { force: true });
-        await sequelize.query('UPDATE raw_files SET storage_key = NULL WHERE id = :id', { replacements: { id: f.id } });
-    }
-    return { removedFiles: old.length, cruises: [...new Set(old.map((f) => f.project_id))] };
-}
-
-module.exports = { keep, read, settings, updateSettings, rotate, keyFor, storageDir, backupDir };
+module.exports = { keep, has, read, locations, keyFor, storageDir, backupDir };

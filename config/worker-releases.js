@@ -1,6 +1,8 @@
 /**
- * Where a worker release may be downloaded from, and where MARP keeps the ones it serves
- * itself (#253).
+ * Where a worker release registered by hand may be downloaded from (#253).
+ *
+ * The versions MARP hosts itself, which is how workers are normally updated, are in
+ * `service/worker-files.service.js` and do not go through here.
  *
  * A worker downloads whatever a release's `download_url` names and runs it, so the host is
  * the one part of the row that says *who published this*. The size and the SHA-256 are
@@ -19,31 +21,14 @@
  * somebody put one in `WORKER_RELEASE_SOURCES` deliberately -- today that is how a
  * coordinator without a trusted certificate serves its own updates.
  *
- * @fileoverview Allowed sources for worker release archives, and where ours are kept.
+ * @fileoverview Allowed sources for worker release archives.
  * @module config/worker-releases
  */
 
 'use strict';
 
-const path = require('path');
-
 /** The GitHub releases of this project, which is where the rule started and still applies. */
 const GITHUB_SOURCE = 'https://github.com/MarineAppliedResearch/marp-inference-worker/releases/download/';
-
-/**
- * Where MARP serves its own release archives from, under `storage/`, which is git-ignored.
- * A release is a build artifact: nothing here is recoverable from the repository and a fresh
- * deployment starts empty, exactly as the thumbnail storage does.
- */
-const DEFAULT_STORAGE_DIR = path.join('storage', 'worker-releases');
-
-/** The path those files are served at, which is what `WORKER_RELEASE_SOURCES` names. */
-const SERVE_PATH = '/worker-releases';
-
-const STORAGE_DIR = path.resolve(
-    path.join(__dirname, '..'),
-    process.env.WORKER_RELEASE_STORAGE_DIR || DEFAULT_STORAGE_DIR
-);
 
 /**
  * The URL prefixes a release may be downloaded from.
@@ -86,9 +71,7 @@ function sourceRefusal() {
 
 module.exports = {
     GITHUB_SOURCE,
-    SERVE_PATH,
     SOURCES,
-    STORAGE_DIR,
     isAllowedSource,
     sourceRefusal,
 };

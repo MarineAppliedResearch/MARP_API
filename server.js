@@ -89,6 +89,10 @@ thumbnailExtraction.start().then((result) => {
     }
 });
 
+// Files between file servers (MARP#40): what one missed while it was away, and what the admin
+// page changed. Does nothing with one file server, or none.
+require('./service/file-servers/mover').start();
+
 // Dataset builds (#268). The API runs these rather than the GPU pool: a build reads
 // video, and streaming that to a worker so it can re-download it makes no sense. Needs
 // the same ffmpeg the extractor above does, and says nothing extra when it is missing --
@@ -104,6 +108,14 @@ console.log(builds.started
 require('./service/positional.service').resumeVideoReads()
     .then((n) => { if (n) console.log(`Video reading resumed: ${n} line(s) waiting.`); })
     .catch((error) => console.error(`Resuming video reading failed: ${error && error.message}`));
+
+// What installing a worker downloads, for a computer that can reach MARP and not the sites it
+// comes from (MARP#40). Whatever a restart interrupted, or a site refused last time, is fetched now.
+require('./service/worker-files.service').collect()
+    .then(({ fetched, failed }) => {
+        if (fetched || failed.length) console.log(`Worker files copied: ${fetched}, and ${failed.length} could not be.`);
+    })
+    .catch((error) => console.error(`Copying what the worker downloads failed: ${error && error.message}`));
 
 // Models whose weights say what they are and whose rows do not yet: read and recorded
 // here, so no machine needs a step after an upgrade (#321). In the background, because

@@ -50,6 +50,34 @@
     .table thead { color: var(--text); }
     .footer { color: var(--muted); font-size: .9rem; }
     .loading { opacity: .5; filter: blur(.3px); }
+    #fileStorage { scroll-margin-top: 70px; }
+    .storage-heading { margin: 2rem 0 .75rem; font-size: 1.25rem; font-weight: 600; color: var(--white); }
+    .storage-heading .bi { color: var(--accent); }
+    .storage-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; }
+    .storage-stats .storage-wide { grid-column: span 2; }
+    .storage-label { color: var(--muted); font-size: .8rem; }
+    .storage-value { color: var(--white); font-size: 1.05rem; overflow-wrap: anywhere; }
+    .storage-badge { background: var(--navy-800); color: var(--text); border: 1px solid var(--border); }
+    .storage-badge[data-state="good"] { color: var(--mint-300); border-color: var(--mint-500); }
+    .storage-badge[data-state="bad"] { color: var(--red-400); border-color: var(--red-500); }
+    .storage-bar { height: 8px; margin-top: .6rem; border-radius: 4px; background: var(--navy-800); overflow: hidden; }
+    .storage-bar span { display: block; height: 100%; width: 0; background: var(--accent); }
+    #fileServerCard .form-check-input:checked, #fileServerGroups .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
+    #fileServerCard .btn-primary, #fileServerGroups .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--navy-800); }
+    .fs-how { padding: .75rem 1rem; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--navy-800); }
+    .fs-how code { color: var(--mint-300); overflow-wrap: anywhere; }
+    .fs-server { padding: 1rem; border: 1px solid var(--border); border-radius: 8px; }
+    .fs-server + .fs-server { margin-top: .75rem; }
+    .fs-server[data-state="waiting"] { border-color: var(--amber-300); }
+    .fs-server[data-state="removed"] { opacity: .65; }
+    .fs-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+    .fs-name { color: var(--white); font-weight: 600; }
+    .fs-actions { margin-left: auto; display: flex; gap: .5rem; }
+    .fs-more { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+    .fs-marp { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .4rem 0; }
+    .fs-groups th, .fs-groups td { background: transparent; color: var(--text); border-color: var(--border); }
+    .fs-groups th { color: var(--muted); font-size: .8rem; font-weight: 500; }
+    .storage-badge[data-state="wait"] { color: var(--amber-300); border-color: var(--amber-300); }
   </style>
 </head>
 <body>
@@ -65,6 +93,7 @@
       </button>
       <div class="collapse navbar-collapse" id="navContent">
         <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-3">
+          <li class="nav-item"><a class="btn btn-outline-light btn-sm" href="#fileStorage"><i class="bi bi-hdd-network"></i> File storage</a></li>
           <li class="nav-item"><a class="btn btn-outline-light btn-sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i> Dashboard</a></li>
           <li class="nav-item"><button id="logoutBtn" class="btn btn-outline-light btn-sm"><i class="bi bi-box-arrow-right"></i> Logout</button></li>
           <!-- The shared account menu (#151), the same control the Mosaic Reviewer, the
@@ -171,91 +200,65 @@
       </div>
     </div>
 
-    <div class="card p-3 mt-3" id="mapTileCard">
-      <div class="card-title mb-2"><i class="bi bi-map"></i> Dive map tile storage</div>
-      <p class="text-muted small mb-1">The Dive map's base maps come through this server, which keeps each
-        map tile the first time anybody looks at it and serves it from disk after -- to everyone, and
-        without an internet connection.</p>
-      <p class="text-muted small">When the tiles pass the maximum, the oldest are removed until they use
-        90% of it. A removed tile is fetched again the next time somebody looks at that part of the map.</p>
-      <p class="text-warning small"><strong>Saving a maximum below current usage removes tiles immediately.</strong></p>
-      <p class="text-danger small" id="mapTileError" hidden></p>
-      <form id="mapTileForm" class="row g-3 align-items-end">
-        <div class="col-12 col-md-4">
-          <label class="form-label" for="mapTileMaxGiB">Maximum tile storage (GiB)</label>
-          <input class="form-control" id="mapTileMaxGiB" type="number" min="0.1" step="0.1" required>
-          <div class="form-text">At least 0.1 GiB.</div>
+    <!-- MARP#40: everything about where MARP's files are kept. -->
+    <section id="fileStorage" aria-labelledby="fileStorageTitle">
+    <h2 class="storage-heading" id="fileStorageTitle"><i class="bi bi-hdd-network"></i> File storage</h2>
+
+    <div class="card p-3" id="fileServerCard">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="card-title mb-0"><i class="bi bi-server"></i> File servers
+          <span class="badge ms-2 storage-badge" id="fsState">—</span></div>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="fsConnect" aria-expanded="false" aria-controls="fsHow"><i class="bi bi-plus-lg"></i> Connect one</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="fsRefresh" title="Check again" aria-label="Check the file servers again"><i class="bi bi-arrow-clockwise"></i></button>
         </div>
-        <div class="col-12 col-md-2">
-          <button class="btn btn-primary w-100" type="submit">Save tile storage</button>
-        </div>
-      </form>
-      <div class="row g-3 mt-1" aria-live="polite">
-        <div class="col-12 col-md-4"><strong>Tiles kept</strong><div id="mapTileTotal">Loading…</div></div>
-        <div class="col-12 col-md-4"><strong>Last result</strong><div id="mapTileResult">—</div></div>
-        <div class="col-12"><strong>Location</strong><div class="font-monospace small text-break" id="mapTilePath">—</div></div>
       </div>
+      <div class="fs-how" id="fsHow" hidden>
+        <div class="storage-label" title="It joins by itself and shows here as Waiting. Nothing is stored on it until you use it">Run on the computer with the file server <i class="bi bi-info-circle"></i></div>
+        <div class="d-flex gap-2 align-items-center"><code id="fsCommand"></code>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="fsCopy" title="Copy" aria-label="Copy the command"><i class="bi bi-clipboard"></i></button></div>
+      </div>
+      <p class="text-danger small" id="fsError" role="alert" hidden></p>
+      <div id="fsServers"></div>
+    </div>
+
+    <div class="card p-3 mt-3" id="fileServerGroups" hidden>
+      <div class="card-title mb-3"><i class="bi bi-diagram-3"></i> Where files are kept</div>
+      <p class="text-danger small" id="fsGroupError" role="alert" hidden></p>
+      <div class="table-responsive"><table class="table align-middle mb-0 fs-groups">
+        <thead><tr id="fsGroupHead"></tr></thead><tbody id="fsGroupRows"></tbody>
+      </table></div>
+    </div>
+
+    <div class="card p-3 mt-3" id="mapTileCard">
+      <div class="card-title mb-3"><i class="bi bi-map"></i> Map tiles
+        <span class="badge ms-2 storage-badge" id="mapTileWhere" title="Where the tiles are kept">—</span></div>
+      <p class="text-danger small" id="mapTileError" role="alert" hidden></p>
+      <div class="storage-stats" aria-live="polite">
+          <div title="Each is kept the first time somebody looks at that part of a map"><div class="storage-label"><i class="bi bi-grid-3x3"></i> Tiles</div><div class="storage-value" id="mapTileCount">—</div></div>
+          <div title="Space the tiles use now"><div class="storage-label"><i class="bi bi-hdd"></i> Used</div><div class="storage-value" id="mapTileUsed">—</div></div>
+        <div class="storage-wide" title="Past the limit, the oldest tiles go until 90% of it is used. A tile that went is fetched again when somebody looks at it">
+          <div class="storage-label"><i class="bi bi-arrow-repeat"></i> Of the limit</div>
+          <div class="storage-bar" role="progressbar" aria-label="Map tile space used" aria-valuemin="0" aria-valuemax="100" id="mapTileBar"><span></span></div>
+        </div>
+      </div>
+      <form id="mapTileForm" class="row g-3 align-items-end mt-1">
+        <div class="col-12 col-md-4">
+          <label class="form-label" for="mapTileMaxGiB" title="A limit below what is used now removes the oldest tiles at once">Limit (GiB) <i class="bi bi-info-circle"></i></label>
+          <input class="form-control" id="mapTileMaxGiB" type="number" min="0.1" step="0.1" required>
+        </div>
+        <div class="col-12 col-md-2"><button class="btn btn-primary w-100" type="submit">Save</button></div>
+        <div class="col-12 col-md-6 small text-muted" id="mapTileResult" aria-live="polite"></div>
+      </form>
     </div>
 
     <div class="card p-3 mt-3" id="positionalStorageCard">
-      <div class="card-title mb-2"><i class="bi bi-hdd-stack"></i> Positional processing file storage</div>
-      <p class="text-muted small mb-1">Raw ROV files uploaded for positional processing are kept on this server
-        for the most recent cruises, and every file is also copied to the backup location. An older cruise's
-        files are removed from this server, not from the backup; redoing that cruise's reading asks for them again.</p>
-      <p class="text-danger small" id="positionalStorageError" hidden></p>
-      <form id="positionalStorageForm" class="row g-3 align-items-end">
-        <div class="col-12 col-md-4">
-          <label class="form-label" for="positionalKeepCruises">Cruises kept on this server</label>
-          <input class="form-control" id="positionalKeepCruises" type="number" min="1" step="1" required>
-        </div>
-        <div class="col-12 col-md-2"><button class="btn btn-primary w-100" type="submit">Save</button></div>
-      </form>
-      <div class="row g-3 mt-1" aria-live="polite">
-        <div class="col-12 col-md-4"><strong>Last result</strong><div id="positionalStorageResult">—</div></div>
-        <div class="col-12"><strong>Kept at</strong><div class="font-monospace small text-break" id="positionalStoragePath">—</div></div>
-        <div class="col-12"><strong>Backup</strong><div class="font-monospace small text-break" id="positionalBackupPath">—</div></div>
-      </div>
-    </div>
-
-    <!-- #393: what the picture worker is doing and has done, so a slow Mosaic can be explained. -->
-    <div class="card p-3 mt-3" id="pictureWorkerCard">
-      <div class="d-flex justify-content-between align-items-center mb-2">
-        <div class="card-title mb-0"><i class="bi bi-images"></i> Picture worker
-          <span class="badge ms-2" id="pwState" title="Running or paused, and whether it can make pictures at all">—</span></div>
-        <div class="btn-group btn-group-sm" role="group" aria-label="Hours shown">
-          <button type="button" class="btn btn-outline-secondary" data-pw-hours="24">24 h</button>
-          <button type="button" class="btn btn-outline-secondary active" data-pw-hours="48">48 h</button>
-          <button type="button" class="btn btn-outline-secondary" data-pw-hours="168">7 days</button>
-        </div>
-      </div>
-      <p class="text-danger small" id="pwError" hidden></p>
-      <div class="row g-3 text-center" aria-live="polite">
-        <div class="col-6 col-md-2" title="Videos being read now, of the most it reads at once"><div class="small text-muted"><i class="bi bi-broadcast"></i> Streams</div><div class="fs-5" id="pwStreams">—</div></div>
-        <div class="col-6 col-md-2" title="Pictures waiting to be made"><div class="small text-muted"><i class="bi bi-hourglass-split"></i> Queued</div><div class="fs-5" id="pwQueued">—</div></div>
-        <div class="col-6 col-md-2" title="Pictures made in the last hour"><div class="small text-muted"><i class="bi bi-check-circle"></i> Made, last hour</div><div class="fs-5 text-success" id="pwMade">—</div></div>
-        <div class="col-6 col-md-2" title="Pictures that could not be made in the last hour"><div class="small text-muted"><i class="bi bi-x-circle"></i> Failed, last hour</div><div class="fs-5 text-danger" id="pwFailed">—</div></div>
-        <div class="col-6 col-md-2" title="Files removed from the cache in the last hour"><div class="small text-muted"><i class="bi bi-trash"></i> Deleted, last hour</div><div class="fs-5" id="pwDeleted">—</div></div>
-        <div class="col-6 col-md-2" title="Picture files on this server now, and their size"><div class="small text-muted"><i class="bi bi-hdd"></i> On disk</div><div class="fs-5" id="pwDisk">—</div></div>
-      </div>
-      <div class="row g-3 mt-1 small text-muted text-center">
-        <div class="col-6 col-md-3" title="All pictures ever made that are still on record">Made in all <span class="text-body" id="pwTotalReady">—</span></div>
-        <div class="col-6 col-md-3" title="Records that could not get a picture">Failed in all <span class="text-body" id="pwTotalFailed">—</span></div>
-        <div class="col-6 col-md-3" title="Failures it will not try again">Given up <span class="text-body" id="pwPermanent">—</span></div>
-        <div class="col-6 col-md-3" title="The background sweep looks for records with no picture every few minutes">Last sweep <span class="text-body" id="pwSweep">—</span></div>
-      </div>
-      <div class="row g-3 mt-1">
-        <div class="col-12 col-lg-7"><div style="position:relative;height:240px"><canvas id="pwChartCounts" role="img" aria-label="Pictures made, failed and deleted each hour"></canvas></div></div>
-        <div class="col-12 col-lg-5"><div style="position:relative;height:240px"><canvas id="pwChartBytes" role="img" aria-label="Megabytes of pictures written each hour"></canvas></div></div>
-      </div>
-      <div class="row g-3 mt-1">
-        <div class="col-12 col-lg-7">
-          <div class="small text-muted mb-1"><i class="bi bi-exclamation-triangle"></i> Why pictures fail</div>
-          <table class="table table-sm small mb-0"><thead><tr><th>Reason</th><th class="text-end" title="In the hours shown">Shown</th><th class="text-end">All</th></tr></thead><tbody id="pwReasons"></tbody></table>
-        </div>
-        <div class="col-12 col-lg-5">
-          <div class="small text-muted mb-1"><i class="bi bi-clock-history"></i> Last made</div>
-          <table class="table table-sm small mb-0"><thead><tr><th>When</th><th>Project</th><th>Species</th></tr></thead><tbody id="pwRecent"></tbody></table>
-        </div>
+      <div class="card-title mb-3"><i class="bi bi-hdd-stack"></i> Raw ROV files
+        <span class="badge ms-2 storage-badge" title="Raw files are originals, so MARP never removes them">Kept for good</span></div>
+      <p class="text-danger small" id="positionalStorageError" role="alert" hidden></p>
+      <div class="storage-stats" aria-live="polite">
+        <div title="The folder on this server"><div class="storage-label"><i class="bi bi-folder"></i> Kept at</div><div class="storage-value" id="positionalStoragePath">—</div></div>
+        <div title="A second copy of every upload. Set with POSITIONAL_BACKUP_DIR in MARP&#39;s .env file"><div class="storage-label"><i class="bi bi-shield-check"></i> Backup</div><div class="storage-value" id="positionalBackupPath">—</div></div>
       </div>
     </div>
 
@@ -301,6 +304,49 @@
         <div class="col-12 col-md-4"><strong>Last result</strong><div id="reviewImageryResult">—</div></div>
         <div class="col-12"><strong>Thumbnail location</strong><div class="font-monospace small text-break" id="reviewImageryThumbnailPath">—</div></div>
         <div class="col-12"><strong>Full-frame location</strong><div class="font-monospace small text-break" id="reviewImageryFullFramePath">—</div></div>
+      </div>
+    </div>
+    </section>
+
+    <!-- #393: what the picture worker is doing and has done, so a slow Mosaic can be explained. -->
+    <div class="card p-3 mt-3" id="pictureWorkerCard">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="card-title mb-0"><i class="bi bi-images"></i> Picture worker
+          <span class="badge ms-2" id="pwState" title="Running or paused, and whether it can make pictures at all">—</span></div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Hours shown">
+          <button type="button" class="btn btn-outline-secondary" data-pw-hours="24">24 h</button>
+          <button type="button" class="btn btn-outline-secondary active" data-pw-hours="48">48 h</button>
+          <button type="button" class="btn btn-outline-secondary" data-pw-hours="168">7 days</button>
+        </div>
+      </div>
+      <p class="text-danger small" id="pwError" hidden></p>
+      <div class="row g-3 text-center" aria-live="polite">
+        <div class="col-6 col-md-2" title="Videos being read now, of the most it reads at once"><div class="small text-muted"><i class="bi bi-broadcast"></i> Streams</div><div class="fs-5" id="pwStreams">—</div></div>
+        <div class="col-6 col-md-2" title="Pictures waiting to be made"><div class="small text-muted"><i class="bi bi-hourglass-split"></i> Queued</div><div class="fs-5" id="pwQueued">—</div></div>
+        <div class="col-6 col-md-2" title="Pictures made in the last hour"><div class="small text-muted"><i class="bi bi-check-circle"></i> Made, last hour</div><div class="fs-5 text-success" id="pwMade">—</div></div>
+        <div class="col-6 col-md-2" title="Pictures that could not be made in the last hour"><div class="small text-muted"><i class="bi bi-x-circle"></i> Failed, last hour</div><div class="fs-5 text-danger" id="pwFailed">—</div></div>
+        <div class="col-6 col-md-2" title="Files removed from the cache in the last hour"><div class="small text-muted"><i class="bi bi-trash"></i> Deleted, last hour</div><div class="fs-5" id="pwDeleted">—</div></div>
+        <div class="col-6 col-md-2" title="Picture files on this server now, and their size"><div class="small text-muted"><i class="bi bi-hdd"></i> On disk</div><div class="fs-5" id="pwDisk">—</div></div>
+      </div>
+      <div class="row g-3 mt-1 small text-muted text-center">
+        <div class="col-6 col-md-3" title="All pictures ever made that are still on record">Made in all <span class="text-body" id="pwTotalReady">—</span></div>
+        <div class="col-6 col-md-3" title="Records that could not get a picture">Failed in all <span class="text-body" id="pwTotalFailed">—</span></div>
+        <div class="col-6 col-md-3" title="Failures it will not try again">Given up <span class="text-body" id="pwPermanent">—</span></div>
+        <div class="col-6 col-md-3" title="The background sweep looks for records with no picture every few minutes">Last sweep <span class="text-body" id="pwSweep">—</span></div>
+      </div>
+      <div class="row g-3 mt-1">
+        <div class="col-12 col-lg-7"><div style="position:relative;height:240px"><canvas id="pwChartCounts" role="img" aria-label="Pictures made, failed and deleted each hour"></canvas></div></div>
+        <div class="col-12 col-lg-5"><div style="position:relative;height:240px"><canvas id="pwChartBytes" role="img" aria-label="Megabytes of pictures written each hour"></canvas></div></div>
+      </div>
+      <div class="row g-3 mt-1">
+        <div class="col-12 col-lg-7">
+          <div class="small text-muted mb-1"><i class="bi bi-exclamation-triangle"></i> Why pictures fail</div>
+          <table class="table table-sm small mb-0"><thead><tr><th>Reason</th><th class="text-end" title="In the hours shown">Shown</th><th class="text-end">All</th></tr></thead><tbody id="pwReasons"></tbody></table>
+        </div>
+        <div class="col-12 col-lg-5">
+          <div class="small text-muted mb-1"><i class="bi bi-clock-history"></i> Last made</div>
+          <table class="table table-sm small mb-0"><thead><tr><th>When</th><th>Project</th><th>Species</th></tr></thead><tbody id="pwRecent"></tbody></table>
+        </div>
       </div>
     </div>
 
@@ -487,6 +533,7 @@
   <script src="/shared/vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script src="/shared/vendor/chart.js/chart.umd.js"></script>
   <script src="/apps/dashboard/permission-presets.js"></script>
+  <script src="/apps/dashboard/file-servers.js"></script>
 
   <script>
     const usersTableBody = document.getElementById('usersTableBody');
@@ -588,19 +635,33 @@
       }
     });
 
-    // ---------------- Dive map tile storage ----------------
+    // ---------------- File servers ----------------
+
+    const setText = (id, value) => { document.getElementById(id).textContent = value; };
+    window.MarpFileServers.start({ formatBytes, readErrorMessage, onRefresh: () => mapTileRequest() });
+
+    // ---------------- Map tiles ----------------
 
     const mapTileError = document.getElementById('mapTileError');
 
     function renderMapTiles(settings) {
+      const known = settings.totalBytes !== null;
+      const percent = known ? Math.min(100, (settings.totalBytes / settings.maxBytes) * 100) : 0;
       document.getElementById('mapTileMaxGiB').value = Math.round((settings.maxBytes / GIB) * 10) / 10;
-      document.getElementById('mapTileTotal').textContent =
-        `${settings.tiles.toLocaleString()} tiles, ${formatBytes(settings.totalBytes)} of ${formatBytes(settings.maxBytes)}`;
-      document.getElementById('mapTilePath').textContent = settings.storageLocation;
+      setText('mapTileCount', known ? settings.tiles.toLocaleString() : '—');
+      setText('mapTileUsed', known ? formatBytes(settings.totalBytes) : '—');
+      const bar = document.getElementById('mapTileBar');
+      bar.firstElementChild.style.width = `${percent}%`;
+      bar.setAttribute('aria-valuenow', Math.round(percent));
+      const where = document.getElementById('mapTileWhere');
+      where.textContent = settings.onFileServer ? settings.storageLocation : 'This server';
+      where.title = settings.onFileServer ? 'Where the tiles are kept' : `The tiles are kept in ${settings.storageLocation}`;
       if (settings.eviction) {
-        document.getElementById('mapTileResult').textContent = settings.eviction.evicted
-          ? `Removed ${settings.eviction.evicted.toLocaleString()} tiles (${formatBytes(settings.eviction.bytesFreed)}).`
-          : 'Nothing needed removing.';
+        setText('mapTileResult', settings.eviction.evicted
+          ? `Saved. ${settings.eviction.evicted.toLocaleString()} tiles removed (${formatBytes(settings.eviction.bytesFreed)})`
+          : 'Saved');
+      } else if (settings.eviction === null) {
+        setText('mapTileResult', 'Saved. Applies when the file server answers');
       }
     }
 
@@ -625,29 +686,20 @@
       });
     });
 
-    // #405: how many cruises' raw positional files rotating storage keeps.
-    async function positionalStorageRequest(options) {
+    // ---------------- Raw ROV files ----------------
+
+    fetch('/api/v2/admin/positional-storage', { credentials: 'same-origin' }).then(async (response) => {
+      if (!response.ok) throw new Error(await readErrorMessage(response));
+      const s = await response.json();
+      setText('positionalStoragePath', s.storageLocation);
+      const backup = document.getElementById('positionalBackupPath');
+      backup.textContent = s.backupLocation || 'None: uploads have no second copy';
+      backup.classList.toggle('text-danger', !s.backupLocation);
+    }).catch((e) => {
       const error = document.getElementById('positionalStorageError');
-      error.hidden = true;
-      try {
-        const response = await fetch('/api/v2/admin/positional-storage', { credentials: 'same-origin', ...options });
-        if (!response.ok) throw new Error(await readErrorMessage(response));
-        const s = await response.json();
-        document.getElementById('positionalKeepCruises').value = s.keepCruises;
-        document.getElementById('positionalStoragePath').textContent = s.storageLocation || '—';
-        document.getElementById('positionalBackupPath').textContent = s.backupLocation || 'Not set (POSITIONAL_BACKUP_DIR): uploads are not backed up.';
-        if (s.rotation) document.getElementById('positionalStorageResult').textContent = `Saved; ${s.rotation.removedFiles} file(s) of older cruises removed from this server.`;
-      } catch (e) {
-        error.hidden = false;
-        error.textContent = e.message;
-      }
-    }
-    document.getElementById('positionalStorageForm').addEventListener('submit', (event) => {
-      event.preventDefault();
-      positionalStorageRequest({ method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ keepCruises: Number(document.getElementById('positionalKeepCruises').value) }) });
+      error.hidden = false;
+      error.textContent = e.message;
     });
-    positionalStorageRequest();
 
     function renderUsersTable(users) {
       if (users.length === 0) {

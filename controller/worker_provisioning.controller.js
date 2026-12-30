@@ -10,9 +10,13 @@ class WorkerProvisioningController {
     activate(body) { return service.activate(body); }
     registerRelease(body, userId) { return service.registerRelease(body, userId); }
     listReleases() { return service.listReleases(); }
+    newestPublished() { return service.newestPublished(); }
+    approvePublished(body, userId) { return service.approvePublished(body, userId); }
+    recordLogs(workerId, body) { return service.recordLogs(workerId, body); }
+    readLogs(query) { return service.readLogs(query); }
     setDesiredRelease(workerId, body) { return service.setDesiredRelease(workerId, body); }
     getWorkerUpdate(workerId) { return service.getWorkerUpdate(workerId); }
-    checkIn(workerId, tokenId, body) { return service.checkIn(workerId, tokenId, body); }
+    checkIn(workerId, tokenId, body, reachedAt) { return service.checkIn(workerId, tokenId, body, reachedAt); }
 }
 
 module.exports = new WorkerProvisioningController();

@@ -3,6 +3,8 @@
 const repository = require('../repository/worker_provisioning.repository');
 const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const workerReleases = require('../config/worker-releases');
+const workerFiles = require('./worker-files.service');
+const { WORKER_LOG } = require('../config/gpu-orchestration');
 
 const STATES = new Set(['current', 'update_available', 'update_requested', 'updating', 'succeeded', 'failed', 'rolled_back']);
 const SHA256 = /^[0-9a-f]{64}$/i;
@@ -112,6 +114,107 @@ class WorkerProvisioningService {
         });
     }
 
+    /**
+     * The newest version MARP hosts, whether workers are being offered it, and how much of what
+     * installing one downloads MARP has a copy of (#424, MARP#40).
+     *
+     * @returns {Promise<Object>} `{version, approved, copies}`; `version` is null when there is none.
+     */
+    async newestPublished() {
+        const newest = await workerFiles.withPackage();
+        return {
+            version: newest ? newest.version : null,
+            approved: newest ? await repository.isApproved(newest.version) : false,
+            copies: await workerFiles.copies(),
+        };
+    }
+
+    /**
+     * Offers a version MARP hosts to every worker it suits (#424).
+     *
+     * Each takes it at its next check-in once its jobs are done. Approving one twice changes
+     * nothing.
+     *
+     * @param {Object} body - `{version}`; without one, the newest there is.
+     * @param {number|null} userId - Who approved it.
+     * @returns {Promise<Object>} `{version, releases}`, one release per runtime.
+     */
+    async approvePublished(body, userId) {
+        const wanted = body.version === undefined || body.version === null ? null : requiredString(body.version, 'version', 64);
+        if (wanted !== null && !workerFiles.PLAIN_NAME.test(wanted)) {
+            throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'version must be a version such as 0.1.40.');
+        }
+        const found = await workerFiles.withPackage(wanted);
+        if (!found) {
+            throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                wanted ? `MARP does not have worker version ${wanted}.` : 'MARP has no worker version yet.');
+        }
+        const { version, platform, architecture, manifest } = found;
+        const releases = await repository.approveForRuntimes({
+            version,
+            platform,
+            architecture,
+            download_url: workerFiles.addressOf(manifest.package),
+            size_bytes: manifest.package.size_bytes,
+            sha256: manifest.package.sha256,
+            approved_at: new Date(),
+            approved_by_user_id: userId || null,
+        }, manifest.compute_runtimes);
+        return { version, releases };
+    }
+
+    /**
+     * Takes lines of a worker's own log (#424).
+     *
+     * @param {number|string} workerId - The machine, already matched to its credential.
+     * @param {Object} body - `{worker_version, lines}`.
+     * @returns {Promise<Object>} `{stored}`, how many of them were new.
+     */
+    async recordLogs(workerId, body) {
+        const { lines } = body;
+        if (!Array.isArray(lines) || lines.length > WORKER_LOG.MAX_BATCH) {
+            throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `lines must be a list of at most ${WORKER_LOG.MAX_BATCH}.`);
+        }
+        const kept = lines.map((line, index) => {
+            const at = new Date(line && line.at);
+            const sound = line && typeof line.run === 'string' && /^[0-9A-Za-z_-]{1,40}$/.test(line.run)
+                && Number.isSafeInteger(line.seq) && line.seq >= 0 && line.seq <= 2147483647
+                && !Number.isNaN(at.getTime())
+                && WORKER_LOG.LEVELS.includes(line.level) && typeof line.message === 'string';
+            if (!sound) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `lines[${index}] is not a log line.`);
+            // PostgreSQL cannot hold a NUL in text, and one would refuse the whole batch.
+            return { run: line.run, seq: line.seq, at: at.toISOString(), level: line.level,
+                message: line.message.replace(/\u0000/g, '').slice(0, WORKER_LOG.MAX_MESSAGE) };
+        });
+        const version = body.worker_version ? requiredString(body.worker_version, 'worker_version', 64) : null;
+        return { stored: kept.length ? await repository.recordLogs(Number(workerId), version, kept) : 0 };
+    }
+
+    /**
+     * Reads workers' logs, newest first (#424).
+     *
+     * @param {Object} query - `worker_id`, `problems`, `before` and `limit`, all optional.
+     * @returns {Promise<Object>} `{lines, next_before}`; `next_before` is null at the end.
+     */
+    async readLogs(query) {
+        const whole = (name) => {
+            if (query[name] === undefined || query[name] === '') return null;
+            const value = Number(query[name]);
+            if (!Number.isSafeInteger(value) || value < 1) {
+                throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `${name} must be a positive integer.`);
+            }
+            return value;
+        };
+        const limit = Math.min(whole('limit') || 100, 500);
+        const lines = await repository.readLogs({
+            workerId: whole('worker_id'),
+            levels: ['true', '1'].includes(String(query.problems)) ? WORKER_LOG.PROBLEM_LEVELS.slice() : null,
+            before: whole('before'),
+            limit,
+        });
+        return { lines, next_before: lines.length === limit ? lines[lines.length - 1].id : null };
+    }
+
     listReleases() {
         return repository.listReleases();
     }
@@ -135,7 +238,11 @@ class WorkerProvisioningService {
         return result;
     }
 
-    async checkIn(workerId, tokenId, body) {
+    /**
+     * @param {string} [reachedAt] - The address the worker reached MARP at, such as
+     *   `https://marp:3001`. A version MARP hosts is fetched from there, whatever it is.
+     */
+    async checkIn(workerId, tokenId, body, reachedAt = '') {
         if (!tokenId) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'A worker service credential is required.');
         if (body.update_state && !STATES.has(body.update_state)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'update_state is invalid.');
         const result = await repository.checkIn({
@@ -149,6 +256,9 @@ class WorkerProvisioningService {
             updateMessage: body.update_message ? String(body.update_message).slice(0, 2000) : null,
         });
         if (!result) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'This credential does not belong to that worker.');
+        for (const release of [result.latest_release, result.desired_release]) {
+            if (release && release.download_url.startsWith('/')) release.download_url = reachedAt + release.download_url;
+        }
         return result;
     }
 }

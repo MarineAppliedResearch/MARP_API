@@ -1,56 +1,37 @@
 ---
-task: MarineAppliedResearch/MARP_API#418
+task: MarineAppliedResearch/MARP#40
 repos: [marp-api]
-status: implement
+status: implementing
 needs: []
 ---
 
 ## Goal
 
-Replace the old video processing GUI one step at a time (#418, settled plan in its comments).
-**Step 1:** a start screen where a biologist picks a project, dive, line and session types,
-creates or resumes their sessions, picks the recording, and opens the video on it. The video
-page can then annotate a brand-new session that has no observations yet.
+MARP keeps all its large files on the MARP File Server when one is set up.
 
 ## Requirements
 
-- **R1** — Start screen at `/apps/dashboard/annotate.html`, linked from the dashboard: project from a list, dive and
-  line typed (no dependence on position data), one or more session types ticked from every type
-  in use.
-- **R2** — For each ticked type, the signed-in person's own session on that project, dive and
-  line is resumed if one exists; otherwise a new one is made with `POST /api/v2/session`
-  (lineId `dive_line`, as the old program builds it). One session per type.
-- **R3** — The recording is picked by searching the video server by name. A resumed session
-  offers the video it was last working in.
-- **R4** — Start opens the video page on that recording with the sessions handed to it.
-- **R5** — The video page offers the handed sessions when a box is drawn, even when they have
-  no observations in this video yet.
-- **R6** — The server lets a new observation join a session that has no observations in that
-  video yet (it used to refuse: "Session N has no observations in this video").
-
-## Decisions
-
-- One session per type, as now (Isaac, 2026-12-29).
-- Uses the v2 routes the old program already uses (Isaac, 2026-12-29).
-- Dive and line do not come from position data (Isaac, 2026-12-29).
+- **R1** — Thumbnails, full frames, species pictures, raw ROV files, models, datasets, dataset crops
+  and GPU files are stored, read, sent and removed through one module, on the file server or on
+  this disk.
+- **R2** — Without a file server, everything works as before.
+- **R3** — A file not copied over yet is still found in its old folder. New files never go there.
+- **R4** — Only thumbnails and full frames may be removed for space. Everything else is kept for good.
+- **R5** — The file server keeps pictures to the admin page's limit, and MARP's rows say which went.
+- **R6** — A file server that is down is never taken for a missing file. Pages answer 503.
+- **R7** — GPU workers need no change: MARP passes uploads and downloads through, whole or in part.
+- **R8** — Files already here can be copied over, each checked, with nothing deleted.
+- **R9** — A database dump holds its pictures, wherever they are.
 
 ## Open assumptions
 
-- [x] product/UI — The processor is the signed-in person, not picked from a list. MARP has
-  real accounts; the old program's "who am I" dropdown was on the leave-behind list. Not blocking.
-- [x] product/UI — Resuming reuses only the person's own session for a type; another
-  processor's session on the same line is never joined (lines are processed separately, then
-  compared). Not blocking.
-- [x] product/UI — The page lives in the MARP dashboard, not the Mosaic app ("Mosaic review is
-  only for the Mosaic", Isaac, 2026-12-29), and is built from the dashboard's shared shell and
-  components in `ml-dashboard/screens.css`, as Reports and Positional are.
-- [ ] data-meaning — Frame numbers on new observations still assume 25 fps, as every
-  hand-made MARP observation does today. Changing that changes what the `frame` column means
-  for new rows; to settle with Isaac before step 3. Not blocking step 1.
-- [ ] behavioural — `Other` and `InvertGULF` have no species list. Which list do they open?
-  Not blocking step 1.
+- [x] **A1 · scientific or data-meaning · blocking** — answered 2026-12-29: only files that can be
+  rebuilt are removed for space.
+- [ ] **A2 · architectural · non-blocking** — GPU workers go on talking only to MARP. Fetching large
+  files straight from the file server can come later, in the worker.
+- [ ] **A3 · performance · non-blocking** — looking inside a dataset fetches the whole archive once,
+  into a cache of 20 GB on the MARP machine.
 
-## Out of scope for step 1
+## Status
 
-The species picker window (step 3), the data screen (step 4), placing windows on monitors,
-the checks, and the reports.
+- **Gate:** implementing

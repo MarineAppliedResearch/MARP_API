@@ -16,10 +16,10 @@
 const path = require('path');
 const fs = require('fs');
 
-const { DATASET_DIRECTORY } = require('../config/gpu-orchestration');
 const datasetController = require('../controller/dataset.controller');
 const trainingMetricsController = require('../controller/training-metrics.controller');
 const modelArtifactService = require('../service/model-artifact.service');
+const storedFiles = require('../service/stored-files');
 const modelUploadService = require('../service/model-upload.service');
 const multer = require('multer');
 
@@ -579,16 +579,14 @@ function registerDatasetRoutes(app) {
                catch it -- after the download, on the worker's time. Hashed once per
                version of the file, so this costs a read the first time only. */
             const expected = artifact.model.artifact_sha256;
-            if (expected && await modelArtifactService.fileSha256(artifact.path) !== String(expected).toLowerCase()) {
+            if (expected && await modelArtifactService.artifactSha256(artifact) !== String(expected).toLowerCase()) {
                 throw new ApiError(409, ERROR_CODES.CONFLICT,
                     `The weights on disk for model ${req.params.id} are not the ones registered for it: their sha256 differs.`);
             }
 
             res.type('application/octet-stream');
-            res.setHeader('Content-Disposition', `attachment; filename="${path.basename(artifact.path).replace(/"/g, '')}"`);
-            await new Promise((resolve, reject) => {
-                res.sendFile(artifact.path, (error) => error ? reject(error) : resolve());
-            });
+            res.setHeader('Content-Disposition', `attachment; filename="${path.posix.basename(artifact.name).replace(/"/g, '')}"`);
+            await storedFiles.send(req, res, 'models', artifact.name);
         }),
     });
 
@@ -1174,8 +1172,9 @@ function registerDatasetRoutes(app) {
             if (req.query.kind === 'crop') {
                 const file = valid ? await datasetReviewService.pictureFile(id, observationId, framenum) : null;
 
-                if (!file || !fs.existsSync(file)) throw missing();
-                res.type('jpeg').sendFile(file);
+                if (!file || !await storedFiles.has('dataset-crops', file)) throw missing();
+                res.type('jpeg');
+                await storedFiles.send(req, res, 'dataset-crops', file);
 
                 return;
             }
@@ -1397,13 +1396,11 @@ function registerDatasetRoutes(app) {
             let archiveRemoved = false;
 
             if (deleted && archivePath) {
-                const storageRoot = path.resolve(DATASET_DIRECTORY, '..');
-                const absolute = path.resolve(storageRoot, archivePath);
-
                 /* `archive_path` is our own value, but it is a database value becoming a
                    filesystem path, which is the shape of a traversal bug -- and this one
                    unlinks rather than reads. Checked the way the archive route checks it. */
-                if (absolute.startsWith(storageRoot + path.sep) && fs.existsSync(absolute)) {
+                const [, file] = /^datasets\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(archivePath) || [];
+                if (file && await storedFiles.has('datasets', file).catch(() => true)) {
                     /* **The row is already gone, so this must not throw.** An archive
                        held open -- by a worker still streaming it, or by anything else on
                        Windows -- would otherwise answer 500 for a delete that had
@@ -1412,13 +1409,15 @@ function registerDatasetRoutes(app) {
                        false means there is something left on disk, which is a different
                        outcome from the row having named no archive at all. */
                     try {
-                        fs.rmSync(absolute, { force: true });
+                        await storedFiles.remove('datasets', file);
                         archiveRemoved = true;
                     } catch (error) {
                         archiveRemoved = false;
                     }
                 }
             }
+            // Its pages' crops go with it. A failure leaves files nobody can reach, which is only waste.
+            if (deleted) await storedFiles.removeFolder('dataset-crops', String(Number(req.params.id))).catch(() => {});
 
             res.json({
                 deleted,
@@ -2639,7 +2638,7 @@ function registerDatasetRoutes(app) {
                 res.type(located.content_type);
             }
 
-            res.sendFile(located.file);
+            await storedFiles.send(req, res, 'gpu-files', located.file);
         }),
     });
 

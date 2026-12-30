@@ -316,7 +316,13 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     // What is in the file says what it is; anything that is none of the three is left out, by name.
     const k = kind || kindOf(name, buffer.subarray(0, 65536).toString('latin1'));
     if (!['osd', 'sm', 'hypack'].includes(k)) throw new StepError(`${name} is not an SM, OSD or Hypack raw file, so it was left out.`);
-    const [dupe] = await q('SELECT id, file_name FROM raw_files WHERE project_id = :projectId AND sha256 = :sha256', { projectId, sha256 });
+    const [dupe] = await q('SELECT id, file_name, storage_key FROM raw_files WHERE project_id = :projectId AND sha256 = :sha256', { projectId, sha256 });
+    // MARP once removed older cruises' files, and asks for one again when it is needed: put it back.
+    if (dupe && !(await storage.has(dupe.storage_key))) {
+        const back = await storage.keep(projectId, dupe.id, dupe.file_name, buffer);
+        await run('UPDATE raw_files SET storage_key = :key WHERE id = :id', { key: back.storageKey, id: dupe.id });
+        return { id: dupe.id, kind: k, restored: true, backedUp: back.backedUp, backupProblem: back.backupProblem, message: `${dupe.file_name} was missing from this server and is back.` };
+    }
     if (dupe) return { id: dupe.id, duplicate: true, message: `${name} is the same file as ${dupe.file_name}, already uploaded.` };
     const [row] = await q(`INSERT INTO raw_files (project_id, kind, file_name, sha256, size_bytes, uploaded_by_user_id)
                            VALUES (:projectId, :k, :name, :sha256, :size, :userId) RETURNING id`, { projectId, k, name, sha256, size: buffer.length, userId });
@@ -326,15 +332,14 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     await run(`UPDATE raw_files SET storage_key = :key${empty ? ', read_at = NOW()' : ''} WHERE id = :id`, { key: kept.storageKey, id: row.id });
     // A power or error log's format is fixed: it is read now, with nothing to map.
     const read = ['power', 'errors'].includes(k) ? await readLog(row.id, buffer.toString('latin1'), k, name) : null;
-    const rotation = await storage.rotate();
-    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, rotation, ...(empty ? { empty: true } : {}), ...(read ? { read } : {}) };
+    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, ...(empty ? { empty: true } : {}), ...(read ? { read } : {}) };
 }
 
 async function fileText(fileId) {
     const [f] = await q('SELECT id, project_id, kind, file_name, storage_key FROM raw_files WHERE id = :fileId', { fileId });
     if (!f) throw new StepError('There is no such file.', 404);
     const buf = await storage.read(f.storage_key);
-    if (!buf) throw new StepError(`${f.file_name} is no longer in rotating storage. Upload it again from the backup to read it.`);
+    if (!buf) throw new StepError(`${f.file_name} is not on this server. Upload it again to read it.`);
     return { file: f, text: buf.toString('latin1') };
 }
 

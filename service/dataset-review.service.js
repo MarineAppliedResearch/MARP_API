@@ -12,13 +12,11 @@
 
 'use strict';
 
-const path = require('path');
 
 const pictureRepository = require('../repository/dataset-picture.repository');
 const gpuService = require('./gpu.service');
 const { members, read } = require('./dataset-preview.service');
 const { MODES } = require('../repository/mosaic-commit.repository');
-const { DATASET_DIRECTORY } = require('../config/gpu-orchestration');
 
 /** What a picture can be. */
 const DECISIONS = ['promoted', 'flagged', 'withdrawn'];
@@ -96,17 +94,16 @@ async function review(datasetId, body, reviewerId) {
  * @param {number} datasetId - The dataset.
  * @param {number} observationId - The observation.
  * @param {number} framenum - The frame.
- * @returns {Promise<?string>} An absolute path inside the dataset directory.
+ * @returns {Promise<?string>} Its name among the stored dataset crops.
  */
 async function pictureFile(datasetId, observationId, framenum) {
     const relative = await pictureRepository.pictureFile(datasetId, observationId, framenum, 'crop');
 
     if (!relative) return null;
 
-    const absolute = path.resolve(DATASET_DIRECTORY, relative);
-
-    // The row names it, but a path read from anywhere stays inside the directory.
-    return absolute.startsWith(path.resolve(DATASET_DIRECTORY) + path.sep) ? absolute : null;
+    // The row names it, but a path read from anywhere stays inside the folder of crops.
+    const [, name] = /^pictures\/(.+)$/.exec(relative) || [];
+    return name && !name.split('/').some((part) => part === '..' || part === '.' || part === '') ? name : null;
 }
 
 /**
@@ -142,7 +139,7 @@ async function wholePicture(datasetId, observationId, framenum) {
 
     if (!name) return null;
 
-    const archive = await gpuService.datasetArchive(datasetId);
+    const archive = await gpuService.datasetArchiveFile(datasetId);
     const member = indexOf(archive).get(name);
 
     if (!member) return null;

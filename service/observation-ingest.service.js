@@ -44,15 +44,13 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
+const storedFiles = require('./stored-files');
 
 const ingestRepository = require('../repository/observation-ingest.repository');
 const jellyfinRepository = require('../repository/jellyfin.repository');
 const logger = require('../logger/api.logger');
 const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const {
-    ARTIFACT_DIRECTORY,
     INGESTIBLE_JOB_KINDS,
     ENGINE_DATA_TYPES,
     HABITAT_ENGINE,
@@ -263,7 +261,7 @@ class ObservationIngestService {
 
         // A habitat run (#287) publishes stretches rather than tracked observations.
         const habitat = spec.engine === HABITAT_ENGINE;
-        const rows = habitat ? this.readHabitatArtifact(job) : this.readObservationArtifact(job);
+        const rows = habitat ? await this.readHabitatArtifact(job) : await this.readObservationArtifact(job);
 
         const { model, sessionRow, frameRate } = await this.prepare(job, session, mlModelId);
         const built = await this.buildRows(rows, habitat, { job, model, sessionRow, frameRate });
@@ -457,11 +455,11 @@ class ObservationIngestService {
      * animals" indistinguishable from "broke".
      *
      * @param {Object} job - The job row, for its id in messages.
-     * @returns {Array<Object>} One parsed observation per line, in file order.
+     * @returns {Promise<Array<Object>>} One parsed observation per line, in file order.
      * @throws {ApiError} 409 when the artifact is missing or a line is not a
      * reduced observation.
      */
-    readObservationArtifact(job) {
+    async readObservationArtifact(job) {
         const artifact = job.artifacts
             ? job.artifacts.find((row) => row.artifact_type === OBSERVATIONS_ROLE)
             : null;
@@ -472,15 +470,15 @@ class ObservationIngestService {
             );
         }
 
-        const file = path.join(ARTIFACT_DIRECTORY, artifact.hash);
+        const bytes = await storedFiles.read('gpu-files', artifact.hash);
 
-        if (!fs.existsSync(file)) {
+        if (!bytes) {
             unreconcilable(
-                `Job ${job.id}'s ${OBSERVATIONS_ROLE} artifact ${artifact.hash} is recorded but its bytes are not on disk.`
+                `Job ${job.id}'s ${OBSERVATIONS_ROLE} artifact ${artifact.hash} is recorded but its bytes are not in storage.`
             );
         }
 
-        const text = fs.readFileSync(file, 'utf8');
+        const text = bytes.toString('utf8');
         const lines = text.split('\n').map((line) => line.trim()).filter((line) => line !== '');
 
         return lines.map((line, index) => {
@@ -505,10 +503,10 @@ class ObservationIngestService {
      * jellyfin_item_id}`. An empty file is a run that found no stretch, which is valid.
      *
      * @param {Object} job - The job row, with its artifacts.
-     * @returns {Array<Object>} One stretch per line, in file order.
+     * @returns {Promise<Array<Object>>} One stretch per line, in file order.
      * @throws {ApiError} 409 when the artifact is missing or a line is not a stretch.
      */
-    readHabitatArtifact(job) {
+    async readHabitatArtifact(job) {
         const artifact = job.artifacts
             ? job.artifacts.find((row) => row.artifact_type === HABITAT_STRETCHES_ROLE)
             : null;
@@ -517,12 +515,12 @@ class ObservationIngestService {
             unreconcilable(`Job ${job.id} is a habitat run with no ${HABITAT_STRETCHES_ROLE} artifact, so there is nothing to read.`);
         }
 
-        const file = path.join(ARTIFACT_DIRECTORY, artifact.hash);
-        if (!fs.existsSync(file)) {
-            unreconcilable(`Job ${job.id}'s ${HABITAT_STRETCHES_ROLE} artifact ${artifact.hash} is recorded but its bytes are not on disk.`);
+        const bytes = await storedFiles.read('gpu-files', artifact.hash);
+        if (!bytes) {
+            unreconcilable(`Job ${job.id}'s ${HABITAT_STRETCHES_ROLE} artifact ${artifact.hash} is recorded but its bytes are not in storage.`);
         }
 
-        const lines = fs.readFileSync(file, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line !== '');
+        const lines = bytes.toString('utf8').split('\n').map((line) => line.trim()).filter((line) => line !== '');
         return lines.map((line, index) => {
             let row;
             try {

@@ -3,8 +3,8 @@
  *
  * A pin keeps a report's query and how it is drawn; what matters is that a bad query is refused
  * at pinning, as running it would refuse it, and that renaming, widening, ordering and unpinning
- * are what is stored. Runs against the app in-process and the dev database; every pin made here
- * is removed afterwards.
+ * are what is stored. Runs against the app in-process and the dev database; the cruise and
+ * every pin made here are removed afterwards.
  *
  * @module tests/report-pins
  */
@@ -16,11 +16,14 @@ const made = [];
 let project;
 
 beforeAll(async () => {
-    // Any cruise with a survey line runs a report; the pin only needs a real one to pass the check.
-    [{ id: project }] = await db.sequelize.query('SELECT project_id AS id FROM projects ORDER BY project_id LIMIT 1', { type: QueryTypes.SELECT });
+    // The pin only needs a cruise that exists. Its own, because a new database has none (#422).
+    [{ id: project }] = await db.sequelize.query(
+        `INSERT INTO projects (name, "createdAt", "updatedAt") VALUES (:name, NOW(), NOW()) RETURNING project_id AS id`,
+        { replacements: { name: `jest-report-pins-${process.pid}-${Date.now()}` }, type: QueryTypes.SELECT });
 });
 afterAll(async () => {
     if (made.length) await db.sequelize.query('DELETE FROM report_pins WHERE id IN (:made)', { replacements: { made } });
+    if (project) await db.sequelize.query('DELETE FROM projects WHERE project_id = :project', { replacements: { project } });
 });
 
 const pin = async (body) => {

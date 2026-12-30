@@ -209,6 +209,36 @@ function registerAuthRoutes(app) {
       res.json({ user: req.user, server: serverIdentity() });
     }),
   });
+
+  // Unlike /me, this answers for a token too, so the file server can check either.
+  registerOpenApiRoute(app, {
+    method: 'get',
+    path: '/api/v2/auth/principal',
+    summary: 'Say who a sign-in belongs to',
+    description:
+      'Returns who the session cookie or bearer token on this request belongs to, and what they may do. The MARP file server asks this before it hands over a file. Returns 401 when the sign-in is missing, ended or revoked.',
+    tags: [AUTH_TAG],
+    responses: {
+      200: {
+        description: 'Who the sign-in belongs to.',
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/AuthPrincipalResponse' },
+          },
+        },
+      },
+      401: { $ref: '#/components/responses/UnauthorizedError' },
+      500: { $ref: '#/components/responses/InternalServerError' },
+    },
+    handler: asyncHandler(async (req, res) => {
+      if (!req.principal) {
+        throw new ApiError(401, ERROR_CODES.UNAUTHORIZED, 'Authentication is required.');
+      }
+
+      const { type, id, permissions } = req.principal;
+      res.set('Cache-Control', 'no-store').json({ principal: { type, id, permissions } });
+    }),
+  });
 }
 
 module.exports = registerAuthRoutes;

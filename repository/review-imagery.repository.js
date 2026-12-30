@@ -86,8 +86,23 @@ async function referenceCount(kind, filename) {
     return Number(row.count);
 }
 
+/** As many as go in one statement. */
+const MOST_NAMES = 10000;
+
 /** Clears every ready row sharing one content-addressed file before its bytes go. */
-async function markFileEvicted(kind, expectedFilename) {
+const markFileEvicted = (kind, expectedFilename) => markFilesEvicted(kind, [expectedFilename]);
+
+/**
+ * The same for many files at once. One pass over the table however many there are: nothing
+ * indexes a row by its file, so one at a time is a pass each.
+ *
+ * @returns {Promise<number>} How many rows said they had one of them.
+ */
+async function markFilesEvicted(kind, filenames) {
+    if (!filenames.length) return 0;
+    if (filenames.length > MOST_NAMES) {
+        return await markFilesEvicted(kind, filenames.slice(0, MOST_NAMES)) + await markFilesEvicted(kind, filenames.slice(MOST_NAMES));
+    }
     if (kind === 'full_frame') {
         const rows = await db.sequelize.query(
             `UPDATE observation_thumbnails
@@ -97,9 +112,9 @@ async function markFileEvicted(kind, expectedFilename) {
                     full_frame_accessed_at = NULL, full_frame_evicted_at = NOW(),
                     updated_at = NOW()
               WHERE full_frame_status = 'ready'
-                AND full_frame_filename = :expectedFilename
+                AND full_frame_filename IN (:filenames)
           RETURNING observation_id`,
-            { replacements: { expectedFilename }, type: QueryTypes.SELECT }
+            { replacements: { filenames }, type: QueryTypes.SELECT }
         );
         return rows.length;
     }
@@ -110,9 +125,9 @@ async function markFileEvicted(kind, expectedFilename) {
                 content_type = NULL, byte_size = NULL, width = NULL, height = NULL,
                 last_error = 'Evicted from the review imagery cache; it will be regenerated when viewed.',
                 thumbnail_accessed_at = NULL, thumbnail_evicted_at = NOW(), updated_at = NOW()
-          WHERE status = 'ready' AND filename = :expectedFilename
+          WHERE status = 'ready' AND filename IN (:filenames)
       RETURNING observation_id`,
-        { replacements: { expectedFilename }, type: QueryTypes.SELECT }
+        { replacements: { filenames }, type: QueryTypes.SELECT }
     );
     return rows.length;
 }
@@ -126,9 +141,19 @@ async function touch(kind, observationId) {
     );
 }
 
+/** Every file a ready picture of one kind names. */
+async function readyFilenames(kind) {
+    const [column, status] = kind === 'full_frame' ? ['full_frame_filename', 'full_frame_status'] : ['filename', 'status'];
+    const rows = await db.sequelize.query(`SELECT DISTINCT ${column} AS name FROM observation_thumbnails WHERE ${status} = 'ready' AND ${column} IS NOT NULL`,
+        { type: QueryTypes.SELECT });
+    return rows.map((r) => r.name);
+}
+
 module.exports = {
+    readyFilenames,
     evictionCandidates,
     markFileEvicted,
+    markFilesEvicted,
     readSettings,
     referenceCount,
     touch,
