@@ -23978,6 +23978,196 @@
         }
       }
     },
+    "/v2/gpu/worker-releases/published": {
+      "get": {
+        "summary": "See the newest published worker version",
+        "description": "Asks GitHub which worker version was published last and says whether workers are being offered it. `version` is null when none has been published. Requires `admin`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "responses": {
+          "200": {
+            "description": "`{version, approved}`."
+          },
+          "502": {
+            "description": "GitHub did not answer."
+          }
+        }
+      },
+      "post": {
+        "summary": "Offer a published worker version to every worker",
+        "description": "Reads the version's own `release.json` from its GitHub release and approves it for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "The newest published when left out."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{version, releases}`, one release per runtime."
+          },
+          "404": {
+            "description": "That version has not been published."
+          },
+          "502": {
+            "description": "GitHub did not answer, or the release does not describe itself."
+          }
+        }
+      }
+    },
+    "/v2/gpu/workers/{id}/logs": {
+      "post": {
+        "summary": "Send lines of a worker's log",
+        "description": "Records what a worker says about itself. A line is keyed on the run and its number in it, so a batch sent twice is recorded once. Kept for a limited time and number per worker. Requires `jobs:execute` and the credential bound to this worker.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "lines"
+                ],
+                "properties": {
+                  "worker_version": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "lines": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "run",
+                        "seq",
+                        "at",
+                        "level",
+                        "message"
+                      ],
+                      "properties": {
+                        "run": {
+                          "type": "string",
+                          "maxLength": 40,
+                          "description": "One start of the worker."
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "info",
+                            "warning",
+                            "error",
+                            "critical"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{stored}`, how many lines were new."
+          }
+        }
+      }
+    },
+    "/v2/gpu/worker-logs": {
+      "get": {
+        "summary": "Read workers' logs",
+        "description": "What the workers have said about themselves, newest first, for one worker or all of them. Pass the answer's `next_before` as `before` for the lines before these.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "worker_id",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "One worker; all of them when left out."
+          },
+          {
+            "in": "query",
+            "name": "problems",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only warnings and errors."
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only lines recorded before this one."
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{lines, next_before}`."
+          }
+        }
+      }
+    },
     "/v2/gpu/workers/{id}/update": {
       "get": {
         "summary": "Inspect one worker update state",

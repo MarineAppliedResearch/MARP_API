@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const db = require('../model');
+const { WORKER_LOG } = require('../config/gpu-orchestration');
 
 const WORKER_APP_NAME = 'MARP Inference Workers';
 const WORKER_PERMISSIONS = ['workers:enrol', 'jobs:execute', 'jobs:write'];
@@ -146,6 +147,101 @@ class WorkerProvisioningRepository {
 
     async registerRelease(fields) {
         return db.worker_releases.create(fields);
+    }
+
+    /**
+     * Approves one published version for each runtime it serves (#424).
+     *
+     * One row per runtime, because that is how a worker's check-in finds its release. A
+     * version already approved is left exactly as it was: a release is never replaced.
+     *
+     * @param {Object} shared - What every row has in common, from the release's own manifest.
+     * @param {Array<string>} runtimes - The runtimes the package serves.
+     * @returns {Promise<Array<Object>>} The rows, whether made now or before.
+     */
+    async approveForRuntimes(shared, runtimes) {
+        return db.sequelize.transaction(async (transaction) => {
+            const rows = [];
+            for (const compute_runtime of runtimes) {
+                const { version, platform, architecture } = shared;
+                const [row] = await db.worker_releases.findOrCreate({
+                    where: { version, platform, architecture, compute_runtime },
+                    defaults: { ...shared, compute_runtime },
+                    transaction,
+                });
+                rows.push(row.get({ plain: true }));
+            }
+            return rows;
+        });
+    }
+
+    /**
+     * Whether any runtime of a version has been approved.
+     *
+     * @param {string} version - The version.
+     * @returns {Promise<boolean>} True when it has.
+     */
+    async isApproved(version) {
+        return (await db.worker_releases.count({ where: { version } })) > 0;
+    }
+
+    /**
+     * Records lines of a worker's log, and removes that worker's oldest (#424).
+     *
+     * @param {number} workerId - The machine.
+     * @param {string|null} workerVersion - The version sending them.
+     * @param {Array<Object>} lines - `{run, seq, at, level, message}`, already checked.
+     * @returns {Promise<number>} How many were new. One sent before is not counted again.
+     */
+    async recordLogs(workerId, workerVersion, lines) {
+        return db.sequelize.transaction(async (transaction) => {
+            const [stored] = await db.sequelize.query(
+                `INSERT INTO gpu_worker_logs (worker_id, run, seq, at, level, message, worker_version)
+                 SELECT :workerId, line.run, line.seq, line.at, line.level, line.message, :workerVersion
+                   FROM jsonb_to_recordset(CAST(:lines AS jsonb))
+                        AS line(run text, seq integer, at timestamptz, level text, message text)
+                  ORDER BY line.at, line.seq
+                 ON CONFLICT (worker_id, run, seq) DO NOTHING
+                 RETURNING id`,
+                { replacements: { workerId, workerVersion, lines: JSON.stringify(lines) }, transaction }
+            );
+
+            // Only when something was added, so a resent batch costs one read.
+            if (stored.length) {
+                await db.sequelize.query(
+                    `DELETE FROM gpu_worker_logs
+                      WHERE worker_id = :workerId
+                        AND (received_at < NOW() - make_interval(days => :days)
+                             OR id <= COALESCE((SELECT id FROM gpu_worker_logs WHERE worker_id = :workerId
+                                                 ORDER BY id DESC OFFSET :keep LIMIT 1), 0))`,
+                    { replacements: { workerId, days: WORKER_LOG.KEEP_DAYS, keep: WORKER_LOG.KEEP_LINES }, transaction }
+                );
+            }
+            return stored.length;
+        });
+    }
+
+    /**
+     * Reads workers' logs, newest first (#424).
+     *
+     * @param {Object} which - `{workerId, levels, before, limit}`; the first three may be null.
+     * @returns {Promise<Array<Object>>} The lines, each with its machine's name.
+     */
+    async readLogs({ workerId, levels, before, limit }) {
+        const where = {};
+        if (workerId !== null) where.worker_id = workerId;
+        if (levels) where.level = levels;
+        if (before !== null) where.id = { [db.Sequelize.Op.lt]: before };
+        const rows = await db.gpu_worker_logs.findAll({
+            where,
+            include: [{ model: db.gpu_workers, attributes: ['name'] }],
+            order: [['id', 'DESC']],
+            limit,
+        });
+        return rows.map((row) => {
+            const { gpu_worker: worker, ...line } = row.get({ plain: true });
+            return { ...line, id: Number(line.id), worker_name: worker ? worker.name : null };
+        });
     }
 
     async listReleases() {
