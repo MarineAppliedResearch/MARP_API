@@ -526,31 +526,46 @@
             name.addEventListener('change', () => setTile(s, entry.id, { name: name.value.trim() }));
             parts.push(el('div', 'lay-group', [el('span', null, `${entry.comname} · shown as`), name]));
             const pics = (entry.pictures || []).map((p) => {
-                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture');
+                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}?v=2`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture');
                 return b;
             });
             parts.push(el('div', 'lay-group', [el('span', null, pics.length ? 'Picture' : 'Picture: none uploaded'), el('div', 'lay-pics', pics)]));
             const places = t.places.map((p, i) => el('span', 'lay-place', [document.createTextNode(p.tab === p.sub ? p.tab : `${p.tab} › ${p.sub}`),
                 button('', '×', () => setTile(s, entry.id, { places: t.places.filter((_, j) => j !== i) }), 'Take it off this tab')]));
-            const tabIn = el('input', 'inp');
-            tabIn.placeholder = 'Tab'; tabIn.setAttribute('list', 'layTabs');
-            const subIn = el('input', 'inp');
-            subIn.placeholder = 'Sub-tab'; subIn.setAttribute('list', 'laySubs');
-            const tabList = el('datalist'); tabList.id = 'layTabs';
-            tabList.append(...s.tabs.map((x) => Object.assign(document.createElement('option'), { value: x.name })));
-            const subList = el('datalist'); subList.id = 'laySubs';
-            const subsFor = () => { const tab = s.tabs.find((x) => x.name === tabIn.value.trim()); subList.replaceChildren(...(tab ? tab.subs : []).map((x) => Object.assign(document.createElement('option'), { value: x.name }))); };
-            tabIn.addEventListener('input', subsFor);
-            const add = button('btn sm', [icon('plus-lg'), ' Add'], () => {
-                const tab = tabIn.value.trim().replace(/_/g, ' ');
-                const sub = (subIn.value.trim() || (tab === 'Home' ? 'North' : tab)).replace(/_/g, ' ');
-                if (!tab) return;
-                if (tab === 'Home' && !P.HOME_SUBTABS.includes(sub)) { editSaid(`Home's sub-tabs are ${P.HOME_SUBTABS.join(', ')}`, true); return; }
-                if (t.places.some((p) => p.tab === tab && p.sub === sub)) return;
-                setTile(s, entry.id, { places: [...t.places, { tab, sub, order: 9999 }] });
-            }, 'Show it on this tab as well');
+            /*
+             * Move or copy it to another tab (Isaac, 2026-12-30): choose the tab -- and on Home its
+             * sub-tab -- from lists. Move takes it off the tab it is being looked at on; copy
+             * leaves it there as well.
+             */
+            const tabSel = el('select', 'sel');
+            tabSel.title = 'The tab to move or copy it to';
+            tabSel.append(...s.tabs.map((x) => Object.assign(document.createElement('option'), { value: x.name, textContent: x.name })));
+            const subSel = el('select', 'sel');
+            subSel.title = "Home's sub-tab";
+            subSel.append(...P.HOME_SUBTABS.map((x) => Object.assign(document.createElement('option'), { value: x, textContent: x })));
+            const here = tabsOf(s)[state.tab];
+            const hereSub = here && here.subs[state.sub];
+            tabSel.value = (s.tabs.find((x) => !here || x.name !== here.name) || s.tabs[0] || {}).name || '';
+            const showSub = () => { subSel.hidden = tabSel.value !== 'Home'; };
+            tabSel.addEventListener('change', showSub);
+            showSub();
+            const target = () => { const tab = tabSel.value; return { tab, sub: tab === 'Home' ? subSel.value : tab }; };
+            const isHere = (p) => here && p.tab === here.name && (p.tab !== 'Home' || !hereSub || p.sub === hereSub.name);
+            const copy = button('btn sm', [icon('copy'), ' Copy here'], () => {
+                const to = target();
+                if (!to.tab || t.places.some((p) => p.tab === to.tab && p.sub === to.sub)) { editSaid('It is on that tab already', true); return; }
+                setTile(s, entry.id, { places: [...t.places, { ...to, order: 9999 }] });
+                editSaid(`Copied to ${to.tab === to.sub ? to.tab : `${to.tab} › ${to.sub}`}`);
+            }, 'Show it on the chosen tab as well, and keep it here');
+            const move = button('btn sm primary', [icon('arrow-right'), ' Move here'], () => {
+                const to = target();
+                if (!to.tab) return;
+                const kept = t.places.filter((p) => !isHere(p) && !(p.tab === to.tab && p.sub === to.sub));
+                setTile(s, entry.id, { places: [...kept, { ...to, order: 9999 }] });
+                editSaid(`Moved to ${to.tab === to.sub ? to.tab : `${to.tab} › ${to.sub}`}`);
+            }, 'Take it off this tab and put it on the chosen one');
             parts.push(el('div', 'lay-group', [el('span', null, 'On these tabs'), el('div', 'lay-places', places.length ? places : [el('span', 'lay-said', 'Not shown')]),
-                el('div', 'lay-add', [tabIn, subIn, add, tabList, subList])]));
+                el('div', 'lay-add', [tabSel, subSel, move, copy])]));
         }
         const l = layoutOf(s);
         const reset = button('btn sm', [icon('arrow-counterclockwise'), ' Reset to default'], async () => {

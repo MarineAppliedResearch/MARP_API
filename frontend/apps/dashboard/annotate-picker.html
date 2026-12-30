@@ -47,6 +47,25 @@
     .sp-tabs .tabstrip button.on .n { color: inherit; opacity: 0.75; }
     .sp-tabs .div { width: 1px; align-self: stretch; background: var(--hairline-2); flex: none; }
 
+    /* The two strips at the top take as little height as they can (Isaac, 2026-12-30): one row
+       each, never wrapping, small buttons. */
+    .sp-head { gap: 8px; padding: 3px 8px; }
+    .sp-head .mark { height: 20px; }
+    .sp-head .what { line-height: 1.1; max-width: 220px; }
+    .sp-head .what b { font-size: 13px; }
+    .sp-head .what span { font-size: 10.5px; }
+    .sp-head .seg { flex-wrap: nowrap; flex: none; padding: 2px; }
+    .sp-head .seg button { padding: 3px 9px; font-size: 12px; white-space: nowrap; }
+    .sp-head .btn.sm { padding: 3px 9px; font-size: 12px; white-space: nowrap; }
+    .sp-head .search .inp { width: 170px; height: 26px; font-size: 12px; }
+    .sp-head .account { --account-size: 26px; }
+    .sp-head .link { font-size: 12px; white-space: nowrap; }
+    .sp-tabs { gap: 6px; padding: 2px 8px; }
+    .sp-tabs .tabstrip { padding: 2px; }
+    .sp-tabs .tabstrip button { padding: 3px 9px; font-size: 12px; }
+    .sp-tabs .tabstrip button .n { margin-left: 4px; font-size: 10px; }
+    @media (max-width: 1400px) { .sp-head .hl .lbl { display: none; } }
+
     .sp-main { overflow-y: auto; padding: 6px; }
     .sp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 3px; }   /* close together (Isaac, 2026-12-30) */
     .sp-tile { position: relative; display: grid; grid-template-rows: auto auto; padding: 0; overflow: hidden; cursor: pointer; text-align: center;
@@ -161,9 +180,9 @@
       <button class="btn sm" type="button" id="importSp" hidden title="Add the stops, pulls and off-transect stretches from the Access export (CSV)"><i class="bi bi-upload"></i> Import stops &amp; pulls</button>
       <input type="file" id="importFile" accept=".csv,text/csv" hidden>
       <div class="seg hl" role="group" aria-label="Highlights" title="Highlights: a stretch of video to cut out and keep">
-        <button type="button" id="hlStart"><i class="bi bi-record-circle"></i> Start HL</button>
-        <button type="button" id="hlStop"><i class="bi bi-stop-circle"></i> Stop HL</button>
-        <button type="button" id="hlExport"><i class="bi bi-film"></i> Export HL</button>
+        <button type="button" id="hlStart" title="Start a highlight at the moment the video is showing"><i class="bi bi-record-circle"></i><span class="lbl"> Start HL</span></button>
+        <button type="button" id="hlStop" title="End the highlight at the moment the video is showing"><i class="bi bi-stop-circle"></i><span class="lbl"> Stop HL</span></button>
+        <button type="button" id="hlExport" title="Export this line's highlights"><i class="bi bi-film"></i><span class="lbl"> Export HL</span></button>
       </div>
       <button class="btn sm" type="button" id="editLayout" aria-pressed="false" title="Arrange this list's tiles: order, tabs, names and pictures, your own"><i class="bi bi-grid-3x3-gap"></i> Edit layout</button>
       <span class="search"><i class="bi bi-search ico"></i><input class="inp" id="find" type="search" autocomplete="off" placeholder="Find a species" aria-label="Find a species"></span>
