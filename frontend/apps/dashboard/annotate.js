@@ -937,17 +937,59 @@
         }));
     }
 
+    /*
+     * The screens there are, for checking a saved place still lands on one. Every screen once MARP
+     * may place windows on them (Chrome asks once); only this one before that, which is also
+     * where Chrome would keep the windows anyway.
+     */
+    let screenDetails = null;
+    async function readScreens() {
+        try {
+            const p = navigator.permissions && await navigator.permissions.query({ name: 'window-management' });
+            if (p && p.state === 'granted' && window.getScreenDetails) screenDetails = await window.getScreenDetails();
+        } catch { /* Not offered: this screen only. */ }
+    }
+    const asRect = (sc) => ({ left: sc.availLeft ?? 0, top: sc.availTop ?? 0, width: sc.availWidth, height: sc.availHeight });
+    function screens() {
+        const all = screenDetails ? screenDetails.screens.map(asRect) : [asRect(window.screen)];
+        const home = screenDetails ? asRect(screenDetails.currentScreen) : asRect(window.screen);
+        return { all, home };
+    }
+
+    /*
+     * Open the four windows, each where the person last had it if that is still on a screen, else
+     * in its quarter of this one (Isaac, 2026-12-30). Chrome lets one click open one window and
+     * blocks the rest until pop-ups are allowed for MARP -- so the ones blocked are named, with
+     * how to allow them, rather than nothing happening.
+     */
+    const WINDOW_NAMES = { video: 'video', picker: 'species picker', data: 'data screen', map: 'dive map' };
     function openVideo() {
         if (!state.opened) return;
         try { localStorage.setItem('marp.annotate.opened', JSON.stringify(state.opened)); } catch { /* Not kept. */ }
-        W.askToPlace();
-        const open = (which, url) => window.open(url, W.WINDOWS[which].name, W.features(which, places[which]));
+        const { all, home } = screens();
+        const blocked = [];
+        const open = (which, url) => {
+            const place = W.placeFor(which, places[which], all, home);
+            const win = window.open(url, W.WINDOWS[which].name, W.features(which, place));
+            if (!win) { blocked.push(WINDOW_NAMES[which]); return; }
+            // A window already open from last time is moved there too.
+            try { win.moveTo(place.left, place.top); win.resizeTo(place.width, place.height + (win.outerHeight - win.innerHeight || 0)); } catch { /* Left where it is. */ }
+        };
         open('video', A.videoAddress(state.opened));
         const sessions = encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }));
         open('picker', `/apps/dashboard/annotate-picker.html#${sessions}`);
         open('data', `/apps/dashboard/annotate-data.html#${sessions}`);
         const show = (state.opened.showIds || []).length ? `&show=${state.opened.showIds.join(',')}` : '';
         if (state.opened.diveId) open('map', `/apps/dashboard/dive-map.html?project=${state.opened.projectId}&dive=${state.opened.diveId}&sessions=${state.opened.sessionIds.join(',')}${show}`);
+        $('reopen').hidden = false;
+        warn('pageError', blocked.length
+            ? `Chrome blocked the ${blocked.join(', ').replace(/, ([^,]*)$/, ' and $1')} ${blocked.length === 1 ? 'window' : 'windows'}. Click the blocked-window icon at the right of the address bar, choose "Always allow pop-ups and redirects", then press Open the windows again.`
+            : '');
+        const again = $('pageError').querySelector('.btn');
+        if (again) again.remove();
+        if (blocked.length) $('pageError').append(button('primary', 'box-arrow-up-right', 'Open the windows again', openVideo, 'Open all four windows again, once pop-ups are allowed'));
+        // Asked after opening, so the question cannot use up the click that opens them.
+        if (!screenDetails) { W.askToPlace(); setTimeout(readScreens, 3000); }
     }
 
     async function start() {
@@ -1027,6 +1069,7 @@
         if (!state.me) { warn('pageError', 'Sign in to MARP first'); return; }
         $('who').textContent = myName();
         readPlaces();
+        readScreens();
         try {
             const [projects, lists] = await Promise.all([api('/projects'), api('/species/lists').catch(() => [])]);
             state.lists = new Map((Array.isArray(lists) ? lists : []).map((l) => [l.species_list, Number(l.entry_count)]));

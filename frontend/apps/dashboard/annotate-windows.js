@@ -35,6 +35,34 @@
             : `popup,width=${w.width},height=${w.height}`;
     }
 
+    /*
+     * Where each window goes when there is no usable saved place (Isaac, 2026-12-30): the four in
+     * the four quarters of the screen the Session Viewer is on -- video and map along the top,
+     * species picker and data screen along the bottom.
+     */
+    const QUARTER = { video: [0, 0], map: [1, 0], picker: [0, 1], data: [1, 1] };
+    function defaultPlace(which, screen) {
+        const [col, row] = QUARTER[which] || [0, 0];
+        const width = Math.floor(screen.width / 2);
+        const height = Math.floor(screen.height / 2);
+        return { left: screen.left + col * width, top: screen.top + row * height, width, height };
+    }
+
+    /* A saved place works when most of it lies on one of the screens there are now. */
+    function fits(place, screens) {
+        return (screens || []).some((sc) => {
+            const w = Math.min(place.left + place.width, sc.left + sc.width) - Math.max(place.left, sc.left);
+            const h = Math.min(place.top + place.height, sc.top + sc.height) - Math.max(place.top, sc.top);
+            return w > 0 && h > 0 && w * h >= 0.5 * place.width * place.height;
+        });
+    }
+
+    /* The saved place when it fits a screen there is, else the default one on `home`. */
+    function placeFor(which, saved, screens, home) {
+        const place = placeOf(saved);
+        return place && fits(place, screens) ? place : defaultPlace(which, home);
+    }
+
     /* In a window: save where it is whenever it settles somewhere new. */
     function remember(which, save) {
         const w = WINDOWS[which];
@@ -73,7 +101,7 @@
     }
     const typing = (target) => Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
 
-    const api = { WINDOWS, placeOf, features, remember, askToPlace, savePreference, isVideoKey, typing };
+    const api = { WINDOWS, placeOf, features, defaultPlace, fits, placeFor, remember, askToPlace, savePreference, isVideoKey, typing };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateWindows = api;
 }(typeof self !== 'undefined' ? self : this));
