@@ -361,14 +361,16 @@ async function goToSecond(diveId, second, filters) {
   // Stay on the recording open when it covers the second too: a seek, not a reload.
   const here = showing && found.videos.find((v) => v.videoSource === showing.video.video_source);
   const v = here || found.videos[0];
-  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId } });
+  // The sessions Start work handed over stay with it, so the species picker and the data screen
+  // keep working when the Dive map moves the video (#418).
+  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
 }
 diveChannel?.addEventListener('message', (event) => {
   const m = event.data;
   if (!m || !diveSync || m.from === diveMe) return;
   // Sent to this window by name: another dive is a new video, a record is opened as one.
   if (m.type === 'video') {
-    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId } });
+    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
     else goToSecond(m.diveId, m.second, m.filters);
   }
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
@@ -393,6 +395,18 @@ function sayWhere() {
   });
 }
 setInterval(sayWhere, 500);
+
+/* Where this window is, kept on the person's account while it is a Start work window, so the next
+   start opens it in the same place and size (#418). Read twice a second, saved once it settles. */
+let placeSeen = '';
+let placeSaved = '';
+setInterval(() => {
+  if (!showing || !showing.sessionIds) return;
+  const place = { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
+  const key = JSON.stringify(place);
+  if (key === placeSeen && key !== placeSaved) { placeSaved = key; MarpApi.savePreference('annotate.window.video', place).catch(() => {}); }
+  placeSeen = key;
+}, 1500);
 workChannel?.addEventListener('message', async (event) => {
   const m = event.data;
   if (!m || !showing) return;
@@ -402,7 +416,7 @@ workChannel?.addEventListener('message', async (event) => {
   // of the same sessions, paused there as the old GoTo did.
   if (m.type === 'seek' && Number.isFinite(m.t) && showing.sessionIds) {
     if (m.videoSource && m.videoSource !== showing.video.video_source) {
-      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, filters: showing.filters });
+      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, filters: showing.filters, sync: diveSync ? { diveId: diveSync.diveId } : undefined });
     } else if (player.engine) {
       player.engine.pause();
       player.engine.currentTime = Math.max(0, m.t);

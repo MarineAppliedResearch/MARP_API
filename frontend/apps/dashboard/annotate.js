@@ -157,7 +157,8 @@
             const found = await videoAt(t).catch(() => null);
             if (found && found.videoSource === name) moment = found.momentS;
         }
-        state.opened = { videoSource: name, sessionIds: row.sessions.map((s) => s.session_id), moment };
+        const d = state.dives.find((x) => String(x.diveNumber).trim() === row.dive);
+        state.opened = { videoSource: name, sessionIds: row.sessions.map((s) => s.session_id), moment, diveId: d ? d.id : null, projectId: state.project.project_id };
         openVideo();
     }
 
@@ -447,16 +448,29 @@
 
     /* ---------------------------------------------------------------- start */
 
-    /* The video and the species picker, each in its own window, and what they are opened on kept
-       so the picker and the rail's Species link can find it again. Chrome may ask once to allow
-       MARP to open more than one window. The data screen is the third. */
+    /* The four windows -- video, species picker, data screen and, where the position data has the
+       dive, the Dive map -- each opened where the person last left it (#418). What they are opened
+       on is kept so the rail's links and the picker can find it again. Chrome may ask once to allow
+       MARP to open several windows, and once to place them on other screens. */
+    const W = window.AnnotateWindows;
+    const places = {};
+    async function readPlaces() {
+        await Promise.all(Object.entries(W.WINDOWS).map(async ([which, w]) => {
+            const answer = await api(`/me/preferences/${w.key}`).catch(() => null);
+            places[which] = answer ? answer.value : null;
+        }));
+    }
+
     function openVideo() {
         if (!state.opened) return;
         try { localStorage.setItem('marp.annotate.opened', JSON.stringify(state.opened)); } catch { /* Not kept. */ }
-        window.open(A.videoAddress(state.opened), VIDEO_WINDOW);
+        W.askToPlace();
+        const open = (which, url) => window.open(url, W.WINDOWS[which].name, W.features(which, places[which]));
+        open('video', A.videoAddress(state.opened));
         const sessions = encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }));
-        window.open(`/apps/dashboard/annotate-picker.html#${sessions}`, 'marp-work-picker');
-        window.open(`/apps/dashboard/annotate-data.html#${sessions}`, 'marp-work-data');
+        open('picker', `/apps/dashboard/annotate-picker.html#${sessions}`);
+        open('data', `/apps/dashboard/annotate-data.html#${sessions}`);
+        if (state.opened.diveId) open('map', `/apps/dashboard/dive-map.html?project=${state.opened.projectId}&dive=${state.opened.diveId}`);
     }
 
     async function start() {
@@ -490,7 +504,8 @@
             draw();
             return;
         }
-        state.opened = { videoSource: state.video.name, sessionIds: ids, moment: state.video.moment || 0 };
+        const d = positionDive();
+        state.opened = { videoSource: state.video.name, sessionIds: ids, moment: state.video.moment || 0, diveId: d ? d.id : null, projectId: state.project.project_id };
         openVideo();
         $('reopen').hidden = false;
         await useProject(state.project, { fromMine: true });
@@ -526,6 +541,7 @@
         }
         if (!state.me) { warn('pageError', 'Sign in to MARP first'); return; }
         $('who').textContent = myName();
+        readPlaces();
         try {
             const [projects, lists] = await Promise.all([api('/projects'), api('/species/lists').catch(() => [])]);
             state.lists = new Map((Array.isArray(lists) ? lists : []).map((l) => [l.species_list, Number(l.entry_count)]));

@@ -16,7 +16,9 @@
   <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
   <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
   <script src="/apps/dashboard/annotate-start.js"></script>
+  <script src="/apps/dashboard/annotate-windows.js"></script>
   <script src="/apps/dashboard/annotate-data-model.js"></script>
+  <script src="/apps/dashboard/annotate-checks.js"></script>
   <style>
     /* Layout and row states; the table is positional-table.css, every colour a token. */
     body { margin: 0; }
@@ -35,7 +37,7 @@
     .data-bar .save { font-size: 12px; }
     .data-bar .save.ok { color: var(--green-300); }
     .data-bar .save.bad { color: var(--red-400); }
-    .data-bar .save.busy { color: var(--muted); }
+    .data-bar .save.pending { color: var(--muted); }
     .data-bar .follow { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--text); }
     .page-warn { margin: 8px 18px 0; }
     .page-warn[hidden] { display: none; }
@@ -50,7 +52,17 @@
     .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.picked,
     .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.picked .tabulator-cell { background: color-mix(in srgb, var(--green-400) 18%, var(--navy-950)); color: var(--white); }
     .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.picked .tabulator-cell:first-child { box-shadow: inset 3px 0 0 var(--green-400); }
-    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.failed .tabulator-cell { color: var(--red-400); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.save-failed .tabulator-cell { color: var(--red-400); }
+    /* The old checks: orange when the count is short of its span, yellow when a rule is broken.
+       Yellow was the old screen's last word, so it is here too; a picked row keeps its green edge. */
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.qa-short,
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.qa-short .tabulator-cell { background: color-mix(in srgb, var(--orange-400) 18%, var(--navy-950)); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.qa-warn,
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.qa-warn .tabulator-cell { background: color-mix(in srgb, var(--amber-300) 16%, var(--navy-950)); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.qa-warn.picked .tabulator-cell:first-child { box-shadow: inset 3px 0 0 var(--green-400); }
+    .qa-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--amber-300); font-weight: 700; cursor: help; }
+    .qa-mark.qa-short-only { color: var(--orange-400); }
+    .data-bar .only[aria-pressed="true"] { border-color: var(--amber-300); color: var(--amber-300); }
     .goto { display: inline-flex; gap: 4px; }
     .goto button, .del { background: none; border: 1px solid var(--hairline-2); border-radius: 4px; color: var(--text); font: inherit; font-size: 11px; font-weight: 600; padding: 1px 7px; cursor: pointer; }
     .goto button:hover { border-color: var(--cyan-400); color: var(--white); }
@@ -92,6 +104,7 @@
         <div class="seg" id="kinds" role="group" aria-label="Sessions shown"></div>
         <span class="search"><i class="bi bi-search ico"></i><input class="inp" id="find" type="search" autocomplete="off" placeholder="Find a name or note" aria-label="Find a name or note"></span>
         <label class="follow" title="Keep the row the video is on in view"><input type="checkbox" id="follow" checked> Follow the video</label>
+        <button class="btn sm only" type="button" id="onlyWarn" aria-pressed="false" title="Only the rows a check warns about"><i class="bi bi-exclamation-triangle"></i> <span id="warnCount">No warnings</span></button>
         <button class="btn sm" type="button" id="clear" hidden><i class="bi bi-x-circle"></i> Clear filters</button>
         <span class="spacer"></span>
         <span class="tally" id="count"></span>

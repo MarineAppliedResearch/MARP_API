@@ -13,6 +13,8 @@
     'use strict';
     const S = window.AnnotateStart;
     const D = window.AnnotateData;
+    const Q = window.AnnotateChecks;
+    const WIDTHS = 'annotate.data.columns';
     const $ = (id) => document.getElementById(id);
     const CHANNEL = 'marp-work';
     const OPENED = 'marp.annotate.opened';
@@ -24,8 +26,12 @@
         link: null, heardAt: 0,
         inside: new Set(), current: null, picked: null,
         handScrolledAt: -Infinity,
+        diveId: null,             // the line's dive in the position data, for the Dive map
         columnsKey: '',
         confirmDelete: null,
+        checks: new Map(),        // observation id -> { problems, short }
+        onlyWarn: false,
+        widths: {},               // field -> width, the person's own (user_preferences)
     };
     let table = null;
 
@@ -90,6 +96,31 @@
         element.classList.toggle('inside', state.inside.has(id));
         element.classList.toggle('current', state.current === id);
         element.classList.toggle('picked', state.picked === id);
+        const judged = state.checks.get(id);
+        element.classList.toggle('qa-warn', Boolean(judged && judged.problems.length));
+        element.classList.toggle('qa-short', Boolean(judged && judged.short));
+    }
+
+    /* The old checks over every session, each judged with its own rows and its list's records. */
+    function judge() {
+        state.checks = new Map();
+        for (const x of state.sessions) {
+            const rows = state.rows.filter((r) => r.session_id === x.session.session_id);
+            const records = new Map([...x.list.values()].map((e) => [Number(e.taxserial), Number(e.record_max) || null]));
+            for (const [id, judged] of Q.checkSession(rows, x.session.type, (tax) => records.get(Number(tax)) ?? null)) state.checks.set(id, judged);
+        }
+        const warned = [...state.checks.values()].filter((j) => j.problems.length).length;
+        $('warnCount').textContent = warned ? `${warned.toLocaleString()} ${warned === 1 ? 'warning' : 'warnings'}` : 'No warnings';
+    }
+
+    /* After a change, judge again and redraw the marks and the checks column. */
+    function rejudge() {
+        judge();
+        if (!table) return;
+        applyFilter();
+        // One whole redraw rather than a row at a time: rows reformatted one by one while the
+        // table was redrawing slipped out of line with their headings.
+        table.redraw(true);
     }
 
     function pick(id, { scroll = true } = {}) {
@@ -113,6 +144,29 @@
         if (m.type === 'changed' || m.type === 'ended') reload();
     });
 
+    /* The Dive map (#418): a row picked here centres the map on that record, and a record picked
+       on the map picks its row here. They talk on the map's own channel. */
+    const DIVE = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-dive-map') : null;
+    const me = Math.random().toString(36).slice(2);
+    const secondOfRow = (row) => (row.observed_at ? Math.floor(Date.parse(row.observed_at) / 1000) - 946684800 : null);
+    function tellMap(row) {
+        const second = secondOfRow(row);
+        if (DIVE && state.diveId && second != null) DIVE.postMessage({ type: 'focus', diveId: state.diveId, second, from: me });
+    }
+    DIVE?.addEventListener('message', (event) => {
+        const m = event.data;
+        if (!m || m.from === me || !state.diveId || m.diveId !== state.diveId || !Array.isArray(m.seconds) || !m.seconds.length) return;
+        if (m.type !== 'mark' && m.type !== 'select') return;
+        const want = Math.min(...m.seconds);
+        let best = null;
+        for (const row of state.rows) {
+            const s = secondOfRow(row);
+            if (s == null || Math.abs(s - want) > 2) continue;
+            if (!best || Math.abs(s - want) < Math.abs(secondOfRow(best) - want)) best = row;
+        }
+        if (best) pick(best.observation_id);
+    });
+
     function seek(row, which) {
         const span = D.spanOf(row);
         if (!span) return;
@@ -124,11 +178,12 @@
 
     async function save(cell, fields) {
         const row = cell.getRow().getData();
-        saving('Saving…', 'busy');
+        saving('Saving…', 'pending');
         try {
             await api('/observation', { method: 'PUT', body: { observation: { observation_id: row.observation_id, ...fields } } });
             Object.assign(row, fields);
             cell.getRow().update(fields);
+            rejudge();
             saving(`Saved ${new Date().toTimeString().slice(0, 8)}`, 'ok');
             channel?.postMessage({ type: 'changed', from: 'data' });
         } catch (error) {
@@ -176,11 +231,12 @@
             return;
         }
         state.confirmDelete = null;
-        saving('Deleting…', 'busy');
+        saving('Deleting…', 'pending');
         try {
             await api(`/observation/${data.observation_id}`, { method: 'DELETE' });
             state.rows = state.rows.filter((r) => r.observation_id !== data.observation_id);
             row.delete();
+            rejudge();
             saving(`Deleted obs ${data.obsID}`, 'ok');
             channel?.postMessage({ type: 'changed', from: 'data' });
             count();
@@ -264,8 +320,36 @@
 
     const shownTypes = () => state.sessions.filter((x) => x.on).map((x) => x.session.type);
 
+    /* The warnings column: how many, and what, on hover. */
+    const checksColumn = {
+        title: 'Checks', field: 'checks', width: 84, hozAlign: 'center', resizable: true,
+        sorter: (a, b, ra, rb) => ((state.checks.get(ra.getData().observation_id) || { problems: [] }).problems.length
+            - (state.checks.get(rb.getData().observation_id) || { problems: [] }).problems.length),
+        formatter: (cell) => {
+            const judged = state.checks.get(cell.getRow().getData().observation_id);
+            if (!judged || (!judged.problems.length && !judged.short)) return '';
+            const words = [...judged.problems, ...(judged.short ? ['The count is less than the seconds it spans'] : [])];
+            const mark = el('span', `qa-mark${judged.problems.length ? '' : ' qa-short-only'}`, [icon('exclamation-triangle'), ` ${words.length}`]);
+            mark.title = words.join('\n');
+            return mark;
+        },
+    };
+
     function columns() {
-        return D.columnsShown(shownTypes(), state.rows).map(columnDef);
+        const defs = D.columnsShown(shownTypes(), state.rows).map(columnDef);
+        if (defs.length) defs.splice(1, 0, checksColumn);
+        // The person's own widths, as they left them.
+        for (const def of defs) if (state.widths[def.field]) def.width = state.widths[def.field];
+        return defs;
+    }
+
+    let widthsTimer = null;
+    function columnResized(column) {
+        state.widths[column.getField()] = Math.round(column.getWidth());
+        clearTimeout(widthsTimer);
+        widthsTimer = setTimeout(() => {
+            api(`/me/preferences/${WIDTHS}`, { method: 'PUT', body: { value: state.widths } }).catch(() => {});
+        }, 800);
     }
 
     /* What the table shows: the sessions switched on, and the words typed. */
@@ -273,6 +357,7 @@
         const on = new Set(state.sessions.filter((x) => x.on).map((x) => x.session.session_id));
         const words = $('find').value.trim().toLowerCase();
         table.setFilter((row) => on.has(row.session_id)
+            && (!state.onlyWarn || (state.checks.get(row.observation_id) || { problems: [] }).problems.length > 0 || (state.checks.get(row.observation_id) || {}).short)
             && (!words || String(row.comname || '').toLowerCase().includes(words) || String(row.note || '').toLowerCase().includes(words)));
         const key = shownTypes().join('|');
         if (key !== state.columnsKey) { state.columnsKey = key; table.setColumns(columns()); }
@@ -285,7 +370,7 @@
         const all = state.rows.length;
         const word = all === 1 ? 'record' : 'records';
         $('count').textContent = shown === all ? `${all.toLocaleString()} ${word}` : `${shown.toLocaleString()} of ${all.toLocaleString()} ${word}`;
-        const filtered = table.getHeaderFilters().length > 0 || $('find').value.trim() || state.sessions.some((x) => !x.on);
+        const filtered = table.getHeaderFilters().length > 0 || $('find').value.trim() || state.onlyWarn || state.sessions.some((x) => !x.on);
         $('clear').hidden = !filtered;
     }
 
@@ -338,6 +423,7 @@
         reading = (async () => {
             try {
                 state.rows = await readRows();
+                judge();
                 await table.replaceData(state.rows);
                 drawKinds();
                 count();
@@ -366,11 +452,19 @@
             }));
             const first = state.sessions[0] && state.sessions[0].session;
             const project = first && (projects || []).find((p) => p.project_id === first.project_id);
+            if (first) {
+                const dives = await api(`/position/projects/${first.project_id}/dives`).catch(() => []);
+                const dive = (Array.isArray(dives) ? dives : []).find((d) => String(d.diveNumber).trim() === String(first.dive).trim());
+                state.diveId = dive ? dive.id : null;
+            }
             $('lineSub').textContent = first ? [project && String(project.name).trim(), `Dive ${first.dive}`, `Line ${first.line}`].filter(Boolean).join(' · ') : '';
             state.rows = await readRows();
+            const saved = await api(`/me/preferences/${WIDTHS}`).catch(() => null);
+            if (saved && saved.value && typeof saved.value === 'object') state.widths = saved.value;
         } catch (error) {
             warn(`The sessions could not be read: ${error.message}`);
         }
+        judge();
         table = new Tabulator('#table', {
             data: state.rows,
             index: 'observation_id',
@@ -379,13 +473,14 @@
             columns: columns(),
             placeholder: 'No records yet: tap a species in the picker',
             rowFormatter: mark,
-            columnDefaults: { headerFilterPlaceholder: '' },
+            columnDefaults: { headerFilterPlaceholder: '', resizable: true },
         });
         state.columnsKey = shownTypes().join('|');
         table.on('cellEdited', edited);
+        table.on('columnResized', columnResized);
         // The rows the filters leave, as Tabulator hands them over: counted before it draws them.
         table.on('dataFiltered', (filters, rows) => count(rows.length));
-        table.on('rowClick', (e, row) => { if (!e.target.closest('button')) pick(row.getData().observation_id, { scroll: false }); });
+        table.on('rowClick', (e, row) => { if (!e.target.closest('button')) { pick(row.getData().observation_id, { scroll: false }); tellMap(row.getData()); } });
         // Starting to change a cell picks its row too.
         table.on('cellEditing', (cell) => pick(cell.getRow().getData().observation_id, { scroll: false }));
         table.on('tableBuilt', () => {
@@ -406,11 +501,20 @@
     window.MARP_DATA = { get picked() { return state.picked; }, get current() { return state.current; }, get inside() { return [...state.inside]; } };
 
     $('find').addEventListener('input', () => { if (table) applyFilter(); });
+    $('onlyWarn').addEventListener('click', () => {
+        state.onlyWarn = !state.onlyWarn;
+        $('onlyWarn').setAttribute('aria-pressed', String(state.onlyWarn));
+        if (table) applyFilter();
+    });
     $('clear').addEventListener('click', () => {
         $('find').value = '';
+        state.onlyWarn = false;
+        $('onlyWarn').setAttribute('aria-pressed', 'false');
         for (const x of state.sessions) x.on = true;
         if (table) { table.clearHeaderFilter(); drawKinds(); applyFilter(); }
     });
     window.addEventListener('hashchange', () => window.location.reload());
+    // Where this window is, kept on the person's account for the next start (#418).
+    window.AnnotateWindows.remember('data', window.AnnotateWindows.savePreference);
     load();
 }());

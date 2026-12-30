@@ -9,6 +9,7 @@
     'use strict';
     const A = window.AnnotateStart;
     const P = window.AnnotatePicker;
+    const Q = window.AnnotateChecks;
     const $ = (id) => document.getElementById(id);
     const CHANNEL = 'marp-work';
     const OPENED = 'marp.annotate.opened';
@@ -180,11 +181,15 @@
     async function record(tile, entry) {
         const s = showing();
         tile.classList.remove('hit', 'miss');
-        tile.classList.add('busy');
+        tile.classList.add('sp-busy');
         try {
             const answer = await ask({ type: 'record', sessionId: s.session.session_id, speciesId: entry.id });
             const o = answer.observation;
-            const row = { ...o, session: s.session, clock: P.clockOf(answer.clock) || A.lengthOf(answer.t * 1e7), sex: null, coarsesize: null, note: null, taxReview: '0', sizereview: 0, etc: null };
+            const row = {
+                ...o, session: s.session, clock: P.clockOf(answer.clock) || A.lengthOf(answer.t * 1e7), sex: null, coarsesize: null, note: null, taxReview: '0', sizereview: 0, etc: null,
+                // For the checks: the species' tax serial and its record size.
+                taxserial: entry.taxserial, recordMax: Number(entry.record_max) || null,
+            };
             state.recent.unshift(row);
             state.recent = state.recent.slice(0, 12);
             state.current = row;
@@ -194,7 +199,7 @@
             tile.classList.add('miss');
             warn(error.message);
         } finally {
-            tile.classList.remove('busy');
+            tile.classList.remove('sp-busy');
             setTimeout(() => tile.classList.remove('hit', 'miss'), 900);
             drawRecord();
         }
@@ -257,7 +262,7 @@
             b.setAttribute('aria-current', String(r === row));
             return b;
         }));
-        $('record').classList.toggle('idle', !row);
+        $('record').classList.toggle('rec-idle', !row);
         if (!row) {
             $('recordCount').textContent = '';
             body.replaceChildren(el('p', 'empty-list', 'Tap a species to record it at the moment on screen'));
@@ -266,6 +271,10 @@
         const kind = kindOf(row.session.type);
         $('recordCount').textContent = `obs ${row.obs_id}`;
         const parts = [el('div', 'who', [el('b', null, row.comname), el('span', null, `${A.typeName(row.session.type)} · ${row.clock}${row.etc ? ` to ${row.etc}` : ''}`)])];
+        // The old program's checks on this record, as the data screen shows them: warnings, never a block.
+        const found = Q.problems(row, row.session.type, { recordMax: row.recordMax });
+        if (Q.shortCount(row, row.session.type)) found.push('The count is less than the seconds it spans');
+        if (found.length) parts.push(el('div', 'rec-checks', found.map((w) => el('div', 'warn', [icon('exclamation-triangle'), ` ${w}`]))));
         if (kind !== 'habitat' && kind !== 'patch') {
             const n = el('input', 'inp');
             n.type = 'number'; n.min = '1'; n.inputMode = 'numeric'; n.value = String(row.count || 1);
@@ -351,5 +360,7 @@
         channel?.postMessage({ type: 'hello' });
     }
     window.addEventListener('hashchange', () => { state.at = 0; state.tab = 0; state.sub = 0; load(); });
+    // Where this window is, kept on the person's account for the next start (#418).
+    window.AnnotateWindows.remember('picker', window.AnnotateWindows.savePreference);
     load();
 }());

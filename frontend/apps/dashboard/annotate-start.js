@@ -216,8 +216,10 @@
     }
 
     /* The video page's address: the recording at a moment, with the sessions, in the hash. */
-    function videoAddress({ videoSource, sessionIds, moment = 0 }) {
+    function videoAddress({ videoSource, sessionIds, moment = 0, diveId = null }) {
         const request = { type: 'show', videoSource, moment: Number(moment) || 0, sessionIds: [...sessionIds], filters: {} };
+        // The dive in the position data: the video tells the Dive map where it is (#418).
+        if (Number.isInteger(diveId)) request.sync = { diveId };
         return `/apps/marp-mosaic-review/inspect.html#${encodeURIComponent(JSON.stringify(request))}`;
     }
 

@@ -259,6 +259,7 @@
 
   <script src="/shared/vendor/leaflet/leaflet.js"></script>
   <script src="/apps/dashboard/mpa-at.js"></script>
+  <script src="/apps/dashboard/annotate-windows.js"></script>
   <script src="/apps/dashboard/depth-range.js"></script>
   <script>
     'use strict';
@@ -2158,7 +2159,10 @@
         return;
       }
       const id = Number(arrival.get('observation'));
-      if (Number.isInteger(id) && id > 0) await showObservation(id);
+      if (Number.isInteger(id) && id > 0) { await showObservation(id); return; }
+      // `?project=&dive=`: one dive open, as Start work opens the map beside a line's windows (#418).
+      const dive = Number(arrival.get('dive'));
+      if (Number.isInteger(dive) && dive > 0) await openDive(dive);
     }
 
     /** Open one observation's dive, close in on it, and open its popup. */
@@ -2175,6 +2179,9 @@
       renderObservations();
       obsMarkers.get(String(id))?.openPopup();
     }
+
+    // Opened by Start work: where this window is, kept on the person's account for the next start (#418).
+    if (window.name === 'marp-work-map' && window.AnnotateWindows) window.AnnotateWindows.remember('map', window.AnnotateWindows.savePreference);
 
     loadProjects().then(openFromAddress).catch(showError);
   </script>

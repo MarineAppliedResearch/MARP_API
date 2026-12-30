@@ -136,5 +136,26 @@ describe('Start work (#418)', () => {
     it('opens the video at the moment a line starts', () => {
         const address = videoAddress({ videoSource: 'a.mp4', sessionIds: [3], moment: 11.6 });
         expect(JSON.parse(decodeURIComponent(address.split('#')[1])).moment).toBe(11.6);
+        // With the dive, the video joins the Dive map's channel.
+        expect(JSON.parse(decodeURIComponent(videoAddress({ videoSource: 'a.mp4', sessionIds: [3], diveId: 8009 }).split('#')[1])).sync).toEqual({ diveId: 8009 });
+    });
+});
+
+describe('Start work windows (#418)', () => {
+    const { WINDOWS, placeOf, features } = require('../frontend/apps/dashboard/annotate-windows');
+
+    it('opens a window where it was left, or at its usual size', () => {
+        expect(features('data', { left: 1920, top: -170, width: 1600, height: 1000 })).toBe('popup,left=1920,top=-170,width=1600,height=1000');
+        expect(features('data', null)).toBe('popup,width=1400,height=900');
+    });
+
+    it('takes no place that is not one', () => {
+        expect(placeOf({ left: 'a', top: 0, width: 800, height: 600 })).toBeNull();
+        expect(placeOf({ left: 0, top: 0, width: 50, height: 600 })).toBeNull();
+        expect(placeOf({ left: 10.4, top: 0, width: 800.6, height: 600 })).toEqual({ left: 10, top: 0, width: 801, height: 600 });
+    });
+
+    it('names the video window as the Dive map does, so the map reuses it', () => {
+        expect(WINDOWS.video.name).toBe('marp-dive-video');
     });
 });
