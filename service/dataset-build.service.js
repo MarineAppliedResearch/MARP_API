@@ -42,11 +42,9 @@ const mosaicRepository = require('../repository/mosaic.repository');
 const buildRepository = require('../repository/dataset-build.repository');
 const pictureRepository = require('../repository/dataset-picture.repository');
 const extraction = require('./thumbnail-extraction.service');
-/* **The same resolved directory the extractor writes to**, never a path computed
-   here. A corpus and its thumbnails are one unit -- a worktree reading a shared
-   database must carry that database's THUMBNAIL_STORAGE_DIR -- and config/thumbnails
-   is the one place that decides which directory this process is looking at. */
-const { STORAGE_DIR: THUMBNAIL_DIR } = require('../config/thumbnails');
+/* **Tiles come from where the extractor put them**, on this disk or the file server, never
+   from a path computed here. */
+const storedFiles = require('./stored-files');
 const plan = require('./dataset-build-plan');
 const geometry = require('./thumbnail-geometry');
 const { HABITAT_BOX } = require('../db/habitat-keyframes');
@@ -908,7 +906,22 @@ async function writeCrops({ wanted, tiles, staging, onProgress = null }) {
        sub-millisecond, and a progress write per file would be the slow part. */
     const REPORT_EVERY = 200;
 
-    for (const item of wanted) {
+    /* Read a few ahead: with a file server each one is a request, and one at a time would be
+       the slow part of the build. */
+    const READ_AHEAD = 24;
+    const ahead = new Map();
+    const readFrom = (index) => {
+        for (const { observation_id: id } of wanted.slice(index, index + READ_AHEAD)) {
+            const name = tiles.get(id)?.filename;
+            if (!name || ahead.has(name)) continue;
+            const bytes = storedFiles.read('thumbnails', name);
+            bytes.catch(() => { /* thrown where it is waited for */ });
+            ahead.set(name, bytes);
+        }
+    };
+
+    for (const [index, item] of wanted.entries()) {
+        if (index % (READ_AHEAD / 2) === 0) readFrom(index);
         const tile = tiles.get(item.observation_id);
 
         /* Absent from the map means no usable tile -- failed, evicted, or never
@@ -919,12 +932,13 @@ async function writeCrops({ wanted, tiles, staging, onProgress = null }) {
             continue;
         }
 
-        const source = path.join(THUMBNAIL_DIR, tile.filename);
+        const bytes = await (ahead.get(tile.filename) ?? storedFiles.read('thumbnails', tile.filename));
+        ahead.delete(tile.filename);
 
         /* **The row said ready and the file decides.** A tile can be evicted between
            the query and the copy, and a build that trusted the row would fail here
-           with ENOENT halfway through instead of counting it. */
-        if (!fs.existsSync(source)) {
+           halfway through instead of counting it. */
+        if (!bytes) {
             missing += 1;
             continue;
         }
@@ -936,7 +950,7 @@ async function writeCrops({ wanted, tiles, staging, onProgress = null }) {
         const folder = path.join(staging, item.directory, item.folder);
 
         fs.mkdirSync(folder, { recursive: true });
-        fs.copyFileSync(source, path.join(folder, `obs-${item.observation_id}.jpg`));
+        fs.writeFileSync(path.join(folder, `obs-${item.observation_id}.jpg`), bytes);
 
         written += 1;
 

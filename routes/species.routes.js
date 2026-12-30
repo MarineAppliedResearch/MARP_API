@@ -12,7 +12,6 @@
  * @module routes/species.routes
  */
 
-const fs = require('fs');
 const path = require('path');
 
 const multer = require('multer');
@@ -20,19 +19,20 @@ const sharp = require('sharp');
 
 const speciesController = require('../controller/species.controller');
 const logger = require('../logger/api.logger');
+const storedFiles = require('../service/stored-files');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerOpenApiRoute } = require('../docs/openapi-route-registry');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 
 /**
- * Directory the species picture files live in. Populated from the checked-in
- * set under `seed-data/species/images/` by the import migration, and where an
- * upload page will later write to.
+ * The kind of stored file the pictures are. The import migration puts the checked-in set from
+ * `seed-data/species/images/` in this server's own folder, where `stored-files` still finds it
+ * when a file server has been set up since.
  *
  * @constant
  * @type {string}
  */
-const PICTURE_STORAGE_DIR = path.join(__dirname, '..', 'storage', 'species-pictures');
+const PICTURES = 'species-pictures';
 
 /**
  * Image types an upload may carry. Checked against the type the client claims
@@ -526,29 +526,29 @@ function registerSpeciesRoutes(app) {
                 );
             }
 
-            const filePath = path.join(PICTURE_STORAGE_DIR, picture.filename);
+            const etag = `"species-picture-${picture.id}"`;
+            if (req.headers['if-none-match'] === etag) {
+                // A stored picture never changes, so there is nothing to look for.
+                res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+                res.setHeader('ETag', etag);
+                res.status(304).end();
+                return;
+            }
 
-            // The row can outlive the file if storage is restored separately
-            // from the database. Answering 404 is more useful than a stack
-            // trace from sendFile.
-            if (!fs.existsSync(filePath)) {
+            res.type(picture.content_type);
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            res.setHeader('ETag', etag);
+
+            // The row can outlive the file if storage is restored separately from the
+            // database. That must not be remembered for a year.
+            if (!await storedFiles.send(req, res, PICTURES, picture.filename)) {
+                for (const header of ['Content-Type', 'Cache-Control', 'ETag']) res.removeHeader(header);
                 throw new ApiError(
                     404,
                     ERROR_CODES.RESOURCE_NOT_FOUND,
                     `Species picture ${req.params.pictureId} is recorded but its file is missing from storage.`
                 );
             }
-
-            res.type(picture.content_type);
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-            res.setHeader('ETag', `"species-picture-${picture.id}"`);
-
-            if (req.headers['if-none-match'] === `"species-picture-${picture.id}"`) {
-                res.status(304).end();
-                return;
-            }
-
-            res.sendFile(filePath);
         }),
     });
 
@@ -680,10 +680,8 @@ function registerSpeciesRoutes(app) {
                         );
                     }
 
-                    fs.mkdirSync(PICTURE_STORAGE_DIR, { recursive: true });
-
                     try {
-                        fs.writeFileSync(path.join(PICTURE_STORAGE_DIR, picture.filename), resized);
+                        await storedFiles.put(PICTURES, picture.filename, resized, output.contentType);
                     } catch (writeError) {
                         // Leaving the row behind would mean a record with no
                         // file, which serves 404s forever.
@@ -739,9 +737,9 @@ function registerSpeciesRoutes(app) {
                 );
             }
 
-            const filePath = path.join(PICTURE_STORAGE_DIR, picture.filename);
+            const original = await storedFiles.read(PICTURES, picture.filename);
 
-            if (!fs.existsSync(filePath)) {
+            if (!original) {
                 throw new ApiError(
                     404,
                     ERROR_CODES.RESOURCE_NOT_FOUND,
@@ -758,7 +756,7 @@ function registerSpeciesRoutes(app) {
                 return;
             }
 
-            const thumbnail = await sharp(filePath)
+            const thumbnail = await sharp(original)
                 .resize({ width: THUMBNAIL_WIDTH })
                 .toBuffer();
 
@@ -851,11 +849,8 @@ function registerSpeciesRoutes(app) {
             // into a 500: that would report the delete as having failed when it
             // succeeded. A leftover file is recoverable; a misleading error is
             // worse.
-            const filePath = path.join(PICTURE_STORAGE_DIR, deleted.filename);
             try {
-                if (fs.existsSync(filePath)) {
-                    fs.unlinkSync(filePath);
-                }
+                await storedFiles.remove(PICTURES, deleted.filename);
             } catch (unlinkError) {
                 logger.error(
                     `Deleted species picture ${deleted.id} but could not remove ${deleted.filename}: ${unlinkError.message}`

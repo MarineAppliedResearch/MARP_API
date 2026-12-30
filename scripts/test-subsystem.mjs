@@ -308,6 +308,9 @@ const SUBSYSTEMS = {
             'map-tile-cache',
             // MARP#40: the same tiles on the file server.
             'map-tile-file-server',
+            // MARP#40: every other file MARP keeps, here or on the file server.
+            'stored-files',
+            'review-pictures-on-file-server',
             // #405: positional processing -- reading raw ROV files with a biologist's column
             // mapping, and storing the readings.
             'positional-read',

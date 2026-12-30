@@ -39,6 +39,7 @@
 const thumbnailRepository = require('../repository/observation-thumbnail.repository');
 const extraction = require('../service/thumbnail-extraction.service');
 const reviewImageryStorage = require('../service/review-imagery-storage.service');
+const { FileServerError } = require('../service/file-server.service');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 const { CONTROL_ACTIONS } = require('../config/thumbnails');
@@ -113,6 +114,16 @@ function readObservationIds(body) {
     }
 
     return ids;
+}
+
+/** Sends a picture, or answers 503 when it is on a file server that is not answering. */
+async function sendPicture(kind, row, req, res) {
+    try {
+        return await reviewImageryStorage.sendPicture(kind, row, req, res);
+    } catch (error) {
+        if (!(error instanceof FileServerError) || res.headersSent) throw error;
+        throw new ApiError(503, ERROR_CODES.UPSTREAM_ERROR, 'The file server that keeps this picture is not answering.');
+    }
 }
 
 /**
@@ -243,19 +254,10 @@ function registerThumbnailRoutes(app) {
                 throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
                     `Observation ${observationId} has no complete frame available.`);
             }
-            const download = await reviewImageryStorage.prepareDownload('full_frame', row);
-            if (!download) {
+            if (!await sendPicture('full_frame', row, req, res)) {
                 throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
                     `Observation ${observationId}'s complete-frame file is missing and can be requested again.`);
             }
-            res.type(download.contentType);
-            res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
-            res.setHeader('ETag', download.etag);
-            if (req.headers['if-none-match'] === download.etag) {
-                res.status(304).end();
-                return;
-            }
-            res.sendFile(download.absolutePath);
         }),
     });
 
@@ -556,8 +558,7 @@ function registerThumbnailRoutes(app) {
             // seed to be re-imported from, so a redeployment starts with an
             // empty directory. Answering 404 with the reason is more useful than
             // a stack trace from sendFile, and the picture is re-extractable.
-            const download = await reviewImageryStorage.prepareDownload('thumbnail', row);
-            if (!download) {
+            if (!await sendPicture('thumbnail', row, req, res)) {
                 throw new ApiError(
                     404,
                     ERROR_CODES.RESOURCE_NOT_FOUND,
@@ -565,18 +566,6 @@ function registerThumbnailRoutes(app) {
                     + 'It can be re-extracted: the row carries the frame and the source dimensions it was made from.'
                 );
             }
-
-            res.type(download.contentType);
-            res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
-            res.setHeader('ETag', download.etag);
-
-            if (req.headers['if-none-match'] === download.etag) {
-                res.status(304).end();
-
-                return;
-            }
-
-            res.sendFile(download.absolutePath);
         }),
     });
 

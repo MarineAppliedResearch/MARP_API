@@ -89,6 +89,12 @@ async function globalSetup() {
     require('dotenv').config();
 
     assertLocalDatabase(process.env);
+
+    // The suite's files go in its own folders, never on the file server this checkout uses. A
+    // test about the file server starts a stand-in and points itself at that (MARP#40).
+    process.env.MARP_FILES_URL = '';
+    process.env.MARP_FILES_KEY = '';
+
     await settleStaleWorkers();
 }
 
