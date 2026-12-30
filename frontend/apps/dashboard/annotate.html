@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Start work</title>
+  <!-- #418: the start of annotating a line, replacing the old program's New and Load Session. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <script src="/apps/dashboard/annotate-start.js"></script>
+  <script src="/apps/dashboard/annotate-windows.js"></script>
+  <style>
+    /* Layout, and the few cards the shared vocabulary lacks (a session-type toggle, a video
+       card, a review row). Every colour, border, radius and shadow is a screens.css token. */
+    .rail-nav a.off { color: var(--faint); cursor: default; }
+    .rail-nav a.off:hover { background: none; color: var(--faint); }
+    .modes { margin-bottom: var(--gap); }
+    .modes button .count { color: var(--faint); font-weight: 500; }
+    .work { align-items: start; }
+    .grid.work > .grid { grid-template-columns: minmax(0, 1fr); }
+    .review { position: sticky; top: 0; }
+    .muted { color: var(--muted); }
+
+    /* Your sessions */
+    .mine-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .mine-tools .sel { min-width: 220px; }
+    .mine-tools .search .inp { width: 190px; }
+    .tbl td .tag + .tag { margin-left: 4px; }
+    .tbl td.site { color: var(--muted); }
+    .tbl td.go { text-align: right; white-space: nowrap; }
+    /* Session upkeep, opened under a line. */
+    .tbl tr.upkeep-row td { background: var(--sunk); padding: 12px 16px; }
+    .upkeep-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .upkeep-line .inp { width: 120px; }
+    .upkeep-line .lab { color: var(--muted); font-size: 12px; }
+    .upkeep-session { display: grid; grid-template-columns: 120px minmax(0, 1fr) 190px auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--hairline); }
+    .upkeep-session b { color: var(--white); }
+    @media (max-width: 759px) { .upkeep-session { grid-template-columns: minmax(0, 1fr) auto; } .upkeep-session .sel { grid-column: 1 / -1; } }
+
+    /* New session */
+    .line-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .line-facts:empty { display: none; }
+    .field .tag.new { color: var(--amber-300); border-color: color-mix(in srgb, var(--amber-300) 35%, transparent); }
+    .survey { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .type-tile { position: relative; display: grid; gap: 2px; padding: 11px 12px 11px 38px; text-align: left; cursor: pointer;
+      border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); color: var(--text); font: inherit; }
+    .type-tile:hover { border-color: var(--hairline-2); background: var(--card-flat); }
+    .type-tile b { font-size: 13px; font-weight: 600; color: var(--white); }
+    .type-tile small { font-size: 10.5px; color: var(--faint); }
+    .type-tile small.none { color: var(--amber-300); }
+    .type-tile::before { content: ""; position: absolute; left: 13px; top: 13px; width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--hairline-2); background: var(--card-flat); }
+    .type-tile[aria-pressed="true"] { border-color: var(--blue-400); background: color-mix(in srgb, var(--blue-500) 12%, transparent); box-shadow: var(--lift); }
+    .type-tile[aria-pressed="true"]::before { border-color: var(--blue-400); background: var(--blue-500); }
+    .type-tile[aria-pressed="true"]::after { content: "\F633"; font-family: bootstrap-icons; position: absolute; left: 14px; top: 11px; font-size: 12px; color: var(--white); }
+    .more-types { margin-top: 12px; border-top: 1px solid var(--hairline); padding-top: 10px; }
+    .more-types > summary { cursor: pointer; color: var(--cyan-300); font-size: 12px; font-weight: 600; list-style: none; display: inline-flex; gap: 6px; align-items: center; }
+    .more-types > summary::-webkit-details-marker { display: none; }
+    .more-types[open] > summary i { transform: rotate(90deg); }
+    .more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 18px; margin-top: 10px; }
+    .more-grid h3 { grid-column: 1 / -1; margin: 8px 0 0; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+    .more-grid .check small { color: var(--faint); margin-left: auto; padding-left: 8px; }
+    .more-grid .check small.none { color: var(--amber-300); }
+
+    /* The video browser */
+    .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 12px; font-size: 12px; }
+    .crumbs button { background: none; border: 0; padding: 3px 6px; border-radius: 4px; color: var(--cyan-300); font: inherit; cursor: pointer; }
+    .crumbs button:hover { background: var(--card-flat); }
+    .crumbs button[aria-current] { color: var(--white); font-weight: 600; cursor: default; background: none; }
+    .crumbs i { color: var(--faint); font-size: 10px; }
+    .browse { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; max-height: 560px; overflow-y: auto; padding-right: 4px; }
+    .folder { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk);
+      color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .folder:hover { border-color: var(--hairline-2); background: var(--card-flat); }
+    .folder i { color: var(--cyan-300); font-size: 16px; }
+    .folder b { color: var(--white); font-weight: 600; font-size: 12.5px; }
+    .folder small { margin-left: auto; color: var(--faint); font-size: 10.5px; }
+    .vcard { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); text-align: left; color: var(--text); font: inherit; cursor: pointer; }
+    .vcard:hover { border-color: var(--hairline-2); }
+    .vcard[aria-pressed="true"] { border-color: var(--blue-400); background: color-mix(in srgb, var(--blue-500) 10%, transparent); box-shadow: var(--lift); }
+    .vcard .video-thumb { min-height: 120px; }
+    .vcard b { color: var(--white); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vcard .facts { display: flex; flex-wrap: wrap; gap: 5px; }
+    .video-thumb.none::before, .video-thumb.none::after { display: none; }
+    .video-thumb i { position: relative; z-index: 1; font-size: 22px; color: var(--faint); }
+    .browse-note { color: var(--faint); font-size: 12px; padding: 6px 2px; }
+
+    /* Review */
+    .review .kv { margin-bottom: 16px; }
+    .review .kv dd.empty { color: var(--faint); }
+    .review-video { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 16px; }
+    .review-video .video-thumb { min-height: 60px; }
+    .review-video b { display: block; color: var(--white); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .review-video span { color: var(--muted); font-size: 11px; }
+    .review-sessions { display: grid; gap: 6px; margin-bottom: 16px; }
+    .review-row { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+      padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); }
+    .review-row b { color: var(--white); font-size: 12.5px; }
+    .review-row small { display: block; color: var(--faint); font-size: 10.5px; }
+    .review-start { width: 100%; padding: 11px 16px; font-size: 13px; }
+    .review-again { width: 100%; margin-top: 8px; }
+    .review .warn[hidden], .page-warn[hidden] { display: none; }
+    .review-status { margin-top: 10px; color: var(--muted); font-size: 11.5px; min-height: 16px; }
+    .review-empty { padding: 4px 0 16px; color: var(--faint); font-size: 12px; }
+
+    @media (max-width: 1099px) { .review { position: static; } }
+    @media (max-width: 1140px) {
+      .rail-foot a span { display: none; }
+      .topbar { flex-wrap: nowrap; }
+      .topbar .tools { display: flex; gap: 8px; width: auto; margin-left: auto; flex: none; }
+      .topbar .tools > * { grid-area: auto; }
+      .topbar .tools > :nth-child(1) { display: inline-flex; }
+    }
+    @media (max-width: 759px) {
+      .topbar .tools .lbl { display: none; }
+      .survey { grid-template-columns: minmax(0, 1fr); }
+      .browse { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; }
+      .vcard .video-thumb { min-height: 84px; }
+      .mine-tools, .mine-tools .sel, .mine-tools .search, .mine-tools .search .inp { width: 100%; }
+      .tbl .site, .tbl .last { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"><img class="mark" src="/assets/images/marp-mark.png" alt="MARP"></a></div>
+      <div class="rail-sec">Annotation</div>
+      <nav class="rail-nav" aria-label="Annotation">
+        <a href="/apps/dashboard/annotate.html" aria-current="page" title="Start work"><i class="bi bi-play-circle"></i><span>Start work</span></a>
+        <a href="/apps/dashboard/annotate-picker.html" target="marp-work-picker" title="The species picker for the sessions last opened"><i class="bi bi-grid-3x3-gap"></i><span>Species</span></a>
+        <a href="/apps/dashboard/annotate-data.html" target="marp-work-data" title="The data screen for the sessions last opened"><i class="bi bi-table"></i><span>Data</span></a>
+      </nav>
+      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html" title="Dive map"><i class="bi bi-map"></i> <span>Dive map</span></a><div class="ver">In development</div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <button class="btn icon railtoggle" type="button" id="railBtn" aria-label="Annotation"><i class="bi bi-list"></i></button>
+        <div class="heading"><h1>Start work</h1><div class="sub" id="who"></div></div>
+        <div class="tools">
+          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="lbl"> Dashboard</span></a>
+          <div class="account" data-account data-account-signed-out="show">
+            <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+            <div class="account__menu" role="menu" data-account-menu hidden>
+              <p class="account__who" data-account-who>Not signed in</p>
+              <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+              <hr class="account__rule">
+              <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+              <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main class="content">
+        <div class="tabstrip modes" role="tablist" aria-label="Start work">
+          <button type="button" role="tab" id="tabMine" class="on" aria-selected="true"><i class="bi bi-collection-play"></i> Your sessions <span class="count" id="mineCount"></span></button>
+          <button type="button" role="tab" id="tabNew" aria-selected="false"><i class="bi bi-plus-circle"></i> New session</button>
+        </div>
+        <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
+
+        <!-- Your sessions: the old Load Session, already narrowed to the person signed in. -->
+        <section class="panel" id="minePanel">
+          <header class="panel-hd">
+            <h2>Your sessions <span class="count" id="mineLines"></span></h2>
+            <div class="panel-tools mine-tools">
+              <select class="sel" id="mineProject" aria-label="Project"><option value="">Choose a project</option></select>
+              <span class="search"><i class="bi bi-search ico"></i><input class="inp" id="mineFilter" type="search" placeholder="Dive or line" aria-label="Find a dive or line"></span>
+            </div>
+          </header>
+          <div class="panel-bd flush">
+            <div class="tblwrap">
+              <table class="tbl">
+                <thead><tr><th>Dive</th><th>Line</th><th class="site">Site</th><th>Sessions</th><th class="last">Last worked</th><th></th></tr></thead>
+                <tbody id="mineRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- New session: the old Create New Session, with lists where MARP already knows the answer. -->
+        <div class="grid work" data-cols="wide-narrow" id="newPanel" hidden>
+          <div class="grid">
+            <section class="panel">
+              <header class="panel-hd"><h2><span class="stepnum"><b>1.</b>Line</span><span class="sub">Pick from the lists, or type a new one</span></h2></header>
+              <div class="panel-bd">
+                <div class="fieldrow">
+                  <div class="field"><label for="project">Project <span class="tag new" id="projectNew" hidden>New project</span></label>
+                    <input class="inp" id="project" list="projectList" autocomplete="off" placeholder="Choose or type a project"><datalist id="projectList"></datalist></div>
+                  <div class="field"><label for="dive">Dive</label>
+                    <input class="inp" id="dive" list="diveList" autocomplete="off" placeholder="Dive"><datalist id="diveList"></datalist></div>
+                  <div class="field"><label for="line">Line</label>
+                    <input class="inp" id="line" list="lineList" autocomplete="off" placeholder="Line"><datalist id="lineList"></datalist></div>
+                </div>
+                <div class="line-facts" id="lineFacts"></div>
+              </div>
+            </section>
+
+            <section class="panel">
+              <header class="panel-hd"><h2><span class="stepnum"><b>2.</b>Session types <span class="count" id="typeCount"></span></span><span class="sub">One session for each</span></h2></header>
+              <div class="panel-bd">
+                <div class="survey" id="survey"></div>
+                <details class="more-types" id="moreTypes"><summary><i class="bi bi-chevron-right"></i> More types <span class="count" id="moreCount"></span></summary><div class="more-grid" id="moreGrid"></div></details>
+              </div>
+            </section>
+
+            <section class="panel">
+              <header class="panel-hd"><h2><span class="stepnum"><b>3.</b>Video</span><span class="sub" id="videoSub">The recording of this line</span></h2>
+                <span class="query-source"><i class="bi bi-camera-video"></i> Video server</span></header>
+              <div class="panel-bd">
+                <nav class="crumbs" id="crumbs" aria-label="Where in the video server"></nav>
+                <div class="browse" id="browse"></div>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel review" aria-label="Review and start">
+            <header class="panel-hd"><h2><span class="stepnum"><b>4.</b>Review &amp; start</span><span class="sub" id="reviewSub"></span></h2></header>
+            <div class="panel-bd">
+              <dl class="kv">
+                <dt>Project</dt><dd id="revProject" class="empty">Not chosen</dd>
+                <dt>Dive</dt><dd id="revDive" class="empty">&mdash;</dd>
+                <dt>Line</dt><dd id="revLine" class="empty">&mdash;</dd>
+              </dl>
+              <div class="review-video" id="revVideo" hidden></div>
+              <div class="review-sessions" id="revSessions"></div>
+              <button class="btn primary review-start" type="button" id="start" disabled><i class="bi bi-play-fill"></i> Start</button>
+              <button class="btn review-again" type="button" id="reopen" hidden><i class="bi bi-box-arrow-up-right"></i> Open the three windows again</button>
+              <div class="review-status" id="status" role="status"></div>
+              <div class="warn" id="error" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+  <script src="/apps/dashboard/annotate.js"></script>
+</body>
+</html>

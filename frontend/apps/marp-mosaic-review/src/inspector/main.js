@@ -17,6 +17,7 @@
  * player's own `JellyfinClient`, which keeps the session in the browser. MARP never sees
  * the password: it goes from this form to Jellyfin and nowhere else.
  */
+import { videoKey, PLAYER_KEYS } from '../model/old-keys.js';
 import { MarpApi } from '../api/index.js';
 import { boxesAt, tracksOf, trackTolerance, contentRect, zoomedArea, playbackBlocker, pictureTime, firstSeekTarget, frameTime } from '../model/video-boxes.js';
 import {
@@ -361,17 +362,117 @@ async function goToSecond(diveId, second, filters) {
   // Stay on the recording open when it covers the second too: a seek, not a reload.
   const here = showing && found.videos.find((v) => v.videoSource === showing.video.video_source);
   const v = here || found.videos[0];
-  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId } });
+  // The sessions Start work handed over stay with it, so the species picker and the data screen
+  // keep working when the Dive map moves the video (#418).
+  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
 }
 diveChannel?.addEventListener('message', (event) => {
   const m = event.data;
   if (!m || !diveSync || m.from === diveMe) return;
   // Sent to this window by name: another dive is a new video, a record is opened as one.
   if (m.type === 'video') {
-    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId } });
+    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
     else goToSecond(m.diveId, m.second, m.filters);
   }
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
+});
+
+/* ---------------------------------------------------------------- the old keys (#418) */
+
+/* Run one of the old program's video keys: from this window, or passed from the species picker
+   or the data screen, so the keys work whichever window has the focus, as they did. */
+function runVideoKey(key) {
+  const k = videoKey(key);
+  if (!k || !player.engine) return false;
+  if (k.action === 'rate') { setRate(k.rate); player.engine.play(); }
+  else if (k.action === 'pause') player.engine.pause();
+  else if (k.action === 'play') player.engine.play();
+  else if (k.action === 'playPause') { if (player.engine.paused) player.engine.play(); else player.engine.pause(); }
+  else if (k.action === 'slower' || k.action === 'faster') { if (typeof player.stepPlaybackRate === 'function') player.stepPlaybackRate(k.action === 'faster' ? 1 : -1); }
+  else if (k.action === 'step') stepFrames(k.frames);
+  return true;
+}
+/* Here: the keys the player does not already own, whatever has the focus, unless typing. */
+window.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || typingIn(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (PLAYER_KEYS.includes(event.key.length === 1 ? event.key.toLowerCase() : event.key)) return;
+  if (runVideoKey(event.key)) event.preventDefault();
+});
+
+/* ---------------------------------------------------------------- the species picker (#418) */
+
+/* The species picker records through this window, because this is the window that knows the
+   moment: a tap there asks for a record of a species in a session, this window takes the frame on
+   screen and makes it, and says what it made. It also says where the video is twice a second, so
+   the picker can show the time it will record at. Only sessions this video lists are answered. */
+const WORK_CHANNEL = 'marp-work';
+const workChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(WORK_CHANNEL) : null;
+const workMoment = () => shownAt ?? (player.engine ? player.engine.currentTime : null);
+const workListed = (sessionId) => Boolean(showing && showing.sessions.some((x) => x.session_id === sessionId));
+function sayWhere() {
+  if (!workChannel || !showing || !showing.sessionIds) return;
+  const t = workMoment();
+  workChannel.postMessage({
+    type: 'time', t, clock: t == null ? null : clockAt(clock, t), video: showing.video.video_source,
+    sessions: showing.sessions.map((x) => x.session_id), paused: player.engine ? player.engine.paused : true,
+    length: player.engine && Number.isFinite(player.engine.duration) ? player.engine.duration : null
+  });
+}
+setInterval(sayWhere, 500);
+
+/* Where this window is, kept on the person's account while it is a Start work window, so the next
+   start opens it in the same place and size (#418). Read twice a second, saved once it settles. */
+let placeSeen = '';
+let placeSaved = '';
+setInterval(() => {
+  if (!showing || !showing.sessionIds) return;
+  const place = { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
+  const key = JSON.stringify(place);
+  if (key === placeSeen && key !== placeSaved) { placeSaved = key; MarpApi.savePreference('annotate.window.video', place).catch(() => {}); }
+  placeSeen = key;
+}, 1500);
+workChannel?.addEventListener('message', async (event) => {
+  const m = event.data;
+  if (!m || !showing) return;
+  if (m.type === 'hello') { sayWhere(); return; }
+  if (m.type === 'key' && showing.sessionIds) { runVideoKey(m.key); return; }
+  if (m.type === 'changed') { rereadRows(); return; }
+  // The data screen's TC and ETC buttons (#418): to a moment, in this recording or another one
+  // of the same sessions, paused there as the old GoTo did.
+  if (m.type === 'seek' && Number.isFinite(m.t) && showing.sessionIds) {
+    if (m.videoSource && m.videoSource !== showing.video.video_source) {
+      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, filters: showing.filters, sync: diveSync ? { diveId: diveSync.diveId } : undefined });
+    } else if (player.engine) {
+      player.engine.pause();
+      player.engine.currentTime = Math.max(0, m.t);
+    }
+    return;
+  }
+  const reply = (fields) => workChannel.postMessage({ id: m.id, ...fields });
+  // An explicit moment is the stops-and-pulls import's: rows placed by their time, not the screen's.
+  const given = Number.isFinite(m.t) && m.t >= 0 ? m.t : null;
+  if (m.type === 'record' && workListed(m.sessionId)) {
+    const t = given ?? workMoment();
+    if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
+    try {
+      const answer = await MarpApi.createObservation({ videoSource: showing.video.video_source, sessionId: m.sessionId, speciesId: m.speciesId, t, box: null });
+      reply({ type: 'recorded', observation: answer.observation, t, clock: clockAt(clock, t) });
+      status(`Recorded ${answer.observation.comname || 'an observation'}, obs ID ${answer.observation.obs_id}.`);
+      if (!m.quiet) await rereadRows();
+    } catch (error) {
+      reply({ type: 'failed', message: error.message });
+    }
+  }
+  if (m.type === 'end' && Number.isInteger(m.observationId)) {
+    const t = given ?? workMoment();
+    if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
+    try {
+      reply({ type: 'ended', ...(await MarpApi.setEnd(m.observationId, t)) });
+      if (!m.quiet) await rereadRows();
+    } catch (error) {
+      reply({ type: 'failed', message: error.message });
+    }
+  }
 });
 
 /* The held windows' keyframes, gathered per observation. A keyframe held by two windows
@@ -469,7 +570,7 @@ function watch(engine) {
 /* What a read is opened on: an observation, or a recording at a moment (the Dive map, #393). */
 function targetOf(x) {
   if (x.observationId != null) return { observationId: x.observationId };
-  return { videoSource: x.videoSource ?? x.video?.video_source, moment: x.moment ?? 0 };
+  return { videoSource: x.videoSource ?? x.video?.video_source, moment: x.moment ?? 0, sessionIds: x.sessionIds };
 }
 
 /* The observations the query matches in the opened one's video. */
@@ -535,10 +636,15 @@ async function show(request) {
     selectOpened: request.observationId != null,
     sessions: answer.sessions || [],
     openedSession: answer.opened.session_id,
+    // Handed over by the start screen (#418): read again with them, and a new box joins them.
+    sessionIds: Array.isArray(request.sessionIds) ? request.sessionIds : undefined,
     server
   };
   // A new video: every session ticked again, and the last one's details gone.
   hiddenSessions.clear();
+  // Opened by Start work (#418): only the sessions being recorded are ticked, so a new copy of a
+  // line is not steered by somebody else's records. Their tick boxes bring them back.
+  if (showing.sessionIds) for (const x of showing.sessions) if (!showing.sessionIds.includes(x.session_id)) hiddenSessions.add(x.session_id);
   syncKinds();
   habitatsShown = null;
   syncLanes();
@@ -635,6 +741,8 @@ async function rereadRows() {
     unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
     sessions: read.answer.sessions || showing.sessions
   };
+  // The sessions' counts too: the species picker adds to them from another window (#418).
+  showSessions();
   refreshList();
 }
 
@@ -975,9 +1083,14 @@ function habitatSlots(context, area, scale) {
    hides the habitat lanes and names too -- the lanes are the whole session, whatever the
    filters, so this is what takes them away. A box of any other kind is always drawn. */
 const hiddenKinds = new Set();
-const KIND_OF_TYPE = (type) => (/habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
+/* Kinds switched off in the Kind section, as the Fish, Inverts and Habitat buttons switched them:
+   ticked is shown, and every kind starts ticked (2026-12-29). Kept apart from the filters, so
+   switching Habitat off hides habitat rather than keeping only it. */
+const kindsOff = new Set();
+const KIND_OF_TYPE = (type) => (/habitat|rugosity/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
 function syncKinds() {
   hiddenKinds.clear();
+  for (const kind of kindsOff) hiddenKinds.add(kind);
   const types = showing && Array.isArray(showing.filters.sessionType) ? showing.filters.sessionType : [];
   if (!types.length) return;
   const kept = new Set(types.map(KIND_OF_TYPE));
@@ -1094,7 +1207,8 @@ function openAdd({ rect, box, selectedKey }) {
   const at = { left: rect.left + overlay.offsetLeft, top: rect.top + overlay.offsetTop, width: rect.width, height: rect.height };
   const selectedId = selectedKey ? Number(selectedKey.split('_')[0]) : null;
   const selected = selectedId != null ? showing.rows.get(selectedId) : null;
-  const sessionId = showing.openedSession ?? (showing.sessions[0] && showing.sessions[0].session_id);
+  // Opened from the start screen, its first session; otherwise the opened one's (#418).
+  const sessionId = showing.openedSession ?? showing.sessionIds?.[0] ?? (showing.sessions[0] && showing.sessions[0].session_id);
   openSpeciesPopup({
     popup: $('addPopup'),
     at,
@@ -1452,6 +1566,7 @@ window.MARP_VIDEO = {
   get drawMs() { return drawMs; },
   get scale() { return drawnNow.scale; },
   get paused() { return player.engine ? player.engine.paused : null; },
+  get rate() { return player.engine ? player.engine.playbackRate : null; },
   get boxCount() { return drawnNow.rects.length; },
   get clock() { return clock; }
 };
@@ -1558,6 +1673,10 @@ const side = createSidePanel($('sidePanel'), {
   // A session ticked or unticked: its observations come and go from the picture, the list and
   // the timeline, and the habitat lanes with the habitat session.
   setFilter(key, value) { useFilters(withFilter(showing ? showing.filters : {}, key, value)); },
+  // The Kind section's switches: shown or not, by the session type a choice names.
+  kindOn: (type) => !hiddenKinds.has(KIND_OF_TYPE(type)),
+  kindSwitch: (type) => KIND_OF_TYPE(type),
+  toggleKind: (type) => toggleKind(KIND_OF_TYPE(type)),
   clearFilters() { useFilters({}); },
   filtersOpened: () => readChoices(),
   showSession(id, shown) {
@@ -1849,15 +1968,27 @@ function stepFrames(frames) {
   else player.engine.currentTime = Math.max(0, player.engine.currentTime + frames / (showing?.video.frame_rate || 25));
 }
 
-/* A kind in or out of the Kind filter (#415), as the Fish, Inverts and Habitat buttons were: out
-   of every session type on this video, or back in; all of them in is no filter at all. */
+/* A kind switched on or off (#415): Fish, Inverts or Habitat out of the picture, the list and the
+   timeline, or back. A kind a filter from the Mosaic left out comes back into that filter too. */
 function toggleKind(kind) {
-  if (!showing) return;
-  const all = [...new Set(showing.sessions.map((x) => x.type).filter(Boolean))];
-  const now = Array.isArray(showing.filters.sessionType) && showing.filters.sessionType.length ? showing.filters.sessionType : all;
-  const has = now.some((type) => KIND_OF_TYPE(type) === kind);
-  const next = has ? now.filter((type) => KIND_OF_TYPE(type) !== kind) : [...now, ...all.filter((type) => KIND_OF_TYPE(type) === kind)];
-  useFilters(withFilter(showing.filters, 'sessionType', next.length === all.length ? [] : next));
+  if (!showing || !kind) return;
+  if (!hiddenKinds.has(kind)) kindsOff.add(kind);
+  else {
+    kindsOff.delete(kind);
+    const types = Array.isArray(showing.filters.sessionType) ? showing.filters.sessionType : [];
+    if (types.length && !types.some((type) => KIND_OF_TYPE(type) === kind)) {
+      const all = [...new Set(showing.sessions.map((x) => x.type).filter(Boolean))];
+      const next = [...types, ...all.filter((type) => KIND_OF_TYPE(type) === kind)];
+      useFilters(withFilter(showing.filters, 'sessionType', next.length === all.length ? [] : next));
+      return;
+    }
+  }
+  syncKinds();
+  habitatsShown = null;
+  syncLanes();
+  refreshList();
+  showFilters();
+  redraw();
 }
 
 /* What a ShuttleXpress button does, by the action the person gave it. */

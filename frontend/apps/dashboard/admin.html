@@ -431,6 +431,7 @@
         <form id="permissionsForm">
           <div class="modal-body">
             <p class="text-danger small" id="permissionsFormError" hidden></p>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-3" id="permissionsPresets"></div>
             <div id="permissionsFormList"></div>
           </div>
           <div class="modal-footer">
@@ -531,6 +532,7 @@
   <!-- Bootstrap JS -->
   <script src="/shared/vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script src="/shared/vendor/chart.js/chart.umd.js"></script>
+  <script src="/apps/dashboard/permission-presets.js"></script>
   <script src="/apps/dashboard/file-servers.js"></script>
 
   <script>
@@ -887,6 +889,16 @@
               </div>
             `).join('')
           : '<p class="text-muted small mb-0">No permissions exist in the catalog yet.</p>';
+
+        // Presets tick their keys and untick the rest; Save still saves the boxes (#418).
+        const presets = (window.PermissionPresets && window.PermissionPresets.PRESETS) || [];
+        const presetBar = document.getElementById('permissionsPresets');
+        presetBar.innerHTML = presets.length ? '<span class="text-muted small">Preset:</span>' + presets.map((p, i) =>
+          `<button type="button" class="btn btn-outline-primary btn-sm" data-preset="${i}" title="${p.description}">${p.name}</button>`).join('') : '';
+        presetBar.querySelectorAll('[data-preset]').forEach((button) => button.addEventListener('click', () => {
+          const keys = presets[Number(button.dataset.preset)].keys;
+          permissionsFormList.querySelectorAll('input[type="checkbox"]').forEach((box) => { box.checked = keys.includes(box.value); });
+        }));
 
         permissionsModal.show();
       } catch (error) {

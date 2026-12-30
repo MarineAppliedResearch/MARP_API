@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Species</title>
+  <!-- #418: the species picker, beside the video. The old program's tabs and tiles in MARP's
+       colours; a tap records that species at the moment the video window is showing. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <script src="/apps/dashboard/annotate-start.js"></script>
+  <script src="/apps/dashboard/annotate-windows.js"></script>
+  <script src="/apps/dashboard/annotate-picker-model.js"></script>
+  <script src="/apps/dashboard/annotate-checks.js"></script>
+  <script src="/apps/dashboard/annotate-data-model.js"></script>
+  <script src="/apps/dashboard/annotate-stops-pulls.js"></script>
+  <style>
+    /* The species fill the window, as in the old chooser: a slim header, one row of tabs, the
+       tiles, and the last record in a slim bar at the foot once something is recorded. Every
+       colour, border, radius and shadow is a screens.css token. */
+    html, body { height: 100%; }
+    body { margin: 0; overflow: hidden; }
+    .sp-shell { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    .sp-shell > * { min-width: 0; }
+
+    .sp-head { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--hairline); background: var(--bar); }
+    .sp-head .mark { height: 26px; width: auto; display: block; }
+    .sp-head .what { display: grid; line-height: 1.15; min-width: 0; }
+    .sp-head .what b { font-size: 15px; color: var(--white); font-weight: 700; }
+    .sp-head .what span { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sp-head .grow { flex: 1; }
+    .sp-head .search .inp { width: 220px; }
+    .sessions-seg button { padding: 6px 12px; }
+    .sessions-seg button small { color: inherit; opacity: 0.7; font-weight: 500; margin-left: 4px; }
+    .link { display: inline-flex; align-items: center; gap: 8px; }
+    .link .clock { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--white); }
+    .sp-head .account { --account-size: 30px; }
+
+    .sp-tabs { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--hairline); overflow-x: auto; scrollbar-width: thin; }
+    .sp-tabs .tabstrip { padding: 3px; flex: none; }
+    .sp-tabs .tabstrip button { padding: 7px 13px; font-size: 13px; }
+    .sp-tabs .tabstrip button .n { margin-left: 6px; color: var(--faint); font-size: 11px; }
+    .sp-tabs .tabstrip button.on .n { color: inherit; opacity: 0.75; }
+    .sp-tabs .div { width: 1px; align-self: stretch; background: var(--hairline-2); flex: none; }
+
+    .sp-main { overflow-y: auto; padding: 10px 12px 12px; }
+    .sp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+    .sp-tile { position: relative; display: grid; grid-template-rows: auto auto; padding: 0; overflow: hidden; cursor: pointer; text-align: center;
+      border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--card-flat); color: var(--text); font: inherit;
+      box-shadow: var(--lift); transition: border-color 120ms ease, transform 120ms ease; touch-action: manipulation; }
+    .sp-tile:hover { border-color: var(--cyan-400); }
+    .sp-tile:active { transform: scale(0.985); }
+    .sp-tile .pic { aspect-ratio: 244 / 165; background: var(--sunk); display: grid; place-items: center; overflow: hidden; }
+    .sp-tile .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sp-tile .pic i { font-size: 30px; color: var(--faint); }
+    .sp-tile .sp-name { padding: 8px 8px 9px; text-align: center; font-size: 16px; font-weight: 700; color: var(--white); line-height: 1.2; }
+    .sp-tile.sp-busy { border-color: var(--cyan-400); }
+    .sp-tile.sp-busy::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--cyan-400) 12%, transparent); }
+    .sp-tile.hit { border-color: var(--green-400); box-shadow: 0 0 0 2px color-mix(in srgb, var(--green-400) 55%, transparent); }
+    .sp-tile.miss { border-color: var(--red-400); }
+    .empty-list { padding: 30px 6px; color: var(--faint); }
+    .page-warn { margin: 0 0 10px; }
+    .page-warn[hidden] { display: none; }
+
+    /* The last record: one slim bar, the old keyboard's buttons in a line. */
+    .sp-bar { border-top: 1px solid var(--hairline-2); background: var(--bar); padding: 8px 12px; }
+    .sp-bar[hidden] { display: none; }
+    #recordBody { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+    .who { display: grid; line-height: 1.15; min-width: 150px; }
+    .who b { font-size: 15px; color: var(--white); }
+    .who span { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .rec-row { display: inline-flex; align-items: center; gap: 6px; }
+    .rec-row > span { color: var(--muted); font-size: 11.5px; }
+    .stepper { display: inline-grid; grid-template-columns: 30px 52px 30px; gap: 4px; }
+    .stepper .btn { padding: 0; height: 30px; }
+    .stepper .inp, .size .inp { text-align: center; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; height: 30px; padding: 2px 4px; }
+    .size { display: inline-grid; grid-template-columns: 58px auto; gap: 4px; }
+    .size .btn { height: 30px; }
+    .sp-bar .seg button { padding: 6px 10px; }
+    .toggles { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+    .toggles .btn, .sp-bar .end { padding: 6px 10px; }
+    .toggles button[aria-pressed="true"] { border-color: var(--blue-400); color: var(--white); background: color-mix(in srgb, var(--blue-500) 18%, transparent); }
+    .rec-checks { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+    .rec-checks .warn { margin: 0; padding: 5px 9px; }
+    .sp-bar .grow { flex: 1; }
+    .saved { color: var(--green-300); font-size: 11.5px; }
+    .saved.bad { color: var(--red-400); }
+    .earlier { max-width: 230px; }
+    .hl button { padding: 6px 10px; }
+    /* Edit layout: tiles drag to a new place; the one picked is edited in the bar. */
+    body.editing .sp-tile { cursor: grab; outline: 1px dashed var(--hairline-2); outline-offset: -1px; }
+    body.editing .sp-tile.chosen { outline: 2px solid var(--cyan-400); }
+    body.editing .sp-tile.drop-here { box-shadow: inset 4px 0 0 var(--cyan-300); }
+    body.editing .sp-tile.dragging { opacity: 0.4; }
+    #editLayout[aria-pressed="true"] { border-color: var(--cyan-400); color: var(--white); background: color-mix(in srgb, var(--cyan-400) 18%, transparent); }
+    #editBody { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 18px; }
+    .lay-bar .lay-group { display: grid; gap: 5px; }
+    .lay-bar .lay-group > span { color: var(--muted); font-size: 11.5px; }
+    .lay-bar .lay-pics { display: flex; gap: 6px; }
+    .lay-bar .lay-pics button { width: 66px; height: 45px; padding: 0; border: 2px solid var(--hairline-2); border-radius: var(--r-sm); background: var(--sunk); overflow: hidden; cursor: pointer; }
+    .lay-bar .lay-pics button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lay-bar .lay-pics button.on { border-color: var(--cyan-400); }
+    .lay-bar .lay-places { display: flex; flex-wrap: wrap; gap: 5px; max-width: 420px; }
+    .lay-bar .lay-place { display: inline-flex; align-items: center; gap: 4px; background: var(--sunk); border: 1px solid var(--hairline-2); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; }
+    .lay-bar .lay-place button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 13px; }
+    .lay-bar .lay-place button:hover { color: var(--red-400); }
+    .lay-bar .lay-add { display: flex; gap: 6px; }
+    .lay-bar .lay-add .inp { width: 130px; }
+    .lay-bar .lay-end { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .lay-bar .lay-said { font-size: 12px; color: var(--muted); }
+    .lay-bar .confirm { border-color: var(--red-400); color: var(--white); background: color-mix(in srgb, var(--red-400) 22%, transparent); }
+    .lay-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; border-bottom: 1px solid var(--hairline); background: color-mix(in srgb, var(--amber-300) 12%, var(--bar)); font-size: 13px; }
+    .lay-notice[hidden] { display: none; }
+    .lay-notice .bi { color: var(--amber-300); }
+    .lay-notice .grow { flex: 1; }
+    /* The stops-and-pulls import: what the file holds, what will be added, what is left out and why. */
+    .sp-import { border: 0; padding: 0; background: transparent; width: min(720px, 94vw); color: var(--text); }
+    .sp-import::backdrop { background: rgba(1, 5, 13, 0.7); }
+    .sp-import .panel { margin: 0; }
+    .sp-import .panel-bd { max-height: 62vh; overflow: auto; display: grid; gap: 12px; }
+    .sp-import .imp-actions { display: flex; gap: 10px; justify-content: flex-end; align-items: center; padding: 12px 16px; border-top: 1px solid var(--hairline); }
+    .sp-import .imp-said { flex: 1; font-size: 12.5px; color: var(--muted); }
+    .sp-import .imp-said.bad { color: var(--red-400); }
+    .sp-import .tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .sp-import .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .sp-import .stat { padding: 10px 12px; }
+    @media (max-width: 759px) { .sp-import .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .sp-import h3 { margin: 4px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .hl button.open { color: var(--red-400); }
+    /* The 60-second substrate: the old window's thirteen boxes, in the bar. */
+    .substrates { display: inline-grid; grid-template-columns: repeat(7, auto); gap: 4px 12px; }
+    .substrates .check { padding: 2px 0; font-size: 12.5px; }
+    @media (max-width: 1400px) { .substrates { grid-template-columns: repeat(5, auto); } }
+
+    @media (max-width: 1000px) { .sp-head .search .inp { width: 150px; } }
+    @media (max-width: 759px) {
+      .sp-head { flex-wrap: wrap; gap: 8px; }
+      .sp-head .grow { display: none; }
+      .sp-head .search { order: 10; width: 100%; }
+      .sp-head .search .inp { width: 100%; }
+      .sp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .sp-tile .sp-name { font-size: 13px; padding: 6px 4px 7px; }
+      .sp-main { padding: 8px; }
+      .earlier { display: none; }
+      .hl { order: 11; }
+      .substrates { grid-template-columns: repeat(2, auto); }
+    }
+  </style>
+</head>
+<body>
+  <div class="sp-shell">
+    <header class="sp-head">
+      <a href="/apps/dashboard/annotate.html" title="Start work"><img class="mark" src="/assets/images/marp-mark.png" alt="MARP"></a>
+      <div class="what"><b id="title">Species</b><span id="lineSub"></span></div>
+      <div class="seg sessions-seg" id="sessionTabs" role="tablist" aria-label="Sessions"></div>
+      <span class="grow"></span>
+      <button class="btn sm" type="button" id="importSp" hidden title="Add the stops, pulls and off-transect stretches from the Access export (CSV)"><i class="bi bi-upload"></i> Import stops &amp; pulls</button>
+      <input type="file" id="importFile" accept=".csv,text/csv" hidden>
+      <div class="seg hl" role="group" aria-label="Highlights" title="Highlights: a stretch of video to cut out and keep">
+        <button type="button" id="hlStart"><i class="bi bi-record-circle"></i> Start HL</button>
+        <button type="button" id="hlStop"><i class="bi bi-stop-circle"></i> Stop HL</button>
+        <button type="button" id="hlExport"><i class="bi bi-film"></i> Export HL</button>
+      </div>
+      <button class="btn sm" type="button" id="editLayout" aria-pressed="false" title="Arrange this list's tiles: order, tabs, names and pictures, your own"><i class="bi bi-grid-3x3-gap"></i> Edit layout</button>
+      <span class="search"><i class="bi bi-search ico"></i><input class="inp" id="find" type="search" autocomplete="off" placeholder="Find a species" aria-label="Find a species"></span>
+      <span class="link" id="link"></span>
+      <div class="account" data-account data-account-signed-out="show">
+        <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+        <div class="account__menu" role="menu" data-account-menu hidden>
+          <p class="account__who" data-account-who>Not signed in</p>
+          <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+          <hr class="account__rule">
+          <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+          <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+        </div>
+      </div>
+    </header>
+    <div class="lay-notice" id="layoutNotice" hidden></div>
+    <nav class="sp-tabs" aria-label="Species tabs">
+      <div class="tabstrip" id="mainTabs" role="tablist" aria-label="Tabs"></div>
+      <span class="div" id="tabsDivider" hidden></span>
+      <div class="tabstrip" id="subTabs" role="tablist" aria-label="Sub-tabs" hidden></div>
+    </nav>
+    <main class="sp-main">
+      <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
+      <div class="sp-grid" id="tiles"></div>
+    </main>
+    <footer class="sp-bar" id="record" hidden><div id="recordBody"></div></footer>
+    <footer class="sp-bar lay-bar" id="editBar" hidden><div id="editBody"></div></footer>
+  </div>
+  <dialog class="sp-import" id="importDlg" aria-labelledby="importTitle">
+    <div class="panel">
+      <div class="panel-hd"><h2 id="importTitle">Import stops and pulls</h2></div>
+      <div class="panel-bd" id="importBody"></div>
+      <div class="imp-actions"><span class="imp-said" id="importSaid"></span><button class="btn" type="button" id="importCancel">Cancel</button><button class="btn primary" type="button" id="importGo"></button></div>
+    </div>
+  </dialog>
+  <script src="/apps/dashboard/annotate-picker.js"></script>
+</body>
+</html>

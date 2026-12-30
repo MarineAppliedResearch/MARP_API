@@ -1,0 +1,234 @@
+/**
+ * The Start work screen's rules (#418): the session types, how a line is named, and which
+ * sessions a start resumes or makes.
+ *
+ * Loaded by the page as a plain script and by its test through `require`.
+ */
+(function (root) {
+    'use strict';
+
+    /*
+     * Every session type in use (Isaac, 2026-12-29), grouped as a biologist picks them. `list`
+     * is the species list the type annotates from (db/species-lists.js); Patch Cover and Video
+     * Quality are parts of the Habitat list.
+     */
+    const SESSION_TYPES = Object.freeze([
+        { type: 'Fish', label: 'Fish', group: 'Survey', list: 'Fish' },
+        { type: 'Invert', label: 'Inverts', group: 'Survey', list: 'Inverts' },
+        { type: 'Habitat', label: 'Habitat', group: 'Survey', list: 'Habitat' },
+        { type: 'Substrate60Second', label: '60s Substrate', group: 'Habitat detail', list: 'Substrate_60Seconds' },
+        { type: 'PatchCover', label: 'Patch Cover', group: 'Habitat detail', list: 'Habitat', part: true },
+        { type: 'VideoQuality', label: 'Video Quality', group: 'Habitat detail', list: 'Habitat', part: true },
+        { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity' },
+                { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish' },
+        { type: 'GULF_Inverts', label: 'Inverts', group: 'Gulf', list: 'GULF_Inverts' },
+        // The old name for GULF_Inverts (VIDEO_PROCESSING_GUI 2ca5a7b, 2023); db/species-lists.js maps it.
+        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: 'GULF_Inverts' },
+        { type: 'HAWAII_Fish', label: 'Fish', group: 'Hawaii', list: 'HAWAII_Fish' },
+        { type: 'HAWAII_Inverts', label: 'Inverts', group: 'Hawaii', list: 'HAWAII_Inverts' },
+        { type: 'HAWAII_Habitat', label: 'Habitat', group: 'Hawaii', list: 'HAWAII_Habitat' },
+        { type: 'BVI_Inverts', label: 'Inverts', group: 'BVI', list: 'BVI_Inverts' },
+        { type: 'BVI_Habitat', label: 'Habitat', group: 'BVI', list: 'BVI_Habitat' },
+        { type: 'MarineDebris', label: 'Marine Debris', group: 'Other', list: 'MarineDebris' },
+        // The old program opens Other with the Inverts list (SessionViewer.xaml.cs 256-259).
+        { type: 'Other', label: 'Other', group: 'Other', list: 'Inverts' },
+    ]);
+
+    /* The groups in the order they are drawn. */
+    const TYPE_GROUPS = Object.freeze([...new Set(SESSION_TYPES.map((t) => t.group))]);
+
+    /* A type as a person reads it out of its group: "Gulf Fish", not "Fish". */
+    function typeName(type) {
+        const found = SESSION_TYPES.find((t) => t.type === type);
+        if (!found) return String(type || '');
+        return ['Survey', 'Habitat detail', 'Other'].includes(found.group) ? found.label : `${found.group} ${found.label}`;
+    }
+
+    function typeLabel(type) {
+        return typeName(type);
+    }
+
+    /* As the old program builds it: dive, underscore, line. */
+    function lineIdOf(dive, line) {
+        return `${String(dive).trim()}_${String(line).trim()}`;
+    }
+
+    const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+    /* A project's sessions on this dive and line, newest first. */
+    function sessionsOnLine(sessions, dive, line) {
+        return (sessions || [])
+            .filter((s) => same(s.dive, dive) && same(s.line, line))
+            .sort((a, b) => b.session_id - a.session_id);
+    }
+
+    /**
+     * For each ticked type, the person's own newest session of that type on the line, or none
+     * to make. Another processor's session is never joined: each person's line is their own.
+     * Returns `[{ type, resume }]` in the ticked order.
+     */
+    function startPlan({ sessions, dive, line, userId, types }) {
+        const mine = sessionsOnLine(sessions, dive, line).filter((s) => s.user_id === userId);
+        return (types || []).map((type) => ({ type, resume: mine.find((s) => s.type === type) || null }));
+    }
+
+    /* The session record a new one is made from, for `POST /api/v2/session`. */
+    function newSession({ projectId, userId, dive, line, type }) {
+        return {
+            project_id: projectId,
+            user_id: userId,
+            created_by: userId,
+            dive: String(dive).trim(),
+            line: String(line).trim(),
+            lineId: lineIdOf(dive, line),
+            type,
+        };
+    }
+
+    /* A video server item's file name, which is what MARP records as video_source. */
+    function recordingName(item) {
+        const base = String((item && item.path) || '').split(/[\\/]/).pop();
+        return base || String((item && item.name) || '');
+    }
+
+    /* A recording's length from the video server's ticks (ten million a second), as h:mm:ss. */
+    function lengthOf(ticks) {
+        if (!Number.isFinite(ticks) || ticks <= 0) return '';
+        const s = Math.round(ticks / 1e7);
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+    }
+
+    /* When a recording started, from a MARE file name like 20210624_231401_Fwd.mp4. */
+    function recordedAt(name) {
+        const m = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(String(name || ''));
+        return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}` : '';
+    }
+
+    /* The line at a glance: its sessions, the people who made them, what they recorded, and mine. */
+    function lineSummary(rows, userId) {
+        const list = rows || [];
+        return {
+            sessions: list.length,
+            people: new Set(list.map((s) => s.user_id).filter((id) => id != null)).size,
+            observations: list.reduce((sum, s) => sum + (Number(s.observationCount) || 0), 0),
+            mine: list.filter((s) => s.user_id === userId).length,
+        };
+    }
+
+    /* The videos the resumed sessions were working in, most used first, without repeats. */
+    function videosOf(sessions) {
+        const counts = new Map();
+        for (const s of sessions || []) {
+            for (const v of s.video_sources || []) counts.set(v, (counts.get(v) || 0) + 1);
+        }
+        return [...counts].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+    }
+
+    const squash = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const numeric = (a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b), undefined, { numeric: true });
+
+    /* A project by the name typed, ignoring case and spaces: none means a new project. */
+    function projectByName(projects, name) {
+        const want = squash(name);
+        return want ? (projects || []).find((p) => squash(p.name) === want) || null : null;
+    }
+
+    /*
+     * The dives to choose from: the project's dives in the position data (with their date and
+     * site), and any dive a session already names. Typing one that is in neither still works.
+     */
+    function diveChoices(positionDives, sessions) {
+        const out = new Map();
+        for (const d of positionDives || []) {
+            const value = String(d.diveNumber ?? '').trim();
+            if (!value) continue;
+            const site = [...new Set((d.transects || []).map((t) => t.siteName).filter(Boolean))][0] || d.siteName || '';
+            out.set(value, { value, label: [value, String(d.startUtc || '').slice(0, 10), site].filter(Boolean).join(' · '), dive: d });
+        }
+        for (const s of sessions || []) {
+            const value = String(s.dive ?? '').trim();
+            if (value && !out.has(value)) out.set(value, { value, label: value, dive: null });
+        }
+        return [...out.values()].sort((a, b) => numeric(a.value, b.value));
+    }
+
+    /* The lines of a dive: its lines in the position data, and any a session names on it. */
+    function lineChoices(positionDive, sessions, dive) {
+        const out = new Map();
+        for (const t of (positionDive && positionDive.transects) || []) {
+            const value = String(t.label ?? '').trim();
+            if (!value) continue;
+            const at = String(t.startUtc || '').slice(11, 19);
+            out.set(value, { value, label: [value, t.siteName, at && `${at} UTC`].filter(Boolean).join(' · '), transect: t });
+        }
+        for (const s of sessions || []) {
+            if (String(s.dive ?? '').trim().toLowerCase() !== String(dive ?? '').trim().toLowerCase()) continue;
+            const value = String(s.line ?? '').trim();
+            if (value && !out.has(value)) out.set(value, { value, label: value, transect: null });
+        }
+        return [...out.values()].sort((a, b) => numeric(a.value, b.value));
+    }
+
+    /* A moment as the position data counts it: seconds since 2000-01-01 UTC. */
+    function secondOf(utc) {
+        const ms = Date.parse(utc);
+        return Number.isFinite(ms) ? Math.round((ms - Date.UTC(2000, 0, 1)) / 1000) : null;
+    }
+
+    /*
+     * The person's own sessions, one row per line: the line, its sessions by type, and when it
+     * was last added to. Newest first, which is what a biologist comes back to.
+     */
+    function myLines(sessions, userId) {
+        const lines = new Map();
+        for (const s of sessions || []) {
+            if (s.user_id !== userId) continue;
+            const key = `${String(s.dive).trim()}\u0000${String(s.line).trim()}`;
+            if (!lines.has(key)) lines.set(key, { dive: String(s.dive).trim(), line: String(s.line).trim(), sessions: [], last: '' });
+            const row = lines.get(key);
+            row.sessions.push(s);
+            const when = String(s.updatedAt || s.createdAt || '');
+            if (when > row.last) row.last = when;
+        }
+        for (const row of lines.values()) row.sessions.sort((a, b) => a.session_id - b.session_id);
+        return [...lines.values()].sort((a, b) => b.last.localeCompare(a.last));
+    }
+
+    /* The video library for a project: the library whose name is the project's, spaces aside. */
+    function libraryFor(libraries, projectName) {
+        const want = squash(projectName);
+        if (!want) return null;
+        const list = libraries || [];
+        return list.find((l) => squash(l.name) === want) || list.find((l) => squash(l.name).startsWith(want) || want.startsWith(squash(l.name))) || null;
+    }
+
+    /* A dive's folder in a library: "Dive 130", or "Dive 130 CLUMP RECOVERY". */
+    function diveFolderFor(folders, dive) {
+        const n = String(dive ?? '').trim();
+        if (!n) return null;
+        const pattern = new RegExp(`^dive\\s*0*${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\b|$)`, 'i');
+        return (folders || []).find((f) => f.isFolder && pattern.test(String(f.name).trim())) || null;
+    }
+
+    /* A recording, not a folder or a subtitle file. */
+    function isVideo(item) {
+        if (!item || item.isFolder) return false;
+        return item.mediaType === 'Video' || /\.(mp4|mov|m4v|mkv|avi|mts)$/i.test(String(item.path || item.name || ''));
+    }
+
+    /* The video page's address: the recording at a moment, with the sessions, in the hash. */
+    function videoAddress({ videoSource, sessionIds, moment = 0, diveId = null }) {
+        const request = { type: 'show', videoSource, moment: Number(moment) || 0, sessionIds: [...sessionIds], filters: {} };
+        // The dive in the position data: the video tells the Dive map where it is (#418).
+        if (Number.isInteger(diveId)) request.sync = { diveId };
+        return `/apps/marp-mosaic-review/inspect.html#${encodeURIComponent(JSON.stringify(request))}`;
+    }
+
+    const api = {
+        SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
+        projectByName, diveChoices, lineChoices, secondOf, myLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+    };
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    else root.AnnotateStart = api;
+}(typeof self !== 'undefined' ? self : this));

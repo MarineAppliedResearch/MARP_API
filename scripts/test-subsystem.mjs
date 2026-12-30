@@ -248,6 +248,15 @@ const SUBSYSTEMS = {
             'training_runs',
         ],
     },
+    annotate: {
+        describe: 'the annotation screens that replace the old desktop program (#418)',
+        suites: [
+            'annotate-start', 'annotate-picker', 'annotate-data', 'annotate-checks',
+            'annotate-outputs', 'annotate-stops-pulls', 'session-transect-link',
+            // The picker's default layouts and their version, which the change notice reads.
+            'species-layout',
+        ],
+    },
     species: {
         describe: 'the species list and its pictures',
         suites: ['species', 'species-lists', 'species-pictures', 'v2_species', 'habitat-stop-pull-items', 'highlight-species'],
@@ -255,7 +264,7 @@ const SUBSYSTEMS = {
     auth: {
         describe: 'authentication, users, and service tokens',
         // #393: processors-list -- the GUI's processor picker leaves out accounts that cannot sign in.
-        suites: ['auth', 'users', 'v2_users', 'v2_tokens', 'processors-list', 'user-preferences'],
+        suites: ['auth', 'users', 'v2_users', 'v2_tokens', 'processors-list', 'user-preferences', 'permission-presets'],
     },
     core: {
         describe: 'projects, sessions, tasks, schema, and data integrity',

@@ -459,6 +459,7 @@ function registerMosaicRoutes(app) {
                             observation_id: { type: 'integer', example: 33236, description: 'The observation opened. Or, instead, `video_source` and `moment_s`.' },
                             video_source: { type: 'string', example: '20190814_214324_Fwd.mp4', description: 'A recording, opened at `moment_s` rather than at an observation: the Dive map opens the video at a second (#393).' },
                             moment_s: { type: 'number', example: 277, description: 'Seconds into `video_source`.' },
+                            session_ids: { type: 'array', items: { type: 'integer' }, description: 'With `video_source`: sessions to list as well, though they have nothing in this video yet. The start screen hands over the sessions a biologist is working in (#418).' },
                             filters: { type: 'object', description: 'The Mosaic\'s filters body.' },
                         },
                     },
@@ -795,6 +796,25 @@ function registerMosaicRoutes(app) {
         }),
         handler: asyncHandler(async (req, res) => {
             res.json(await annotateService.setCount(observationIdOf(req), req.body || {}));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'put',
+        permission: ANNOTATE_PERMISSION,
+        path: '/api/mosaic/video/observation/:observation_id/etc',
+        summary: 'Set when an observation ends',
+        description:
+            'The old program\'s ETC key (#418): `etc` becomes the clock time at `t` seconds into the observation\'s video, worked out '
+            + 'as a new observation\'s `tc` is, on the video\'s clock where it has one.',
+        tags: [TAG],
+        parameters: observationParameter,
+        requestBody: json({ t: { type: 'number', minimum: 0 } }, ['t']),
+        responses: answered('The observation\'s start and end times.', {
+            observation_id: { type: 'integer' }, tc: { type: 'string' }, etc: { type: 'string' },
+        }),
+        handler: asyncHandler(async (req, res) => {
+            res.json(await annotateService.setEnd(observationIdOf(req), req.body || {}));
         }),
     });
 

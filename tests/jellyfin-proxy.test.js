@@ -158,3 +158,25 @@ describe('MARP holds the video server\'s password, not the browser (#405)', () =
         expect(response.status).toBe(401);
     });
 });
+
+describe('the DeviceId each MARP server signs in to Jellyfin with (#418)', () => {
+    const saved = { tag: process.env.JELLYFIN_DEVICE_TAG, port: process.env.PORT };
+    afterEach(() => {
+        for (const [k, v] of [['JELLYFIN_DEVICE_TAG', saved.tag], ['PORT', saved.port]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    });
+
+    it('differs between two servers, so one signing in does not sign the other out', () => {
+        delete process.env.JELLYFIN_DEVICE_TAG;
+        process.env.PORT = '3000';
+        const develop = jellyfinRepository._buildDeviceId({ key: 'browser-player' });
+        process.env.PORT = '3001';
+        const trial = jellyfinRepository._buildDeviceId({ key: 'browser-player' });
+        expect(develop).not.toBe(trial);
+        expect(develop).toMatch(/^marp-api-[a-z0-9-]+-3000-browser-player$/);
+    });
+
+    it('takes JELLYFIN_DEVICE_TAG when it is set, made safe for a header', () => {
+        process.env.JELLYFIN_DEVICE_TAG = 'Annotate Tests!';
+        expect(jellyfinRepository._buildDeviceId({ key: 'browser-player' })).toBe('marp-api-annotate-tests-browser-player');
+    });
+});

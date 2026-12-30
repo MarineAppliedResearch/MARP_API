@@ -259,6 +259,7 @@
 
   <script src="/shared/vendor/leaflet/leaflet.js"></script>
   <script src="/apps/dashboard/mpa-at.js"></script>
+  <script src="/apps/dashboard/annotate-windows.js"></script>
   <script src="/apps/dashboard/depth-range.js"></script>
   <script>
     'use strict';
@@ -710,6 +711,46 @@
       if (v) openDiveVideo(Number(v.dataset.dive), v.dataset.second === '' ? null : Number(v.dataset.second), Number(v.dataset.openVideo));
       else openDiveTable(Number(t.dataset.openTable), t.dataset.second === '' ? null : Number(t.dataset.second));
     });
+    /* Opened by Start work (#418): `?sessions=` the sessions being recorded. The map shows only
+       their records, so a new copy of a line is not steered by somebody else's, and each record
+       lands on the map as it is made -- the video says on the work channel what it made. */
+    const WORK_SESSIONS = new Set((new URLSearchParams(location.search).get('sessions') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0));
+    const workOnly = (rows) => (WORK_SESSIONS.size ? rows.filter((o) => WORK_SESSIONS.has(o.sessionId)) : rows);
+    const WORK = WORK_SESSIONS.size && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-work') : null;
+    /* A ring that opens out and fades where a record has just landed: a 4-pixel spot alone is easy to miss. */
+    function pulseAt(o) {
+      if (o.lat === null || o.lat === undefined) return;
+      const ring = L.circleMarker([o.lat, o.lon], { radius: 4, color: SPOT_COLOUR(o), weight: 3, fill: false, interactive: false }).addTo(map);
+      const t0 = performance.now();
+      (function grow(now) {
+        const f = Math.min(1, (now - t0) / 1400);
+        ring.setRadius(4 + 22 * f); ring.setStyle({ opacity: 1 - f });
+        if (f < 1) requestAnimationFrame(grow); else ring.remove();
+      }(t0));
+    }
+    async function workReload() {
+      if (!activeDiveId) return;
+      const dive = activeDiveId;
+      const rows = await getJson(`/api/v2/position/dives/${dive}/observations`).catch(() => null);
+      if (!rows || dive !== activeDiveId) return;
+      diveObservations = workOnly(rows);
+      renderObservations(true);
+    }
+    WORK?.addEventListener('message', async (e) => {
+      const m = e.data;
+      if (!m) return;
+      // A new record: just that one, placed, and ringed as it lands.
+      if (m.type === 'recorded' && m.observation && WORK_SESSIONS.has(m.observation.session_id)) {
+        const o = await getJson(`/api/v2/position/observations/${m.observation.observation_id}`).catch(() => null);
+        if (!o || o.diveId !== activeDiveId) return;
+        diveObservations = [...diveObservations.filter((x) => x.observationId !== o.observationId), o];
+        renderObservations(true);
+        pulseAt(o);
+      }
+      // A record changed, ended or deleted in the other windows: read the line's records again.
+      if (m.type === 'changed' || m.type === 'ended') workReload().catch(showError);
+    });
+
     /* A record clicked on the map: the table goes to its second, and the video stays where it is --
        looking around the map must not move it; "Watch in the video" does (2026-12-28). A `mark`,
        which only the table hears; a `select` moves the video too. */
@@ -1642,7 +1683,7 @@
         getJson(`/api/v2/position/dives/${diveId}/track?step=5`),
         getJson(`/api/v2/position/dives/${diveId}/observations`).catch(() => []),
       ]);
-      diveObservations = observations;
+      diveObservations = workOnly(observations);
       activeSegments = fc.segments || [];
       drawBoat(diveId);
       obsDrawn = false;
@@ -2158,7 +2199,10 @@
         return;
       }
       const id = Number(arrival.get('observation'));
-      if (Number.isInteger(id) && id > 0) await showObservation(id);
+      if (Number.isInteger(id) && id > 0) { await showObservation(id); return; }
+      // `?project=&dive=`: one dive open, as Start work opens the map beside a line's windows (#418).
+      const dive = Number(arrival.get('dive'));
+      if (Number.isInteger(dive) && dive > 0) await openDive(dive);
     }
 
     /** Open one observation's dive, close in on it, and open its popup. */
@@ -2175,6 +2219,9 @@
       renderObservations();
       obsMarkers.get(String(id))?.openPopup();
     }
+
+    // Opened by Start work: where this window is, kept on the person's account for the next start (#418).
+    if (window.name === 'marp-work-map' && window.AnnotateWindows) window.AnnotateWindows.remember('map', window.AnnotateWindows.savePreference);
 
     loadProjects().then(openFromAddress).catch(showError);
   </script>

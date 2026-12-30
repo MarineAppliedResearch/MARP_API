@@ -26,7 +26,7 @@ import assert from 'node:assert/strict';
 import {
   idList, filtersBody, pagesBody, countsBody, commitBody, correctionBody, retryBody,
   facetsBody, videoObservationsBody, videoKeyframesBody, keyframeBoxBody, addKeyframeBody,
-  createObservationBody, countBody, pictureBody, stretchTimesBody, cutBody
+  createObservationBody, countBody, pictureBody, stretchTimesBody, cutBody, endBody
 } from '../../src/api/requests.js';
 import { sortTerms } from '../../src/model/filters.js';
 import { DIMENSIONS, KIND } from '../../src/model/dimensions.js';
@@ -466,6 +466,13 @@ test('#393: a new box can name its recording, and link to an observation by id',
     { observation_id: 7, link_observation_id: 409771, t: 2, ...box });
   assert.throws(() => createObservationBody({ openedId: 7, linkId: '409771', t: 2, box }), /linkId/);
   assert.throws(() => createObservationBody({ openedId: null, t: 2, box, sessionId: 1, speciesId: 1 }), /openedId/);
+});
+
+test('#418: a tap from the species picker sends no box, and an end is seconds into the video', () => {
+  assert.deepEqual(onWire(createObservationBody({ openedId: null, videoSource: 'v.mp4', sessionId: 4, speciesId: 9, t: 2, box: null })),
+    { video_source: 'v.mp4', session_id: 4, species_id: 9, t: 2 });
+  assert.deepEqual(onWire(endBody(20.2)), { t: 20.2 });
+  assert.throws(() => endBody(-1), /seconds/);
 });
 
 test('#181: a keyframe window is ids and seconds on the wire', () => {

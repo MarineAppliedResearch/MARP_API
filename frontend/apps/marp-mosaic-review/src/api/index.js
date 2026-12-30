@@ -27,7 +27,7 @@
 import { request, thumbnailUrl, fullFrameUrl, pictureUrl } from './transport.js';
 import {
   pagesBody, countsBody, commitBody, correctionBody, retryBody, facetsBody, filtersBody,
-  idList, videoObservationsBody, videoKeyframesBody, keyframeBoxBody, addKeyframeBody,
+  idList, endBody, videoObservationsBody, videoKeyframesBody, keyframeBoxBody, addKeyframeBody,
   createObservationBody, countBody, pictureBody, stretchTimesBody, cutBody
 } from './requests.js';
 import { sortTerms } from '../model/filters.js';
@@ -230,9 +230,9 @@ export const MarpApi = {
   },
 
   /* The video page (#181): every observation in a video the query matches, once. */
-  async videoObservations({ observationId, videoSource, moment, filters }, { signal } = {}) {
+  async videoObservations({ observationId, videoSource, moment, filters, sessionIds }, { signal } = {}) {
     return request('/mosaic/video/observations', {
-      method: 'POST', body: videoObservationsBody({ observationId, videoSource, moment, filters }), signal
+      method: 'POST', body: videoObservationsBody({ observationId, videoSource, moment, filters, sessionIds }), signal
     });
   },
 
@@ -266,6 +266,13 @@ export const MarpApi = {
   async createObservation({ openedId, videoSource, linkId, sessionId, speciesId, t, box }, { signal } = {}) {
     return request('/mosaic/video/observation', {
       method: 'POST', body: createObservationBody({ openedId, videoSource, linkId, sessionId, speciesId, t, box }), signal
+    });
+  },
+
+  /* When an observation ends, at a moment in its video: the old program's ETC key (#418). */
+  async setEnd(observationId, t, { signal } = {}) {
+    return request(`/mosaic/video/observation/${encodeURIComponent(observationId)}/etc`, {
+      method: 'PUT', body: endBody(t), signal
     });
   },
 

@@ -175,7 +175,8 @@ async function recordingObservations(body, filters) {
         opened: { observation_id: null, session_id: null, moment_s: moment },
         observations: [],
         truncated: false,
-        sessions: await sessionsInVideo(source),
+        // With the ones the start screen is working in, which may have nothing here yet (#418).
+        sessions: await sessionsWith(source, body.session_ids),
         habitat: null,
     };
     let rows;
@@ -206,7 +207,9 @@ async function recordingObservations(body, filters) {
  * @returns {Object}
  */
 function pageRow(row, nominal) {
-    const rate = row.machine ? nominal : ASSUMED_FPS;
+    // Every row's frames count at the video's measured rate, a person's as a model's: the old
+    // program stored the file's own frames, and MARP now does too (Isaac, 2026-12-29, #418).
+    const rate = nominal;
     /* An annotated habitat stretch has no keyframes in the table and is drawn from the
        two worked out from its times (#287, A20 and A22). */
     if (Number(row.keyframe_rows) === 0) {
@@ -395,7 +398,7 @@ async function videoKeyframes(body = {}) {
     }
 
     const { nominal, video } = await videoOf([...sources][0]);
-    const rateOf = new Map(rows.map((row) => [row.observation_id, row.machine ? nominal : ASSUMED_FPS]));
+    const rateOf = new Map(rows.map((row) => [row.observation_id, nominal]));
 
     // The window in each row's own frame numbers.
     const windowIds = [];
@@ -500,9 +503,49 @@ function sessionsInVideo(videoSource, transaction) {
     );
 }
 
+/**
+ * Sessions named by id, shaped as {@link sessionsInVideo} shapes them, with `observations`
+ * counting only their rows in this video -- often none (#418).
+ *
+ * The start screen hands the video page the sessions a biologist is working in, and a new
+ * line's sessions have nothing in the video yet; the old program let them join it all the same.
+ *
+ * @async
+ * @param {Array<number>} ids
+ * @param {string} videoSource
+ * @param {Object} [transaction]
+ * @returns {Promise<Array<Object>>}
+ */
+function sessionsNamed(ids, videoSource, transaction) {
+    const wanted = [...new Set((ids || []).filter(Number.isInteger))];
+    if (!wanted.length) return Promise.resolve([]);
+    return db.sequelize.query(
+        `SELECT s.session_id, s.project_id, s.dive, s.line, s.type,
+                (SELECT count(*)::int FROM observations o
+                  WHERE o.session_id = s.session_id AND o.video_source = :videoSource) AS observations,
+                ${mosaicRepository.SPECIES_LIST_CASE} AS species_list,
+                COALESCE(NULLIF(u.name, ''), u.username) AS recorded_by, s."createdAt" AS added_at,
+                pr.name AS project_name
+           FROM sessions s
+           LEFT JOIN users u ON u.user_id = s.user_id
+           LEFT JOIN projects pr ON pr.project_id = s.project_id
+          WHERE s.session_id IN (:ids) ORDER BY s.session_id`,
+        { replacements: { ids: wanted, videoSource: videoSource || '' }, type: QueryTypes.SELECT, transaction }
+    );
+}
+
+/** The video's sessions, then any named ones it does not already list. */
+async function sessionsWith(videoSource, ids, transaction) {
+    const found = await sessionsInVideo(videoSource, transaction);
+    const listed = new Set(found.map((row) => row.session_id));
+    const named = (await sessionsNamed(ids, videoSource, transaction)).filter((row) => !listed.has(row.session_id));
+    return [...found, ...named];
+}
+
 module.exports = {
     pageRow,
     sessionsInVideo,
+    sessionsNamed,
     videoObservations,
     videoKeyframes,
     MAX_VIDEO_OBSERVATIONS,

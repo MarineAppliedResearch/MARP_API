@@ -154,10 +154,9 @@ const DEFAULT_SORT = [{ field: 'confidence', dir: 'asc' }];
  * the first time a session type is added, and nothing would say so.
  *
  * `btrim` because `speciesListForSessionType` trims before it looks up, and a type
- * that differs only by whitespace is the same type. A type the map does not name --
- * `Other`, which genuinely does not say which list was in use -- yields null rather
- * than a default, because a default would attribute an observation to a list nobody
- * chose.
+ * that differs only by whitespace is the same type. A type the map does not name yields
+ * null rather than a default, because a default would attribute an observation to a list
+ * nobody chose. (`Other` used to be one; it opens Inverts now, as the old program does, #418.)
  *
  * @constant
  * @type {string}

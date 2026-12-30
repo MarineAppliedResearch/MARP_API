@@ -20196,6 +20196,84 @@
         }
       }
     },
+    "/v2/species/list/{list}/layout": {
+      "get": {
+        "summary": "A species list's default picker layout version",
+        "description": "The version of the default layout, bumped each time a layout is promoted, and when and by whom. 0 for a list nobody has promoted a layout for. Requires the `species:read` permission.",
+        "tags": [
+          "Species"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The species list, e.g. Fish."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The layout version."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Promote a layout to a species list's default",
+        "description": "Writes each named species' tabs, order, shown name and default picture to its gui_* columns and pictures, and bumps the list's layout version. Body: `{ tiles: { <speciesId>: { places: [{ tab, sub, order }], name, picture } } }`. Requires the `species:write` permission.",
+        "tags": [
+          "Species"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The species list, e.g. Fish."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tiles"
+                ],
+                "properties": {
+                  "tiles": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new layout version."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/applications/{appId}/version": {
       "get": {
         "summary": "Read an application's latest version, and whether an install is behind it",
@@ -25618,6 +25696,13 @@
                     "example": 277,
                     "description": "Seconds into `video_source`."
                   },
+                  "session_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "With `video_source`: sessions to list as well, though they have nothing in this video yet. The start screen hands over the sessions a biologist is working in (#418)."
+                  },
                   "filters": {
                     "type": "object",
                     "description": "The Mosaic's filters body."
@@ -26524,6 +26609,82 @@
                     },
                     "version": {
                       "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/mosaic/video/observation/{observation_id}/etc": {
+      "put": {
+        "summary": "Set when an observation ends",
+        "description": "The old program's ETC key (#418): `etc` becomes the clock time at `t` seconds into the observation's video, worked out as a new observation's `tc` is, on the video's clock where it has one. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Mosaic"
+        ],
+        "parameters": [
+          {
+            "name": "observation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "t"
+                ],
+                "properties": {
+                  "t": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The observation's start and end times.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "observation_id": {
+                      "type": "integer"
+                    },
+                    "tc": {
+                      "type": "string"
+                    },
+                    "etc": {
+                      "type": "string"
                     }
                   }
                 }
