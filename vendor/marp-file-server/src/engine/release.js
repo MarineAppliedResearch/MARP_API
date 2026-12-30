@@ -9,13 +9,16 @@
  */
 
 import { createHash } from 'node:crypto';
-import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createBrotliDecompress } from 'node:zlib';
 
 export const PACKED = fileURLToPath(new URL('../../vendor/seaweedfs', import.meta.url));
+
+/** Unpacking takes seconds. One this old was cut short. */
+const ABANDONED_MS = 60 * 60 * 1000;
 
 const release = () => JSON.parse(readFileSync(join(PACKED, 'release.json'), 'utf8'));
 
@@ -58,13 +61,20 @@ export async function engineProgram(dir, say = () => {}) {
   mkdirSync(dir, { recursive: true });
   const work = `${program}.${process.pid}.new`;
   await unpack(join(PACKED, build.packed), work, build);
-  // Two servers may start at once. Windows refuses to replace the program once one is running.
+  // Two servers may start at once, and the first to finish is the one that counts. Windows refuses
+  // to replace the program once one is running.
   try {
     chmodSync(work, 0o755);
-    renameSync(work, program);
+    if (existsSync(program)) rmSync(work);
+    else renameSync(work, program);
   } catch (error) { rmSync(work, { force: true }); if (!existsSync(program)) throw error; }
   for (const old of readdirSync(dir)) {
-    if (/^(weed|VERSION$)/.test(old) && old !== build.program) try { rmSync(join(dir, old)); } catch { /* still in use */ }
+    if (!/^(weed|VERSION$)/.test(old) || old === build.program) continue;
+    try {
+      // Another server may be about to rename this into place. Deleting it then deletes the program.
+      if (old.endsWith('.new') && Date.now() - statSync(join(dir, old)).mtimeMs < ABANDONED_MS) continue;
+      rmSync(join(dir, old));
+    } catch { /* still in use */ }
   }
   return program;
 }

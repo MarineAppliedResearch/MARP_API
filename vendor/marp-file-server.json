@@ -1,5 +1,5 @@
 {
-  "commit": "da3dcc5cbdd4cc8f3a2d44666f3b435878e93bc7",
+  "commit": "3fda8112b8fc55b8d36ef520ccb0b8132ae19949",
   "files": {
     ".env.example": "83faab3cac2195790f3c377e866cbf19a21e64db934946534ddf0ae07fde61ba",
     "LICENSE": "9947399950c056214eb702e218783a26976bf0dbd5795b0d17629245bee03f8c",
@@ -31,7 +31,7 @@
     "src/copies.js": "13fada4df6d54db800db7d7d4265072dcf50bf36f446932d4377b36e304f104a",
     "src/docs.js": "930dee6573b5a37b4a99061459e12e273b02eb7783ee43c28c6411bbee45e898",
     "src/engine/process.js": "425504af5169e1844910ca18795c7cae8539d1deef8732760cf3c82c3aaaa695",
-    "src/engine/release.js": "d5c01804171d47afd379e6a0a1e4a4164b3f9e2bdfa8a5245b52165c2458f569",
+    "src/engine/release.js": "ea96a31aadd37b21c1f5fe441e94434686a5e184bbbac1c79cccd115e5a89a03",
     "src/engine/store.js": "2340f2aba84e0c6a6cb5edc512a3b0a869fa67895a2c7b092e737af0cc6c6ce2",
     "src/files.js": "aeadcf29cb121a01f50ad2705f76207ace0dcaedd6bdcdd35841f0c0eab41a1a",
     "src/home.js": "cb2fa001ea8cd9dcdce3e9ebac5af8e1a3e8a3cc2d4373adc3b55efae3b7129b",
