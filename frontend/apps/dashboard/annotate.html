@@ -31,7 +31,15 @@
     .mine-tools .search .inp { width: 190px; }
     .tbl td .tag + .tag { margin-left: 4px; }
     .tbl td.site { color: var(--muted); }
-    .tbl td.go { text-align: right; }
+    .tbl td.go { text-align: right; white-space: nowrap; }
+    /* Session upkeep, opened under a line. */
+    .tbl tr.upkeep-row td { background: var(--sunk); padding: 12px 16px; }
+    .upkeep-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .upkeep-line .inp { width: 120px; }
+    .upkeep-line .lab { color: var(--muted); font-size: 12px; }
+    .upkeep-session { display: grid; grid-template-columns: 120px minmax(0, 1fr) 190px auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--hairline); }
+    .upkeep-session b { color: var(--white); }
+    @media (max-width: 759px) { .upkeep-session { grid-template-columns: minmax(0, 1fr) auto; } .upkeep-session .sel { grid-column: 1 / -1; } }
 
     /* New session */
     .line-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }

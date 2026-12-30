@@ -60,7 +60,20 @@
         }).catch(() => {});
     }
 
-    const api = { WINDOWS, placeOf, features, remember, askToPlace, savePreference };
+    /*
+     * The old program's video keys, passed from the picker and the data screen to the video
+     * window so they work whichever window has the focus (#418): the speed ladder Q-\, J K L,
+     * M and Down, Space, Left/Right and A/S. The video window decides what each does.
+     */
+    const VIDEO_KEYS = new Set(['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\\', 'j', 'k', 'l', 'm', 'a', 's', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowDown']);
+    function isVideoKey(event) {
+        if (!event || event.ctrlKey || event.metaKey || event.altKey) return false;
+        const k = event.key && event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        return VIDEO_KEYS.has(k);
+    }
+    const typing = (target) => Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
+
+    const api = { WINDOWS, placeOf, features, remember, askToPlace, savePreference, isVideoKey, typing };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateWindows = api;
 }(typeof self !== 'undefined' ? self : this));

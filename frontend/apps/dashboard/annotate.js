@@ -24,11 +24,13 @@
         // Where the video browser is: a trail of { id, name }, and what is in the last.
         trail: [], items: [], browsing: 0,
         opened: null,
+        managing: null,           // the line whose sessions are open for upkeep, as "dive\u0000line"
+        confirmDelete: null,      // the session a delete has been asked for once
     };
 
-    async function api(path, body) {
+    async function api(path, body, method = 'POST') {
         const init = { credentials: 'same-origin' };
-        if (body !== undefined) Object.assign(init, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (body !== undefined) Object.assign(init, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const r = await fetch(`/api/v2${path}`, init);
         const json = await r.json().catch(() => null);
         if (!r.ok) throw new Error((json && json.error && json.error.message) || `the server answered ${r.status}`);
@@ -118,15 +120,21 @@
         const shown = rows.filter((r) => !filter || r.dive.toLowerCase().includes(filter) || r.line.toLowerCase().includes(filter));
         $('mineLines').textContent = rows.length ? `(${rows.length} ${rows.length === 1 ? 'line' : 'lines'})` : '';
         $('mineCount').textContent = rows.length ? `(${rows.length})` : '';
-        const out = shown.map((r) => {
+        const out = shown.flatMap((r) => {
+            const key = `${r.dive}\u0000${r.line}`;
             const open = el('button', 'btn sm primary', [icon('play-fill'), ' Open']);
             open.type = 'button';
             open.addEventListener('click', () => openLine(r));
-            return el('tr', null, [
+            const manage = el('button', 'btn sm', [icon('gear'), ' Manage']);
+            manage.type = 'button';
+            manage.setAttribute('aria-expanded', String(state.managing === key));
+            manage.addEventListener('click', () => { state.managing = state.managing === key ? null : key; state.confirmDelete = null; drawMine(); });
+            const head = el('tr', state.managing === key ? 'sel' : null, [
                 el('td', null, r.dive), el('td', null, r.line), el('td', 'site', siteOf(r)),
                 el('td', null, r.sessions.map((s) => el('span', 'tag', `${A.typeName(s.type)} · ${fmt(s.observationCount)}`))),
-                el('td', 'last', r.last.slice(0, 10)), el('td', 'go', [open]),
+                el('td', 'last', r.last.slice(0, 10)), el('td', 'go', [manage, document.createTextNode(' '), open]),
             ]);
+            return state.managing === key ? [head, upkeepRow(r)] : [head];
         });
         if (!out.length) {
             const td = el('td', 'empty', !state.project ? 'Choose a project' : rows.length ? 'Nothing matches' : 'No sessions of yours in this project yet');
@@ -141,6 +149,58 @@
             out.push(el('tr', null, [td]));
         }
         $('mineRows').replaceChildren(...out);
+    }
+
+    /*
+     * Session upkeep, as the old program's session corrections and Delete Session (#418): the
+     * line's dive and line for all of the person's sessions on it, each session's timecode rate --
+     * set only while it has no records, as before -- and a delete that asks twice and says how many
+     * records go with it.
+     */
+    function upkeepRow(r) {
+        const dive = el('input', 'inp'); dive.value = r.dive; dive.setAttribute('aria-label', 'Dive');
+        const line = el('input', 'inp'); line.value = r.line; line.setAttribute('aria-label', 'Line');
+        const saveLine = el('button', 'btn sm', [icon('check2'), ' Save dive and line']);
+        saveLine.type = 'button';
+        saveLine.addEventListener('click', async () => {
+            const d = dive.value.trim();
+            const l = line.value.trim();
+            if (!d || !l) { warn('pageError', 'A session needs a dive and a line'); return; }
+            try {
+                for (const s of r.sessions) await api('/session', { session: { session_id: s.session_id, dive: d, line: l, lineId: A.lineIdOf(d, l) } }, 'PUT');
+                state.managing = `${d}\u0000${l}`;
+                warn('pageError', '');
+                await useProject(state.project, { fromMine: true });
+            } catch (error) { warn('pageError', `The dive and line were not changed: ${error.message}`); }
+        });
+        const rows = r.sessions.map((s) => {
+            const rate = el('select', 'sel');
+            for (const [v, label] of [['25', '25 fps'], ['29.97DF', '29.97 drop-frame']]) { const o = el('option', null, label); o.value = v; o.selected = (s.timecode_rate || '25') === v; rate.append(o); }
+            rate.disabled = Number(s.observationCount) > 0;
+            rate.title = rate.disabled ? 'Set only while the session has no records, as before' : 'How the timecode burned into the video counts frames';
+            rate.setAttribute('aria-label', `Timecode rate of session ${s.session_id}`);
+            rate.addEventListener('change', async () => {
+                try { await api('/session', { session: { session_id: s.session_id, timecode_rate: rate.value } }, 'PUT'); s.timecode_rate = rate.value; warn('pageError', ''); }
+                catch (error) { warn('pageError', `The timecode rate was not changed: ${error.message}`); }
+            });
+            const asked = state.confirmDelete === s.session_id;
+            const del = el('button', `btn sm${asked ? ' danger' : ''}`, [icon('trash'), asked ? ` Delete session ${s.session_id} and its ${fmt(s.observationCount)} records?` : ' Delete']);
+            del.type = 'button';
+            del.addEventListener('click', async () => {
+                if (!asked) { state.confirmDelete = s.session_id; drawMine(); return; }
+                state.confirmDelete = null;
+                try { await fetch(`/api/v2/session/${s.session_id}`, { method: 'DELETE', credentials: 'same-origin' }).then((x) => { if (!x.ok) throw new Error(`the server answered ${x.status}`); }); warn('pageError', ''); }
+                catch (error) { warn('pageError', `Session ${s.session_id} was not deleted: ${error.message}`); }
+                await useProject(state.project, { fromMine: true });
+            });
+            return el('div', 'upkeep-session', [el('b', null, A.typeName(s.type)), el('span', 'muted', `Session ${s.session_id} · ${fmt(s.observationCount)} records`), rate, del]);
+        });
+        const td = el('td', 'upkeep', [
+            el('div', 'upkeep-line', [el('span', 'lab', 'Dive'), dive, el('span', 'lab', 'Line'), line, saveLine]),
+            ...rows,
+        ]);
+        td.colSpan = 6;
+        return el('tr', 'upkeep-row', [td]);
     }
 
     /* Open a line of the person's: its sessions, on the video they used most, at the line's start

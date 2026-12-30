@@ -17,6 +17,7 @@
  * player's own `JellyfinClient`, which keeps the session in the browser. MARP never sees
  * the password: it goes from this form to Jellyfin and nowhere else.
  */
+import { videoKey, PLAYER_KEYS } from '../model/old-keys.js';
 import { MarpApi } from '../api/index.js';
 import { boxesAt, tracksOf, trackTolerance, contentRect, zoomedArea, playbackBlocker, pictureTime, firstSeekTarget, frameTime } from '../model/video-boxes.js';
 import {
@@ -376,6 +377,28 @@ diveChannel?.addEventListener('message', (event) => {
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
 });
 
+/* ---------------------------------------------------------------- the old keys (#418) */
+
+/* Run one of the old program's video keys: from this window, or passed from the species picker
+   or the data screen, so the keys work whichever window has the focus, as they did. */
+function runVideoKey(key) {
+  const k = videoKey(key);
+  if (!k || !player.engine) return false;
+  if (k.action === 'rate') { setRate(k.rate); player.engine.play(); }
+  else if (k.action === 'pause') player.engine.pause();
+  else if (k.action === 'play') player.engine.play();
+  else if (k.action === 'playPause') { if (player.engine.paused) player.engine.play(); else player.engine.pause(); }
+  else if (k.action === 'slower' || k.action === 'faster') { if (typeof player.stepPlaybackRate === 'function') player.stepPlaybackRate(k.action === 'faster' ? 1 : -1); }
+  else if (k.action === 'step') stepFrames(k.frames);
+  return true;
+}
+/* Here: the keys the player does not already own, whatever has the focus, unless typing. */
+window.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || typingIn(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (PLAYER_KEYS.includes(event.key.length === 1 ? event.key.toLowerCase() : event.key)) return;
+  if (runVideoKey(event.key)) event.preventDefault();
+});
+
 /* ---------------------------------------------------------------- the species picker (#418) */
 
 /* The species picker records through this window, because this is the window that knows the
@@ -391,7 +414,8 @@ function sayWhere() {
   const t = workMoment();
   workChannel.postMessage({
     type: 'time', t, clock: t == null ? null : clockAt(clock, t), video: showing.video.video_source,
-    sessions: showing.sessions.map((x) => x.session_id), paused: player.engine ? player.engine.paused : true
+    sessions: showing.sessions.map((x) => x.session_id), paused: player.engine ? player.engine.paused : true,
+    length: player.engine && Number.isFinite(player.engine.duration) ? player.engine.duration : null
   });
 }
 setInterval(sayWhere, 500);
@@ -411,6 +435,7 @@ workChannel?.addEventListener('message', async (event) => {
   const m = event.data;
   if (!m || !showing) return;
   if (m.type === 'hello') { sayWhere(); return; }
+  if (m.type === 'key' && showing.sessionIds) { runVideoKey(m.key); return; }
   if (m.type === 'changed') { rereadRows(); return; }
   // The data screen's TC and ETC buttons (#418): to a moment, in this recording or another one
   // of the same sessions, paused there as the old GoTo did.
@@ -424,24 +449,26 @@ workChannel?.addEventListener('message', async (event) => {
     return;
   }
   const reply = (fields) => workChannel.postMessage({ id: m.id, ...fields });
+  // An explicit moment is the stops-and-pulls import's: rows placed by their time, not the screen's.
+  const given = Number.isFinite(m.t) && m.t >= 0 ? m.t : null;
   if (m.type === 'record' && workListed(m.sessionId)) {
-    const t = workMoment();
+    const t = given ?? workMoment();
     if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
     try {
       const answer = await MarpApi.createObservation({ videoSource: showing.video.video_source, sessionId: m.sessionId, speciesId: m.speciesId, t, box: null });
       reply({ type: 'recorded', observation: answer.observation, t, clock: clockAt(clock, t) });
       status(`Recorded ${answer.observation.comname || 'an observation'}, obs ID ${answer.observation.obs_id}.`);
-      await rereadRows();
+      if (!m.quiet) await rereadRows();
     } catch (error) {
       reply({ type: 'failed', message: error.message });
     }
   }
   if (m.type === 'end' && Number.isInteger(m.observationId)) {
-    const t = workMoment();
+    const t = given ?? workMoment();
     if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
     try {
       reply({ type: 'ended', ...(await MarpApi.setEnd(m.observationId, t)) });
-      await rereadRows();
+      if (!m.quiet) await rereadRows();
     } catch (error) {
       reply({ type: 'failed', message: error.message });
     }
@@ -1536,6 +1563,7 @@ window.MARP_VIDEO = {
   get drawMs() { return drawMs; },
   get scale() { return drawnNow.scale; },
   get paused() { return player.engine ? player.engine.paused : null; },
+  get rate() { return player.engine ? player.engine.playbackRate : null; },
   get boxCount() { return drawnNow.rects.length; },
   get clock() { return clock; }
 };
