@@ -587,14 +587,38 @@
      */
     function rangeLine(o) {
       const track = diveTracks.get(o.diveId) || activeDiveTrack || scope?.tracks.get(o.transectId);
-      const a = secondOfUtc(o.observedUtc), b = secondOfUtc(o.endUtc);
-      const start = track && placeOn(track, a), end = track && placeOn(track, b);
-      if (!start || !end) return [[o.lat, o.lon], [o.endLat, o.endLon]];
-      const times = track.properties.times, c = track.geometry.coordinates;
-      const pts = [start];
-      for (let i = 0; i < c.length; i++) { const ti = secondOfUtc(times[i]); if (ti > a && ti < b) pts.push([c[i][1], c[i][0]]); }
-      pts.push(end);
-      return pts;
+      const spans = visibleSpans(secondOfUtc(o.observedUtc), secondOfUtc(o.endUtc));
+      if (!spans.length) return [];
+      const along = (a, b) => {
+        const start = track && placeOn(track, a), end = track && placeOn(track, b);
+        if (!start || !end) return null;
+        const times = track.properties.times, c = track.geometry.coordinates;
+        const pts = [start];
+        for (let i = 0; i < c.length; i++) { const ti = secondOfUtc(times[i]); if (ti > a && ti < b) pts.push([c[i][1], c[i][0]]); }
+        pts.push(end);
+        return pts;
+      };
+      const pieces = spans.map(([a, b]) => along(a, b)).filter(Boolean);
+      return pieces.length ? pieces : [[[o.lat, o.lon], [o.endLat, o.endLon]]];
+    }
+    /*
+     * The parts of a habitat range shown (Isaac, 2026-12-30): with the stretches between lines
+     * hidden, only the parts on a line -- a habitat begun a second before its line still shows
+     * along the line; with stops and pulls hidden, those stretches are cut out of it.
+     */
+    function visibleSpans(a, b) {
+      let spans = [[a, b]];
+      if (activeDiveId && !map.hasLayer(betweenLayer)) {
+        const lines = [...activeTransects.values()].map((f) => [secondOfUtc(f.properties.startUtc), secondOfUtc(f.properties.endUtc)]);
+        spans = spans.flatMap(([x, y]) => lines.map(([p, q]) => [Math.max(x, p), Math.min(y, q)]).filter(([p, q]) => q > p));
+      }
+      if (activeDiveId && !map.hasLayer(segLayer)) {
+        for (const g of activeSegments) {
+          const p = secondOfUtc(g.startUtc), q = secondOfUtc(g.endUtc);
+          spans = spans.flatMap(([x, y]) => (q <= x || p >= y ? [[x, y]] : [[x, p], [q, y]].filter(([u, v]) => v > u)));
+        }
+      }
+      return spans;
     }
 
     /**
@@ -813,7 +837,9 @@
     const obsMarkers = new Map();   // observation id -> its layer, while drawn
     function renderObservations(force = false) {
       const hint = document.getElementById('obsHint');
-      const placed = diveObservations.filter((o) => o.lat !== null && !hiddenAt(o.observedUtc) && !hiddenLines.has(o.transectId));
+      // Habitat is the line's, whatever the layer switches say: hiding the stretches between lines hid a
+      // habitat that began a second before its line, and the map no longer matched the video (2026-12-30).
+      const placed = diveObservations.filter((o) => o.lat !== null && (isHabitat(o) || !hiddenAt(o.observedUtc)) && !hiddenLines.has(o.transectId));
       const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
       if (!want) {
         obsLayer.clearLayers(); obsDrawn = false;
@@ -834,7 +860,7 @@
       const points = placed.filter((o) => !ranged.includes(o));
       obsMarkers.clear();
       spreadInvertHues(placed);
-      for (const o of [...ranged, ...points]) obsMarkers.set(String(o.observationId), drawObservation(o, obsLayer));
+      for (const o of [...ranged, ...points]) { const m = drawObservation(o, obsLayer); if (m) obsMarkers.set(String(o.observationId), m); }
       stackObservations();
     }
     /**
@@ -885,7 +911,9 @@
     }
     function drawObservation(o, layer) {
       if (isHabitat(o) && o.endUtc && (o.endLat !== null || diveTracks.has(o.diveId))) {
-        const range = L.polyline(rangeLine(o), { color: habitatColour(o.comname), weight: 18, opacity: RANGE_OPACITY, lineCap: 'butt' });
+        const pieces = rangeLine(o);
+        if (!pieces.length) return null;   // wholly off the lines, or in a stretch hidden
+        const range = L.polyline(pieces, { color: habitatColour(o.comname), weight: 18, opacity: RANGE_OPACITY, lineCap: 'butt' });
         range.habitat = o;
         range.on('click', () => tellRecord(o));
         return range.bindPopup((l) => {
