@@ -49,6 +49,7 @@ const fs = require('fs');
 
 const db = require('../model');
 const modelArtifactService = require('../service/model-artifact.service');
+const storedFiles = require('../service/stored-files');
 
 /**
  * The sha256 of a file, streamed.
@@ -104,13 +105,13 @@ async function backfill(model, apply, recheck) {
 
     if (!artifact) {
         /* The ordinary case for a model registered on another machine, and not a failure
-           of this script: there is no file here, so the checksum stays unknown. */
-        return 'artifact not on this machine, so nothing recorded';
+           of this script: there is no file, so the checksum stays unknown. */
+        return 'artifact not stored here, so nothing recorded';
     }
 
-    const bytes = fs.statSync(artifact.path).size;
     const started = Date.now();
-    const digest = await sha256(artifact.path);
+    const { bytes, digest } = await storedFiles.withFile('models', artifact.name, async (file) => (
+        { bytes: fs.statSync(file).size, digest: await sha256(file) }));
     const took = `${(bytes / 1048576).toFixed(1)} MB in ${Date.now() - started} ms`;
 
     if (model.artifact_sha256 && model.artifact_sha256.toLowerCase() === digest) {

@@ -66,6 +66,7 @@ const logger = require('../logger/api.logger');
 const jellyfinRepository = require('../repository/jellyfin.repository');
 const thumbnailRepository = require('../repository/observation-thumbnail.repository');
 const reviewImageryStorage = require('./review-imagery-storage.service');
+const { FileServerError } = require('./file-server.service');
 const { ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { parseTimeSpan, absoluteFrame, ASSUMED_FPS } = require('../db/timecode');
 const { NO_VIDEO_ERRORS } = require('../repository/observation-thumbnail.repository');
@@ -78,7 +79,6 @@ const {
     FFMPEG_PATH,
     FFMPEG_TIMEOUT_MS,
     FFPROBE_PATH,
-    FULL_FRAME_STORAGE_DIR,
     FPS_TOLERANCE,
     IDLE_POLL_INTERVAL_MS,
     SWEEP_INTERVAL_MS,
@@ -88,7 +88,6 @@ const {
     MEDIA_CLIENT_IDENTITY,
     MIN_MATCH_SCORE,
     SEEK_LEAD_SECONDS,
-    STORAGE_DIR,
     THUMBNAIL_CONTENT_TYPE,
     THUMBNAIL_QUALITY,
     THUMBNAIL_SIZE,
@@ -572,7 +571,6 @@ async function cropToTile(framePath, box) {
 
     const rectangle = cropRectangle(box, metadata.width, metadata.height);
 
-    fs.mkdirSync(STORAGE_DIR, { recursive: true });
 
     const buffer = await sharp(framePath)
         .extract({
@@ -600,7 +598,7 @@ async function cropToTile(framePath, box) {
     // is stable per observation and the ETag is what makes a replacement visible.
     const filename = thumbnailFilename(buffer);
 
-    fs.writeFileSync(path.join(STORAGE_DIR, filename), buffer);
+    await reviewImageryStorage.store('thumbnail', filename, buffer);
 
     return {
         filename,
@@ -624,8 +622,7 @@ async function wholeFrameTile(framePath, metadata) {
         .jpeg({ quality: THUMBNAIL_QUALITY })
         .toBuffer();
     const filename = thumbnailFilename(buffer);
-    fs.mkdirSync(STORAGE_DIR, { recursive: true });
-    fs.writeFileSync(path.join(STORAGE_DIR, filename), buffer);
+    await reviewImageryStorage.store('thumbnail', filename, buffer);
     return {
         filename,
         contentType: THUMBNAIL_CONTENT_TYPE,
@@ -647,8 +644,7 @@ async function storeFullFrame(framePath, box) {
     }
     const buffer = await image.jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
     const filename = thumbnailFilename(buffer);
-    fs.mkdirSync(FULL_FRAME_STORAGE_DIR, { recursive: true });
-    fs.writeFileSync(path.join(FULL_FRAME_STORAGE_DIR, filename), buffer);
+    await reviewImageryStorage.store('full_frame', filename, buffer);
     return {
         filename,
         contentType: 'image/jpeg',
@@ -678,6 +674,17 @@ function fullFramePlan(claim, keyframes) {
             width: Number(source.width), height: Number(source.height) } : null,
         hasNext: false,
     };
+}
+
+/** Keeps pictures within their limit. A file server that is away is told at the next pass. */
+async function keepToLimit() {
+    try {
+        return await reviewImageryStorage.enforceLimit();
+    } catch (error) {
+        if (!(error instanceof FileServerError)) throw error;
+        logger.error(`thumbnails: the picture limit was not checked: ${error.message}`);
+        return { evicted: 0, bytesFreed: 0 };
+    }
 }
 
 async function recordClaimFailure(claim, message, permanent, plan = null) {
@@ -843,7 +850,7 @@ async function extractVideoGroup(videoSource, claims) {
         fs.rmSync(workDir, { recursive: true, force: true });
     }
 
-    await reviewImageryStorage.enforceLimit();
+    await keepToLimit();
     return outcome;
 
     /** Cut one run of frames in one ffmpeg pass, and record what each became. */
@@ -910,11 +917,13 @@ async function extractVideoGroup(videoSource, claims) {
 
                 outcome.ready += 1;
             } catch (error) {
+                // Nothing is wrong with the frame when it is the file server that is away.
+                const away = error instanceof FileServerError;
                 await recordClaimFailure(
                     claim,
                     elideToken(error.message),
-                    !plan.hasNext,
-                    plan
+                    !away && !plan.hasNext,
+                    away ? null : plan
                 );
 
                 outcome.failed += 1;
@@ -1258,7 +1267,7 @@ async function sweepOnce(limit = SWEEP_BATCH_SIZE) {
         summary.backfilled = enqueued.backfilled;
     }
 
-    const eviction = await reviewImageryStorage.enforceLimit();
+    const eviction = await keepToLimit();
 
     summary.evicted = eviction.evicted;
     summary.bytesFreed = eviction.bytesFreed;

@@ -133,6 +133,28 @@ for pages people open are still made either way.
 
 Keep the report files: they are the record of what the release did to production.
 
+## Moving files to the file server
+
+Separate from the release, and after it: the release works without one, and MARP then keeps its
+files on its own disk as before. `deployment/README.md` in the MARP umbrella repository says how
+to set the file server up. Then, on the MARP machine:
+
+1. **Put `MARP_FILES_URL` and `MARP_FILES_KEY` in `.env` and restart the API.** New files go to
+   the file server from then on. Files already here are still found, so nothing is missing.
+2. **Copy the files over,** with MARP running. Each is checked on arrival, nothing here is
+   deleted, and it can be stopped and run again:
+   ```bash
+   node scripts/copy-files-to-file-server.js
+   node scripts/copy-map-tiles-to-file-server.js
+   ```
+3. **Look:** the admin page's File storage section says Running, a Mosaic page draws, a species
+   picture opens, and a GPU worker fetches a dataset.
+4. **Delete the old folders under `storage/` only later,** by hand, once second copies of the
+   originals are being made. Keep `storage/dataset-staging` and `storage/file-cache`.
+
+To go back, take the two settings out again. Files stored since are then only on the file server,
+so copy them back first, or put the settings back.
+
 ## If a check fails
 
 - **After step 5:** undo the migrations this release applied, one at a time, newest first:

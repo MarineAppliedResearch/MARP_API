@@ -296,7 +296,7 @@ function tally(all) {
  * @throws {ApiError} 404 when there is no archive to read.
  */
 async function splitImages(datasetId) {
-    const archive = await gpuService.datasetArchive(datasetId);
+    const archive = await gpuService.datasetArchiveFile(datasetId);
 
     if (!counted.has(archive.sha256)) {
         counted.set(archive.sha256, tally(members(archive.absolutePath)));
@@ -385,7 +385,7 @@ function classTally(absolutePath) {
  * @throws {ApiError} 404 when there is no archive to read.
  */
 async function splitClassImages(datasetId) {
-    const archive = await gpuService.datasetArchive(datasetId);
+    const archive = await gpuService.datasetArchiveFile(datasetId);
 
     return classTally(archive.absolutePath);
 }
@@ -402,7 +402,7 @@ async function splitClassImages(datasetId) {
  * @throws {ApiError} 404 when the dataset has no archive to read.
  */
 async function preview(datasetId, limit = DEFAULT_LIMIT) {
-    const archive = await gpuService.datasetArchive(datasetId);
+    const archive = await gpuService.datasetArchiveFile(datasetId);
     const wanted = Math.max(1, Math.min(MAX_LIMIT, Number(limit) || DEFAULT_LIMIT));
     const key = `${archive.sha256}:${wanted}`;
 
@@ -414,7 +414,6 @@ async function preview(datasetId, limit = DEFAULT_LIMIT) {
         if (!counted.has(archive.sha256)) counted.set(archive.sha256, tally(all));
 
         chosen.set(key, {
-            absolutePath: archive.absolutePath,
             total: all.filter((member) => /^(train|eval|test)\/images\//.test(member.name)).length,
             frames: pick(all, wanted),
         });
@@ -435,7 +434,7 @@ async function preview(datasetId, limit = DEFAULT_LIMIT) {
             /* Read here rather than held in the cache: a label file is a few dozen bytes
                and this answer is fetched once per dataset per reader, so keeping them
                would be caching to save a read that has already happened. */
-            boxes: picked.label ? boxesIn(read(selection.absolutePath, picked.label)) : [],
+            boxes: picked.label ? boxesIn(read(archive.absolutePath, picked.label)) : [],
         })),
     };
 }
@@ -458,6 +457,7 @@ async function preview(datasetId, limit = DEFAULT_LIMIT) {
  */
 async function frame(datasetId, index, limit = DEFAULT_LIMIT) {
     const { sha256 } = await preview(datasetId, limit);
+    const { absolutePath } = await gpuService.datasetArchiveFile(datasetId);
     const wanted = Math.max(1, Math.min(MAX_LIMIT, Number(limit) || DEFAULT_LIMIT));
     const selection = chosen.get(`${sha256}:${wanted}`);
     const at = Number(index);
@@ -468,7 +468,7 @@ async function frame(datasetId, index, limit = DEFAULT_LIMIT) {
     }
 
     return {
-        buffer: read(selection.absolutePath, picked.image),
+        buffer: read(absolutePath, picked.image),
         contentType: /\.png$/i.test(picked.image.name) ? 'image/png' : 'image/jpeg',
         sha256,
         stem: picked.stem,

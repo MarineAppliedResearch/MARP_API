@@ -38,6 +38,7 @@ const { pipeline } = require('stream/promises');
 const gpuController = require('../controller/gpu.controller');
 const workerProvisioningController = require('../controller/worker_provisioning.controller');
 const inferenceOutcomeController = require('../controller/inference-outcome.controller');
+const storedFiles = require('../service/stored-files');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 const {
@@ -248,10 +249,10 @@ async function receiveArtifact(req, expectedSha256) {
     // upload was a retry or a second worker handing over the same artifact.
     // Discarding the new copy rather than renaming over it also sidesteps
     // Windows refusing a rename onto an existing file.
-    if (fs.existsSync(finalPath)) {
+    try {
+        if (!await storedFiles.has('gpu-files', expectedSha256)) await storedFiles.take('gpu-files', expectedSha256, temporaryPath, { sha256: expectedSha256 });
+    } finally {
         fs.rmSync(temporaryPath, { force: true });
-    } else {
-        fs.renameSync(temporaryPath, finalPath);
     }
 
     return { bytes };
@@ -609,9 +610,7 @@ function registerGpuRoutes(app) {
 
             res.type('application/octet-stream');
             res.setHeader('ETag', `"checkpoint-${checkpoint.sha256}"`);
-            await new Promise((resolve, reject) => {
-                res.sendFile(checkpoint.absolutePath, (error) => error ? reject(error) : resolve());
-            });
+            await storedFiles.send(req, res, 'gpu-files', checkpoint.sha256);
         }),
     });
 
@@ -653,32 +652,16 @@ function registerGpuRoutes(app) {
                 return;
             }
 
-            const total = archive.bytes;
-            const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-
-            // No range, or one this does not understand: send the whole thing. A
-            // multi-range request is answered whole rather than refused, because the
-            // only client is a worker resuming a download and whole is always correct.
-            if (!range) {
-                res.setHeader('Content-Length', String(total));
-                fs.createReadStream(archive.absolutePath).pipe(res);
-                return;
-            }
-
-            // An open-ended range (`bytes=1000-`) is what a resume actually sends.
-            const first = range[1] === '' ? total - Number(range[2]) : Number(range[1]);
-            const last = range[1] === '' || range[2] === '' ? total - 1 : Number(range[2]);
-
-            if (!Number.isFinite(first) || first < 0 || first > last || last >= total) {
-                res.setHeader('Content-Range', `bytes */${total}`);
+            /* A worker resuming a broken download asks for the rest of it, with a range. One
+               past the end is refused rather than answered short: it means the worker's copy
+               is not of this archive. */
+            const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '') || [];
+            if (first !== undefined && (Number(first) >= archive.bytes || Number(last || 0) >= archive.bytes)) {
+                res.setHeader('Content-Range', `bytes */${archive.bytes}`);
                 res.status(416).end();
                 return;
             }
-
-            res.status(206);
-            res.setHeader('Content-Range', `bytes ${first}-${last}/${total}`);
-            res.setHeader('Content-Length', String(last - first + 1));
-            fs.createReadStream(archive.absolutePath, { start: first, end: last }).pipe(res);
+            await storedFiles.send(req, res, 'datasets', archive.file);
         }),
     });
 

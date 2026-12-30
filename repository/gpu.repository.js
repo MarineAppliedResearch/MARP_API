@@ -38,8 +38,6 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
 const { QueryTypes } = require('sequelize');
 const { epochMetrics, readPhase, suggestedEpoch } = require('../db/epoch-metrics');
 // The end-of-run parser reads each epoch's per-species blocks too: the worker sends the same shape.
@@ -70,7 +68,6 @@ const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middlewa
 const {
     LEASE_SECONDS,
     WORKER_OFFLINE_SECONDS,
-    ARTIFACT_DIRECTORY,
     ARTIFACT_PATH_PREFIX,
     ROTATED_ARTIFACT_KEEP,
     LIVE_ATTEMPT_STATES,
@@ -4296,7 +4293,7 @@ class GpuRepository {
                     'DELETE FROM gpu_artifacts_staging WHERE sha256 = :hash',
                     { replacements: { hash } }
                 );
-                fs.rmSync(path.join(ARTIFACT_DIRECTORY, hash), { force: true });
+                await require('../service/stored-files').remove('gpu-files', hash);
                 logger.info(`rotated out artifact ${hash}`);
             } catch (error) {
                 logger.error(`could not discard artifact ${hash}: ${error}`);

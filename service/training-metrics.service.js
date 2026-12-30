@@ -26,12 +26,10 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
 
 const db = require('../model');
 const logger = require('../logger/api.logger');
-const { ARTIFACT_DIRECTORY } = require('../config/gpu-orchestration');
+const storedFiles = require('./stored-files');
 const {
     FINAL_METRICS_ROLE,
     FINAL_METRICS_TEST_ROLE,
@@ -111,7 +109,7 @@ class TrainingMetricsService {
                 return { skipped: `this attempt handed over no ${role} artifact` };
             }
 
-            const report = this.readReport(job, artifact);
+            const report = await this.readReport(job, artifact);
 
             if (report === null) {
                 return { failed: `job ${job.id}'s ${role} artifact is not readable JSON` };
@@ -145,7 +143,7 @@ class TrainingMetricsService {
                 (row) => row.artifact_type === METRICS_CURVES_ROLE
             );
 
-            const curvesReport = curvesArtifact ? this.readReport(job, curvesArtifact) : null;
+            const curvesReport = curvesArtifact ? await this.readReport(job, curvesArtifact) : null;
 
             return await this.store({
                 run,
@@ -238,7 +236,8 @@ class TrainingMetricsService {
      * @async
      * @param {number|string} trainingRunId - The run.
      * @param {string} hash - The sha256 addressing it.
-     * @returns {Promise<Object|null>} `{file, content_type, name}` or null.
+     * @returns {Promise<Object|null>} `{file, content_type, name}` or null; `file` names it among
+     *   the stored GPU files.
      */
     async locateArtifact(trainingRunId, hash) {
         /* Lower-cased before the lookup, because a sha256 is stored lower-case and a
@@ -247,12 +246,10 @@ class TrainingMetricsService {
 
         if (!row) return null;
 
-        const file = path.join(ARTIFACT_DIRECTORY, row.hash);
-
-        if (!fs.existsSync(file)) return null;
+        if (!await storedFiles.has('gpu-files', row.hash)) return null;
 
         return {
-            file,
+            file: row.hash,
             name: row.artifact_type,
             content_type: row.metadata ? row.metadata.content_type || null : null,
         };
@@ -275,10 +272,12 @@ class TrainingMetricsService {
             this.repository.findEpochFitness(trainingRunId),
         ]);
 
+        const gone = new Set(await storedFiles.missing('gpu-files', rows.map((row) => row.hash)));
+
         return {
             suggested_epoch: suggestedEpoch(epochs),
             epochs: rows
-                .filter((row) => fs.existsSync(path.join(ARTIFACT_DIRECTORY, row.hash)))
+                .filter((row) => !gone.has(row.hash))
                 .map((row) => ({
                     epoch_number: Number(row.epoch_number),
                     sha256: row.hash,
@@ -316,7 +315,7 @@ class TrainingMetricsService {
 
         const recorded = (await this.repository.findEpochWeights(trainingRunId))
             .find((row) => Number(row.epoch_number) === epoch);
-        if (!recorded || !fs.existsSync(path.join(ARTIFACT_DIRECTORY, recorded.hash))) {
+        if (!recorded || !await storedFiles.has('gpu-files', recorded.hash)) {
             throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
                 `Epoch ${epoch} of training run ${trainingRunId} has no recorded weights.`);
         }
@@ -394,12 +393,12 @@ class TrainingMetricsService {
      *
      * @param {Object} job - The job, for the message.
      * @param {Object} artifact - The artifact row.
-     * @returns {?Object} The parsed report, or null when it could not be read.
+     * @returns {Promise<?Object>} The parsed report, or null when it could not be read.
      */
-    readReport(job, artifact) {
-        const file = path.join(ARTIFACT_DIRECTORY, artifact.hash);
+    async readReport(job, artifact) {
+        const bytes = await storedFiles.read('gpu-files', artifact.hash);
 
-        if (!fs.existsSync(file)) {
+        if (!bytes) {
             logger.error(
                 `Error::job ${job.id}'s ${artifact.artifact_type} artifact ${artifact.hash} `
                 + 'is recorded but its bytes are not on disk'
@@ -409,7 +408,7 @@ class TrainingMetricsService {
         }
 
         try {
-            return JSON.parse(fs.readFileSync(file, 'utf8'));
+            return JSON.parse(bytes.toString('utf8'));
         } catch (error) {
             return null;
         }

@@ -18,11 +18,11 @@
  */
 
 const fs = require('fs');
-const path = require('path');
 
 const db = require('../model');
 const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const modelArtifactService = require('./model-artifact.service');
+const storedFiles = require('./stored-files');
 const { describeWeights } = require('./model-weights.service');
 
 /** Where uploaded weights live, as trained ones do. */
@@ -97,13 +97,11 @@ async function registerUploadedModel(upload) {
 
         const sha256 = await modelArtifactService.fileSha256(temporary);
         const relative = `${MODEL_PATH_PREFIX}/${safeName(name)}/weights/${safeName(name)}.pt`;
-        const destination = path.resolve(modelArtifactService.storageRoot(), relative);
-        if (fs.existsSync(destination)) {
+        if (await storedFiles.has('models', relative)) {
             throw new ApiError(409, ERROR_CODES.CONFLICT, `Weights are already stored at ${relative}; choose another name.`);
         }
 
-        fs.mkdirSync(path.dirname(destination), { recursive: true });
-        fs.renameSync(temporary, destination);
+        await storedFiles.take('models', relative, temporary, { sha256 });
 
         try {
             return await db.sequelize.transaction(async (transaction) => {
@@ -133,8 +131,8 @@ async function registerUploadedModel(upload) {
                 return { model: model.get({ plain: true }), class_names: described.class_names, matched, unmatched };
             });
         } catch (error) {
-            // Nothing registered, so nothing may be left on disk under its name.
-            fs.rmSync(destination, { force: true });
+            // Nothing registered, so nothing may be left stored under its name.
+            await storedFiles.remove('models', relative);
             throw error;
         }
     } finally {

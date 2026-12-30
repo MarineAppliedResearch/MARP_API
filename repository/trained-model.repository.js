@@ -39,14 +39,13 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
-const path = require('path');
 
-const { ARTIFACT_DIRECTORY, HABITAT_MODEL_TYPE } = require('../config/gpu-orchestration');
+const { HABITAT_MODEL_TYPE } = require('../config/gpu-orchestration');
 const { RULES_ROLE, rulesForModel } = require('../db/habitat-rules');
 // `storageRoot` is a path helper rather than business logic, and this is the one place
 // it is defined. Duplicating the `MODEL_STORAGE_ROOT` default here is what would
 // eventually let the route and the writer disagree about where models live.
-const { storageRoot } = require('../service/model-artifact.service');
+const storedFiles = require('../service/stored-files');
 const { describeWeights } = require('../service/model-weights.service');
 const logger = require('../logger/api.logger');
 
@@ -143,8 +142,7 @@ async function registerTrainedModel({ db, job, transaction, artifact: chosen = n
     );
     if (existing) return chosen ? { id: Number(existing.id), name: existing.name, existing: true } : null;
 
-    const source = path.join(ARTIFACT_DIRECTORY, artifact.hash);
-    if (!fs.existsSync(source)) {
+    if (!await storedFiles.has('gpu-files', artifact.hash)) {
         throw new Error(`weights ${artifact.hash} are recorded but missing from the artifact store`);
     }
 
@@ -175,24 +173,21 @@ async function registerTrainedModel({ db, job, transaction, artifact: chosen = n
     const name = await uniqueName(db, base, transaction);
 
     // Copied into the model store, because that is where the route that serves models
-    // looks. Written to a temporary name and renamed, so a half-copied file is never
-    // something a worker could fetch.
+    // looks. Nobody can fetch it until it is whole.
     const relative = `${MODEL_PATH_PREFIX}/${name}/weights/${name}.pt`;
-    const destination = path.resolve(storageRoot(), relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    const partial = `${destination}.partial`;
-    fs.copyFileSync(source, partial);
-    fs.renameSync(partial, destination);
 
-    /* **What the weights say they are** (#321), read from the file just copied: the
+    /* **What the weights say they are** (#321), read from the file being copied: the
        architecture used to be the starting checkpoint's name, which is not one. A file
        that cannot be read registers without them rather than failing the run. */
     let described = { engine: null, architecture: null, file_format: 'pt' };
-    try {
-        described = describeWeights(destination);
-    } catch {
-        // Left null; the API reads them from the weights the next time it meets the model.
-    }
+    await storedFiles.withFile('gpu-files', artifact.hash, async (source) => {
+        await storedFiles.copyIn('models', relative, source, { sha256: String(artifact.hash).toLowerCase() });
+        try {
+            described = describeWeights(source);
+        } catch {
+            // Left null; the API reads them from the weights the next time it meets the model.
+        }
+    });
     const [registered] = await db.sequelize.query(
         /* **`artifact.hash` is already the sha256 of these bytes**, because the
            artifact store is content-addressed -- the file this just copied was read from
@@ -416,9 +411,10 @@ async function publishedRules(db, jobId, transaction) {
     if (!artifact || !artifact.hash) {
         throw new Error(`habitat training job ${jobId} published no ${RULES_ROLE}, so its cut-offs are unknown`);
     }
-    const file = path.join(ARTIFACT_DIRECTORY, artifact.hash);
     try {
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
+        const bytes = await storedFiles.read('gpu-files', artifact.hash);
+        if (!bytes) throw new Error('its bytes are missing from the artifact store');
+        return JSON.parse(bytes.toString('utf8'));
     } catch (error) {
         throw new Error(`habitat training job ${jobId}'s ${RULES_ROLE} cannot be read: ${error.message}`);
     }
@@ -501,11 +497,7 @@ async function registerHabitatModel({ db, weightsPath, published, name, notes, t
 
     const unique = await uniqueName(db, name, transaction);
     const relative = `${MODEL_PATH_PREFIX}/${unique}/weights/${unique}.pt`;
-    const destination = path.resolve(storageRoot(), relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    const partial = `${destination}.partial`;
-    fs.copyFileSync(weightsPath, partial);
-    fs.renameSync(partial, destination);
+    await storedFiles.copyIn('models', relative, weightsPath, { sha256 });
 
     const [registered] = await db.sequelize.query(
         `INSERT INTO ml_models (name, model_type, architecture_version, engine, file_format,
