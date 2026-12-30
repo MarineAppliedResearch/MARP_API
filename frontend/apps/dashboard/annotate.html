@@ -28,7 +28,22 @@
     /* Your sessions */
     .mine-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .mine-tools .sel { min-width: 220px; }
-    .mine-tools .search .inp { width: 190px; }
+    .mine-tools .sel.narrow { min-width: 150px; }
+    .tbl tr.pick { cursor: pointer; }
+    .tbl td.who { color: var(--muted); min-width: 140px; max-width: 260px; }
+    .tbl td.wrap { white-space: normal; line-height: 1.9; }
+    .tbl td.tick { width: 34px; }
+    /* A line chosen: what is on it, and opening the ticked sessions. */
+    .line-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--hairline); }
+    .line-bar .grow { flex: 1; color: var(--muted); font-size: 12px; }
+    /* New session: the sessions already on the line chosen. */
+    .field .sel { width: 100%; }
+    .field .sel + .inp { margin-top: 6px; }
+    .existing { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 10px; }
+    .existing h3 { margin: 0 0 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+    .existing .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding: 5px 0; font-size: 12.5px; }
+    .existing .row b { color: var(--white); font-weight: 600; }
+    .existing .row span { color: var(--muted); }
     .tbl td .tag + .tag { margin-left: 4px; }
     .tbl td.site { color: var(--muted); }
     .tbl td.go { text-align: right; white-space: nowrap; }
@@ -119,7 +134,8 @@
       .survey { grid-template-columns: minmax(0, 1fr); }
       .browse { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; }
       .vcard .video-thumb { min-height: 84px; }
-      .mine-tools, .mine-tools .sel, .mine-tools .search, .mine-tools .search .inp { width: 100%; }
+      .mine-tools, .mine-tools .sel { width: 100%; }
+      .tbl td.who { display: none; }
       .tbl .site, .tbl .last { display: none; }
     }
   </style>
@@ -157,24 +173,27 @@
       </header>
       <main class="content">
         <div class="tabstrip modes" role="tablist" aria-label="Start work">
-          <button type="button" role="tab" id="tabMine" class="on" aria-selected="true"><i class="bi bi-collection-play"></i> Your sessions <span class="count" id="mineCount"></span></button>
+          <button type="button" role="tab" id="tabMine" class="on" aria-selected="true"><i class="bi bi-collection-play"></i> Sessions <span class="count" id="mineCount"></span></button>
           <button type="button" role="tab" id="tabNew" aria-selected="false"><i class="bi bi-plus-circle"></i> New session</button>
         </div>
         <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
 
-        <!-- Your sessions: the old Load Session, already narrowed to the person signed in. -->
+        <!-- Sessions: the old Load Session -- every session in the project, whoever made it,
+             narrowed by dive and then by line. -->
         <section class="panel" id="minePanel">
           <header class="panel-hd">
-            <h2>Your sessions <span class="count" id="mineLines"></span></h2>
+            <h2>Sessions <span class="count" id="mineLines"></span></h2>
             <div class="panel-tools mine-tools">
               <select class="sel" id="mineProject" aria-label="Project"><option value="">Choose a project</option></select>
-              <span class="search"><i class="bi bi-search ico"></i><input class="inp" id="mineFilter" type="search" placeholder="Dive or line" aria-label="Find a dive or line"></span>
+              <select class="sel narrow" id="mineDive" aria-label="Dive"><option value="">All dives</option></select>
+              <select class="sel narrow" id="mineLine" aria-label="Line"><option value="">All lines</option></select>
             </div>
           </header>
           <div class="panel-bd flush">
+            <div class="line-bar" id="lineBar" hidden></div>
             <div class="tblwrap">
               <table class="tbl">
-                <thead><tr><th>Dive</th><th>Line</th><th class="site">Site</th><th>Sessions</th><th class="last">Last worked</th><th></th></tr></thead>
+                <thead id="mineHead"></thead>
                 <tbody id="mineRows"></tbody>
               </table>
             </div>
@@ -190,12 +209,17 @@
                 <div class="fieldrow">
                   <div class="field"><label for="project">Project <span class="tag new" id="projectNew" hidden>New project</span></label>
                     <input class="inp" id="project" list="projectList" autocomplete="off" placeholder="Choose or type a project"><datalist id="projectList"></datalist></div>
-                  <div class="field"><label for="dive">Dive</label>
-                    <input class="inp" id="dive" list="diveList" autocomplete="off" placeholder="Dive"><datalist id="diveList"></datalist></div>
-                  <div class="field"><label for="line">Line</label>
-                    <input class="inp" id="line" list="lineList" autocomplete="off" placeholder="Line"><datalist id="lineList"></datalist></div>
+                  <!-- A list of what MARP knows, ending in "New dive" / "New line", which opens a
+                       box to type one. The box holds the value either way. -->
+                  <div class="field"><label for="diveSel">Dive</label>
+                    <select class="sel" id="diveSel"><option value="">Choose a project first</option></select>
+                    <input class="inp" id="dive" autocomplete="off" placeholder="New dive number" aria-label="New dive" hidden></div>
+                  <div class="field"><label for="lineSel">Line</label>
+                    <select class="sel" id="lineSel"><option value="">Choose a dive first</option></select>
+                    <input class="inp" id="line" autocomplete="off" placeholder="New line number" aria-label="New line" hidden></div>
                 </div>
                 <div class="line-facts" id="lineFacts"></div>
+                <div class="existing" id="lineSessions" hidden></div>
               </div>
             </section>
 

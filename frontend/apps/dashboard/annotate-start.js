@@ -136,7 +136,8 @@
 
     /*
      * The dives to choose from: the project's dives in the position data (with their date and
-     * site), and any dive a session already names. Typing one that is in neither still works.
+     * site), and any dive a session already names, each saying how many sessions it has by
+     * anybody. A new dive is added from the list's own "New dive" choice.
      */
     function diveChoices(positionDives, sessions) {
         const out = new Map();
@@ -144,13 +145,15 @@
             const value = String(d.diveNumber ?? '').trim();
             if (!value) continue;
             const site = [...new Set((d.transects || []).map((t) => t.siteName).filter(Boolean))][0] || d.siteName || '';
-            out.set(value, { value, label: [value, String(d.startUtc || '').slice(0, 10), site].filter(Boolean).join(' · '), dive: d });
+            out.set(value, { value, label: [value, String(d.startUtc || '').slice(0, 10), site].filter(Boolean).join(' · '), dive: d, sessions: 0 });
         }
         for (const s of sessions || []) {
             const value = String(s.dive ?? '').trim();
-            if (value && !out.has(value)) out.set(value, { value, label: value, dive: null });
+            if (!value) continue;
+            if (!out.has(value)) out.set(value, { value, label: value, dive: null, sessions: 0 });
+            out.get(value).sessions += 1;
         }
-        return [...out.values()].sort((a, b) => numeric(a.value, b.value));
+        return [...out.values()].map(withCount).sort((a, b) => numeric(a.value, b.value));
     }
 
     /* The lines of a dive: its lines in the position data, and any a session names on it. */
@@ -160,15 +163,60 @@
             const value = String(t.label ?? '').trim();
             if (!value) continue;
             const at = String(t.startUtc || '').slice(11, 19);
-            out.set(value, { value, label: [value, t.siteName, at && `${at} UTC`].filter(Boolean).join(' · '), transect: t });
+            out.set(value, { value, label: [value, t.siteName, at && `${at} UTC`].filter(Boolean).join(' · '), transect: t, sessions: 0 });
         }
         for (const s of sessions || []) {
-            if (String(s.dive ?? '').trim().toLowerCase() !== String(dive ?? '').trim().toLowerCase()) continue;
+            if (!same(s.dive, dive)) continue;
             const value = String(s.line ?? '').trim();
-            if (value && !out.has(value)) out.set(value, { value, label: value, transect: null });
+            if (!value) continue;
+            if (!out.has(value)) out.set(value, { value, label: value, transect: null, sessions: 0 });
+            out.get(value).sessions += 1;
         }
-        return [...out.values()].sort((a, b) => numeric(a.value, b.value));
+        return [...out.values()].map(withCount).sort((a, b) => numeric(a.value, b.value));
     }
+
+    const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+    const withCount = (c) => (c.sessions ? { ...c, label: `${c.label} · ${plural(c.sessions, 'session')}` } : c);
+
+    /* Who a session belongs to, as a person reads it. */
+    function personOf(session) {
+        const u = session && session.user;
+        if (u && (u.name || u.username)) return String(u.name || u.username).trim();
+        return session && session.user_id != null ? `User ${session.user_id}` : 'No processor';
+    }
+
+    /*
+     * Every session in a project, whoever made it, one row per line: the line, its sessions, the
+     * people on it and when it was last added to. Narrowed to a dive, and to a line of it, when
+     * those are chosen. In dive then line order, which is how a survey is worked through.
+     */
+    function projectLines(sessions, { dive = '', line = '' } = {}) {
+        const lines = new Map();
+        for (const s of sessions || []) {
+            if (dive && !same(s.dive, dive)) continue;
+            if (line && !same(s.line, line)) continue;
+            const d = String(s.dive ?? '').trim();
+            const l = String(s.line ?? '').trim();
+            const key = `${d}\u0000${l}`;
+            if (!lines.has(key)) lines.set(key, { dive: d, line: l, sessions: [], people: [], last: '' });
+            const row = lines.get(key);
+            row.sessions.push(s);
+            if (!row.people.includes(personOf(s))) row.people.push(personOf(s));
+            const when = String(s.updatedAt || s.createdAt || '');
+            if (when > row.last) row.last = when;
+        }
+        for (const row of lines.values()) row.sessions.sort((a, b) => a.session_id - b.session_id);
+        return [...lines.values()].sort((a, b) => numeric(a.dive, b.dive) || numeric(a.line, b.line));
+    }
+
+    /* The dives of a project that have sessions, and the lines of a dive that do, with counts. */
+    function countedChoices(values) {
+        const out = new Map();
+        for (const v of values) { const value = String(v ?? '').trim(); if (value) out.set(value, (out.get(value) || 0) + 1); }
+        return [...out].map(([value, n]) => ({ value, label: `${value} · ${plural(n, 'session')}` })).sort((a, b) => numeric(a.value, b.value));
+    }
+    const sessionDives = (sessions) => countedChoices((sessions || []).map((s) => s.dive));
+    const sessionLines = (sessions, dive) => countedChoices((sessions || []).filter((s) => same(s.dive, dive)).map((s) => s.line));
 
     /* A moment as the position data counts it: seconds since 2000-01-01 UTC. */
     function secondOf(utc) {
@@ -227,7 +275,7 @@
 
     const api = {
         SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
-        projectByName, diveChoices, lineChoices, secondOf, myLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+        projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
     };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateStart = api;

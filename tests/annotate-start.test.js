@@ -3,7 +3,7 @@
  */
 const {
     SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
-    projectByName, diveChoices, lineChoices, secondOf, myLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+    projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
 } = require('../frontend/apps/dashboard/annotate-start');
 
 describe('Start work (#418)', () => {
@@ -96,15 +96,16 @@ describe('Start work (#418)', () => {
         { label: '1300', siteName: 'Point Arena Reference', startUtc: '2021-06-24T23:14:12.000Z' },
         { label: '980', siteName: 'Point Arena Reference', startUtc: '2021-06-24T23:50:00.000Z' }] }];
 
-    it('offers the dives in the position data with date and site, and dives sessions name', () => {
-        const choices = diveChoices(dives, [{ dive: '9', line: '1' }, { dive: '130', line: '1300' }]);
-        expect(choices.map((c) => [c.value, c.label])).toEqual([['9', '9'], ['130', '130 · 2021-06-24 · Point Arena Reference']]);
+    it('offers the dives in the position data with date and site, and dives sessions name, with their session counts', () => {
+        const choices = diveChoices(dives, [{ dive: '9', line: '1' }, { dive: '130', line: '1300' }, { dive: '130', line: '980' }]);
+        expect(choices.map((c) => [c.value, c.label])).toEqual([['9', '9 · 1 session'], ['130', '130 · 2021-06-24 · Point Arena Reference · 2 sessions']]);
+        expect(diveChoices(dives, []).map((c) => c.label)).toEqual(['130 · 2021-06-24 · Point Arena Reference']);
     });
 
     it('offers a dive\'s lines from the position data with site and start, and lines sessions name', () => {
         const choices = lineChoices(dives[0], [{ dive: '130', line: '5' }, { dive: '131', line: '7' }], '130');
         expect(choices.map((c) => [c.value, c.label])).toEqual([
-            ['5', '5'], ['980', '980 · Point Arena Reference · 23:50:00 UTC'], ['1300', '1300 · Point Arena Reference · 23:14:12 UTC']]);
+            ['5', '5 · 1 session'], ['980', '980 · Point Arena Reference · 23:50:00 UTC'], ['1300', '1300 · Point Arena Reference · 23:14:12 UTC']]);
         expect(lineChoices(null, [], '1')).toEqual([]);
     });
 
@@ -121,6 +122,42 @@ describe('Start work (#418)', () => {
             { session_id: 5, user_id: 8, dive: '200', line: '2', type: 'Fish', createdAt: '2026-12-30' },
         ], 7);
         expect(rows.map((r) => [r.dive, r.line, r.sessions.map((s) => s.session_id)])).toEqual([['130', '1300', [2, 3]], ['131', '1', [4]]]);
+    });
+
+    // Isaac, 2026-12-30: Start work lists every session in a project, not only the person's own.
+    const everybody = [
+        { session_id: 5, user_id: 8, user: { name: 'Maddy Frost' }, dive: '130', line: '1300', type: 'Habitat', createdAt: '2026-10-01' },
+        { session_id: 2, user_id: 7, user: { name: 'Isaac' }, dive: '130', line: '1300', type: 'Fish', updatedAt: '2026-12-02' },
+        { session_id: 4, user_id: 7, user: { name: 'Isaac' }, dive: '131', line: '1', type: 'Fish', createdAt: '2026-11-01' },
+        { session_id: 6, user_id: null, dive: '9', line: '20', type: 'Fish', createdAt: '2026-01-01' },
+        { session_id: 7, user_id: 9, dive: '130', line: '980', type: 'Invert', createdAt: '2026-01-01' },
+    ];
+
+    it('lists every line of a project with everybody\'s sessions on it, in dive then line order', () => {
+        const rows = projectLines(everybody);
+        expect(rows.map((r) => [r.dive, r.line, r.sessions.map((s) => s.session_id), r.people, r.last])).toEqual([
+            ['9', '20', [6], ['No processor'], '2026-01-01'],
+            ['130', '980', [7], ['User 9'], '2026-01-01'],
+            ['130', '1300', [2, 5], ['Maddy Frost', 'Isaac'], '2026-12-02'],
+            ['131', '1', [4], ['Isaac'], '2026-11-01'],
+        ]);
+    });
+
+    it('narrows the lines to a dive, and to one line of it', () => {
+        expect(projectLines(everybody, { dive: '130' }).map((r) => r.line)).toEqual(['980', '1300']);
+        expect(projectLines(everybody, { dive: '130', line: '1300' }).map((r) => r.sessions.length)).toEqual([2]);
+        expect(projectLines(everybody, { dive: '130', line: '7' })).toEqual([]);
+    });
+
+    it('offers the dives that have sessions, and a dive\'s lines that do, with how many', () => {
+        expect(sessionDives(everybody).map((c) => [c.value, c.label])).toEqual([['9', '9 · 1 session'], ['130', '130 · 3 sessions'], ['131', '131 · 1 session']]);
+        expect(sessionLines(everybody, '130').map((c) => [c.value, c.label])).toEqual([['980', '980 · 1 session'], ['1300', '1300 · 2 sessions']]);
+        expect(sessionLines(everybody, '200')).toEqual([]);
+    });
+
+    it('names a session\'s processor, or says there is none', () => {
+        expect(everybody.map(personOf)).toEqual(['Maddy Frost', 'Isaac', 'Isaac', 'No processor', 'User 9']);
+        expect(personOf({ user_id: 3, user: { username: 'mfrost' } })).toBe('mfrost');
     });
 
     it('finds the project\'s video library and its dive folder, and knows a recording from a folder or subtitle', () => {

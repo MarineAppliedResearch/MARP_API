@@ -1,7 +1,8 @@
 /**
  * Start work (#418): the old program's Load Session and New Session, for the person signed in.
  *
- * Your sessions lists their lines in a project, each opened with one press. New session takes a
+ * Sessions lists every session in a project, whoever made it, by line -- narrowed by dive and
+ * then by line, where each is ticked to open. New session takes a
  * project (a new one is made when the name is new), a dive and a line from lists of what MARP
  * already knows, the session types, and the recording -- found from the position data where it
  * can be, otherwise picked in a video browser opened at the dive's folder.
@@ -24,6 +25,7 @@
         // Where the video browser is: a trail of { id, name }, and what is in the last.
         trail: [], items: [], browsing: 0,
         opened: null,
+        mineDive: '', mineLine: '', ticked: new Set(),   // Sessions: the dive and line chosen, the sessions ticked
         managing: null,           // the line whose sessions are open for upkeep, as "dive\u0000line"
         confirmDelete: null,      // the session a delete has been asked for once
     };
@@ -106,7 +108,7 @@
         draw();
     }
 
-    /* ---------------------------------------------------------------- your sessions */
+    /* ---------------------------------------------------------------- sessions */
 
     function siteOf(row) {
         const d = state.dives.find((x) => String(x.diveNumber).trim() === row.dive);
@@ -114,40 +116,129 @@
         return (t && t.siteName) || '';
     }
 
+    /* A list's options, keeping the chosen value even when nothing has it any more. */
+    function fillSelect(select, first, choices, value) {
+        const opts = [el('option', null, first), ...choices.map((c) => { const o = el('option', null, c.label); o.value = c.value; return o; })];
+        opts[0].value = '';
+        if (value && !choices.some((c) => c.value === value)) { const o = el('option', null, value); o.value = value; opts.push(o); }
+        select.replaceChildren(...opts);
+        select.value = value || '';
+    }
+
+    const button = (cls, ico, text, onClick) => {
+        const b = el('button', `btn sm${cls ? ` ${cls}` : ''}`, [icon(ico), ` ${text}`]);
+        b.type = 'button';
+        b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+        return b;
+    };
+
+    /* A line chosen in Sessions, or from a row: its sessions, with the signed-in person's ticked. */
+    function chooseLine(dive, line) {
+        state.mineDive = dive;
+        state.mineLine = line;
+        state.managing = null;
+        state.confirmDelete = null;
+        const mine = A.sessionsOnLine(state.sessions, dive, line).filter((s) => s.user_id === state.me.user_id);
+        state.ticked = new Set(mine.map((s) => s.session_id));
+        drawMine();
+    }
+
+    /* New session, on this line: for adding a session type to a line somebody already started. */
+    function addToLine(dive, line) {
+        setDive(dive);
+        setLine(line);
+        state.video = null;
+        setMode('new');
+        findLineVideo();
+    }
+
+    /*
+     * Every session in the project, whoever made it (Isaac, 2026-12-30). A project alone lists
+     * every line with sessions; a dive narrows to its lines; a line lists its sessions one by one,
+     * to tick and open. The person's own are ticked to start with, and only theirs are managed.
+     */
     function drawMine() {
-        const filter = $('mineFilter').value.trim().toLowerCase();
-        const rows = state.me && state.project ? A.myLines(state.sessions, state.me.user_id) : [];
-        const shown = rows.filter((r) => !filter || r.dive.toLowerCase().includes(filter) || r.line.toLowerCase().includes(filter));
-        $('mineLines').textContent = rows.length ? `(${rows.length} ${rows.length === 1 ? 'line' : 'lines'})` : '';
-        $('mineCount').textContent = rows.length ? `(${rows.length})` : '';
-        const out = shown.flatMap((r) => {
-            const key = `${r.dive}\u0000${r.line}`;
-            const open = el('button', 'btn sm primary', [icon('play-fill'), ' Open']);
-            open.type = 'button';
-            open.addEventListener('click', () => openLine(r));
-            const manage = el('button', 'btn sm', [icon('gear'), ' Manage']);
-            manage.type = 'button';
-            manage.setAttribute('aria-expanded', String(state.managing === key));
-            manage.addEventListener('click', () => { state.managing = state.managing === key ? null : key; state.confirmDelete = null; drawMine(); });
-            const head = el('tr', state.managing === key ? 'sel' : null, [
+        const all = state.me && state.project ? state.sessions : [];
+        fillSelect($('mineDive'), 'All dives', A.sessionDives(all), state.mineDive);
+        fillSelect($('mineLine'), state.mineDive ? 'All lines' : 'Choose a dive', state.mineDive ? A.sessionLines(all, state.mineDive) : [], state.mineLine);
+        $('mineDive').disabled = !state.project;
+        $('mineLine').disabled = !state.mineDive;
+        $('mineCount').textContent = all.length ? `(${fmt(all.length)})` : '';
+        const rows = A.projectLines(all, { dive: state.mineDive, line: state.mineLine });
+        const n = rows.reduce((sum, r) => sum + r.sessions.length, 0);
+        $('mineLines').textContent = all.length ? `(${fmt(n)} ${n === 1 ? 'session' : 'sessions'}${state.mineLine ? '' : ` on ${fmt(rows.length)} ${rows.length === 1 ? 'line' : 'lines'}`})` : '';
+        if (state.mineLine && rows.length) drawLine(rows[0]);
+        else drawLines(rows, all);
+    }
+
+    /* The lines: one row each, every processor's sessions on it. A row opens the line. */
+    function drawLines(rows, all) {
+        $('lineBar').hidden = true;
+        $('mineHead').replaceChildren(el('tr', null, [el('th', null, 'Dive'), el('th', null, 'Line'), el('th', 'site', 'Site'),
+            el('th', null, 'Sessions'), el('th', 'who', 'Processors'), el('th', 'last', 'Last worked'), el('th')]));
+        const out = rows.map((r) => {
+            const mine = r.sessions.filter((s) => s.user_id === state.me.user_id);
+            const go = mine.length
+                ? button('primary', 'play-fill', 'Open yours', () => openLine({ ...r, sessions: mine }))
+                : button('', 'chevron-right', 'View', () => chooseLine(r.dive, r.line));
+            const tr = el('tr', 'pick', [
                 el('td', null, r.dive), el('td', null, r.line), el('td', 'site', siteOf(r)),
-                el('td', null, r.sessions.map((s) => el('span', 'tag', `${A.typeName(s.type)} · ${fmt(s.observationCount)}`))),
-                el('td', 'last', r.last.slice(0, 10)), el('td', 'go', [manage, document.createTextNode(' '), open]),
+                el('td', 'wrap', r.sessions.map((s) => el('span', 'tag', `${A.typeName(s.type)} · ${fmt(s.observationCount)}`))),
+                el('td', 'who wrap', r.people.length > 3 ? `${r.people.slice(0, 2).join(', ')} and ${r.people.length - 2} more` : r.people.join(', ')), el('td', 'last', r.last.slice(0, 10)), el('td', 'go', [go]),
             ]);
-            return state.managing === key ? [head, upkeepRow(r)] : [head];
+            tr.title = 'See this line\'s sessions';
+            tr.addEventListener('click', () => chooseLine(r.dive, r.line));
+            return tr;
         });
         if (!out.length) {
-            const td = el('td', 'empty', !state.project ? 'Choose a project' : rows.length ? 'Nothing matches' : 'No sessions of yours in this project yet');
-            td.colSpan = 6;
-            if (state.project && !rows.length) {
-                const go = el('button', 'btn sm', [icon('plus-circle'), ' New session']);
-                go.type = 'button';
+            const td = el('td', 'empty', !state.project ? 'Choose a project' : all.length ? 'No sessions here' : 'No sessions in this project yet');
+            td.colSpan = 7;
+            if (state.project && !all.length) {
+                const go = button('', 'plus-circle', 'New session', () => setMode('new'));
                 go.style.marginLeft = '10px';
-                go.addEventListener('click', () => setMode('new'));
                 td.append(go);
             }
             out.push(el('tr', null, [td]));
         }
+        $('mineRows').replaceChildren(...out);
+    }
+
+    /* One line: each session on it, ticked to open; the person's own can be managed. */
+    function drawLine(r) {
+        const key = `${r.dive}\u0000${r.line}`;
+        const mine = r.sessions.filter((s) => s.user_id === state.me.user_id);
+        const ticked = r.sessions.filter((s) => state.ticked.has(s.session_id));
+        const open = button('primary', 'play-fill', ticked.length ? `Open ${ticked.length} ${ticked.length === 1 ? 'session' : 'sessions'}` : 'Open', () => openLine({ ...r, sessions: ticked }));
+        open.disabled = !ticked.length;
+        open.id = 'openTicked';
+        const bar = [el('span', 'grow', [`Dive ${r.dive} · Line ${r.line}`, siteOf(r) && ` · ${siteOf(r)}`].filter(Boolean).join('')),
+            button('', 'plus-circle', 'Add session types', () => addToLine(r.dive, r.line))];
+        if (mine.length) {
+            const manage = button(state.managing === key ? 'on' : '', 'gear', 'Manage yours', () => { state.managing = state.managing === key ? null : key; state.confirmDelete = null; drawMine(); });
+            manage.setAttribute('aria-expanded', String(state.managing === key));
+            bar.push(manage);
+        }
+        bar.push(open);
+        $('lineBar').replaceChildren(...bar);
+        $('lineBar').hidden = false;
+        $('mineHead').replaceChildren(el('tr', null, [el('th', 'tick'), el('th', null, 'Type'), el('th', null, 'Processor'),
+            el('th', null, 'Records'), el('th', 'last', 'Last worked'), el('th', null, 'Session')]));
+        const out = r.sessions.map((s) => {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'checkbox';
+            box.checked = state.ticked.has(s.session_id);
+            box.setAttribute('aria-label', `Open session ${s.session_id}`);
+            const flip = () => { if (state.ticked.has(s.session_id)) state.ticked.delete(s.session_id); else state.ticked.add(s.session_id); drawMine(); };
+            box.addEventListener('click', (e) => { e.stopPropagation(); flip(); });
+            const tr = el('tr', `pick${box.checked ? ' sel' : ''}`, [el('td', 'tick', [box]), el('td', null, A.typeName(s.type)),
+                el('td', null, [A.personOf(s), s.user_id === state.me.user_id ? el('span', 'tag', 'You') : null].filter(Boolean)),
+                el('td', null, fmt(s.observationCount)), el('td', 'last', String(s.updatedAt || s.createdAt || '').slice(0, 10)), el('td', 'muted', String(s.session_id))]);
+            tr.dataset.session = String(s.session_id);
+            tr.addEventListener('click', flip);
+            return tr;
+        });
+        if (state.managing === key && mine.length) out.push(upkeepRow({ ...r, sessions: mine }));
         $('mineRows').replaceChildren(...out);
     }
 
@@ -169,6 +260,7 @@
             try {
                 for (const s of r.sessions) await api('/session', { session: { session_id: s.session_id, dive: d, line: l, lineId: A.lineIdOf(d, l) } }, 'PUT');
                 state.managing = `${d}\u0000${l}`;
+                if (state.mineLine) { state.mineDive = d; state.mineLine = l; }
                 warn('pageError', '');
                 await useProject(state.project, { fromMine: true });
             } catch (error) { warn('pageError', `The dive and line were not changed: ${error.message}`); }
@@ -206,11 +298,11 @@
     /* Open a line of the person's: its sessions, on the video they used most, at the line's start
        when the position data knows it. With no video recorded yet, New session takes it from there. */
     async function openLine(row) {
-        $('dive').value = row.dive;
-        $('line').value = row.line;
+        setDive(row.dive);
+        setLine(row.line);
         state.types = new Set(row.sessions.map((s) => s.type));
         const name = A.videosOf(row.sessions)[0];
-        if (!name) { state.video = null; setMode('new'); fillLines(); return; }
+        if (!name) { state.video = null; setMode('new'); findLineVideo(); return; }
         let moment = 0;
         const t = transect();
         if (t) {
@@ -234,12 +326,48 @@
         $('mineProject').firstChild.value = '';
     }
 
+    /*
+     * Dive and line are lists (Isaac, 2026-12-30): what the position data and the project's
+     * sessions already name, then "New dive" / "New line", which opens a box to type one. The
+     * box underneath holds the value either way, so everything else reads it as before.
+     */
+    const NEW = '\u0000new';
+    function fillChooser(select, box, first, choices, addLabel) {
+        const value = box.value.trim();
+        const known = choices.some((c) => c.value === value);
+        const typing = !box.hidden || (value && !known);
+        const opts = [el('option', null, first), ...choices.map((c) => { const o = el('option', null, c.label); o.value = c.value; return o; }), el('option', null, addLabel)];
+        opts[0].value = '';
+        opts[opts.length - 1].value = NEW;
+        select.replaceChildren(...opts);
+        select.value = typing && !known ? NEW : value;
+        box.hidden = !(typing && !known);
+    }
     function fillDives() {
-        $('diveList').replaceChildren(...A.diveChoices(state.dives, state.sessions).map((c) => { const o = document.createElement('option'); o.value = c.value; o.label = c.label; return o; }));
+        fillChooser($('diveSel'), $('dive'), state.project || state.typedNew ? 'Choose a dive' : 'Choose a project first', A.diveChoices(state.dives, state.sessions), '+ New dive');
+    }
+    function fillLines() {
+        fillChooser($('lineSel'), $('line'), dive() ? 'Choose a line' : 'Choose a dive first', dive() ? A.lineChoices(positionDive(), state.sessions, dive()) : [], '+ New line');
+        $('lineSel').disabled = !dive();
+    }
+    function setDive(value) { $('dive').value = value; $('dive').hidden = true; fillDives(); }
+    function setLine(value) { $('line').value = value; $('line').hidden = true; fillLines(); }
+    // A list choice writes into the box and lets the box's own handlers do the rest.
+    function chosen(select, box) {
+        if (select.value === NEW) { box.value = ''; box.hidden = false; box.focus(); }
+        else { box.value = select.value; box.hidden = true; }
+        box.dispatchEvent(new Event('change'));
     }
 
-    function fillLines() {
-        $('lineList').replaceChildren(...A.lineChoices(positionDive(), state.sessions, dive()).map((c) => { const o = document.createElement('option'); o.value = c.value; o.label = c.label; return o; }));
+    /* Sessions already on the line chosen, whoever made them: the line may be partly done. */
+    function drawLineSessions() {
+        const on = state.project && dive() && line() ? A.sessionsOnLine(state.sessions, dive(), line()) : [];
+        $('lineSessions').hidden = !on.length;
+        $('lineSessions').replaceChildren(el('h3', null, `Already on this line (${on.length})`), ...on.map((s) => el('div', 'row', [
+            el('b', null, A.typeName(s.type)),
+            el('span', null, s.user_id === state.me.user_id ? `${A.personOf(s)} (you)` : A.personOf(s)),
+            el('span', null, `${fmt(s.observationCount)} records`),
+        ])));
     }
 
     function drawFacts() {
@@ -256,11 +384,13 @@
         }
         $('lineFacts').replaceChildren(...facts);
         $('projectNew').hidden = !(state.typedNew && projectName());
+        drawLineSessions();
     }
 
     /* A project typed or picked: both tabs follow it, and its sessions, dives and video folder load. */
     async function useProject(project, { fromMine = false } = {}) {
         if (project === state.project && !fromMine) return;
+        if (project !== state.project) { state.mineDive = ''; state.mineLine = ''; state.managing = null; }
         state.project = project;
         state.sessions = [];
         state.dives = [];
@@ -580,10 +710,13 @@
     $('tabMine').addEventListener('click', () => setMode('mine'));
     $('tabNew').addEventListener('click', () => setMode('new'));
     $('mineProject').addEventListener('change', () => useProject(state.projects.find((p) => p.project_id === Number($('mineProject').value)) || null));
-    $('mineFilter').addEventListener('input', drawMine);
+    $('mineDive').addEventListener('change', () => { state.mineDive = $('mineDive').value; state.mineLine = ''; state.managing = null; drawMine(); });
+    $('mineLine').addEventListener('change', () => { if ($('mineLine').value) chooseLine(state.mineDive, $('mineLine').value); else { state.mineLine = ''; drawMine(); } });
+    $('diveSel').addEventListener('change', () => chosen($('diveSel'), $('dive')));
+    $('lineSel').addEventListener('change', () => chosen($('lineSel'), $('line')));
     $('project').addEventListener('change', projectTyped);
     $('project').addEventListener('input', projectTyped);
-    $('dive').addEventListener('change', () => { state.video = null; $('line').value = ''; fillLines(); browseToLine(); draw(); });
+    $('dive').addEventListener('change', () => { state.video = null; $('line').value = ''; $('line').hidden = true; fillLines(); browseToLine(); draw(); });
     $('dive').addEventListener('input', () => { fillLines(); draw(); });
     // A browser fires change again when the box loses focus, so typing a line and clicking
     // Start used to drop the video just found and Start did nothing. Only a new line resets it.
@@ -622,7 +755,7 @@
         }
         const saved = state.projects.find((p) => p.project_id === state.savedProject) || null;
         await useProject(saved);
-        // Somebody with no sessions yet starts on New session.
-        if (saved && !A.myLines(state.sessions, state.me.user_id).length) setMode('new');
+        // A project nobody has started yet opens on New session.
+        if (saved && !state.sessions.length) setMode('new');
     }());
 }());
