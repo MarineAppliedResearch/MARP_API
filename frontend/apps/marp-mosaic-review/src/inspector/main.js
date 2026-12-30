@@ -364,14 +364,14 @@ async function goToSecond(diveId, second, filters) {
   const v = here || found.videos[0];
   // The sessions Start work handed over stay with it, so the species picker and the data screen
   // keep working when the Dive map moves the video (#418).
-  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
+  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds, showIds: showing?.showIds ?? lastRequest?.showIds });
 }
 diveChannel?.addEventListener('message', (event) => {
   const m = event.data;
   if (!m || !diveSync || m.from === diveMe) return;
   // Sent to this window by name: another dive is a new video, a record is opened as one.
   if (m.type === 'video') {
-    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
+    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds, showIds: showing?.showIds ?? lastRequest?.showIds });
     else goToSecond(m.diveId, m.second, m.filters);
   }
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
@@ -441,7 +441,7 @@ workChannel?.addEventListener('message', async (event) => {
   // of the same sessions, paused there as the old GoTo did.
   if (m.type === 'seek' && Number.isFinite(m.t) && showing.sessionIds) {
     if (m.videoSource && m.videoSource !== showing.video.video_source) {
-      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, filters: showing.filters, sync: diveSync ? { diveId: diveSync.diveId } : undefined });
+      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, showIds: showing.showIds, filters: showing.filters, sync: diveSync ? { diveId: diveSync.diveId } : undefined });
     } else if (player.engine) {
       player.engine.pause();
       player.engine.currentTime = Math.max(0, m.t);
@@ -638,13 +638,15 @@ async function show(request) {
     openedSession: answer.opened.session_id,
     // Handed over by the start screen (#418): read again with them, and a new box joins them.
     sessionIds: Array.isArray(request.sessionIds) ? request.sessionIds : undefined,
+    // Other sessions on the line the start screen ticked to be shown alongside them.
+    showIds: Array.isArray(request.showIds) ? request.showIds : [],
     server
   };
   // A new video: every session ticked again, and the last one's details gone.
   hiddenSessions.clear();
   // Opened by Start work (#418): only the sessions being recorded are ticked, so a new copy of a
   // line is not steered by somebody else's records. Their tick boxes bring them back.
-  if (showing.sessionIds) for (const x of showing.sessions) if (!showing.sessionIds.includes(x.session_id)) hiddenSessions.add(x.session_id);
+  if (showing.sessionIds) for (const x of showing.sessions) if (!showing.sessionIds.includes(x.session_id) && !showing.showIds.includes(x.session_id)) hiddenSessions.add(x.session_id);
   syncKinds();
   habitatsShown = null;
   syncLanes();

@@ -715,7 +715,9 @@
        their records, so a new copy of a line is not steered by somebody else's, and each record
        lands on the map as it is made -- the video says on the work channel what it made. */
     const WORK_SESSIONS = new Set((new URLSearchParams(location.search).get('sessions') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0));
-    const workOnly = (rows) => (WORK_SESSIONS.size ? rows.filter((o) => WORK_SESSIONS.has(o.sessionId)) : rows);
+    // `&show=`: other sessions on the line ticked on the Session Viewer to be shown alongside.
+    const SHOWN = new Set((new URLSearchParams(location.search).get('show') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0));
+    const workOnly = (rows) => (WORK_SESSIONS.size ? rows.filter((o) => WORK_SESSIONS.has(o.sessionId) || SHOWN.has(o.sessionId)) : rows);
     const WORK = WORK_SESSIONS.size && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-work') : null;
     /* A ring that opens out and fades where a record has just landed: a 4-pixel spot alone is easy to miss. */
     function pulseAt(o) {

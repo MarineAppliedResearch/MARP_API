@@ -110,7 +110,7 @@ const videoState = (video) => video.evaluate(() => window.MARP_VIDEO && { t: win
  */
 async function startWork(context, types) {
     const start = await context.newPage();
-    await start.goto('/apps/dashboard/annotate.html');
+    await start.goto('/apps/dashboard/session_viewer.html');
     await start.locator('#tabNew').click();
     await start.locator('#project').fill(TAG);
     await start.locator('#project').press('Tab');
@@ -143,7 +143,7 @@ test('a line annotated from Start work through the four windows', async ({ conte
     // --- Start work: the project, dive and line typed in; MARP finds the line's video.
     const start = await context.newPage();
     start.on('response', (r) => { if (r.url().includes('/api/') && r.status() === 403) fail.push(`403 ${new URL(r.url()).pathname}`); });
-    await start.goto('/apps/dashboard/annotate.html');
+    await start.goto('/apps/dashboard/session_viewer.html');
     await start.locator('#tabNew').click();
     await start.locator('#project').fill(TAG);
     await start.locator('#project').press('Tab');

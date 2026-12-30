@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MARP Start work</title>
-  <!-- #418: the start of annotating a line, replacing the old program's New and Load Session. -->
+  <title>MARP Session Viewer</title>
+  <!-- #418: every session, and the start of annotating a line, replacing the old program's New and Load Session. -->
   <link rel="icon" href="/assets/images/marp-mark-favicon.png">
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/account-menu.css">
@@ -16,34 +16,56 @@
   <style>
     /* Layout, and the few cards the shared vocabulary lacks (a session-type toggle, a video
        card, a review row). Every colour, border, radius and shadow is a screens.css token. */
-    .rail-nav a.off { color: var(--faint); cursor: default; }
-    .rail-nav a.off:hover { background: none; color: var(--faint); }
-    .modes { margin-bottom: var(--gap); }
-    .modes button .count { color: var(--faint); font-weight: 500; }
-    .work { align-items: start; }
-    .grid.work > .grid { grid-template-columns: minmax(0, 1fr); }
-    .review { position: sticky; top: 0; }
-    .muted { color: var(--muted); }
 
-    /* Your sessions */
+    /* No side menu (Isaac, 2026-12-30): the account menu reaches the dashboard. */
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .topbar .brand { height: 26px; width: auto; }
+
+    /* The page fits the screen (Isaac, 2026-12-30): nothing to scroll to finish picking.
+       Lists that can be long scroll inside their own panel instead. */
+    .content { display: flex; flex-direction: column; }
+    .content > * { flex: none; }
+    .modes { margin: 0; }
+    .modes button .count { color: var(--faint); font-weight: 500; }
+    .muted { color: var(--muted); }
+    #minePanel { flex: 1; min-height: 0; }
+    #minePanel > .panel-bd { min-height: 0; display: flex; flex-direction: column; }
+    #minePanel .tblwrap { flex: 1; min-height: 0; overflow: auto; }
+    #minePanel thead th { position: sticky; top: 0; z-index: 1; background: var(--rail); }
+    #newPanel { flex: 1; min-height: 0; display: grid; gap: var(--gap);
+      grid-template-columns: minmax(300px, 380px) minmax(0, 1fr) minmax(280px, 340px); }
+    #newPanel[hidden] { display: none; }
+    .col { display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
+    .col > .panel { min-height: 0; }
+    .col > .panel.grow { flex: 1; }
+    .panel.grow > .panel-bd { min-height: 0; overflow: auto; }
+
+    /* Sessions */
     .mine-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .mine-tools .sel { min-width: 220px; }
-    .mine-tools .sel.narrow { min-width: 150px; }
+    .mine-tools .sel { min-width: 200px; }
+    .mine-tools .sel.narrow { min-width: 140px; }
+    .mine-tools .search .inp { width: 150px; }
     .tbl tr.pick { cursor: pointer; }
     .tbl td.who { color: var(--muted); min-width: 140px; max-width: 260px; }
     .tbl td.wrap { white-space: normal; line-height: 1.9; }
     .tbl td.tick { width: 34px; }
+    .tbl td.proj { color: var(--muted); white-space: nowrap; }
     /* A line chosen: what is on it, and opening the ticked sessions. */
     .line-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--hairline); }
     .line-bar .grow { flex: 1; color: var(--muted); font-size: 12px; }
-    /* New session: the sessions already on the line chosen. */
+    .reading { padding: 6px 16px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--hairline); }
+    /* New session: the line, one field under another in the narrow column. */
+    .fields { display: grid; gap: 12px; }
     .field .sel { width: 100%; }
     .field .sel + .inp { margin-top: 6px; }
+    /* The sessions already on the line chosen, each ticked to be shown while working. */
     .existing { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 10px; }
     .existing h3 { margin: 0 0 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
-    .existing .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding: 5px 0; font-size: 12.5px; }
+    .existing .row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 6px 0; font-size: 12.5px; cursor: pointer; }
     .existing .row b { color: var(--white); font-weight: 600; }
     .existing .row span { color: var(--muted); }
+    .existing .row small { grid-column: 2 / -1; color: var(--faint); font-size: 11px; }
+    .existing .row.locked { cursor: default; }
     .tbl td .tag + .tag { margin-left: 4px; }
     .tbl td.site { color: var(--muted); }
     .tbl td.go { text-align: right; white-space: nowrap; }
@@ -60,8 +82,9 @@
     .line-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
     .line-facts:empty { display: none; }
     .field .tag.new { color: var(--amber-300); border-color: color-mix(in srgb, var(--amber-300) 35%, transparent); }
+    .types-bd { max-height: 42vh; overflow: auto; }
     .survey { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    .type-tile { position: relative; display: grid; gap: 2px; padding: 11px 12px 11px 38px; text-align: left; cursor: pointer;
+    .type-tile { position: relative; display: grid; gap: 2px; padding: 11px 52px 11px 38px; text-align: left; cursor: pointer;
       border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); color: var(--text); font: inherit; }
     .type-tile:hover { border-color: var(--hairline-2); background: var(--card-flat); }
     .type-tile b { font-size: 13px; font-weight: 600; color: var(--white); }
@@ -79,7 +102,6 @@
     .type-ico[data-tone="habitat"] { --tone: var(--green-300); }
     .type-ico[data-tone="gulf"] { --tone: var(--amber-300); }
     .type-ico[data-tone="debris"] { --tone: var(--cyan-300); }
-    .type-tile { padding-right: 52px; }
     .type-tile .type-ico.big { position: absolute; right: 12px; top: 50%; width: 30px; height: 30px; margin-top: -15px; }
     .more-grid .check .type-ico { margin-right: 2px; }
     .tag .type-ico { width: 12px; height: 12px; vertical-align: -2px; margin-right: 2px; }
@@ -92,13 +114,14 @@
     .more-grid .check small { color: var(--faint); margin-left: auto; padding-left: 8px; }
     .more-grid .check small.none { color: var(--amber-300); }
 
-    /* The video browser */
-    .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 12px; font-size: 12px; }
+    /* The video browser: it takes what height is left, and scrolls inside. */
+    .video-bd { display: flex; flex-direction: column; }
+    .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 12px; font-size: 12px; flex: none; }
     .crumbs button { background: none; border: 0; padding: 3px 6px; border-radius: 4px; color: var(--cyan-300); font: inherit; cursor: pointer; }
     .crumbs button:hover { background: var(--card-flat); }
     .crumbs button[aria-current] { color: var(--white); font-weight: 600; cursor: default; background: none; }
     .crumbs i { color: var(--faint); font-size: 10px; }
-    .browse { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; max-height: 560px; overflow-y: auto; padding-right: 4px; }
+    .browse { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); align-content: start; gap: 10px; overflow-y: auto; padding-right: 4px; }
     .folder { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk);
       color: var(--text); font: inherit; text-align: left; cursor: pointer; }
     .folder:hover { border-color: var(--hairline-2); background: var(--card-flat); }
@@ -108,7 +131,7 @@
     .vcard { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sunk); text-align: left; color: var(--text); font: inherit; cursor: pointer; }
     .vcard:hover { border-color: var(--hairline-2); }
     .vcard[aria-pressed="true"] { border-color: var(--blue-400); background: color-mix(in srgb, var(--blue-500) 10%, transparent); box-shadow: var(--lift); }
-    .vcard .video-thumb { min-height: 120px; }
+    .vcard .video-thumb { min-height: 110px; }
     .vcard b { color: var(--white); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vcard .facts { display: flex; flex-wrap: wrap; gap: 5px; }
     .video-thumb.none::before, .video-thumb.none::after { display: none; }
@@ -133,20 +156,24 @@
     .review-status { margin-top: 10px; color: var(--muted); font-size: 11.5px; min-height: 16px; }
     .review-empty { padding: 4px 0 16px; color: var(--faint); font-size: 12px; }
 
-    @media (max-width: 1099px) { .review { position: static; } }
+    /* A small screen scrolls as an ordinary page again: three columns do not fit it. */
+    @media (max-width: 1099px) {
+      .content { display: grid; }
+      #minePanel .tblwrap { overflow-x: auto; }
+      #newPanel { grid-template-columns: minmax(0, 1fr); }
+      .panel.grow > .panel-bd, .types-bd { overflow: visible; max-height: none; }
+      .browse { max-height: 560px; }
+    }
     @media (max-width: 1140px) {
-      .rail-foot a span { display: none; }
       .topbar { flex-wrap: nowrap; }
       .topbar .tools { display: flex; gap: 8px; width: auto; margin-left: auto; flex: none; }
       .topbar .tools > * { grid-area: auto; }
-      .topbar .tools > :nth-child(1) { display: inline-flex; }
     }
     @media (max-width: 759px) {
-      .topbar .tools .lbl { display: none; }
       .survey { grid-template-columns: minmax(0, 1fr); }
       .browse { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; }
       .vcard .video-thumb { min-height: 84px; }
-      .mine-tools, .mine-tools .sel { width: 100%; }
+      .mine-tools, .mine-tools .sel, .mine-tools .search, .mine-tools .search .inp { width: 100%; }
       .tbl td.who { display: none; }
       .tbl .site, .tbl .last { display: none; }
     }
@@ -154,25 +181,14 @@
 </head>
 <body>
   <div class="app">
-    <aside class="rail">
-      <div class="rail-logo"><a href="/apps/dashboard/index.html"><img class="wordmark" src="/assets/images/marp-logo-compact.png" alt="MARP"><img class="mark" src="/assets/images/marp-mark.png" alt="MARP"></a></div>
-      <div class="rail-sec">Annotation</div>
-      <nav class="rail-nav" aria-label="Annotation">
-        <a href="/apps/dashboard/annotate.html" aria-current="page" title="Start work"><i class="bi bi-play-circle"></i><span>Start work</span></a>
-        <a href="/apps/dashboard/annotate-picker.html" target="marp-work-picker" title="The species picker for the sessions last opened"><i class="bi bi-grid-3x3-gap"></i><span>Species</span></a>
-        <a href="/apps/dashboard/annotate-data.html" target="marp-work-data" title="The data screen for the sessions last opened"><i class="bi bi-table"></i><span>Data</span></a>
-      </nav>
-      <div class="rail-foot"><a href="/apps/dashboard/dive-map.html" title="Dive map"><i class="bi bi-map"></i> <span>Dive map</span></a><div class="ver">In development</div></div>
-    </aside>
     <div class="main">
       <header class="topbar">
-        <button class="btn icon railtoggle" type="button" id="railBtn" aria-label="Annotation"><i class="bi bi-list"></i></button>
-        <div class="heading"><h1>Start work</h1><div class="sub" id="who"></div></div>
+        <img class="brand" src="/assets/images/marp-logo-compact.png" alt="MARP">
+        <div class="heading"><h1 title="Every session, by project, dive and line. Open sessions to work on them, or start new ones.">Session Viewer</h1><div class="sub" id="who" title="Who is signed in"></div></div>
         <div class="tools">
-          <a class="btn sm" href="/apps/dashboard/index.html"><i class="bi bi-arrow-left"></i><span class="lbl"> Dashboard</span></a>
           <div class="account" data-account data-account-signed-out="show">
             <button class="account__button" type="button" data-account-button data-account-nobody="yes"
-                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+                    aria-haspopup="true" aria-expanded="false" aria-label="Not signed in" title="Your account: the dashboard, and signing out">&middot;</button>
             <div class="account__menu" role="menu" data-account-menu hidden>
               <p class="account__who" data-account-who>Not signed in</p>
               <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
@@ -184,24 +200,28 @@
         </div>
       </header>
       <main class="content">
-        <div class="tabstrip modes" role="tablist" aria-label="Start work">
-          <button type="button" role="tab" id="tabMine" class="on" aria-selected="true"><i class="bi bi-collection-play"></i> Sessions <span class="count" id="mineCount"></span></button>
-          <button type="button" role="tab" id="tabNew" aria-selected="false"><i class="bi bi-plus-circle"></i> New session</button>
+        <div class="tabstrip modes" role="tablist" aria-label="Session Viewer">
+          <button type="button" role="tab" id="tabMine" class="on" aria-selected="true" title="Every session already made, whoever made it. Narrow them, then open the ones to work on."><i class="bi bi-collection-play"></i> Sessions <span class="count" id="mineCount"></span></button>
+          <button type="button" role="tab" id="tabNew" aria-selected="false" title="Start new sessions on a line: choose the line, the session types and the video"><i class="bi bi-plus-circle"></i> New session</button>
         </div>
         <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
 
-        <!-- Sessions: the old Load Session -- every session in the project, whoever made it,
-             narrowed by dive and then by line. -->
+        <!-- Sessions: the old Load Session -- every session, whoever made it, in one project or
+             all of them, narrowed by dive and line and by what is typed in the boxes. -->
         <section class="panel" id="minePanel">
           <header class="panel-hd">
-            <h2>Sessions <span class="count" id="mineLines"></span></h2>
+            <h2 title="The lines that have sessions. Choose a line to see each of its sessions.">Sessions <span class="count" id="mineLines"></span></h2>
             <div class="panel-tools mine-tools">
-              <select class="sel" id="mineProject" aria-label="Project"><option value="">Choose a project</option></select>
-              <select class="sel narrow" id="mineDive" aria-label="Dive"><option value="">All dives</option></select>
-              <select class="sel narrow" id="mineLine" aria-label="Line"><option value="">All lines</option></select>
+              <select class="sel" id="mineProject" aria-label="Project" title="Which project's sessions to list. All projects lists every one."><option value="all">All projects</option></select>
+              <select class="sel narrow" id="mineDive" aria-label="Dive" title="Narrow to one dive. Choose one project first."><option value="">All dives</option></select>
+              <select class="sel narrow" id="mineLine" aria-label="Line" title="Narrow to one line, to see and tick its sessions"><option value="">All lines</option></select>
+              <label class="search" title="Type part of a site name to show only the lines there"><i class="bi bi-geo-alt ico"></i><input class="inp" id="fSite" type="search" placeholder="Site" aria-label="Site" autocomplete="off"></label>
+              <label class="search" title="Type part of a name to show only that person's sessions"><i class="bi bi-person ico"></i><input class="inp" id="fWho" type="search" placeholder="Processor" aria-label="Processor" autocomplete="off"></label>
+              <label class="search" title="Type part of a date to show sessions last worked then: 2026, 2026-12 or 2026-12-24"><i class="bi bi-calendar3 ico"></i><input class="inp" id="fLast" type="search" placeholder="Last worked" aria-label="Last worked" autocomplete="off"></label>
             </div>
           </header>
           <div class="panel-bd flush">
+            <div class="reading" id="reading" hidden></div>
             <div class="line-bar" id="lineBar" hidden></div>
             <div class="tblwrap">
               <table class="tbl">
@@ -213,67 +233,70 @@
         </section>
 
         <!-- New session: the old Create New Session, with lists where MARP already knows the answer. -->
-        <div class="grid work" data-cols="wide-narrow" id="newPanel" hidden>
-          <div class="grid">
-            <section class="panel">
-              <header class="panel-hd"><h2><span class="stepnum"><b>1.</b>Line</span><span class="sub">Pick from the lists, or type a new one</span></h2></header>
+        <div id="newPanel" hidden>
+          <div class="col">
+            <section class="panel grow">
+              <header class="panel-hd"><h2 title="The project, dive and line to work on"><span class="stepnum"><b>1.</b>Line</span><span class="sub">Pick from the lists, or type a new one</span></h2></header>
               <div class="panel-bd">
-                <div class="fieldrow">
+                <div class="fields">
                   <div class="field"><label for="project">Project <span class="tag new" id="projectNew" hidden>New project</span></label>
-                    <input class="inp" id="project" list="projectList" autocomplete="off" placeholder="Choose or type a project"><datalist id="projectList"></datalist></div>
+                    <input class="inp" id="project" list="projectList" autocomplete="off" placeholder="Choose or type a project" title="Choose a project from the list, or type a new name to make one when you start"><datalist id="projectList"></datalist></div>
                   <!-- A list of what MARP knows, ending in "New dive" / "New line", which opens a
                        box to type one. The box holds the value either way. -->
                   <div class="field"><label for="diveSel">Dive</label>
-                    <select class="sel" id="diveSel"><option value="">Choose a project first</option></select>
-                    <input class="inp" id="dive" autocomplete="off" placeholder="New dive number" aria-label="New dive" hidden></div>
+                    <select class="sel" id="diveSel" title="The dive: from the position data and the sessions already made, or + New dive to type one"><option value="">Choose a project first</option></select>
+                    <input class="inp" id="dive" autocomplete="off" placeholder="New dive number" aria-label="New dive" title="Type the new dive's number" hidden></div>
                   <div class="field"><label for="lineSel">Line</label>
-                    <select class="sel" id="lineSel"><option value="">Choose a dive first</option></select>
-                    <input class="inp" id="line" autocomplete="off" placeholder="New line number" aria-label="New line" hidden></div>
+                    <select class="sel" id="lineSel" title="The line on that dive, or + New line to type one"><option value="">Choose a dive first</option></select>
+                    <input class="inp" id="line" autocomplete="off" placeholder="New line number" aria-label="New line" title="Type the new line's number" hidden></div>
                 </div>
-                <div class="line-facts" id="lineFacts"></div>
+                <div class="line-facts" id="lineFacts" title="What the position data says about this line"></div>
                 <div class="existing" id="lineSessions" hidden></div>
               </div>
             </section>
+          </div>
 
+          <div class="col">
             <section class="panel">
-              <header class="panel-hd"><h2><span class="stepnum"><b>2.</b>Session types <span class="count" id="typeCount"></span></span><span class="sub">One session for each</span></h2></header>
-              <div class="panel-bd">
+              <header class="panel-hd"><h2 title="One new session is made for each type ticked. A type you already have on this line is resumed instead."><span class="stepnum"><b>2.</b>Session types <span class="count" id="typeCount"></span></span><span class="sub">One session for each</span></h2></header>
+              <div class="panel-bd types-bd">
                 <div class="survey" id="survey"></div>
-                <details class="more-types" id="moreTypes"><summary><i class="bi bi-chevron-right"></i> More types <span class="count" id="moreCount"></span></summary><div class="more-grid" id="moreGrid"></div></details>
+                <details class="more-types" id="moreTypes"><summary title="The other session types: regional lists, habitat measures and the rest"><i class="bi bi-chevron-right"></i> More types <span class="count" id="moreCount"></span></summary><div class="more-grid" id="moreGrid"></div></details>
               </div>
             </section>
 
-            <section class="panel">
-              <header class="panel-hd"><h2><span class="stepnum"><b>3.</b>Video</span><span class="sub" id="videoSub">The recording of this line</span></h2>
-                <span class="query-source"><i class="bi bi-camera-video"></i> Video server</span></header>
-              <div class="panel-bd">
+            <section class="panel grow">
+              <header class="panel-hd"><h2 title="The recording to annotate. Found from the position data when it can be; otherwise pick it here."><span class="stepnum"><b>3.</b>Video</span><span class="sub" id="videoSub">The recording of this line</span></h2>
+                <span class="query-source" title="The videos come from the video server"><i class="bi bi-camera-video"></i> Video server</span></header>
+              <div class="panel-bd video-bd">
                 <nav class="crumbs" id="crumbs" aria-label="Where in the video server"></nav>
                 <div class="browse" id="browse"></div>
               </div>
             </section>
           </div>
 
-          <section class="panel review" aria-label="Review and start">
-            <header class="panel-hd"><h2><span class="stepnum"><b>4.</b>Review &amp; start</span><span class="sub" id="reviewSub"></span></h2></header>
-            <div class="panel-bd">
-              <dl class="kv">
-                <dt>Project</dt><dd id="revProject" class="empty">Not chosen</dd>
-                <dt>Dive</dt><dd id="revDive" class="empty">&mdash;</dd>
-                <dt>Line</dt><dd id="revLine" class="empty">&mdash;</dd>
-              </dl>
-              <div class="review-video" id="revVideo" hidden></div>
-              <div class="review-sessions" id="revSessions"></div>
-              <button class="btn primary review-start" type="button" id="start" disabled><i class="bi bi-play-fill"></i> Start</button>
-              <button class="btn review-again" type="button" id="reopen" hidden><i class="bi bi-box-arrow-up-right"></i> Open the three windows again</button>
-              <div class="review-status" id="status" role="status"></div>
-              <div class="warn" id="error" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
-            </div>
-          </section>
+          <div class="col">
+            <section class="panel grow review" aria-label="Review and start">
+              <header class="panel-hd"><h2 title="What will be opened. Start makes the new sessions and opens the video, species picker, data screen and dive map."><span class="stepnum"><b>4.</b>Review &amp; start</span><span class="sub" id="reviewSub"></span></h2></header>
+              <div class="panel-bd">
+                <dl class="kv">
+                  <dt>Project</dt><dd id="revProject" class="empty">Not chosen</dd>
+                  <dt>Dive</dt><dd id="revDive" class="empty">&mdash;</dd>
+                  <dt>Line</dt><dd id="revLine" class="empty">&mdash;</dd>
+                </dl>
+                <div class="review-video" id="revVideo" title="The video that will open" hidden></div>
+                <div class="review-sessions" id="revSessions"></div>
+                <button class="btn primary review-start" type="button" id="start" disabled title="Make the new sessions and open the four windows"><i class="bi bi-play-fill"></i> Start</button>
+                <button class="btn review-again" type="button" id="reopen" title="Open the windows again, if one was closed" hidden><i class="bi bi-box-arrow-up-right"></i> Open the windows again</button>
+                <div class="review-status" id="status" role="status"></div>
+                <div class="warn" id="error" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
+              </div>
+            </section>
+          </div>
         </div>
       </main>
     </div>
   </div>
-  <div class="scrim" id="scrim" hidden></div>
   <script src="/apps/dashboard/annotate.js"></script>
 </body>
 </html>

@@ -89,7 +89,7 @@
             const opened = JSON.parse(localStorage.getItem(OPENED) || 'null');
             if (opened && opened.videoSource) { window.open(A.videoAddress(opened), 'marp-work-video'); return; }
         } catch { /* Nothing remembered. */ }
-        window.open('/apps/dashboard/annotate.html', '_blank');
+        window.open('/apps/dashboard/session_viewer.html', '_blank');
     }
 
     channel?.addEventListener('message', (event) => {
@@ -762,7 +762,7 @@
 
     async function load() {
         const ids = sessionIds().filter(Number.isInteger);
-        if (!ids.length) { warn('No sessions: open the species picker from Start work.'); drawLink(); return; }
+        if (!ids.length) { warn('No sessions: open the species picker from the Session Viewer.'); drawLink(); return; }
         try {
             const [projects, ...sessions] = await Promise.all([api('/projects').catch(() => []), ...ids.map((id) => api(`/session/${id}`))]);
             const lists = new Map();

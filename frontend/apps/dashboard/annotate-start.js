@@ -220,6 +220,39 @@
         return [...lines.values()].sort((a, b) => numeric(a.dive, b.dive) || numeric(a.line, b.line));
     }
 
+    /*
+     * Every project's lines at once (Isaac, 2026-12-30: "All projects"): a project's dive 24 is
+     * not another's, so the lines are grouped per project and each row says which. Sorted by
+     * project name, then as projectLines sorts.
+     */
+    function allLines(sessions, projectName) {
+        const groups = new Map();
+        for (const s of sessions || []) {
+            if (!groups.has(s.project_id)) groups.set(s.project_id, []);
+            groups.get(s.project_id).push(s);
+        }
+        const out = [];
+        for (const [projectId, group] of groups) {
+            const name = String(projectName(projectId) || `Project ${projectId}`).trim();
+            for (const row of projectLines(group)) out.push({ ...row, projectId, project: name });
+        }
+        return out.sort((a, b) => a.project.localeCompare(b.project, undefined, { numeric: true }));
+    }
+
+    /*
+     * The typed filters (Isaac, 2026-12-30): processor and last worked narrow the sessions
+     * themselves, so a line shows only the matching ones; site narrows the lines. Each matches
+     * any part, ignoring case, and a date is matched as YYYY-MM-DD -- "2026-12" is December.
+     */
+    const contains = (text, part) => String(text || '').toLowerCase().includes(String(part || '').trim().toLowerCase());
+    const lastWorked = (session) => String(session.updatedAt || session.createdAt || '').slice(0, 10);
+    function filterSessions(sessions, { who = '', last = '' } = {}) {
+        return (sessions || []).filter((s) => (!who.trim() || contains(personOf(s), who)) && (!last.trim() || contains(lastWorked(s), last)));
+    }
+    function filterLines(rows, { site = '' } = {}, siteOf = () => '') {
+        return site.trim() ? rows.filter((r) => contains(siteOf(r), site)) : rows;
+    }
+
     /* The dives of a project that have sessions, and the lines of a dive that do, with counts. */
     function countedChoices(values) {
         const out = new Map();
@@ -277,8 +310,10 @@
     }
 
     /* The video page's address: the recording at a moment, with the sessions, in the hash. */
-    function videoAddress({ videoSource, sessionIds, moment = 0, diveId = null }) {
+    function videoAddress({ videoSource, sessionIds, moment = 0, diveId = null, showIds = [] }) {
         const request = { type: 'show', videoSource, moment: Number(moment) || 0, sessionIds: [...sessionIds], filters: {} };
+        // Other sessions on the line ticked to be shown alongside (Isaac, 2026-12-30).
+        if (showIds.length) request.showIds = [...showIds];
         // The dive in the position data: the video tells the Dive map where it is (#418).
         if (Number.isInteger(diveId)) request.sync = { diveId };
         return `/apps/marp-mosaic-review/inspect.html#${encodeURIComponent(JSON.stringify(request))}`;
@@ -286,7 +321,7 @@
 
     const api = {
         SESSION_TYPES, TYPE_GROUPS, typeIcon, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
-        projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+        projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, allLines, filterSessions, filterLines, lastWorked, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
     };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateStart = api;

@@ -439,7 +439,7 @@
 
     async function load() {
         const ids = sessionIds().filter(Number.isInteger);
-        if (!ids.length) { warn('No sessions: open the data screen from Start work.'); drawLink(); return; }
+        if (!ids.length) { warn('No sessions: open the data screen from the Session Viewer.'); drawLink(); return; }
         try {
             const [projects, ...sessions] = await Promise.all([api('/projects').catch(() => []), ...ids.map((id) => api(`/session/${id}`))]);
             const lists = new Map();

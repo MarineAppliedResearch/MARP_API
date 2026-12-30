@@ -192,6 +192,42 @@ describe('Start work (#418)', () => {
     });
 });
 
+describe('Session Viewer filters (#418)', () => {
+    const { allLines, filterSessions, filterLines, lastWorked } = require('../frontend/apps/dashboard/annotate-start');
+    const at = (id, project, dive, line, name, when) => ({ session_id: id, project_id: project, dive, line, type: 'Fish', user: { name }, updatedAt: when });
+    const sessions = [
+        at(1, 7, '24', '800', 'Maddy Frost', '2026-12-24T00:00:00Z'),
+        at(2, 7, '24', '800', 'MARP Inference', '2026-10-01T00:00:00Z'),
+        at(3, 9, '24', '800', 'Edith Solorio-Rodriguez', '2026-09-23T00:00:00Z'),
+    ];
+
+    it("keeps one project's dive 24 apart from another's, and says which", () => {
+        const rows = allLines(sessions, (id) => ({ 7: 'CAMPA 2026-A', 9: 'CAMPA 2019' }[id]));
+        expect(rows.map((r) => [r.project, r.dive, r.line, r.sessions.length])).toEqual([['CAMPA 2019', '24', '800', 1], ['CAMPA 2026-A', '24', '800', 2]]);
+        expect(rows[1].projectId).toBe(7);
+    });
+
+    it("narrows the sessions by any part of a processor's name or a date, ignoring case", () => {
+        expect(filterSessions(sessions, { who: 'maddy' }).map((s) => s.session_id)).toEqual([1]);
+        expect(filterSessions(sessions, { last: '2026-1' }).map((s) => s.session_id)).toEqual([1, 2]);
+        expect(filterSessions(sessions, { who: '  ', last: '' })).toHaveLength(3);
+        expect(lastWorked({ createdAt: '2026-01-02T10:00:00Z' })).toBe('2026-01-02');
+    });
+
+    it('narrows the lines by any part of the site', () => {
+        const rows = [{ dive: '24', line: '800' }, { dive: '24', line: '900' }];
+        const site = (r) => (r.line === '800' ? 'East Point' : 'Pillar Point');
+        expect(filterLines(rows, { site: 'EAST' }, site).map((r) => r.line)).toEqual(['800']);
+        expect(filterLines(rows, { site: '' }, site)).toHaveLength(2);
+    });
+
+    it('hands the video the other sessions ticked to show, only when there are some', () => {
+        const read = (a) => JSON.parse(decodeURIComponent(a.split('#')[1]));
+        expect(read(videoAddress({ videoSource: 'a.mp4', sessionIds: [3], showIds: [5, 6] })).showIds).toEqual([5, 6]);
+        expect(read(videoAddress({ videoSource: 'a.mp4', sessionIds: [3] }))).not.toHaveProperty('showIds');
+    });
+});
+
 describe('Start work windows (#418)', () => {
     const { WINDOWS, placeOf, features } = require('../frontend/apps/dashboard/annotate-windows');
 
