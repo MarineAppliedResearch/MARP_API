@@ -67,6 +67,15 @@ describe('Species picker (#418)', () => {
         expect(pictureOf({ id: 2, comname: 'Pull' })).toBe('/apps/dashboard/annotate-icons/pull.svg');
         expect(pictureOf({ id: 2, comname: '15-Off-Transect' })).toBe('/apps/dashboard/annotate-icons/off-transect.svg');
         expect(pictureOf({ id: 2, comname: 'Stop', pictures: [{ id: 4 }] })).toBe('/api/v2/species/pictures/4');
+        // Substrate classes 10-14, which have no uploaded picture, and every drawing exists on disk.
+        const fs = require('fs'); const path = require('path');
+        for (const [name, file] of [['10-Algal', 'algal'], ['11-Coral-Reef', 'coral-reef'], ['12-Coral-Rubble', 'coral-rubble'], ['13-Shell-Hash', 'shell-hash'], ['14-Shell-Rubble', 'shell-rubble']]) {
+            expect(pictureOf({ id: 3, comname: name })).toBe(`/apps/dashboard/annotate-icons/${file}.svg`);
+        }
+        for (const name of ['Pull', '15-Off-Transect', '10-Algal', '11-Coral-Reef', '12-Coral-Rubble', '13-Shell-Hash', '14-Shell-Rubble', 'Highlight', 'Gravel', 'Ledge']) {
+            const url = pictureOf({ id: 3, comname: name });
+            expect(fs.existsSync(path.join(__dirname, '..', 'frontend', url.replace(/^\/apps\//, 'apps/')))).toBe(true);
+        }
         expect(displayName(fish(1, { gui_display_name: ' Canary RF ' }))).toBe('Canary RF');
         expect(clockOf('2021-06-24 23:14:00.400 UTC')).toBe('23:14:00');
     });

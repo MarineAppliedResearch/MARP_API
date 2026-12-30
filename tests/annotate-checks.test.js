@@ -18,6 +18,7 @@ describe('The old program\'s checks (#418)', () => {
     it('wants a habitat\'s TC and ETC (#242)', () => {
         expect(problems({ observation_id: 1, tc: '23:00:00', etc: '', comname: 'Sand' }, 'Habitat')).toEqual(['Missing ETC']);
         expect(problems({ observation_id: 1, tc: '', etc: '', comname: 'Sand' }, 'PatchCover')).toEqual(['Missing TC', 'Missing ETC']);
+        expect(problems({ observation_id: 1, tc: '23:00:00', etc: '', comname: 'High' }, 'Rugosity')).toEqual(['Missing ETC']);
     });
 
     it('wants a sex for sheephead, kelp greenling and rock wrasse (#235)', () => {

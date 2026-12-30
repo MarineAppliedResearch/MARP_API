@@ -19,6 +19,12 @@ describe('Data screen (#418)', () => {
         expect(keys('Substrate60Second')).toContain('substrate_sand');
         expect(keys('Substrate60Second')).not.toContain('etc');
         expect([kindOf('GULF_Fish'), kindOf('HAWAII_Habitat'), kindOf('MarineDebris'), kindOf('VideoQuality')]).toEqual(['fish', 'habitat', 'debris', 'quality']);
+        // Rugosity is recorded as habitat is: a range with an ETC, no count or size.
+        expect(kindOf('Rugosity')).toBe('rugosity');
+        expect(keys('Rugosity')).toEqual(['goto', 'obsID', 'tc', 'comname', 'etc', 'note', 'delete']);
+        expect(columnsFor('Rugosity').find((c) => c.key === 'comname').title).toBe('Rugosity');
+        // The island lists keep their own kinds.
+        expect([kindOf('HAWAII_Fish'), kindOf('HAWAII_Inverts'), kindOf('BVI_Inverts'), kindOf('BVI_Habitat')]).toEqual(['fish', 'invert', 'invert', 'habitat']);
     });
 
     it('reads media positions and clock times', () => {

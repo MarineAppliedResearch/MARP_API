@@ -137,6 +137,9 @@
         [/^pull$/i, 'pull'], [/^stop$/i, 'stop'], [/off[\s-]*bottom/i, 'off-bottom'], [/off[\s-]*transect/i, 'off-transect'],
         [/^highlight$/i, 'highlight'], [/^unknown$/i, 'unknown'], [/^ledge$/i, 'ledge'], [/^gravel$/i, 'gravel'],
         [/bottom impact/i, 'bottom-impact'], [/^(other|unidentified)$/i, 'other'],
+        // The 60-second substrate classes with no picture uploaded (10-14 of Substrate_60Seconds).
+        [/(^|-)algal$/i, 'algal'], [/coral[\s-]*reef/i, 'coral-reef'], [/coral[\s-]*rubble/i, 'coral-rubble'],
+        [/shell[\s-]*hash/i, 'shell-hash'], [/shell[\s-]*rubble/i, 'shell-rubble'],
     ];
     function drawnPicture(entry) {
         const name = text(entry && entry.comname).trim();

@@ -1087,7 +1087,7 @@ const hiddenKinds = new Set();
    ticked is shown, and every kind starts ticked (2026-12-29). Kept apart from the filters, so
    switching Habitat off hides habitat rather than keeping only it. */
 const kindsOff = new Set();
-const KIND_OF_TYPE = (type) => (/habitat/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
+const KIND_OF_TYPE = (type) => (/habitat|rugosity/i.test(type) ? 'habitat' : /invert/i.test(type) ? 'invert' : /fish/i.test(type) ? 'fish' : null);
 function syncKinds() {
   hiddenKinds.clear();
   for (const kind of kindsOff) hiddenKinds.add(kind);

@@ -47,6 +47,7 @@
  * @module repository/jellyfin
  */
 
+const os = require('os');
 const logger = require('../logger/api.logger');
 const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 
@@ -126,7 +127,21 @@ class JellyfinRepository {
      * @returns {string} Stable Jellyfin DeviceId.
      */
     _buildDeviceId(clientIdentity) {
-        return `marp-api-${this._buildClientKey(clientIdentity)}`;
+        return `marp-api-${this._deviceTag()}-${this._buildClientKey(clientIdentity)}`;
+    }
+
+    /**
+     * Which MARP server this is, in its DeviceIds. Jellyfin signs a device's old token out when
+     * the same device signs in again, so two MARP servers on one Jellyfin under one DeviceId --
+     * develop and the trial, or a test run beside either -- kept signing each other out, and a
+     * video window failed with a 401 (#418). The computer and port by default, stable across
+     * restarts; `JELLYFIN_DEVICE_TAG` names it outright.
+     *
+     * @returns {string} DeviceId-safe tag.
+     */
+    _deviceTag() {
+        const tag = process.env.JELLYFIN_DEVICE_TAG || `${os.hostname()}-${process.env.PORT || 3000}`;
+        return String(tag).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'server';
     }
 
     /**

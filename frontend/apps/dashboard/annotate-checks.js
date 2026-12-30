@@ -26,7 +26,7 @@
     const COMMA = 'Note has a comma; it becomes a semicolon when the row is next saved';
 
     const t = (type) => String(type || '');
-    const isHabitatFamily = (type) => /habitat|patchcover|videoquality/i.test(t(type));
+    const isHabitatFamily = (type) => /habitat|patchcover|videoquality|rugosity/i.test(t(type));
     const isFish = (type) => /fish/i.test(t(type)) && !isHabitatFamily(type);
     const isInvert = (type) => /invert/i.test(t(type));
     const checksCounts = (type) => isFish(type) || isInvert(type);

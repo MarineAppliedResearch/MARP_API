@@ -55,7 +55,8 @@
         const t = String(type || '');
         if (t === 'Substrate60Second') return 'substrate';
         if (/patch/i.test(t)) return 'patch';
-        if (/habitat|videoquality/i.test(t)) return 'habitat';
+        // Rugosity is recorded as habitat is, a range from TC to ETC (every one of its rows has an ETC).
+        if (/habitat|videoquality|rugosity/i.test(t)) return 'habitat';
         if (/fish/i.test(t)) return 'fish';
         if (/invert/i.test(t)) return 'invert';
         return 'other';
@@ -123,7 +124,14 @@
 
     function drawSessions() {
         $('sessionTabs').replaceChildren(...state.sessions.map((x, i) => {
-            const b = button(i === state.at ? 'on' : '', [A.typeName(x.session.type), el('small', null, String(x.session.session_id))], () => { state.at = i; state.tab = 0; state.sub = 0; draw(); });
+            const b = button(i === state.at ? 'on' : '', [A.typeName(x.session.type), el('small', null, String(x.session.session_id))], () => {
+                state.at = i; state.tab = 0; state.sub = 0;
+                // The bar below shows this session's last record, not the other tab's (#418): a
+                // size typed now must not land on a record in another session.
+                state.current = state.recent.find((r) => r.session.session_id === x.session.session_id) || null;
+                state.typed = '';
+                draw();
+            });
             b.setAttribute('role', 'tab');
             b.setAttribute('aria-selected', String(i === state.at));
             return b;
@@ -330,7 +338,7 @@
 
     function importShown() {
         const s = showing();
-        $('importSp').hidden = !(s && kindOf(s.session.type) === 'habitat');
+        $('importSp').hidden = !(s && kindOf(s.session.type) === 'habitat' && !/rugosity/i.test(s.session.type));
     }
 
     async function importFile(file) {
@@ -692,10 +700,12 @@
         // The records made in this sitting, to pick an earlier one and change it.
         const earlier = el('select', 'sel earlier');
         earlier.setAttribute('aria-label', 'This sitting');
-        earlier.append(...state.recent.map((r, i) => { const o = el('option', null, `${r.comname} · obs ${r.obs_id} · ${r.clock}`); o.value = String(i); o.selected = r === row; return o; }));
+        // Only this session's: the bar belongs to the tab on show.
+        const mine = state.recent.filter((r) => r.session.session_id === row.session.session_id);
+        earlier.append(...mine.map((r) => { const o = el('option', null, `${r.comname} · obs ${r.obs_id} · ${r.clock}`); o.value = String(state.recent.indexOf(r)); o.selected = r === row; return o; }));
         earlier.addEventListener('change', () => { state.current = state.recent[Number(earlier.value)]; confirmDelete = false; drawRecord(); });
         parts.push(el('span', 'grow'), el('span', 'saved', ''),
-            state.recent.length > 1 ? earlier : null,
+            mine.length > 1 ? earlier : null,
             button(`btn sm${confirmDelete ? ' danger' : ''}`, [icon('trash'), confirmDelete ? ' Delete it' : ' Delete'], remove, 'Delete this record'));
         body.replaceChildren(...parts.filter(Boolean));
         typedHint();

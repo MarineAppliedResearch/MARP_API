@@ -83,7 +83,9 @@ async function main() {
     console.log(`\n==> API on ${base}   (this run's own, stopped when it finishes)`);
 
     // Plain http on 127.0.0.1 is a secure context, so the video decoder works without TLS.
-    const env = { ...process.env, PORT: String(port), DB_NAME: stamp.database, THUMBNAIL_STORAGE_DIR: stamp.thumbnails, DB_LOGGING: 'false' };
+    const env = { ...process.env, PORT: String(port), DB_NAME: stamp.database, THUMBNAIL_STORAGE_DIR: stamp.thumbnails, DB_LOGGING: 'false',
+        // One stable video-server device for every run, rather than one per random port.
+        JELLYFIN_DEVICE_TAG: 'annotate-browser-tests' };
     delete env.HTTPS_KEY_PATH; delete env.HTTPS_CERT_PATH;
     const api = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env, stdio: ['ignore', logFile, logFile] });
     let exited = false;

@@ -23,6 +23,8 @@
         if (/patch/i.test(t)) return 'patch';
         if (/videoquality/i.test(t)) return 'quality';
         if (/habitat/i.test(t)) return 'habitat';
+        // Recorded as habitat is: a range, TC to ETC, no count or size.
+        if (/rugosity/i.test(t)) return 'rugosity';
         if (/debris/i.test(t)) return 'debris';
         if (/fish/i.test(t)) return 'fish';
         if (/invert/i.test(t)) return 'invert';
@@ -43,10 +45,11 @@
             other: ['sex', 'coarsesize', 'sizereview', 'substrates'],
             habitat: ['sex', 'sizereview', 'frame', 'count', 'taxReview', 'taxserial', 'coarsesize', 'substrates'],
             quality: ['sex', 'sizereview', 'frame', 'count', 'taxReview', 'taxserial', 'coarsesize', 'substrates'],
+            rugosity: ['sex', 'sizereview', 'frame', 'count', 'taxReview', 'taxserial', 'coarsesize', 'substrates'],
             patch: ['sex', 'sizereview', 'frame', 'count', 'taxReview', 'taxserial', 'substrates'],
             substrate: ['frame', 'sex', 'coarsesize', 'sizereview', 'count', 'etc'],
         }[kind]);
-        const name = { habitat: 'Habitat', quality: 'Video quality', patch: 'Patch cover' }[kind] || 'Common name';
+        const name = { habitat: 'Habitat', quality: 'Video quality', patch: 'Patch cover', rugosity: 'Rugosity' }[kind] || 'Common name';
         const all = [
             { key: 'goto', title: 'Go to' },
             { key: 'obsID', title: 'Obs ID' },

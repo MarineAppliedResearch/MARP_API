@@ -99,6 +99,38 @@ const ours = (ids) => q('SELECT observation_id, comname, count, coarsesize, note
 const onMap = (map) => map.evaluate(() => { const m = /([\d,]+) observations shown/.exec(document.getElementById('obsHint')?.textContent || ''); return m ? Number(m[1].replace(/,/g, '')) : 0; });
 const videoState = (video) => video.evaluate(() => window.MARP_VIDEO && { t: window.MARP_VIDEO.time, paused: window.MARP_VIDEO.paused });
 
+/**
+ * Start work on the seeded line with these session types, catching the windows it opens.
+ * Survey types are tiles; the rest are tick boxes under More types.
+ */
+async function startWork(context, types) {
+    const start = await context.newPage();
+    await start.goto('/apps/dashboard/annotate.html');
+    await start.locator('#tabNew').click();
+    await start.locator('#project').fill(TAG);
+    await start.locator('#project').press('Tab');
+    await start.locator('#dive').fill('130');
+    await start.locator('#dive').press('Tab');
+    await start.locator('#line').fill('1300');
+    await start.locator('#line').press('Tab');
+    await expect(start.locator('#revVideo')).toContainText('20210624_231401', { timeout: 30_000 });
+    for (const tile of await start.locator('#survey .type-tile').all()) {
+        const want = types.includes(await tile.getAttribute('data-type'));
+        if ((await tile.getAttribute('aria-pressed') === 'true') !== want) await tile.click();
+    }
+    const more = types.filter((t) => !['Fish', 'Invert', 'Habitat'].includes(t));
+    if (more.length) {
+        await start.locator('#moreTypes summary').click();
+        for (const t of more) await start.locator(`#moreGrid input[data-type="${t}"]`).check();
+    }
+    await start.evaluate(() => { window.__opened = {}; window.open = (url, name) => { window.__opened[name] = url; return null; }; });
+    await start.locator('#start').click();
+    await expect.poll(() => start.evaluate(() => Object.keys(window.__opened).length), { timeout: 20_000 }).toBe(4);
+    const opened = await start.evaluate(() => window.__opened);
+    const sessionIds = JSON.parse(decodeURIComponent(opened['marp-work-picker'].split('#')[1])).sessionIds;
+    return { start, opened, sessionIds };
+}
+
 test('a line annotated from Start work through the four windows', async ({ context, baseURL }) => {
     const login = await context.request.post('/api/v2/auth/login', { data: { username: TAG, password: PASSWORD } });
     expect(login.ok(), 'the Biologist sign-in is accepted').toBe(true);
@@ -119,16 +151,20 @@ test('a line annotated from Start work through the four windows', async ({ conte
     await expect(start.locator('#revVideo')).toContainText('20210624_231401', { timeout: 30_000 });
     const fish = start.locator('#survey .type-tile', { hasText: 'Fish' }).first();
     if ((await fish.getAttribute('aria-pressed')) !== 'true') await fish.click();
+    // Inverts as well: one session per type, as tabs on the one picker.
+    const inverts = start.locator('#survey .type-tile', { hasText: 'Inverts' }).first();
+    if ((await inverts.getAttribute('aria-pressed')) !== 'true') await inverts.click();
     await start.evaluate(() => { window.__opened = {}; window.open = (url, name) => { window.__opened[name] = url; return null; }; });
     await start.locator('#start').click();
     await expect.poll(() => start.evaluate(() => Object.keys(window.__opened).length), { timeout: 20_000 }).toBe(4);
     const opened = await start.evaluate(() => window.__opened);
     const sessionIds = JSON.parse(decodeURIComponent(opened['marp-work-picker'].split('#')[1])).sessionIds;
-    expect(sessionIds.length).toBe(1);
+    expect(sessionIds.length).toBe(2);
 
-    // The new session is the signed-in person's, on the line's transect: the map finds records through it.
-    const [made] = await q(`SELECT s.user_id, s.type, s.dive, s.line, x.label FROM sessions s LEFT JOIN transects x ON x.id = s.transect_id WHERE s.session_id = $1`, [sessionIds[0]]);
-    expect(made).toMatchObject({ user_id: seeded.user, type: 'Fish', dive: '130', line: '1300', label: '1300' });
+    // The new sessions are the signed-in person's, on the line's transect: the map finds records through it.
+    const made = await q(`SELECT s.user_id, s.type, s.dive, s.line, x.label FROM sessions s LEFT JOIN transects x ON x.id = s.transect_id
+                           WHERE s.session_id = ANY($1) ORDER BY s.type`, [sessionIds]);
+    expect(made).toEqual(['Fish', 'Invert'].map((type) => ({ user_id: seeded.user, type, dive: '130', line: '1300', label: '1300' })));
 
     // --- The four windows, each a page of its own as each is a window of its own.
     const open = async (name) => { const p = await context.newPage(); await p.goto(new URL(opened[name], baseURL).href); return p; };
@@ -142,13 +178,16 @@ test('a line annotated from Start work through the four windows', async ({ conte
 
     // Only our own session is shown: the other copy of the line is unticked on the video, and off the map.
     const ticks = await video.evaluate(() => [...document.querySelectorAll('#sidePanel input[type=checkbox]')].map((b) => ({ label: b.closest('label, .form-check, li')?.textContent || '', on: b.checked })));
-    expect(ticks.filter((t) => t.on).length).toBe(1);
+    expect(ticks.filter((t) => t.on).length).toBe(sessionIds.length);
+    expect(ticks.length, 'the other copy of the line is listed, unticked').toBe(sessionIds.length + 1);
     await expect.poll(() => map.evaluate(() => document.getElementById('obsHint') !== null), { timeout: 20_000 }).toBe(true);
     await video.locator('#toMap').click();                              // centre the map close in
     await map.waitForTimeout(1500);
     expect(await onMap(map), 'the other session\'s record is not drawn').toBe(0);
 
     // --- P from the picker plays the video: the old keys work from any window.
+    const sessionTab = (name) => picker.locator('#sessionTabs button', { hasText: name });
+    await sessionTab('Fish').click();
     await picker.locator('#mainTabs button', { hasText: 'Rockfish' }).click();
     await picker.keyboard.press('p');
     await expect.poll(async () => (await videoState(video)).paused, { timeout: 10_000 }).toBe(false);
@@ -165,6 +204,13 @@ test('a line annotated from Start work through the four windows', async ({ conte
     await picker.keyboard.press('Enter');
     await expect(data.locator('.tabulator-row.picked [tabulator-field="coarsesize"]')).toHaveText('24', { timeout: 15_000 });
     await expect.poll(async () => (await ours(sessionIds))[0]?.coarsesize, { timeout: 10_000 }).toBe(24);
+
+    // The record bar belongs to the session on show: Inverts has none yet, and Fish's comes back.
+    await sessionTab('Invert').click();
+    await expect(picker.locator('#record')).toBeHidden();
+    await sessionTab('Fish').click();
+    await picker.locator('#mainTabs button', { hasText: 'Rockfish' }).click();
+    await expect(picker.locator('#recordBody')).toContainText('Black');
 
     // A second fish, a count typed with C, and no size: the checks warn and do not block.
     await tile('Blue/Deacon RF').click();
@@ -200,4 +246,48 @@ test('a line annotated from Start work through the four windows', async ({ conte
     await expect.poll(() => onMap(map), { timeout: 15_000 }).toBe(1);
 
     expect(fail, 'no call was refused for want of a permission').toEqual([]);
+});
+
+test('the Hawaii, BVI and Rugosity types open their lists and record', async ({ context, baseURL }) => {
+    const login = await context.request.post('/api/v2/auth/login', { data: { username: TAG, password: PASSWORD } });
+    expect(login.ok()).toBe(true);
+    const types = ['HAWAII_Fish', 'HAWAII_Inverts', 'HAWAII_Habitat', 'BVI_Inverts', 'BVI_Habitat', 'Rugosity'];
+    const { opened, sessionIds } = await startWork(context, types);
+    const made = await q('SELECT session_id, type, transect_id IS NOT NULL AS linked FROM sessions WHERE session_id = ANY($1)', [sessionIds]);
+    expect(made.map((m) => m.type).sort()).toEqual([...types].sort());
+    expect(made.every((m) => m.linked)).toBe(true);
+
+    const open = async (name) => { const p = await context.newPage(); await p.goto(new URL(opened[name], baseURL).href); return p; };
+    const video = await open('marp-dive-video');
+    const said = []; video.on('console', (m) => said.push(`${m.type()}: ${m.text()}`)); video.on('pageerror', (e) => said.push(`error: ${e.message}`));
+    video.on('response', (r) => { if (r.status() >= 400) said.push(`${r.status()} ${r.url().replace(/api_key=[^&]*/g, 'api_key=X').slice(0, 160)}`); });
+    const picker = await open('marp-work-picker');
+    const data = await open('marp-work-data');
+    try {
+        await expect.poll(async () => (await videoState(video))?.t ?? -1, { timeout: 60_000 }).toBeGreaterThan(LINE_AT - 2);
+    } catch (error) {
+        console.log('VIDEO PAGE SAID:\n' + said.slice(-40).join('\n') + '\nSTATUS: ' + await video.locator('#status, .status').first().textContent().catch(() => '?'));
+        throw error;
+    }
+
+    // Each list has no layout of its own, so the picker lays every entry out in a plain grid; a tap records.
+    for (const [i, m] of sessionIds.map((id) => made.find((x) => x.session_id === id)).entries()) {
+        const list = await (await context.request.get(`/api/v2/species/list/${m.type === 'Rugosity' ? 'Rugosity' : m.type}`)).json();
+        await picker.locator('#sessionTabs button', { hasText: String(m.session_id) }).click();
+        await expect(picker.locator('#tiles .sp-tile'), `${m.type} shows every entry`).toHaveCount(list.filter((e) => e.is_active !== false).length);
+        await picker.locator('#tiles .sp-tile').first().click();
+        await expect(data.locator('.tabulator-row'), `a tap on ${m.type} records`).toHaveCount(i + 1, { timeout: 15_000 });
+    }
+    const rows = await q('SELECT s.type, o.comname FROM observations o JOIN sessions s ON s.session_id = o.session_id WHERE o.session_id = ANY($1)', [sessionIds]);
+    expect(rows.map((r) => r.type).sort()).toEqual([...types].sort());
+
+    // Rugosity alone in the data screen: a range, so its name column, the ETC, and no count or size.
+    for (const m of made.filter((x) => x.type !== 'Rugosity')) await data.locator(`#kinds button[title="Session ${m.session_id}"]`).click();
+    const titles = (await data.locator('.tabulator-col-title').allTextContents()).map((x) => x.trim().toLowerCase());
+    expect(titles).toEqual(expect.arrayContaining(['rugosity', 'etc']));
+    expect(titles).not.toContain('count');
+    expect(titles).not.toContain('size');
+    // And no stops-and-pulls import: that is for habitat sessions.
+    await picker.locator('#sessionTabs button', { hasText: String(made.find((x) => x.type === 'Rugosity').session_id) }).click();
+    await expect(picker.locator('#importSp')).toBeHidden();
 });
