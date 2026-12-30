@@ -25,11 +25,11 @@
     .sessions-seg button small { color: inherit; opacity: 0.7; font-weight: 500; margin-left: 4px; }
     .link { display: inline-flex; align-items: center; gap: 8px; }
     .link .clock { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--white); }
-    .picker { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--gap); align-items: start; min-height: 0; }
+    .sp-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--gap); align-items: start; min-height: 0; }
     .subtabs { margin-bottom: 12px; }
     .phone-tabs { display: none; margin-bottom: 10px; }
 
-    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+    .sp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
     .sp-tile { position: relative; display: grid; grid-template-rows: auto auto; padding: 0; overflow: hidden; cursor: pointer; text-align: center;
       border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--card-flat); color: var(--text); font: inherit;
       box-shadow: var(--lift); transition: border-color 120ms ease, transform 120ms ease; touch-action: manipulation; }
@@ -48,8 +48,8 @@
     .record .who { display: grid; gap: 2px; margin-bottom: 14px; }
     .record .who b { font-size: 18px; color: var(--white); }
     .record .who span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-    .record .row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 10px; }
-    .record .row > span { color: var(--muted); font-size: 12px; }
+    .record .rec-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 10px; }
+    .record .rec-row > span { color: var(--muted); font-size: 12px; }
     .stepper { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 6px; }
     .stepper .inp, .size .inp { text-align: center; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .size { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
@@ -71,15 +71,15 @@
     .side { display: grid; gap: var(--gap); position: sticky; top: 0; }
     .page-warn[hidden] { display: none; }
 
-    @media (max-width: 1140px) { .picker { grid-template-columns: minmax(0, 1fr) 300px; } }
-    @media (max-width: 900px) { .picker { grid-template-columns: minmax(0, 1fr); } .side { position: static; order: -1; } .record.idle { display: none; } }
+    @media (max-width: 1140px) { .sp-layout { grid-template-columns: minmax(0, 1fr) 300px; } }
+    @media (max-width: 900px) { .sp-layout { grid-template-columns: minmax(0, 1fr); } .side { position: static; order: -1; } .record.idle { display: none; } }
     @media (max-width: 759px) {
       .topbar { flex-wrap: wrap; }
       .topbar .tools { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
       .topbar .tools .search { grid-column: 1 / -1; }
       .topbar .tools .search .inp { width: 100%; }
       .phone-tabs { display: flex; }
-      .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .sp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
       .sp-tile .sp-name { font-size: 13px; }
     }
   </style>
@@ -115,11 +115,11 @@
       </header>
       <main class="content">
         <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
-        <div class="picker">
+        <div class="sp-layout">
           <section>
             <div class="tabstrip phone-tabs" id="phoneTabs" role="tablist" aria-label="Species tabs"></div>
             <div class="tabstrip subtabs" id="subTabs" role="tablist" aria-label="Sub-tabs" hidden></div>
-            <div class="tiles" id="tiles"></div>
+            <div class="sp-grid" id="tiles"></div>
           </section>
           <aside class="side">
             <section class="panel record" id="record">

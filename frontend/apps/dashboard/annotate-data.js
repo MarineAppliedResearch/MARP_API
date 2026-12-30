@@ -1,0 +1,416 @@
+/**
+ * The data screen (#418): the old program's third window. Every record of the sessions being
+ * worked, as they go in, in MARP's table (Tabulator, #70):
+ *
+ * - the columns follow what is on screen -- each session type's own, as the old screen chose
+ *   them, and the union with a Type column when several types are shown;
+ * - the rows the video is inside are lit and kept in view, as the old cyan rows were;
+ * - TC and ETC send the video there; every cell edits in place and saves at once; a delete asks
+ *   twice; a failed save says so and puts the old value back;
+ * - a tap in the species picker shows up here at once, picked, ready to change.
+ */
+(function () {
+    'use strict';
+    const S = window.AnnotateStart;
+    const D = window.AnnotateData;
+    const $ = (id) => document.getElementById(id);
+    const CHANNEL = 'marp-work';
+    const OPENED = 'marp.annotate.opened';
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+
+    const state = {
+        sessions: [],             // { session, list: Map name -> entry, on }
+        rows: [],
+        link: null, heardAt: 0,
+        inside: new Set(), current: null, picked: null,
+        handScrolledAt: -Infinity,
+        columnsKey: '',
+        confirmDelete: null,
+    };
+    let table = null;
+
+    async function api(path, { method = 'GET', body } = {}) {
+        const init = { method, credentials: 'same-origin' };
+        if (body !== undefined) Object.assign(init, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const r = await fetch(`/api/v2${path}`, init);
+        const json = await r.json().catch(() => null);
+        if (!r.ok) throw new Error((json && json.error && json.error.message) || `the server answered ${r.status}`);
+        return json;
+    }
+
+    function el(tag, cls, content) {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (Array.isArray(content)) node.append(...content.filter(Boolean));
+        else if (content != null) node.textContent = content;
+        return node;
+    }
+    const icon = (name) => el('i', `bi bi-${name}`);
+    const warn = (text) => { $('pageError').hidden = !text; $('pageError').querySelector('span').textContent = text || ''; };
+    function saving(text, kind) { const s = $('save'); s.textContent = text; s.className = `save ${kind}`; }
+
+    /* ---------------------------------------------------------------- the video window */
+
+    const linked = () => state.link && Date.now() - state.heardAt < 2500;
+    function drawLink() {
+        const box = $('link');
+        if (linked()) {
+            const clock = String(state.link.clock || '').slice(11, 19) || S.lengthOf(state.link.t * 1e7);
+            const p = el('span', 'pill', [el('i', 'dot'), ` Video ${state.link.paused ? 'paused' : 'playing'}`]);
+            p.dataset.state = state.link.paused ? 'paused' : 'running';
+            box.replaceChildren(p, el('span', 'clock', clock));
+            return;
+        }
+        const p = el('span', 'pill', [el('i', 'dot'), ' No video']);
+        p.dataset.state = 'offline';
+        box.replaceChildren(p);
+    }
+    setInterval(drawLink, 1000);
+
+    /* Light the rows the video is in, and keep the current one in view while following. */
+    function follow() {
+        if (!table || !linked()) return;
+        const at = D.followed(state.rows, state.link.video, state.link.t);
+        const changed = new Set([...state.inside, ...at.inside, state.current, at.current].filter((x) => x != null));
+        const moved = at.current !== state.current;
+        state.inside = at.inside;
+        state.current = at.current;
+        for (const id of changed) {
+            const row = table.getRow(id);
+            if (row) mark(row);
+        }
+        if (moved && at.current != null && $('follow').checked && Date.now() - state.handScrolledAt > 4000 && !document.querySelector('.tabulator-editing')) {
+            table.scrollToRow(at.current, 'center', false).catch(() => {});
+        }
+    }
+
+    function mark(row) {
+        const element = row.getElement();
+        const id = row.getData().observation_id;
+        element.classList.toggle('inside', state.inside.has(id));
+        element.classList.toggle('current', state.current === id);
+        element.classList.toggle('picked', state.picked === id);
+    }
+
+    function pick(id, { scroll = true } = {}) {
+        const before = state.picked;
+        state.picked = id;
+        for (const x of [before, id]) { const row = x != null && table && table.getRow(x); if (row) mark(row); }
+        if (scroll && id != null && table) table.scrollToRow(id, 'center', false).catch(() => {});
+    }
+
+    channel?.addEventListener('message', (event) => {
+        const m = event.data;
+        if (!m) return;
+        if (m.type === 'time') {
+            const mine = state.sessions.some((x) => (m.sessions || []).includes(x.session.session_id));
+            if (mine) { state.link = m; state.heardAt = Date.now(); drawLink(); follow(); }
+        }
+        // A tap in the species picker, answered by the video window: read again, and pick it.
+        if (m.type === 'recorded' && m.observation && state.sessions.some((x) => x.session.session_id === m.observation.session_id)) {
+            reload().then(() => pick(m.observation.observation_id));
+        }
+        if (m.type === 'changed' || m.type === 'ended') reload();
+    });
+
+    function seek(row, which) {
+        const span = D.spanOf(row);
+        if (!span) return;
+        channel?.postMessage({ type: 'seek', videoSource: row.video_source, t: which === 'etc' ? span.end : span.start });
+        pick(row.observation_id, { scroll: false });
+    }
+
+    /* ---------------------------------------------------------------- saving */
+
+    async function save(cell, fields) {
+        const row = cell.getRow().getData();
+        saving('Saving…', 'busy');
+        try {
+            await api('/observation', { method: 'PUT', body: { observation: { observation_id: row.observation_id, ...fields } } });
+            Object.assign(row, fields);
+            cell.getRow().update(fields);
+            saving(`Saved ${new Date().toTimeString().slice(0, 8)}`, 'ok');
+            channel?.postMessage({ type: 'changed', from: 'data' });
+        } catch (error) {
+            saving(`Not saved: ${error.message}`, 'bad');
+            cell.restoreOldValue();
+        }
+    }
+
+    function edited(cell) {
+        const key = cell.getField();
+        const row = cell.getRow().getData();
+        let value = cell.getValue();
+        if (key === 'count') {
+            value = Math.round(Number(value));
+            if (!Number.isFinite(value) || value < 1) { saving('A count is a whole number of 1 or more', 'bad'); cell.restoreOldValue(); return; }
+            return save(cell, { count: value });
+        }
+        if (key === 'coarsesize') {
+            value = value === '' || value == null ? null : Math.round(Number(value));
+            if (value != null && !Number.isFinite(value)) { cell.restoreOldValue(); return; }
+            return save(cell, { coarsesize: value });
+        }
+        if (key === 'etc') {
+            const etc = D.etcValue(value);
+            if (!etc.ok) { saving('An ETC is a time, hh:mm:ss', 'bad'); cell.restoreOldValue(); return; }
+            return save(cell, { etc: etc.value });
+        }
+        if (key === 'sex') return save(cell, { sex: value || null });
+        if (key === 'note') return save(cell, { note: value ? String(value).replace(/,/g, ';') : null });
+        if (key === 'comname') {
+            const s = state.sessions.find((x) => x.session.session_id === row.session_id);
+            const entry = s && s.list.get(value);
+            if (!entry) { saving(`${value} is not on this session's list`, 'bad'); cell.restoreOldValue(); return; }
+            return save(cell, { comname: entry.comname, species_id: entry.id, taxserial: entry.taxserial });
+        }
+        return undefined;
+    }
+
+    async function remove(row) {
+        const data = row.getData();
+        if (state.confirmDelete !== data.observation_id) {
+            state.confirmDelete = data.observation_id;
+            row.reformat();
+            setTimeout(() => { if (state.confirmDelete === data.observation_id) { state.confirmDelete = null; const r = table.getRow(data.observation_id); if (r) r.reformat(); } }, 4000);
+            return;
+        }
+        state.confirmDelete = null;
+        saving('Deleting…', 'busy');
+        try {
+            await api(`/observation/${data.observation_id}`, { method: 'DELETE' });
+            state.rows = state.rows.filter((r) => r.observation_id !== data.observation_id);
+            row.delete();
+            saving(`Deleted obs ${data.obsID}`, 'ok');
+            channel?.postMessage({ type: 'changed', from: 'data' });
+            count();
+        } catch (error) {
+            saving(`Not deleted: ${error.message}`, 'bad');
+        }
+    }
+
+    /* ---------------------------------------------------------------- the columns */
+
+    const tick = (v) => (String(v) === '1' || v === true ? '<i class="bi bi-check-lg tick"></i>' : '<span class="muted">–</span>');
+    const clockSorter = (a, b) => (D.secondsOf(a) ?? Infinity) - (D.secondsOf(b) ?? Infinity);
+
+    function columnDef(c) {
+        const base = { title: c.title, field: c.key, headerSort: true, resizable: true };
+        switch (c.key) {
+        case 'goto':
+            return {
+                title: 'Go to', field: 'goto', headerSort: false, frozen: true, width: 94,
+                formatter: (cell) => {
+                    const row = cell.getRow().getData();
+                    const box = el('span', 'goto');
+                    const tc = el('button', null, 'TC'); tc.type = 'button'; tc.dataset.which = 'tc'; tc.title = 'Send the video to its start';
+                    const etc = el('button', null, 'ETC'); etc.type = 'button'; etc.dataset.which = 'etc'; etc.disabled = !row.etc; etc.title = 'Send the video to its end';
+                    box.append(tc, etc);
+                    return box;
+                },
+                cellClick: (e, cell) => { const b = e.target.closest('button'); if (b && !b.disabled) seek(cell.getRow().getData(), b.dataset.which); },
+            };
+        case 'session_type':
+            return { ...base, formatter: (cell) => S.typeName(cell.getValue()), headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } };
+        case 'obsID': return { ...base, sorter: 'number', hozAlign: 'right', width: 90, headerFilter: 'input' };
+        case 'tc': return { ...base, sorter: clockSorter, width: 104, headerFilter: 'input' };
+        case 'frame': case 'taxserial': return { ...base, sorter: 'number', hozAlign: 'right', headerFilter: 'input' };
+        case 'comname':
+            return {
+                ...base, minWidth: 170, headerFilter: 'input',
+                editor: 'list',
+                editorParams: (cell) => {
+                    const s = state.sessions.find((x) => x.session.session_id === cell.getRow().getData().session_id);
+                    return { values: s ? [...s.list.keys()].sort() : [], autocomplete: true, listOnEmpty: true, freetext: false };
+                },
+            };
+        case 'count': return { ...base, sorter: 'number', hozAlign: 'right', width: 84, editor: 'number', editorParams: { min: 1, step: 1 }, headerFilter: 'input' };
+        case 'sex':
+            return { ...base, width: 74, hozAlign: 'center', editor: 'list', editorParams: { values: ['', 'M', 'F', 'U'] }, headerFilter: 'list', headerFilterParams: { values: ['M', 'F', 'U'], clearable: true } };
+        case 'coarsesize': return { ...base, sorter: 'number', hozAlign: 'right', width: 90, editor: 'number', editorParams: { min: 0, step: 1 }, headerFilter: 'input' };
+        case 'etc': return { ...base, sorter: clockSorter, width: 104, editor: 'input', headerFilter: 'input' };
+        case 'taxReview': case 'sizereview':
+            return {
+                ...base, width: 100, hozAlign: 'center', formatter: (cell) => tick(cell.getValue()),
+                cellClick: (e, cell) => {
+                    const on = String(cell.getValue()) === '1';
+                    const v = c.key === 'taxReview' ? (on ? '0' : '1') : (on ? 0 : 1);
+                    cell.setValue(v, false);
+                    save(cell, { [c.key]: v });
+                },
+            };
+        case 'note': return { ...base, minWidth: 160, editor: 'input', headerFilter: 'input' };
+        case 'delete':
+            return {
+                title: '', field: 'delete', headerSort: false, width: 84, hozAlign: 'center',
+                formatter: (cell) => {
+                    const id = cell.getRow().getData().observation_id;
+                    const b = el('button', `del${state.confirmDelete === id ? ' confirm' : ''}`, state.confirmDelete === id ? 'Delete?' : 'Delete');
+                    b.type = 'button';
+                    return b;
+                },
+                cellClick: (e, cell) => remove(cell.getRow()),
+            };
+        default:
+            if (c.substrate) {
+                return {
+                    ...base, width: 92, hozAlign: 'center', formatter: (cell) => tick(cell.getValue()),
+                    cellClick: (e, cell) => { const v = !cell.getValue(); cell.setValue(v, false); save(cell, { [c.key]: v }); },
+                };
+            }
+            return base;
+        }
+    }
+
+    const shownTypes = () => state.sessions.filter((x) => x.on).map((x) => x.session.type);
+
+    function columns() {
+        return D.columnsShown(shownTypes(), state.rows).map(columnDef);
+    }
+
+    /* What the table shows: the sessions switched on, and the words typed. */
+    function applyFilter() {
+        const on = new Set(state.sessions.filter((x) => x.on).map((x) => x.session.session_id));
+        const words = $('find').value.trim().toLowerCase();
+        table.setFilter((row) => on.has(row.session_id)
+            && (!words || String(row.comname || '').toLowerCase().includes(words) || String(row.note || '').toLowerCase().includes(words)));
+        const key = shownTypes().join('|');
+        if (key !== state.columnsKey) { state.columnsKey = key; table.setColumns(columns()); }
+        count();
+    }
+
+    function count(visible) {
+        if (!table) return;
+        const shown = Number.isInteger(visible) ? visible : table.getDataCount('active');
+        const all = state.rows.length;
+        const word = all === 1 ? 'record' : 'records';
+        $('count').textContent = shown === all ? `${all.toLocaleString()} ${word}` : `${shown.toLocaleString()} of ${all.toLocaleString()} ${word}`;
+        const filtered = table.getHeaderFilters().length > 0 || $('find').value.trim() || state.sessions.some((x) => !x.on);
+        $('clear').hidden = !filtered;
+    }
+
+    function drawKinds() {
+        $('kinds').replaceChildren(...state.sessions.map((x) => {
+            const n = state.rows.filter((r) => r.session_id === x.session.session_id).length;
+            const b = el('button', x.on ? 'on' : '', [S.typeName(x.session.type), el('small', null, String(n))]);
+            b.type = 'button';
+            b.setAttribute('aria-pressed', String(x.on));
+            b.title = `Session ${x.session.session_id}`;
+            b.addEventListener('click', () => {
+                // At least one stays on: an empty table says nothing.
+                if (x.on && state.sessions.filter((y) => y.on).length === 1) return;
+                x.on = !x.on;
+                drawKinds();
+                applyFilter();
+            });
+            return b;
+        }));
+    }
+
+    /* ---------------------------------------------------------------- loading */
+
+    function sessionIds() {
+        try {
+            const fromHash = JSON.parse(decodeURIComponent(window.location.hash.slice(1)) || 'null');
+            if (fromHash && Array.isArray(fromHash.sessionIds)) return fromHash.sessionIds;
+        } catch { /* Not in the address. */ }
+        try { return (JSON.parse(localStorage.getItem(OPENED) || 'null') || {}).sessionIds || []; } catch { return []; }
+    }
+
+    async function readRows() {
+        const all = await Promise.all(state.sessions.map(async (x) => {
+            const rows = await api(`/observations/bySessionID/${x.session.session_id}`);
+            return (Array.isArray(rows) ? rows : []).map((r) => ({ ...r, session_type: x.session.type, keyframes: undefined }));
+        }));
+        return all.flat().sort(D.byTime);
+    }
+
+    /* One read at a time; a read asked for while one runs runs again after it, so a record
+       added during the first read is never missed (a tap answered mid-read was). */
+    let reading = null;
+    let again = null;
+    async function reload() {
+        if (!table) return undefined;
+        if (reading) {
+            if (!again) again = reading.then(() => { again = null; return reload(); });
+            return again;
+        }
+        reading = (async () => {
+            try {
+                state.rows = await readRows();
+                await table.replaceData(state.rows);
+                drawKinds();
+                count();
+                warn('');
+            } catch (error) {
+                warn(`The records could not be read again: ${error.message}`);
+            } finally {
+                reading = null;
+            }
+        })();
+        return reading;
+    }
+
+    async function load() {
+        const ids = sessionIds().filter(Number.isInteger);
+        if (!ids.length) { warn('No sessions: open the data screen from Start work.'); drawLink(); return; }
+        try {
+            const [projects, ...sessions] = await Promise.all([api('/projects').catch(() => []), ...ids.map((id) => api(`/session/${id}`))]);
+            const lists = new Map();
+            state.sessions = await Promise.all(sessions.filter(Boolean).map(async (session) => {
+                const meta = S.SESSION_TYPES.find((t) => t.type === session.type);
+                const name = meta ? meta.list : null;
+                if (name && !lists.has(name)) lists.set(name, api(`/species/list/${encodeURIComponent(name)}`).catch(() => []));
+                const entries = name ? await lists.get(name) : [];
+                return { session, on: true, list: new Map((Array.isArray(entries) ? entries : []).map((e) => [e.comname, e])) };
+            }));
+            const first = state.sessions[0] && state.sessions[0].session;
+            const project = first && (projects || []).find((p) => p.project_id === first.project_id);
+            $('lineSub').textContent = first ? [project && String(project.name).trim(), `Dive ${first.dive}`, `Line ${first.line}`].filter(Boolean).join(' · ') : '';
+            state.rows = await readRows();
+        } catch (error) {
+            warn(`The sessions could not be read: ${error.message}`);
+        }
+        table = new Tabulator('#table', {
+            data: state.rows,
+            index: 'observation_id',
+            layout: 'fitDataStretch',
+            height: '100%',
+            columns: columns(),
+            placeholder: 'No records yet: tap a species in the picker',
+            rowFormatter: mark,
+            columnDefaults: { headerFilterPlaceholder: '' },
+        });
+        state.columnsKey = shownTypes().join('|');
+        table.on('cellEdited', edited);
+        // The rows the filters leave, as Tabulator hands them over: counted before it draws them.
+        table.on('dataFiltered', (filters, rows) => count(rows.length));
+        table.on('rowClick', (e, row) => { if (!e.target.closest('button')) pick(row.getData().observation_id, { scroll: false }); });
+        // Starting to change a cell picks its row too.
+        table.on('cellEditing', (cell) => pick(cell.getRow().getData().observation_id, { scroll: false }));
+        table.on('tableBuilt', () => {
+            const holder = document.querySelector('.tabulator-tableholder');
+            // A hand on the scroll bar or wheel pauses following for a few seconds, as on the video page.
+            holder?.addEventListener('wheel', () => { state.handScrolledAt = Date.now(); }, { passive: true });
+            holder?.addEventListener('touchmove', () => { state.handScrolledAt = Date.now(); }, { passive: true });
+            drawKinds();
+            count();
+        });
+        drawLink();
+        channel?.postMessage({ type: 'hello' });
+        // Others' changes too, now and then: a session can be edited from somewhere else.
+        setInterval(() => { if (!document.hidden && !document.querySelector('.tabulator-editing')) reload(); }, 20000);
+    }
+
+    // For checking from a browser: what is picked and followed, read only.
+    window.MARP_DATA = { get picked() { return state.picked; }, get current() { return state.current; }, get inside() { return [...state.inside]; } };
+
+    $('find').addEventListener('input', () => { if (table) applyFilter(); });
+    $('clear').addEventListener('click', () => {
+        $('find').value = '';
+        for (const x of state.sessions) x.on = true;
+        if (table) { table.clearHeaderFilter(); drawKinds(); applyFilter(); }
+    });
+    window.addEventListener('hashchange', () => window.location.reload());
+    load();
+}());

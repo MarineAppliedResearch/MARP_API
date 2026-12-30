@@ -270,7 +270,7 @@
             const n = el('input', 'inp');
             n.type = 'number'; n.min = '1'; n.inputMode = 'numeric'; n.value = String(row.count || 1);
             n.addEventListener('change', () => { const v = Math.max(1, Math.round(Number(n.value) || 1)); save({ count: v }, `Count ${v}`); });
-            parts.push(el('div', 'row', [el('span', null, 'Count'), el('div', 'stepper', [
+            parts.push(el('div', 'rec-row', [el('span', null, 'Count'), el('div', 'stepper', [
                 button('btn', [icon('dash-lg')], () => save({ count: Math.max(1, (row.count || 1) - 1) }), 'One fewer'),
                 n,
                 button('btn', [icon('plus-lg')], () => save({ count: (row.count || 1) + 1 }), 'One more'),
@@ -282,13 +282,13 @@
             s.placeholder = kind === 'patch' ? '%' : 'cm';
             const go = () => { const v = s.value === '' ? null : Math.round(Number(s.value)); save({ coarsesize: v }, v == null ? 'Size cleared' : `${kind === 'patch' ? 'Cover' : 'Size'} ${v}${kind === 'patch' ? '%' : ' cm'}`); };
             s.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-            parts.push(el('div', 'row', [el('span', null, kind === 'patch' ? '% Cover' : 'Size'), el('div', 'size', [s, button('btn', 'Set', go)])]));
+            parts.push(el('div', 'rec-row', [el('span', null, kind === 'patch' ? '% Cover' : 'Size'), el('div', 'size', [s, button('btn', 'Set', go)])]));
             // The old program warned at 80 cm and saved anyway; this says so and saves too.
             if (kind === 'fish' && Number(row.coarsesize) >= 80) parts.push(el('div', 'warn', [icon('exclamation-triangle'), ' A really big fish: check the size']));
         }
         if (kind === 'fish') {
             const seg = el('div', 'seg', ['M', 'F', 'U'].map((v) => button(row.sex === v || (v === 'U' && !row.sex) ? 'on' : '', v === 'U' ? 'Unknown' : v === 'M' ? 'Male' : 'Female', () => save({ sex: v === 'U' ? null : v }, v === 'U' ? 'Sex cleared' : `Sex ${v}`))));
-            parts.push(el('div', 'row', [el('span', null, 'Sex'), seg]));
+            parts.push(el('div', 'rec-row', [el('span', null, 'Sex'), seg]));
         }
         parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` End: ${row.etc} · set again here` : ' Set the end here'], setEnd, 'When it leaves the picture: the moment the video is showing'));
         const toggles = [];

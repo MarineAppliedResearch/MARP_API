@@ -449,12 +449,14 @@
 
     /* The video and the species picker, each in its own window, and what they are opened on kept
        so the picker and the rail's Species link can find it again. Chrome may ask once to allow
-       MARP to open more than one window. */
+       MARP to open more than one window. The data screen is the third. */
     function openVideo() {
         if (!state.opened) return;
         try { localStorage.setItem('marp.annotate.opened', JSON.stringify(state.opened)); } catch { /* Not kept. */ }
         window.open(A.videoAddress(state.opened), VIDEO_WINDOW);
-        window.open(`/apps/dashboard/annotate-picker.html#${encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }))}`, 'marp-work-picker');
+        const sessions = encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }));
+        window.open(`/apps/dashboard/annotate-picker.html#${sessions}`, 'marp-work-picker');
+        window.open(`/apps/dashboard/annotate-data.html#${sessions}`, 'marp-work-data');
     }
 
     async function start() {

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MARP Data</title>
+  <!-- #418: the data screen, the old program's third window. The sessions' records as they go
+       in, following the video, every cell editable, sorted and filtered like any MARP table. -->
+  <link rel="icon" href="/assets/images/marp-mark-favicon.png">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/account-menu.css">
+  <link rel="stylesheet" href="/apps/ml-dashboard/screens.css">
+  <script src="/assets/js/account-menu.js" defer></script>
+  <link href="/shared/vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link href="/shared/vendor/tabulator/tabulator_midnight.min.css" rel="stylesheet"/>
+  <script src="/shared/vendor/tabulator/tabulator.min.js"></script>
+  <link href="/apps/dashboard/positional-table.css" rel="stylesheet"/>
+  <script src="/apps/dashboard/annotate-start.js"></script>
+  <script src="/apps/dashboard/annotate-data-model.js"></script>
+  <style>
+    /* Layout and row states; the table is positional-table.css, every colour a token. */
+    body { margin: 0; }
+    .shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    /* One column no wider than the window: the table scrolls sideways inside itself, never the page. */
+    .shell > * { min-width: 0; }
+    .topbar h1 { font-size: 19px; }
+    .topbar .tools { gap: 10px; }
+    .link { display: inline-flex; align-items: center; gap: 8px; }
+    .link .clock { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--white); }
+    .data-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 18px; border-bottom: 1px solid var(--hairline); font-size: 12.5px; }
+    .data-bar .seg button small { opacity: 0.7; margin-left: 4px; font-weight: 500; }
+    .data-bar .search .inp { width: 220px; }
+    .data-bar .spacer { flex: 1; }
+    .data-bar .tally { color: var(--muted); }
+    .data-bar .save { font-size: 12px; }
+    .data-bar .save.ok { color: var(--green-300); }
+    .data-bar .save.bad { color: var(--red-400); }
+    .data-bar .save.busy { color: var(--muted); }
+    .data-bar .follow { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--text); }
+    .page-warn { margin: 8px 18px 0; }
+    .page-warn[hidden] { display: none; }
+    .wrap { min-height: 0; padding: 10px 18px 14px; }
+    #table { height: 100%; }
+    .tabulator { margin: 0; height: 100%; }
+    /* The video is inside these rows (the old cyan), and last passed the start of this one. */
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.inside,
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.inside .tabulator-cell { background: color-mix(in srgb, var(--cyan-400) 16%, var(--navy-950)); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.current .tabulator-cell:first-child { box-shadow: inset 3px 0 0 var(--cyan-300); }
+    /* The row picked, here or by a tap in the species picker (the old green). */
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.picked,
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.picked .tabulator-cell { background: color-mix(in srgb, var(--green-400) 18%, var(--navy-950)); color: var(--white); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.picked .tabulator-cell:first-child { box-shadow: inset 3px 0 0 var(--green-400); }
+    .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.failed .tabulator-cell { color: var(--red-400); }
+    .goto { display: inline-flex; gap: 4px; }
+    .goto button, .del { background: none; border: 1px solid var(--hairline-2); border-radius: 4px; color: var(--text); font: inherit; font-size: 11px; font-weight: 600; padding: 1px 7px; cursor: pointer; }
+    .goto button:hover { border-color: var(--cyan-400); color: var(--white); }
+    .goto button:disabled { opacity: 0.35; cursor: default; }
+    .del:hover { border-color: var(--red-400); color: var(--red-400); }
+    .del.confirm { border-color: var(--red-400); background: color-mix(in srgb, var(--red-400) 22%, transparent); color: var(--white); }
+    .tick { color: var(--cyan-300); }
+    .muted { color: var(--faint); }
+    @media (max-width: 759px) {
+      .topbar { flex-wrap: wrap; }
+      .topbar .tools { width: 100%; display: flex; gap: 8px; }
+      .data-bar { padding: 8px 10px; }
+      .data-bar .search, .data-bar .search .inp { width: 100%; }
+      .wrap { padding: 8px 6px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="heading"><h1>Data</h1><div class="sub" id="lineSub"></div></div>
+      <div class="tools">
+        <span class="link" id="link"></span>
+        <div class="account" data-account data-account-signed-out="show">
+          <button class="account__button" type="button" data-account-button data-account-nobody="yes"
+                  aria-haspopup="true" aria-expanded="false" aria-label="Not signed in">&middot;</button>
+          <div class="account__menu" role="menu" data-account-menu hidden>
+            <p class="account__who" data-account-who>Not signed in</p>
+            <a class="account__item" role="menuitem" href="/apps/dashboard/index.html">Open the dashboard</a>
+            <hr class="account__rule">
+            <a class="account__item" role="menuitem" data-account-signin href="/">Sign in</a>
+            <button class="account__item" type="button" role="menuitem" data-account-signout hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div>
+      <div class="data-bar">
+        <div class="seg" id="kinds" role="group" aria-label="Sessions shown"></div>
+        <span class="search"><i class="bi bi-search ico"></i><input class="inp" id="find" type="search" autocomplete="off" placeholder="Find a name or note" aria-label="Find a name or note"></span>
+        <label class="follow" title="Keep the row the video is on in view"><input type="checkbox" id="follow" checked> Follow the video</label>
+        <button class="btn sm" type="button" id="clear" hidden><i class="bi bi-x-circle"></i> Clear filters</button>
+        <span class="spacer"></span>
+        <span class="tally" id="count"></span>
+        <span class="save ok" id="save">Saves as you go</span>
+      </div>
+      <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>
+    </div>
+    <div class="wrap"><div id="table"></div></div>
+  </div>
+  <script src="/apps/dashboard/annotate-data.js"></script>
+</body>
+</html>

@@ -398,6 +398,17 @@ workChannel?.addEventListener('message', async (event) => {
   if (!m || !showing) return;
   if (m.type === 'hello') { sayWhere(); return; }
   if (m.type === 'changed') { rereadRows(); return; }
+  // The data screen's TC and ETC buttons (#418): to a moment, in this recording or another one
+  // of the same sessions, paused there as the old GoTo did.
+  if (m.type === 'seek' && Number.isFinite(m.t) && showing.sessionIds) {
+    if (m.videoSource && m.videoSource !== showing.video.video_source) {
+      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, filters: showing.filters });
+    } else if (player.engine) {
+      player.engine.pause();
+      player.engine.currentTime = Math.max(0, m.t);
+    }
+    return;
+  }
   const reply = (fields) => workChannel.postMessage({ id: m.id, ...fields });
   if (m.type === 'record' && workListed(m.sessionId)) {
     const t = workMoment();
