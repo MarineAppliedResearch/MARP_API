@@ -251,7 +251,7 @@ const SUBSYSTEMS = {
     annotate: {
         describe: 'the annotation screens that replace the old desktop program (#418)',
         suites: [
-            'annotate-start', 'annotate-picker', 'annotate-data', 'annotate-checks',
+            'annotate-start', 'session-lines', 'annotate-picker', 'annotate-data', 'annotate-checks',
             'annotate-outputs', 'annotate-stops-pulls', 'session-transect-link',
             // The picker's default layouts and their version, which the change notice reads.
             'species-layout',
@@ -259,7 +259,7 @@ const SUBSYSTEMS = {
     },
     species: {
         describe: 'the species list and its pictures',
-        suites: ['species', 'species-lists', 'species-pictures', 'v2_species', 'habitat-stop-pull-items', 'highlight-species'],
+        suites: ['species', 'species-lists', 'species-pictures', 'species-entries', 'v2_species', 'habitat-stop-pull-items', 'highlight-species'],
     },
     auth: {
         describe: 'authentication, users, and service tokens',

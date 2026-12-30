@@ -379,3 +379,22 @@ describe("the Dive map's query", () => {
         expect(res.body.people.find((p) => p.id === bob)).toMatchObject({ name: `${TAG} Bob`, observations: 1 });
     });
 });
+
+describe('a record made just before its line starts (#418)', () => {
+    // A Rock stretch began at 23:35:28 on a line starting 23:35:29. It was dated the next day,
+    // where there is no position, and was missing from the map (Isaac, 2026-12-30).
+    test('is the same day, placed, with its end', async () => {
+        const p = await project(`${TAG} early`);
+        const d = await dive(p, '126');
+        await track(d, '2021-06-22T23:35:20Z', 90, 40.0, -124.0);
+        const x = await transect(d, '2', null, '2021-06-22T23:35:29Z', '2021-06-22T23:36:49Z');
+        const [se] = await q(`INSERT INTO sessions (project_id, dive, line, "lineId", type, transect_id, "createdAt", "updatedAt")
+                              VALUES (:p, '126', '2', '126_2', 'Habitat', :x, NOW(), NOW()) RETURNING session_id`, { p, x });
+        await q(`INSERT INTO observations (project_id, session_id, tc, etc, comname, "obsID", "createdAt", "updatedAt")
+                 VALUES (:p, :s, '23:35:28', '23:36:37', 'Rock', 0, NOW(), NOW())`, { p, s: se.session_id });
+        const [rock] = (await global.api.get(`/api/v2/position/dives/${d}/observations`)).body;
+        expect(rock).toMatchObject({ comname: 'Rock', observedUtc: '2021-06-22T23:35:28.000Z', endUtc: '2021-06-22T23:36:37.000Z' });
+        expect(rock.lat).not.toBeNull();
+        expect(rock.endLat).not.toBeNull();
+    });
+});

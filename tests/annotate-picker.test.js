@@ -61,12 +61,12 @@ describe('Species picker (#418)', () => {
     });
 
     it('shows the default picture, the display name, and the clock to the second', () => {
-        expect(pictureOf(fish(1, { pictures: [{ id: 5 }, { id: 9, is_default: true }] }))).toBe('/api/v2/species/pictures/9');
+        expect(pictureOf(fish(1, { pictures: [{ id: 5 }, { id: 9, is_default: true }] }))).toBe('/api/v2/species/pictures/9/tile?v=2');
         expect(pictureOf(fish(1))).toBeNull();
         // The events no photograph shows get MARP's own drawing; an uploaded picture still wins.
         expect(pictureOf({ id: 2, comname: 'Pull' })).toBe('/apps/dashboard/annotate-icons/pull.svg');
         expect(pictureOf({ id: 2, comname: '15-Off-Transect' })).toBe('/apps/dashboard/annotate-icons/off-transect.svg');
-        expect(pictureOf({ id: 2, comname: 'Stop', pictures: [{ id: 4 }] })).toBe('/api/v2/species/pictures/4');
+        expect(pictureOf({ id: 2, comname: 'Stop', pictures: [{ id: 4 }] })).toBe('/api/v2/species/pictures/4/tile?v=2');
         // Substrate classes 10-14, which have no uploaded picture, and every drawing exists on disk.
         const fs = require('fs'); const path = require('path');
         for (const [name, file] of [['10-Algal', 'algal'], ['11-Coral-Reef', 'coral-reef'], ['12-Coral-Rubble', 'coral-rubble'], ['13-Shell-Hash', 'shell-hash'], ['14-Shell-Rubble', 'shell-rubble']]) {
@@ -100,7 +100,7 @@ describe('Species picker (#418)', () => {
             const tabs = buildTabs(applyLayout(list, tiles));
             const rock = tabs.find((t) => t.name === 'Rockfish').subs[0].items;
             expect(rock.map((i) => i.name)).toEqual(['Fish 1', 'Fish 2', 'Pile perch']);
-            expect(pictureOf(rock[2].entry)).toBe('/api/v2/species/pictures/8');
+            expect(pictureOf(rock[2].entry)).toBe('/api/v2/species/pictures/8/tile?v=2');
             expect(tabs.find((t) => t.name === 'Perch')).toBeUndefined();
         });
 

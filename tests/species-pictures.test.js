@@ -323,6 +323,21 @@ describe('Species picture management', () => {
   });
 
   /**
+   * The species picker's tiles (#418): the picture at its own width, as WebP, smaller than
+   * the stored PNG, so a tab of them loads quickly.
+   */
+  it('serves a tile: the same width as WebP, smaller, cached', async () => {
+    const full = await global.api.get(`/api/v2/species/pictures/${pictureIds[0]}`);
+    const tile = await global.api.get(`/api/v2/species/pictures/${pictureIds[0]}/tile`);
+    expect(tile.status).toBe(200);
+    expect(tile.headers['content-type']).toBe('image/webp');
+    expect(tile.headers['cache-control']).toContain('immutable');
+    expect((await sharp(tile.body).metadata()).width).toBe((await sharp(full.body).metadata()).width);
+    expect(tile.body.length).toBeLessThan(full.body.length);
+    expect((await global.api.get('/api/v2/species/pictures/999999999/tile')).status).toBe(404);
+  });
+
+  /**
    * The thumbnail ETag must be its own, or a client that has the thumbnail
    * cached would be told its full-size copy is current too.
    */
