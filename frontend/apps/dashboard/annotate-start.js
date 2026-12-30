@@ -13,26 +13,37 @@
      * Quality are parts of the Habitat list.
      */
     const SESSION_TYPES = Object.freeze([
-        { type: 'Fish', label: 'Fish', group: 'Survey', list: 'Fish' },
-        { type: 'Invert', label: 'Inverts', group: 'Survey', list: 'Inverts' },
-        { type: 'Habitat', label: 'Habitat', group: 'Survey', list: 'Habitat' },
-        { type: 'Substrate60Second', label: '60s Substrate', group: 'Habitat detail', list: 'Substrate_60Seconds' },
-        { type: 'PatchCover', label: 'Patch Cover', group: 'Habitat detail', list: 'Habitat', part: true },
-        { type: 'VideoQuality', label: 'Video Quality', group: 'Habitat detail', list: 'Habitat', part: true },
-        { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity' },
-                { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish' },
-        { type: 'GULF_Inverts', label: 'Inverts', group: 'Gulf', list: 'GULF_Inverts' },
+        { type: 'Fish', label: 'Fish', group: 'Survey', list: 'Fish', icon: 'fish', tone: 'fish' },
+        { type: 'Invert', label: 'Inverts', group: 'Survey', list: 'Inverts', icon: 'invert', tone: 'invert' },
+        { type: 'Habitat', label: 'Habitat', group: 'Survey', list: 'Habitat', icon: 'tree', tone: 'habitat' },
+        { type: 'Substrate60Second', label: '60s Substrate', group: 'Habitat detail', list: 'Substrate_60Seconds', icon: 'substrate', tone: 'habitat' },
+        { type: 'PatchCover', label: 'Patch Cover', group: 'Habitat detail', list: 'Habitat', part: true, icon: 'patchcover', tone: 'habitat' },
+        { type: 'VideoQuality', label: 'Video Quality', group: 'Habitat detail', list: 'Habitat', part: true, icon: 'videoquality', tone: 'habitat' },
+        { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity', icon: 'substrate', tone: 'habitat' },
+                { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish', icon: 'dolphin', tone: 'gulf' },
+        { type: 'GULF_Inverts', label: 'Inverts', group: 'Gulf', list: 'GULF_Inverts', icon: 'invert', tone: 'gulf' },
         // The old name for GULF_Inverts (VIDEO_PROCESSING_GUI 2ca5a7b, 2023); db/species-lists.js maps it.
-        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: 'GULF_Inverts' },
-        { type: 'HAWAII_Fish', label: 'Fish', group: 'Hawaii', list: 'HAWAII_Fish' },
-        { type: 'HAWAII_Inverts', label: 'Inverts', group: 'Hawaii', list: 'HAWAII_Inverts' },
-        { type: 'HAWAII_Habitat', label: 'Habitat', group: 'Hawaii', list: 'HAWAII_Habitat' },
-        { type: 'BVI_Inverts', label: 'Inverts', group: 'BVI', list: 'BVI_Inverts' },
-        { type: 'BVI_Habitat', label: 'Habitat', group: 'BVI', list: 'BVI_Habitat' },
-        { type: 'MarineDebris', label: 'Marine Debris', group: 'Other', list: 'MarineDebris' },
+        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: 'GULF_Inverts', icon: 'invert', tone: 'gulf' },
+        { type: 'HAWAII_Fish', label: 'Fish', group: 'Hawaii', list: 'HAWAII_Fish', icon: 'fish', tone: 'fish' },
+        { type: 'HAWAII_Inverts', label: 'Inverts', group: 'Hawaii', list: 'HAWAII_Inverts', icon: 'invert', tone: 'invert' },
+        { type: 'HAWAII_Habitat', label: 'Habitat', group: 'Hawaii', list: 'HAWAII_Habitat', icon: 'tree', tone: 'habitat' },
+        { type: 'BVI_Inverts', label: 'Inverts', group: 'BVI', list: 'BVI_Inverts', icon: 'invert', tone: 'invert' },
+        { type: 'BVI_Habitat', label: 'Habitat', group: 'BVI', list: 'BVI_Habitat', icon: 'tree', tone: 'habitat' },
+        { type: 'MarineDebris', label: 'Marine Debris', group: 'Other', list: 'MarineDebris', icon: 'marinedebris', tone: 'debris' },
         // The old program opens Other with the Inverts list (SessionViewer.xaml.cs 256-259).
-        { type: 'Other', label: 'Other', group: 'Other', list: 'Inverts' },
+        { type: 'Other', label: 'Other', group: 'Other', list: 'Inverts', icon: 'invert', tone: 'other' },
     ]);
+
+    /*
+     * Each type's icon is the old program's (CreateSessionWindow.xaml), cut out so MARP can colour
+     * it; `tone` is the old colour family: fish blue, inverts purple, habitat green, Gulf orange,
+     * marine debris teal. The old program had none for Rugosity or Other: Rugosity takes the
+     * substrate icon and Other the inverts one, whose list it opens.
+     */
+    function typeIcon(type) {
+        const t = SESSION_TYPES.find((x) => x.type === type);
+        return t ? { src: `/apps/dashboard/annotate-icons/types/${t.icon}.png`, tone: t.tone } : null;
+    }
 
     /* The groups in the order they are drawn. */
     const TYPE_GROUPS = Object.freeze([...new Set(SESSION_TYPES.map((t) => t.group))]);
@@ -274,7 +285,7 @@
     }
 
     const api = {
-        SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
+        SESSION_TYPES, TYPE_GROUPS, typeIcon, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
         projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
     };
     if (typeof module === 'object' && module.exports) module.exports = api;

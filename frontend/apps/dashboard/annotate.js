@@ -58,6 +58,15 @@
         return node;
     }
     const icon = (name) => el('i', `bi bi-${name}`);
+    // A session type's icon from the old program, coloured by its family (AnnotateStart.typeIcon).
+    const typeIco = (type, cls) => {
+        const i = el('i', `type-ico${cls ? ` ${cls}` : ''}`);
+        const t = A.typeIcon(type);
+        if (t) { i.style.setProperty('--ico', `url("${t.src}")`); i.dataset.tone = t.tone; }
+        i.setAttribute('aria-hidden', 'true');
+        return i;
+    };
+    const typed = (type, text = A.typeName(type)) => [typeIco(type), document.createTextNode(` ${text}`)];
     const fmt = (n) => Number(n || 0).toLocaleString();
     const pill = (label, st, ico) => { const p = el('span', 'pill', [ico ? icon(ico) : el('i', 'dot'), ` ${label}`]); p.dataset.state = st; return p; };
     function say(text) { $('status').textContent = text || ''; }
@@ -183,7 +192,7 @@
                 : button('', 'chevron-right', 'View', () => chooseLine(r.dive, r.line));
             const tr = el('tr', 'pick', [
                 el('td', null, r.dive), el('td', null, r.line), el('td', 'site', siteOf(r)),
-                el('td', 'wrap', r.sessions.map((s) => el('span', 'tag', `${A.typeName(s.type)} · ${fmt(s.observationCount)}`))),
+                el('td', 'wrap', r.sessions.map((s) => el('span', 'tag', typed(s.type, `${A.typeName(s.type)} · ${fmt(s.observationCount)}`)))),
                 el('td', 'who wrap', r.people.length > 3 ? `${r.people.slice(0, 2).join(', ')} and ${r.people.length - 2} more` : r.people.join(', ')), el('td', 'last', r.last.slice(0, 10)), el('td', 'go', [go]),
             ]);
             tr.title = 'See this line\'s sessions';
@@ -231,7 +240,7 @@
             box.setAttribute('aria-label', `Open session ${s.session_id}`);
             const flip = () => { if (state.ticked.has(s.session_id)) state.ticked.delete(s.session_id); else state.ticked.add(s.session_id); drawMine(); };
             box.addEventListener('click', (e) => { e.stopPropagation(); flip(); });
-            const tr = el('tr', `pick${box.checked ? ' sel' : ''}`, [el('td', 'tick', [box]), el('td', null, A.typeName(s.type)),
+            const tr = el('tr', `pick${box.checked ? ' sel' : ''}`, [el('td', 'tick', [box]), el('td', null, typed(s.type)),
                 el('td', null, [A.personOf(s), s.user_id === state.me.user_id ? el('span', 'tag', 'You') : null].filter(Boolean)),
                 el('td', null, fmt(s.observationCount)), el('td', 'last', String(s.updatedAt || s.createdAt || '').slice(0, 10)), el('td', 'muted', String(s.session_id))]);
             tr.dataset.session = String(s.session_id);
@@ -364,7 +373,7 @@
         const on = state.project && dive() && line() ? A.sessionsOnLine(state.sessions, dive(), line()) : [];
         $('lineSessions').hidden = !on.length;
         $('lineSessions').replaceChildren(el('h3', null, `Already on this line (${on.length})`), ...on.map((s) => el('div', 'row', [
-            el('b', null, A.typeName(s.type)),
+            el('b', null, typed(s.type)),
             el('span', null, s.user_id === state.me.user_id ? `${A.personOf(s)} (you)` : A.personOf(s)),
             el('span', null, `${fmt(s.observationCount)} records`),
         ])));
@@ -561,7 +570,7 @@
         const rest = A.SESSION_TYPES.filter((t) => t.group !== 'Survey');
         if (!$('survey').children.length) {
             $('survey').append(...A.SESSION_TYPES.filter((t) => t.group === 'Survey').map((t) => {
-                const tile = el('button', 'type-tile', [el('b', null, t.label), listNote(t)]);
+                const tile = el('button', 'type-tile', [typeIco(t.type, 'big'), el('b', null, t.label), listNote(t)]);
                 tile.type = 'button';
                 tile.dataset.type = t.type;
                 tile.addEventListener('click', () => toggleType(t.type));
@@ -573,7 +582,7 @@
                 box.type = 'checkbox';
                 box.dataset.type = t.type;
                 box.addEventListener('change', () => toggleType(t.type));
-                row.append(box, el('span', null, t.label), listNote(t));
+                row.append(box, typeIco(t.type), el('span', null, t.label), listNote(t));
                 return row;
             })]));
         }
@@ -607,7 +616,7 @@
         }
         $('revSessions').replaceChildren(...(steps.length ? steps.map(({ type, resume }, i) => el('div', 'review-row', [
             el('span', 'group-number', String(i + 1)),
-            el('span', null, [el('b', null, A.typeName(type)),
+            el('span', null, [el('b', null, typed(type)),
                 el('small', null, resume ? `Session ${resume.session_id} · ${fmt(resume.observationCount)} observations` : 'A new session')]),
             pill(resume ? 'Resume' : 'New', resume ? 'done' : 'queued'),
         ])) : [el('p', 'review-empty', ready() ? 'Choose at least one session type' : 'Choose a project, dive and line')]));

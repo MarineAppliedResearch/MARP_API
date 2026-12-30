@@ -2,7 +2,7 @@
  * The Start work screen's rules (#418), in frontend/apps/dashboard/annotate-start.js.
  */
 const {
-    SESSION_TYPES, TYPE_GROUPS, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
+    SESSION_TYPES, TYPE_GROUPS, typeIcon, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
     projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
 } = require('../frontend/apps/dashboard/annotate-start');
 
@@ -158,6 +158,18 @@ describe('Start work (#418)', () => {
     it('names a session\'s processor, or says there is none', () => {
         expect(everybody.map(personOf)).toEqual(['Maddy Frost', 'Isaac', 'Isaac', 'No processor', 'User 9']);
         expect(personOf({ user_id: 3, user: { username: 'mfrost' } })).toBe('mfrost');
+    });
+
+    it('gives every session type the old program\'s icon, and the icon is in MARP', () => {
+        const fs = require('fs');
+        const path = require('path');
+        for (const t of SESSION_TYPES) {
+            const icon = typeIcon(t.type);
+            expect([t.type, ['fish', 'invert', 'habitat', 'gulf', 'debris', 'other'].includes(icon.tone)]).toEqual([t.type, true]);
+            expect(fs.existsSync(path.join(__dirname, '..', 'frontend', icon.src))).toBe(true);
+        }
+        expect(typeIcon('GULF_Fish').src).toMatch(/dolphin\.png$/);
+        expect(typeIcon('Nothing')).toBeNull();
     });
 
     it('finds the project\'s video library and its dive folder, and knows a recording from a folder or subtitle', () => {
