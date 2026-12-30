@@ -105,6 +105,14 @@ require('./service/positional.service').resumeVideoReads()
     .then((n) => { if (n) console.log(`Video reading resumed: ${n} line(s) waiting.`); })
     .catch((error) => console.error(`Resuming video reading failed: ${error && error.message}`));
 
+// What installing a worker downloads, for a computer that can reach MARP and not the sites it
+// comes from (MARP#40). Whatever a restart interrupted, or a site refused last time, is fetched now.
+require('./service/worker-files.service').collect()
+    .then(({ fetched, failed }) => {
+        if (fetched || failed.length) console.log(`Worker files copied: ${fetched}, and ${failed.length} could not be.`);
+    })
+    .catch((error) => console.error(`Copying what the worker downloads failed: ${error && error.message}`));
+
 // Models whose weights say what they are and whose rows do not yet: read and recorded
 // here, so no machine needs a step after an upgrade (#321). In the background, because
 // it reads files and the API should be serving meanwhile.

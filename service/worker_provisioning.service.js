@@ -3,16 +3,11 @@
 const repository = require('../repository/worker_provisioning.repository');
 const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const workerReleases = require('../config/worker-releases');
+const workerFiles = require('./worker-files.service');
 const { WORKER_LOG } = require('../config/gpu-orchestration');
 
 const STATES = new Set(['current', 'update_available', 'update_requested', 'updating', 'succeeded', 'failed', 'rolled_back']);
 const SHA256 = /^[0-9a-f]{64}$/i;
-
-/** What a version, and a file in a release, may be called: both become part of an address. */
-const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/** How long GitHub is given to answer, in milliseconds. */
-const MANIFEST_TIMEOUT_MS = 15000;
 
 function requiredString(value, name, max = 255) {
     if (typeof value !== 'string' || !value.trim() || value.length > max) {
@@ -120,74 +115,48 @@ class WorkerProvisioningService {
     }
 
     /**
-     * Reads what a published version says about itself (#424).
+     * The newest version MARP hosts, whether workers are being offered it, and how much of what
+     * installing one downloads MARP has a copy of (#424, MARP#40).
      *
-     * @param {string|null} version - A version, or null for the newest one published.
-     * @returns {Promise<Object|null>} Its manifest, checked; null when there is no such release.
-     */
-    async publishedManifest(version) {
-        if (version !== null && !PLAIN_NAME.test(version)) {
-            throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'version must be a version such as 0.1.40.');
-        }
-        let answer;
-        try {
-            answer = await fetch(workerReleases.manifestUrl(version), { signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) });
-        } catch (error) {
-            throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR, `GitHub could not be reached: ${error.message}`);
-        }
-        if (answer.status === 404) return null;
-        if (!answer.ok) throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR, `GitHub answered ${answer.status} for the release.`);
-
-        // A worker downloads and runs what this names, so nothing in it is taken on trust: the
-        // file has to be one in our own release, and every field what it says it is.
-        const manifest = await answer.json().catch(() => null);
-        const sound = manifest
-            && PLAIN_NAME.test(manifest.version) && (version === null || manifest.version === version)
-            && PLAIN_NAME.test(manifest.file) && SHA256.test(manifest.sha256)
-            && Number.isSafeInteger(manifest.size_bytes) && manifest.size_bytes > 0
-            && PLAIN_NAME.test(manifest.platform) && PLAIN_NAME.test(manifest.architecture)
-            && Array.isArray(manifest.compute_runtimes) && manifest.compute_runtimes.length > 0
-            && manifest.compute_runtimes.every((runtime) => PLAIN_NAME.test(runtime) && runtime.length <= 32);
-        if (!sound) throw new ApiError(502, ERROR_CODES.UPSTREAM_ERROR, 'The release does not describe itself properly.');
-        return manifest;
-    }
-
-    /**
-     * The newest version published, and whether workers are being offered it (#424).
-     *
-     * @returns {Promise<Object>} `{version, approved}`; `version` is null when there is none.
+     * @returns {Promise<Object>} `{version, approved, copies}`; `version` is null when there is none.
      */
     async newestPublished() {
-        const manifest = await this.publishedManifest(null);
-        if (!manifest) return { version: null, approved: false };
-        return { version: manifest.version, approved: await repository.isApproved(manifest.version) };
+        const newest = await workerFiles.withPackage();
+        return {
+            version: newest ? newest.version : null,
+            approved: newest ? await repository.isApproved(newest.version) : false,
+            copies: await workerFiles.copies(),
+        };
     }
 
     /**
-     * Offers a published version to every worker it suits (#424).
+     * Offers a version MARP hosts to every worker it suits (#424).
      *
      * Each takes it at its next check-in once its jobs are done. Approving one twice changes
      * nothing.
      *
-     * @param {Object} body - `{version}`; without one, the newest published.
+     * @param {Object} body - `{version}`; without one, the newest there is.
      * @param {number|null} userId - Who approved it.
      * @returns {Promise<Object>} `{version, releases}`, one release per runtime.
      */
     async approvePublished(body, userId) {
         const wanted = body.version === undefined || body.version === null ? null : requiredString(body.version, 'version', 64);
-        const manifest = await this.publishedManifest(wanted);
-        if (!manifest) {
-            throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
-                wanted ? `Version ${wanted} has not been published on GitHub.` : 'No version has been published on GitHub.');
+        if (wanted !== null && !workerFiles.PLAIN_NAME.test(wanted)) {
+            throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'version must be a version such as 0.1.40.');
         }
-        const { version, platform, architecture, file, size_bytes: size, sha256 } = manifest;
+        const found = await workerFiles.withPackage(wanted);
+        if (!found) {
+            throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND,
+                wanted ? `MARP does not have worker version ${wanted}.` : 'MARP has no worker version yet.');
+        }
+        const { version, platform, architecture, manifest } = found;
         const releases = await repository.approveForRuntimes({
             version,
             platform,
             architecture,
-            download_url: `${workerReleases.GITHUB_SOURCE}v${version}/${file}`,
-            size_bytes: size,
-            sha256: sha256.toLowerCase(),
+            download_url: workerFiles.addressOf(manifest.package),
+            size_bytes: manifest.package.size_bytes,
+            sha256: manifest.package.sha256,
             approved_at: new Date(),
             approved_by_user_id: userId || null,
         }, manifest.compute_runtimes);
@@ -269,7 +238,11 @@ class WorkerProvisioningService {
         return result;
     }
 
-    async checkIn(workerId, tokenId, body) {
+    /**
+     * @param {string} [reachedAt] - The address the worker reached MARP at, such as
+     *   `https://marp:3001`. A version MARP hosts is fetched from there, whatever it is.
+     */
+    async checkIn(workerId, tokenId, body, reachedAt = '') {
         if (!tokenId) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'A worker service credential is required.');
         if (body.update_state && !STATES.has(body.update_state)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'update_state is invalid.');
         const result = await repository.checkIn({
@@ -283,6 +256,9 @@ class WorkerProvisioningService {
             updateMessage: body.update_message ? String(body.update_message).slice(0, 2000) : null,
         });
         if (!result) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'This credential does not belong to that worker.');
+        for (const release of [result.latest_release, result.desired_release]) {
+            if (release && release.download_url.startsWith('/')) release.download_url = reachedAt + release.download_url;
+        }
         return result;
     }
 }

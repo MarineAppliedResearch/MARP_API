@@ -10068,7 +10068,7 @@ function wireWorkerLog(head) {
 }
 
 /**
- * A published worker version, and the button that offers it to every worker (#424).
+ * A new worker version, and the button that offers it to every worker (#424).
  *
  * Shown to somebody who may approve one, and only while there is something to say: a version
  * nobody has approved, or one that some workers have still to take. Workers update
@@ -10086,7 +10086,7 @@ async function renderWorkerRelease() {
     if (!((me && me.user && me.user.permissions) || []).includes('admin')) return;
     newest = await window.MarpApi.newestWorkerRelease();
   } catch {
-    // Not somebody who may, or GitHub is not answering: neither is worth a message here.
+    // Not somebody who may, or MARP is not answering: neither is worth a message here.
     return;
   }
   if (!newest.version) return;
@@ -10104,7 +10104,7 @@ async function renderWorkerRelease() {
   if (newest.approved) { taken(); return; }
 
   into.hidden = false;
-  into.innerHTML = `<p>Worker version <b>${version}</b> is published and not yet offered to the workers.</p>`
+  into.innerHTML = `<p>Worker version <b>${version}</b> is ready and not yet offered to the workers.</p>`
     + `<button class="btn sm primary" type="button" data-approve-release>Update every worker to ${version}</button>`;
   $('[data-approve-release]', into).addEventListener('click', async (event) => {
     const button = event.currentTarget;
@@ -10118,6 +10118,72 @@ async function renderWorkerRelease() {
       button.disabled = false;
       window.alert(`Could not offer the update: ${error.message || error}`);
     }
+  });
+}
+
+/**
+ * Where to get the worker, and what MARP holds to install one with (MARP#40).
+ *
+ * The installers are for anybody who can see the pool. Adding a version, and how much of what an
+ * install downloads MARP has its own copy of, are for an administrator.
+ *
+ * @returns {Promise<void>}
+ */
+async function renderWorkerInstall() {
+  const into = $('[data-worker-install]');
+  if (!into || !window.MarpApi) return;
+
+  let installers;
+  let copies = null;
+  try {
+    const me = await window.MarpApi.whoAmI();
+    const admin = ((me && me.user && me.user.permissions) || []).includes('admin');
+    installers = await window.MarpApi.workerInstallers();
+    if (admin) ({ copies } = await window.MarpApi.newestWorkerRelease());
+  } catch {
+    return;
+  }
+  if (!installers.length && !copies) return;
+
+  const names = { windows: 'Windows', linux: 'Linux' };
+  const links = installers.map(({ platform, version }) => `<a href="/api/v2/gpu/worker-installers/${encodeURIComponent(platform)}" download>`
+    + `${escapeHtml(names[platform] || platform)} (${escapeHtml(version)})</a>`);
+  const said = [links.length ? `Install a worker: ${links.join(', ')}.` : 'MARP has no worker installer yet.'];
+  if (copies && copies.files) {
+    const size = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+    said.push(copies.have === copies.files
+      ? `MARP has its own copy of everything an install downloads (${size(copies.bytes)}).`
+      : `MARP has its own copy of ${copies.have} of the ${copies.files} files an install downloads (${size(copies.have_bytes)} of ${size(copies.bytes)})${copies.collecting ? ', and is fetching the rest' : ''}.`);
+    if (copies.failed.length) said.push(`${countOf(copies.failed.length, 'file')} could not be fetched: ${escapeHtml(copies.failed.map((one) => one.name).slice(0, 3).join(', '))}.`);
+  }
+  into.hidden = false;
+  into.innerHTML = `<p>${said.join(' ')}</p>` + (copies ? '<span>'
+    + (copies.have < copies.files && !copies.collecting ? '<button class="btn sm" type="button" data-copy-worker-files>Fetch the rest</button>' : '')
+    + '<button class="btn sm" type="button" data-add-worker-version>Add a version…</button>'
+    + '<input type="file" multiple hidden data-worker-version-files aria-label="Files of the worker version"></span>' : '');
+  if (!copies) return;
+
+  /* One at a time, and what went wrong is said rather than left as a button that did nothing. */
+  const run = async (button, work, failed) => {
+    button.disabled = true;
+    try {
+      await work();
+      await Promise.all([renderWorkerInstall(), renderWorkerRelease()]);
+    } catch (error) {
+      button.disabled = false;
+      window.alert(`${failed}: ${error.message || error}`);
+    }
+  };
+  const again = $('[data-copy-worker-files]', into);
+  if (again) again.addEventListener('click', () => run(again, () => window.MarpApi.copyWorkerFiles(), 'Could not start'));
+  const add = $('[data-add-worker-version]', into);
+  const files = $('[data-worker-version-files]', into);
+  add.addEventListener('click', () => files.click());
+  files.addEventListener('change', () => {
+    if (!files.files.length) return;
+    add.textContent = 'Sending…';
+    run(add, () => window.MarpApi.addWorkerVersion([...files.files]), 'Could not add the version')
+      .finally(() => { add.textContent = 'Add a version…'; files.value = ''; });
   });
 }
 
@@ -10490,6 +10556,7 @@ async function renderWorkersTable() {
     applyWorkersQuery();
     fillPoolPower(pool);
     renderWorkerRelease();
+    renderWorkerInstall();
 
     /* **A pool screen that does not move is the one that misleads most**: a worker going
        offline looks exactly like a worker that was offline when the tab was opened. The

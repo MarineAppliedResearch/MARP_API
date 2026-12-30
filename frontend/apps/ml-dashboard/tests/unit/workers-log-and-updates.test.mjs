@@ -2,8 +2,8 @@
  * A worker's own log on the Workers tab, and offering workers a new version.
  *
  * #424. A worker sends MARP its log, and the Workers tab shows it when a worker is opened,
- * newest first, with a way to see only problems. A version published on GitHub is offered to
- * every worker from the same tab, by somebody who may.
+ * newest first, with a way to see only problems. A version MARP hosts is offered to every worker
+ * from the same tab, by somebody who may, and its installer is there to download.
  *
  * @author Isaac Travers
  */
@@ -57,7 +57,7 @@ test('opening a worker shows its log, newest first, as text', async (t) => {
   assert.equal(asked.at(-1).problems, true);
 });
 
-test('a published version is offered to every worker with one press', async (t) => {
+test('a new version is offered to every worker with one press', async (t) => {
   const approved = [];
   const screen = await drawScreen('workers.html', {
     listWorkers: async () => [worker(1), worker(2, { worker_version: '0.1.40' }), worker(3, { last_seen_at: null })], listJobs: jobs,
@@ -87,4 +87,39 @@ test('somebody who may not approve one, and a pool that has it, see nothing', as
     await settle();
     assert.equal(screen.document.querySelector('[data-worker-release]').hidden, true);
   }
+});
+
+test('installers are for anybody, and adding a version is for an administrator', async (t) => {
+  const installers = [{ platform: 'windows', version: '0.1.41', name: 'setup.exe', size_bytes: 1 }];
+  const copies = { files: 3, bytes: 19.1e9, have: 2, have_bytes: 16.3e9, collecting: false, failed: [{ name: '<b>torch</b>.whl', error: 'x' }] };
+  const added = [];
+  const draw = async (permissions, more = {}) => {
+    const screen = await drawScreen('workers.html', {
+      listWorkers: async () => [worker(1)], listJobs: jobs, whoAmI: async () => ({ user: { permissions } }),
+      newestWorkerRelease: async () => ({ version: '0.1.41', approved: false, copies }), workerInstallers: async () => installers,
+      addWorkerVersion: async (files) => { added.push(...Array.from(files, (one) => one.name)); }, ...more,
+    });
+    t.after(screen.close);
+    await settle();
+    return { screen, into: screen.document.querySelector('[data-worker-install]') };
+  };
+
+  const reader = await draw(['jobs:read']);
+  assert.equal(reader.into.hidden, false);
+  assert.equal(reader.into.querySelector('a').getAttribute('href'), '/api/v2/gpu/worker-installers/windows');
+  assert.equal(reader.into.querySelector('button'), null);
+
+  const admin = await draw(['admin']);
+  assert.match(admin.into.textContent, /2 of the 3 files an install downloads \(16\.3 GB of 19\.1 GB\)/);
+  assert.match(admin.into.textContent, /1 file could not be fetched: <b>torch<\/b>\.whl/);
+  assert.ok(admin.into.querySelector('[data-copy-worker-files]'));
+  const input = admin.into.querySelector('[data-worker-version-files]');
+  Object.defineProperty(input, 'files', { value: [{ name: 'release.json' }, { name: 'setup.exe' }] });
+  input.dispatchEvent(new admin.screen.window.Event('change'));
+  await settle();
+  assert.deepEqual(added, ['release.json', 'setup.exe']);
+
+  // Nothing here yet, and nobody who could change that.
+  const none = await draw(['jobs:read'], { workerInstallers: async () => [] });
+  assert.equal(none.into.hidden, true);
 });

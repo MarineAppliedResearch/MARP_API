@@ -1,17 +1,17 @@
 'use strict';
 
 /**
- * Offers a published worker version to every worker it suits (#424).
+ * Offers a worker version MARP hosts to every worker it suits (#424).
  *
  * The same thing the Workers page's button does, for a machine with no browser to hand:
  *
- *     node scripts/approve-worker-release.js            the newest version published
+ *     node scripts/approve-worker-release.js            the newest version MARP has
  *     node scripts/approve-worker-release.js 0.1.40     that one
  *
- * It reads the version's `release.json` from its GitHub release and approves it for each
- * runtime. Running it twice changes nothing.
+ * The version has to be in MARP first: the Workers page or scripts/add-worker-version.js puts it
+ * there. Running this twice changes nothing.
  *
- * @fileoverview Approves a published worker release from the command line.
+ * @fileoverview Offers a worker version from the command line.
  * @author Isaac Travers
  * @module scripts/approve-worker-release
  */

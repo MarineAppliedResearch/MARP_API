@@ -1182,6 +1182,7 @@ body.viewing { overflow: hidden; }
 .worker-release { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .worker-release[hidden] { display: none; }
 .worker-release p { margin: 0; }
+.worker-release .btn + .btn { margin-left: 6px; }
 
 /* **A control is drawn only for somebody who may use it** (#319): `data-control` is
    hidden until the page knows the signed-in person holds `jobs:write`. Somebody who can

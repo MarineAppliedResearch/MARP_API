@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * A worker's own log, and approving a published worker version (#424).
+ * A worker's own log (#424).
  *
- * @fileoverview API tests for worker logs and published releases.
+ * @fileoverview API tests for worker logs.
  * @author Isaac Travers
  * @module tests/gpu-worker-logs
  */
@@ -15,7 +15,7 @@ const db = require('../model');
 const { WORKER_LOG } = require('../config/gpu-orchestration');
 
 const runId = Date.now();
-const made = { workers: [], tokens: [], releases: [] };
+const made = { workers: [], tokens: [] };
 let appBefore;
 
 /** Joins a machine and returns its id and a way to post as it. */
@@ -41,7 +41,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-    if (made.releases.length) await db.worker_releases.destroy({ where: { version: made.releases } });
     // Their lines go with them.
     await db.gpu_workers.destroy({ where: { id: made.workers } });
     await db.service_token_permissions.destroy({ where: { service_token_id: made.tokens } });
@@ -122,59 +121,5 @@ describe('a worker\'s log', () => {
         expect(kept[0].message).toBe('the newest');
         // One busy machine does not push out another's.
         expect(await db.gpu_worker_logs.count({ where: { worker_id: quiet.id } })).toBe(1);
-    });
-});
-
-describe('approving a published worker version', () => {
-    const version = `9.${runId}.0`;
-    const manifest = {
-        version, platform: 'windows', architecture: 'x86_64', compute_runtimes: ['cuda12.6', 'cuda11.8'],
-        file: `marp-worker-${version}-windows-x86_64.zip`, size_bytes: 6500000, sha256: 'A'.repeat(64),
-    };
-    const real = global.fetch;
-    let asked;
-
-    /** Answers as GitHub would. */
-    const github = (status, body) => {
-        asked = [];
-        global.fetch = async (url) => { asked.push(url); return { status, ok: status < 400, json: async () => body }; };
-    };
-
-    afterEach(() => { global.fetch = real; });
-
-    it('offers it to a worker of each runtime it serves, and once only', async () => {
-        made.releases.push(version);
-        github(200, manifest);
-        expect((await global.api.get('/api/v2/gpu/worker-releases/published')).body).toEqual({ version, approved: false });
-
-        const approved = await global.api.post('/api/v2/gpu/worker-releases/published').send({});
-        expect(approved.status).toBe(200);
-        expect(approved.body.releases.map((one) => one.compute_runtime)).toEqual(['cuda12.6', 'cuda11.8']);
-        const again = await global.api.post('/api/v2/gpu/worker-releases/published').send({ version });
-        expect(again.body.releases.map((one) => one.id)).toEqual(approved.body.releases.map((one) => one.id));
-        expect(asked.at(-1)).toContain(`/download/v${version}/release.json`);
-        expect((await global.api.get('/api/v2/gpu/worker-releases/published')).body.approved).toBe(true);
-
-        // What a worker is told when it checks in, which is the whole point.
-        const worker = await join('update');
-        const told = await worker.post(`/api/v2/gpu/workers/${worker.id}/check-in`, {
-            installed_version: '0.1.40', platform: 'windows', architecture: 'x86_64', compute_runtime: 'cuda11.8' });
-        expect(told.body.latest_release).toMatchObject({
-            version, sha256: 'a'.repeat(64),
-            download_url: `https://github.com/MarineAppliedResearch/marp-inference-worker/releases/download/v${version}/${manifest.file}`,
-        });
-    });
-
-    it('refuses a release that is not there or does not describe itself', async () => {
-        github(404, null);
-        expect((await global.api.post('/api/v2/gpu/worker-releases/published').send({ version: '9.9.9' })).status).toBe(404);
-        expect((await global.api.get('/api/v2/gpu/worker-releases/published')).body).toEqual({ version: null, approved: false });
-
-        // A file that would lead out of our own release is the one that matters.
-        for (const wrong of [{ file: '../../../../someone-else/x.zip' }, { sha256: 'short' }, { compute_runtimes: [] }, { version: '1.0.0' }]) {
-            github(200, { ...manifest, ...wrong });
-            expect((await global.api.post('/api/v2/gpu/worker-releases/published').send({ version })).status).toBe(502);
-        }
-        expect((await global.api.post('/api/v2/gpu/worker-releases/published').send({ version: '../x' })).status).toBe(400);
     });
 });
