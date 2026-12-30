@@ -428,6 +428,10 @@ function placedSql(where, { box = false, filter = null } = {}) {
     const inBox = (a) => `(${a}.latitude BETWEEN :south AND :north AND ${a}.longitude BETWEEN :west AND :east)`;
     const day = `date_trunc('day', x.start_utc AT TIME ZONE 'UTC')`;
     const startTod = `(x.start_utc AT TIME ZONE 'UTC')::time`;
+    /* A time of day before the line's start is the next day only when it is over twelve hours before:
+       a line that runs past midnight. A record made a second before the line starts is the same day
+       (Isaac, 2026-12-30: a Rock stretch at 23:35:28 on a line starting 23:35:29 was put a day late,
+       where there is no position, and was missing from the map). */
     const position = (at) => `LEFT JOIN LATERAL (
               SELECT latitude, longitude, depth_m, altitude_m FROM position_samples ps
                WHERE ps.dive_id = obs.dive_id AND ps.latitude IS NOT NULL
@@ -441,9 +445,11 @@ function placedSql(where, { box = false, filter = null } = {}) {
                    o.ml_model_id, o.confidence, COALESCE(o.user_id, se.user_id) AS user_id,
                    se.type AS "sessionType", se.session_id, x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
-                     + CASE WHEN o.tc ~ '^\\d{2}:' AND o.tc::time < ${startTod} THEN interval '1 day' ELSE interval '0' END AS t0,
+                     + CASE WHEN o.tc ~ '^\\d{2}:' AND ${startTod} - o.tc::time > interval '12 hours' THEN interval '1 day'
+                            WHEN o.tc ~ '^\\d{2}:' AND o.tc::time - ${startTod} > interval '12 hours' THEN interval '-1 day' ELSE interval '0' END AS t0,
                    ${day} + ${clockOf('o.etc')}
-                     + CASE WHEN o.etc ~ '^\\d{2}:' AND o.etc::time < ${startTod} THEN interval '1 day' ELSE interval '0' END AS t1
+                     + CASE WHEN o.etc ~ '^\\d{2}:' AND ${startTod} - o.etc::time > interval '12 hours' THEN interval '1 day'
+                            WHEN o.etc ~ '^\\d{2}:' AND o.etc::time - ${startTod} > interval '12 hours' THEN interval '-1 day' ELSE interval '0' END AS t1
               FROM transects x
               JOIN sessions se ON se.transect_id = x.id
               JOIN observations o ON o.session_id = se.session_id
