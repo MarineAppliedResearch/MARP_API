@@ -62,7 +62,9 @@ async function load() {
     const rows = found.servers.length || !env ? found.servers : [{ id: 0, from_env: true, name: 'File server', state: 'used' }];
     const servers = new Map();
     for (const row of rows) {
-        if ((row.from_env && !env) || (row.built_in && !own)) continue;
+        if (row.from_env && !env) continue;
+        // One that has never run here is still there to be used, if its program is.
+        if (row.built_in && !own && (row.state === 'used' || !builtIn.program().file)) continue;
         servers.set(row.id, { ...row, client: row.state === 'used' ? clientFor(row, env, own) : null, missed: found.missed.get(row.id) || 0 });
     }
     const used = [...servers.values()].filter((s) => s.state === 'used');

@@ -151,6 +151,19 @@ describe('when it is used', () => {
         expect(own.names('raw-files')).toContain('new.raw');
     });
 
+    test('one that has never run here is shown standing by, so that the last other one can be emptied', async () => {
+        mockOwn.held = null;
+        const id = await joinOther();
+        await joining.use(id, null);
+        await standby.settle();
+        expect((await joining.overview()).servers.map((s) => s.state).sort()).toEqual(['standby', 'used']);
+        await putAll();
+        mockOwn.held = own;                                  // as when it is started
+        await joining.empty(id, null);
+        await settled();
+        expect(own.names('raw-files')).toEqual(names);
+    });
+
     test('an administrator can use it beside the others, and take it off again', async () => {
         const id = await joinOther();
         await joining.use(id, null);
