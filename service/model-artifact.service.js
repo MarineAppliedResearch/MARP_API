@@ -15,6 +15,7 @@ const path = require('path');
 const datasetRepository = require('../repository/dataset.repository');
 const db = require('../model');
 const { describeWeights } = require('./model-weights.service');
+const storedFiles = require('./stored-files');
 
 function storageRoot() {
     return path.resolve(process.env.MODEL_STORAGE_ROOT || path.join('.marp', 'local'));
@@ -42,25 +43,32 @@ function weightsPath(model) {
     return candidate;
 }
 
+/** The name a model's weights are stored under, or null for no path or one that climbs out. */
+function weightsName(model) {
+    const file = weightsPath(model);
+    return file && path.relative(storageRoot(), file).split(path.sep).join('/');
+}
+
 /**
- * Whether a model's weights are on disk, and how big they are (#321).
+ * Whether a model's weights are stored, here or on the file server, and how big they are (#321).
  *
- * Read when asked rather than stored: whether a file is there is a fact about this
- * machine now, and a stored copy is wrong the moment somebody moves one.
+ * Read when asked rather than kept: whether a file is there is a fact about now, and a
+ * recorded answer is wrong the moment somebody moves one.
  *
  * @async
  * @param {Object} model - An `ml_models` row.
- * @returns {Promise<{present: boolean, bytes: ?number}>} What is on disk.
+ * @returns {Promise<{present: boolean, bytes: ?number}>} What is stored.
  */
 async function weightsOf(model) {
-    const candidate = weightsPath(model);
-    if (!candidate) return { present: false, bytes: null };
+    const name = weightsName(model);
+    if (!name) return { present: false, bytes: null };
 
     try {
-        const stat = await fs.stat(candidate);
-        return stat.isFile() ? { present: true, bytes: stat.size } : { present: false, bytes: null };
+        const stored = await storedFiles.stat('models', name);
+        return stored ? { present: true, bytes: stored.bytes } : { present: false, bytes: null };
     } catch (error) {
-        if (error.code === 'ENOENT') return { present: false, bytes: null };
+        // The list of models must open while the file server is away. It says they are not there now.
+        if (error instanceof storedFiles.FileServerError) return { present: false, bytes: null };
         throw error;
     }
 }
@@ -115,27 +123,28 @@ const BARE_GENERATION = /^yolo(v?\d+)$/i;
 async function describeIfUnrecorded(model) {
     if (!model || model.file_format) return model;
 
-    const file = weightsPath(model);
-    if (!file) return model;
+    const name = weightsName(model);
+    if (!name) return model;
 
-    let stat;
+    let stored;
     try {
-        stat = await fs.stat(file);
+        stored = await storedFiles.stat('models', name);
     } catch {
         return model;
     }
-    if (!stat.isFile()) return model;
+    if (!stored) return model;
 
-    const key = `${file}|${stat.size}|${stat.mtimeMs}`;
+    const key = `${name}|${stored.bytes}|${stored.sha256}`;
     if (unreadable.has(key)) return model;
 
     let described;
     try {
-        described = describeWeights(file);
-    } catch {
-        unreadable.add(key);
+        described = await storedFiles.withFile('models', name, async (file) => describeWeights(file));
+    } catch (error) {
+        if (!(error instanceof storedFiles.FileServerError)) unreadable.add(key);
         return model;
     }
+    if (!described) return model;
     if (!described.engine) {
         unreadable.add(key);
         return model;
@@ -183,25 +192,28 @@ async function describeAllUnrecorded() {
 
 async function resolveArtifact(modelId) {
     const model = await datasetRepository.getModelById(modelId);
-    const candidate = weightsPath(model);
-    if (!candidate) return null;
+    const name = weightsName(model);
+    const stored = name && await storedFiles.stat('models', name);
+    if (!stored) return null;
 
-    try {
-        const stat = await fs.stat(candidate);
-        if (!stat.isFile()) return null;
-    } catch (error) {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-    }
-
-    return { model: model.get ? model.get({ plain: true }) : model, path: candidate };
+    return { model: model.get ? model.get({ plain: true }) : model, name, sha256: stored.sha256 };
 }
+
+/**
+ * The sha256 of a model's weights. The file server took it when it stored them; on this disk
+ * they are read, once for each version of the file.
+ *
+ * @param {Object} artifact - From {@link resolveArtifact}.
+ */
+const artifactSha256 = async (artifact) => artifact.sha256 || storedFiles.withFile('models', artifact.name, fileSha256);
 
 module.exports = {
     resolveArtifact,
     storageRoot,
     weightsOf,
     weightsPath,
+    weightsName,
+    artifactSha256,
     fileSha256,
     describeIfUnrecorded,
     describeIfUnrecordedById,

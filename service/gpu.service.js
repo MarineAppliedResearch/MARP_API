@@ -22,11 +22,10 @@
 'use strict';
 
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 
 const gpuRepository = require('../repository/gpu.repository');
 const modelArtifactService = require('./model-artifact.service');
+const storedFiles = require('./stored-files');
 const ingestRepository = require('../repository/observation-ingest.repository');
 const jellyfinRepository = require('../repository/jellyfin.repository');
 const gpuPlaybackService = require('./gpu-playback.service');
@@ -36,7 +35,6 @@ const inferenceSessionService = require('./inference-session.service');
 const logger = require('../logger/api.logger');
 const { ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const {
-    DATASET_DIRECTORY,
     HEARTBEAT_SECONDS,
     MEDIA_CLIENT_IDENTITY,
     LEASE_SECONDS,
@@ -48,7 +46,6 @@ const {
     MAX_PROGRESS_PHASE_LENGTH,
     MAX_EVENTS_PER_BATCH,
     ARTIFACT_PATH_PREFIX,
-    ARTIFACT_DIRECTORY,
     JOB_KINDS,
     INGESTIBLE_JOB_KINDS,
     ENGINE_DATA_TYPES,
@@ -1021,7 +1018,7 @@ class GpuService {
         const sha256 = await gpuRepository.resumeCheckpointFor(jobId);
 
         // Recorded but not on disk would fail the worker minutes in; start over instead.
-        if (!sha256 || !fs.existsSync(path.join(ARTIFACT_DIRECTORY, sha256))) return spec;
+        if (!sha256 || !await storedFiles.has('gpu-files', sha256)) return spec;
 
         return { ...spec, resume: { url: `/api/v2/gpu/jobs/${jobId}/checkpoint`, sha256 } };
     }
@@ -1031,7 +1028,7 @@ class GpuService {
      *
      * @async
      * @param {number|string} jobId - Job identifier from the path.
-     * @returns {Promise<{sha256: string, absolutePath: string}>} The file to send.
+     * @returns {Promise<{sha256: string}>} The stored file to send, which its hash names.
      */
     async resumeCheckpoint(jobId) {
         const id = Number(jobId);
@@ -1042,12 +1039,11 @@ class GpuService {
 
         // Named for its own hash by the staging step, so nothing from the row becomes a path.
         if (!/^[0-9a-f]{64}$/.test(sha256)) throw new ApiError(404, ERROR_CODES.NOT_FOUND, `Job ${id}'s checkpoint is malformed.`);
-        const absolutePath = path.join(ARTIFACT_DIRECTORY, sha256);
-        if (!fs.existsSync(absolutePath)) {
+        if (!await storedFiles.has('gpu-files', sha256)) {
             throw new ApiError(404, ERROR_CODES.NOT_FOUND, `Job ${id}'s checkpoint is recorded but missing from the artifact store.`);
         }
 
-        return { sha256, absolutePath };
+        return { sha256 };
     }
 
     /**
@@ -1584,7 +1580,7 @@ class GpuService {
             if (!event.artifact) continue;
 
             const staged = await gpuRepository.findStagedArtifact(event.artifact.sha256);
-            const held = Boolean(staged) && fs.existsSync(path.join(ARTIFACT_DIRECTORY, event.artifact.sha256));
+            const held = Boolean(staged) && await storedFiles.has('gpu-files', event.artifact.sha256);
 
             event.artifact.staged = held ? staged : null;
         }
@@ -1669,7 +1665,7 @@ class GpuService {
             // worker still holds the file and is told to upload it, where an
             // accepted result would publish a success and then withdraw it.
             const held = Boolean(staged)
-                && fs.existsSync(path.join(ARTIFACT_DIRECTORY, artifact.sha256));
+                && await storedFiles.has('gpu-files', artifact.sha256);
 
             if (!held) {
                 throw new ApiError(
@@ -1909,7 +1905,7 @@ class GpuService {
         // file; when its one copy went missing, 179 attempts reported success
         // and ingested nothing. One `existsSync` per hand-over is the whole
         // cost of making the class impossible.
-        if (staged && fs.existsSync(path.join(ARTIFACT_DIRECTORY, sha256))) {
+        if (staged && await storedFiles.has('gpu-files', sha256)) {
             return {
                 already_have: true,
                 sha256,
@@ -3353,7 +3349,7 @@ class GpuService {
      *
      * @async
      * @param {number|string} datasetId - `datasets.id` from the path.
-     * @returns {Promise<Object>} `{absolutePath, sha256, bytes, name}`.
+     * @returns {Promise<Object>} `{file, sha256, bytes, name}`; `file` names it among the stored datasets.
      * @throws {ApiError} 404 when the dataset, the archive record, or the file is absent.
      */
     async datasetArchive(datasetId) {
@@ -3369,31 +3365,39 @@ class GpuService {
                 `Dataset ${id} has not been packaged; run scripts/package-dataset.js.`);
         }
 
-        /* Resolved against the configured dataset directory and then checked to still be
-           inside it. `archive_path` is written by our own packaging script, but it is a
-           database value, and a database value that becomes a filesystem path is exactly
-           the shape of a traversal bug.
-
-           The root is `DATASET_DIRECTORY`'s parent rather than the checkout's `storage/`,
-           because the archives and the rows that name them are one unit and may not live
-           beside this copy of the code -- a 404 here is a worker failing minutes into a
-           job, far from the cause. */
-        const storageRoot = path.resolve(DATASET_DIRECTORY, '..');
-        const absolutePath = path.resolve(storageRoot, dataset.archive_path);
-        if (!absolutePath.startsWith(storageRoot + path.sep)) {
+        /* `archive_path` is written by our own packaging script, but it is a database value,
+           and a database value that becomes a filesystem path is exactly the shape of a
+           traversal bug. So only a plain name in the datasets folder is one. */
+        const [, file] = /^datasets\/([A-Za-z0-9._-]+)$/.exec(dataset.archive_path) || [];
+        if (!file || file.startsWith('.')) {
             throw new ApiError(404, ERROR_CODES.NOT_FOUND, `Dataset ${id} archive path is not under storage.`);
         }
-        if (!fs.existsSync(absolutePath)) {
+        const stored = await storedFiles.stat('datasets', file);
+        if (!stored) {
             throw new ApiError(404, ERROR_CODES.NOT_FOUND,
                 `Dataset ${id} is recorded as packaged but its archive is missing from storage.`);
         }
 
         return {
-            absolutePath,
+            file,
             sha256: dataset.archive_sha256,
-            bytes: Number(dataset.archive_bytes || fs.statSync(absolutePath).size),
+            bytes: Number(dataset.archive_bytes || stored.bytes),
             name: dataset.name,
         };
+    }
+
+    /**
+     * The same, for reading inside it: with a file server it is fetched into the cache first.
+     *
+     * @returns {Promise<Object>} As {@link datasetArchive}, with `absolutePath`, for now only.
+     */
+    async datasetArchiveFile(datasetId) {
+        const archive = await this.datasetArchive(datasetId);
+        const absolutePath = await storedFiles.cached('datasets', archive.file);
+        if (!absolutePath) {
+            throw new ApiError(404, ERROR_CODES.NOT_FOUND, `Dataset ${datasetId}'s archive is missing from storage.`);
+        }
+        return { ...archive, absolutePath };
     }
 
 

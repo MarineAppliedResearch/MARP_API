@@ -123,6 +123,11 @@ function normalizeError(err) {
     };
   }
 
+  // The file server (MARP#40) is away, or could not do what it was asked. MARP itself is well.
+  if (err && err.name === 'FileServerError') {
+    return { status: 503, code: ERROR_CODES.UPSTREAM_ERROR, message: err.message };
+  }
+
   if (err && err.name === 'SequelizeValidationError') {
     return {
       status: 422,
@@ -186,6 +191,9 @@ function errorHandler(err, req, res, next) {
   }
 
   const normalized = normalizeError(err);
+
+  // Set for the file that was going to be sent. A failure must not be remembered in its place.
+  for (const header of ['Cache-Control', 'ETag', 'Content-Disposition']) res.removeHeader(header);
 
   console.error('[API Error]', {
     requestId: req.requestId,

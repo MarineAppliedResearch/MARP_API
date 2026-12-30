@@ -77,7 +77,7 @@ async function fakeFileServer() {
         if (req.method === 'DELETE') { of(kind).delete(path); return answer(204); }
         const file = of(kind).get(path);
         if (!file) return refuse(404, 'NOT_FOUND');
-        const headers = { 'content-type': file.type, 'last-modified': file.at.toUTCString(), 'accept-ranges': 'bytes' };
+        const headers = { 'content-type': file.type, 'x-marp-sha256': sha256(file.bytes), 'last-modified': file.at.toUTCString(), 'accept-ranges': 'bytes' };
         const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
         if (!range) return answer(200, file.bytes, { ...headers, 'content-length': file.bytes.length });
         const [from, to] = [Number(range[1]), range[2] ? Number(range[2]) : file.bytes.length - 1];

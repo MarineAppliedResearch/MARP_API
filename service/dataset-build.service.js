@@ -784,16 +784,15 @@ async function savePictures({ datasetId, pictures, onProgress = null }) {
 
         const folder = path.posix.join('pictures', String(datasetId), picture.split);
 
-        fs.mkdirSync(path.join(ARCHIVE_DIRECTORY, folder), { recursive: true });
-
         for (const owner of picture.owners) {
             try {
                 const { clamped } = geometry.cropRectangle(cropBoxOf(owner.drawn), size.width, size.height);
                 const relative = path.posix.join(folder, `${path.parse(picture.source).name}_${owner.observation_id}.jpg`);
 
-                await sharp(picture.source).extract(clamped)
+                const jpeg = await sharp(picture.source).extract(clamped)
                     .resize({ width: CROP_WIDTH, height: CROP_WIDTH, fit: 'fill' })
-                    .jpeg({ quality: 80 }).toFile(path.join(ARCHIVE_DIRECTORY, relative));
+                    .jpeg({ quality: 80 }).toBuffer();
+                await storedFiles.put('dataset-crops', path.posix.relative('pictures', relative), jpeg, 'image/jpeg');
                 crops.set(owner.observation_id, {
                     crop: relative,
                     crop_rect: {
@@ -983,9 +982,9 @@ async function writeCrops({ wanted, tiles, staging, onProgress = null }) {
  * is gigabytes and must never be held in memory.
  *
  * @param {string} staging - The directory holding the splits and `data.yaml`.
- * @returns {{path: string, sha256: string, bytes: number}} Where it went and what it is.
+ * @returns {Promise<{path: string, sha256: string, bytes: number}>} Where it went and what it is.
  */
-function packageArchive(staging) {
+async function packageArchive(staging) {
     fs.mkdirSync(ARCHIVE_DIRECTORY, { recursive: true });
 
     const partialName = `building-${process.pid}-${Date.now()}.tar`;
@@ -1040,10 +1039,12 @@ function packageArchive(staging) {
 
     const sha256 = digest.digest('hex');
     const bytes = fs.statSync(partial).size;
-    const finalPath = path.join(ARCHIVE_DIRECTORY, `${sha256}.tar`);
 
-    if (fs.existsSync(finalPath)) fs.rmSync(partial);
-    else fs.renameSync(partial, finalPath);
+    try {
+        if (!await storedFiles.has('datasets', `${sha256}.tar`)) await storedFiles.take('datasets', `${sha256}.tar`, partial, { type: 'application/x-tar', sha256 });
+    } finally {
+        fs.rmSync(partial, { force: true });
+    }
 
     return { path: `${ARCHIVE_PATH_PREFIX}/${sha256}.tar`, sha256, bytes };
 }
@@ -1154,7 +1155,7 @@ async function runClassificationBuild({ job, attempt, datasetId, staging, splits
        so the file and the rows cannot disagree about what class 2 is. */
     fs.writeFileSync(path.join(staging, 'classes.json'), plan.classesJson(classes, CROP_SOURCE), 'utf8');
 
-    const archive = packageArchive(staging);
+    const archive = await packageArchive(staging);
 
     /* **Members are what was selected, not what was written**, exactly as the detection
        path records them: an observation whose tile is missing was still chosen by the
@@ -1345,7 +1346,7 @@ async function runHabitatBuild({ job, attempt, datasetId, staging, image, spec }
         frames: kept.length, rejected, drifting_sessions: drifting, not_cut: missing, flagged_out: flaggedOut,
     }, null, 2)}\n`, 'utf8');
 
-    const archive = packageArchive(staging);
+    const archive = await packageArchive(staging);
 
     // Each picture is every covering stretch's, labelled as the archive labels it (#271).
     await savePicturesQuietly({
@@ -1770,7 +1771,7 @@ async function runOne() {
 
         await buildRepository.reportProgress(attempt.id, { phase: 'packaging', done, total, unit: 'frames' });
 
-        const archive = packageArchive(staging);
+        const archive = await packageArchive(staging);
 
         // Before the dataset is ready, so a ready dataset can be reviewed straight away.
         await savePicturesQuietly({ datasetId, attemptId: attempt.id, pictures: detectionPictures(videos, staging, image) });

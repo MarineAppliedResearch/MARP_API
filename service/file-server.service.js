@@ -21,7 +21,7 @@ const SETTINGS_SECONDS = 60;
 
 /** The file server cannot be reached, or could not do what it was asked. */
 class FileServerError extends Error {
-    constructor(message, { status = null, code = null } = {}) { super(message); this.status = status; this.code = code; }
+    constructor(message, { status = null, code = null } = {}) { super(message); this.name = 'FileServerError'; this.status = status; this.code = code; }
 }
 
 /** Where it is and the key it knows MARP by, or null when none is set up. */

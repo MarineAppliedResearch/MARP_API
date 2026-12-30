@@ -25,6 +25,7 @@ const path = require('path');
 const { pipeline } = require('stream/promises');
 
 const fileServer = require('./file-server.service');
+const { ARTIFACT_DIRECTORY, DATASET_DIRECTORY } = require('../config/gpu-orchestration');
 const { STORAGE_DIR, FULL_FRAME_STORAGE_DIR } = require('../config/thumbnails');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -39,6 +40,13 @@ const KINDS = {
     'full-frames': { dir: () => FULL_FRAME_STORAGE_DIR, about: { workersMayWrite: false, keep: false, removeFirst: 'least-viewed' } },
     'species-pictures': { dir: () => path.join(REPO_ROOT, 'storage', 'species-pictures'), about: { workersMayWrite: false, keep: true } },
     'raw-files': { dir: () => require('./positional-storage.service').storageDir(), about: { workersMayWrite: false, keep: true } },
+    // Named by their `storage_path`, beneath the model store.
+    models: { dir: () => require('./model-artifact.service').storageRoot(), about: { workersMayWrite: false, keep: true } },
+    // What GPU jobs sent back, each named by its sha256.
+    'gpu-files': { dir: () => ARTIFACT_DIRECTORY, about: { workersMayWrite: false, keep: true } },
+    // Packaged datasets, `<sha256>.tar`, and the crops their pages show, `<dataset id>/...`.
+    datasets: { dir: () => DATASET_DIRECTORY, about: { workersMayWrite: false, keep: true } },
+    'dataset-crops': { dir: () => path.join(DATASET_DIRECTORY, 'pictures'), about: { workersMayWrite: false, keep: true } },
 };
 
 const { FileServerError } = fileServer;
@@ -133,10 +141,11 @@ async function take(kind, name, file, { type = 'application/octet-stream', sha25
     return fs.promises.rm(file, { force: true });
 }
 
-/** Send a file on this disk to the file server, leaving it where it is. */
+/** Store a copy of a file that is on this disk, leaving it where it is. */
 async function copyIn(kind, name, file, { type = 'application/octet-stream', sha256 = null } = {}) {
+    if (!onFileServer()) return putLocal(kind, name, (part) => fs.promises.copyFile(file, part));
     const { size } = await fs.promises.stat(file);
-    await withKind(kind, async () => {
+    return withKind(kind, async () => {
         if (size <= LARGE_BYTES) return fileServer.put(kind, name, await fs.promises.readFile(file), type, sha256 || await sha256OfFile(file));
         return fileServer.putFile(kind, name, file, { type, size, sha256: sha256 || await sha256OfFile(file) });
     });
@@ -168,9 +177,19 @@ const read = (kind, name) => first(kind, name,
     async () => (await fileServer.find(kind, name))?.bytes,
     () => fs.promises.readFile(localPath(kind, name)));
 
-const has = (kind, name) => first(kind, name,
-    async () => Boolean(await fileServer.find(kind, name, { bytes: false })),
-    () => true).then(Boolean);
+/**
+ * A file's size, and its sha256 where that is known without reading it. Null when there is none.
+ *
+ * @returns {Promise<{bytes: number, sha256: string|null}|null>}
+ */
+const stat = (kind, name) => first(kind, name, async () => {
+    const found = await fileServer.open(kind, name, { method: 'HEAD' });
+    if (!found) return null;
+    found.stream.resume();
+    return { bytes: Number(found.headers['content-length']), sha256: found.headers['x-marp-sha256'] || null };
+}, async () => ({ bytes: (await localStat(kind, name)).size, sha256: null }));
+
+const has = (kind, name) => stat(kind, name).then(Boolean);
 
 /** Which of many files are nowhere. */
 async function missing(kind, names) {
@@ -180,6 +199,9 @@ async function missing(kind, names) {
     for (const name of left) if (!await localStat(kind, name)) gone.push(name);
     return gone;
 }
+
+/** Several ranges at once are answered with the whole file, which is always right. */
+const SINGLE_RANGE = /^bytes=\d*-\d*$/;
 
 /**
  * Answer a request with a file, or with the part of it that was asked for.
@@ -195,7 +217,7 @@ async function send(req, res, kind, name, { mayRedirect = false } = {}) {
     const direct = mayRedirect && onFileServer() ? await fileServer.directAddress(kind, name) : null;
     const found = await first(kind, name, async () => {
         if (direct) return await fileServer.find(kind, name, { bytes: false }) && { redirect: direct };
-        return fileServer.open(kind, name, { headers: req.headers.range ? { range: req.headers.range } : {} });
+        return fileServer.open(kind, name, { headers: SINGLE_RANGE.test(req.headers.range || '') ? { range: req.headers.range } : {} });
     }, () => ({ file: localPath(kind, name) }));
     if (!found) return false;
     if (found.redirect) { res.set('Cache-Control', 'no-store').redirect(302, found.redirect); return true; }
@@ -230,6 +252,67 @@ async function withFile(kind, name, work) {
     } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
 }
 
+/* ---------------------------------------------------------------- a cache for large files */
+
+const CACHE_DIR = () => path.resolve(REPO_ROOT, process.env.FILE_CACHE_DIR || path.join('storage', 'file-cache'));
+const cacheMostBytes = () => (Number(process.env.FILE_CACHE_MAX_GB) || 20) * 1024 ** 3;
+const IN_USE_MS = 10 * 60 * 1000;            // one used this lately may still be open
+const fetching = new Map();
+
+/**
+ * A file on this disk for work that reads all over it, such as looking inside a dataset. With a
+ * file server it is fetched once and kept in a cache of limited size, the longest unused going first.
+ *
+ * @returns {Promise<string|null>} Its path, for reading only and only now. Null when there is none.
+ */
+async function cached(kind, name) {
+    if (!onFileServer() || await localStat(kind, name)) return await localStat(kind, name) ? localPath(kind, name) : null;
+    const file = path.join(CACHE_DIR(), kind, name);
+    if (!fetching.has(file)) {
+        fetching.set(file, (async () => {
+            if (await fs.promises.stat(file).catch(() => null)) return true;
+            const found = await fileServer.open(kind, name);
+            if (!found) return false;
+            const part = `${file}.${crypto.randomUUID().slice(0, 8)}.part`;
+            await fs.promises.mkdir(path.dirname(file), { recursive: true });
+            try {
+                await makeRoom(Number(found.headers['content-length']) || 0);
+                await pipeline(found.stream, fs.createWriteStream(part));
+                await fs.promises.rename(part, file);
+            } finally { await fs.promises.rm(part, { force: true }); }
+            return true;
+        })().finally(() => fetching.delete(file)));
+    }
+    if (!await fetching.get(file)) return null;
+    await fs.promises.utimes(file, new Date(), new Date()).catch(() => {});
+    return file;
+}
+
+/** Drops the longest unused files until this many more bytes fit. */
+async function makeRoom(more) {
+    const all = [];
+    async function walk(dir) {
+        for (const entry of await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) await walk(full);
+            else { const s = await fs.promises.stat(full).catch(() => null); if (s) all.push({ full, bytes: s.size, at: s.mtimeMs }); }
+        }
+    }
+    await walk(CACHE_DIR());
+    let used = all.reduce((n, f) => n + f.bytes, 0);
+    for (const { full, bytes, at } of all.sort((a, b) => a.at - b.at)) {
+        if (used + more <= cacheMostBytes()) return;
+        if (Date.now() - at < IN_USE_MS) continue;
+        await fs.promises.rm(full, { force: true }).then(() => { used -= bytes; }, () => {});
+    }
+}
+
+/** Remove a folder of files, wherever they are. */
+async function removeFolder(kind, folder) {
+    if (onFileServer()) await withKind(kind, () => fileServer.removeFolder(kind, `${folder}/`));
+    await fs.promises.rm(localPath(kind, folder), { recursive: true, force: true });
+}
+
 /** Remove a file from wherever it is. One that is not there is not an error. */
 async function remove(kind, name) {
     if (onFileServer()) await withKind(kind, () => fileServer.remove(kind, name));
@@ -243,5 +326,6 @@ const removeLocal = (kind, name) => fs.promises.rm(localPath(kind, name), { forc
 const location = (kind) => (onFileServer() ? 'File server' : path.resolve(KINDS[kind].dir()));
 
 module.exports = {
-    KINDS, FileServerError, onFileServer, put, take, copyIn, read, has, missing, send, withFile, remove, removeLocal, location, withKind, localPath,
+    KINDS, FileServerError, onFileServer, put, take, copyIn, read, stat, has, missing, send, withFile, cached,
+    remove, removeFolder, removeLocal, location, withKind, localPath,
 };
