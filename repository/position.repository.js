@@ -439,7 +439,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
             SELECT o.observation_id, o.comname, o.count, o.taxserial, sp.species AS scientific, o.species_id, NULLIF(TRIM(o.note), '') AS note,
                    sp.report_group,
                    o.ml_model_id, o.confidence, COALESCE(o.user_id, se.user_id) AS user_id,
-                   se.type AS "sessionType", x.label AS transect, x.id AS transect_id, x.dive_id,
+                   se.type AS "sessionType", se.session_id, x.label AS transect, x.id AS transect_id, x.dive_id,
                    ${day} + ${clockOf('o.tc')}
                      + CASE WHEN o.tc ~ '^\\d{2}:' AND o.tc::time < ${startTod} THEN interval '1 day' ELSE interval '0' END AS t0,
                    ${day} + ${clockOf('o.etc')}
@@ -455,7 +455,7 @@ function placedSql(where, { box = false, filter = null } = {}) {
               FROM raw WHERE t0 IS NOT NULL)
         SELECT obs.observation_id AS "observationId", obs.comname, obs.count, obs.taxserial, obs.scientific, obs.species_id AS "speciesId", obs.note,
                obs.report_group AS "reportGroup",
-               obs."sessionType", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
+               obs."sessionType", obs.session_id AS "sessionId", obs.transect, obs.transect_id AS "transectId", obs.dive_id AS "diveId",
                obs.observed AS "observedUtc", obs.ended AS "endUtc",
                obs.ml_model_id AS "modelId", m.name AS "modelName", obs.confidence,
                obs.user_id AS "userId", COALESCE(NULLIF(u.name, ''), u.username) AS "recordedBy",

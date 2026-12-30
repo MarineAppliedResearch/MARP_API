@@ -642,6 +642,9 @@ async function show(request) {
   };
   // A new video: every session ticked again, and the last one's details gone.
   hiddenSessions.clear();
+  // Opened by Start work (#418): only the sessions being recorded are ticked, so a new copy of a
+  // line is not steered by somebody else's records. Their tick boxes bring them back.
+  if (showing.sessionIds) for (const x of showing.sessions) if (!showing.sessionIds.includes(x.session_id)) hiddenSessions.add(x.session_id);
   syncKinds();
   habitatsShown = null;
   syncLanes();

@@ -12,6 +12,25 @@
  */
 
 const sessionRepository  = require('../repository/session.repository');
+const db = require('../model');
+
+/**
+ * A session's transect, by its dive and line: the position importer's rule (R6), which a run's
+ * own session and `positional.service`'s linkSessions follow too -- a transect before a whole
+ * line, marine debris never. A session made in MARP needs it as one imported does: the Dive map
+ * finds records through it, so without it a line annotated in MARP never reaches the map (#418).
+ *
+ * @param {number} sessionId
+ * @returns {Promise<void>}
+ */
+async function linkTransect(sessionId) {
+    await db.sequelize.query(
+        `UPDATE sessions s SET transect_id = (SELECT x.id FROM transects x JOIN dives d ON d.id = x.dive_id
+                                             WHERE d.project_id = s.project_id AND d.dive_number = s.dive AND x.label = s.line
+                                             ORDER BY (x.kind = 'line'), x.id LIMIT 1)
+          WHERE s.session_id = :sessionId AND COALESCE(s.type, '') <> 'MarineDebris'`,
+        { replacements: { sessionId } });
+}
 
 /**
  * Coordinates session, dive, and transect operations between the
@@ -126,7 +145,10 @@ class SessionService {
      * itself rather than throwing or rejecting).
      */
     async createSession(session) {
-        return await sessionRepository.createSession(session);
+        const made = await sessionRepository.createSession(session);
+        // The repository hands back an error rather than throwing; only a made session is linked.
+        if (made && made.session_id) await linkTransect(made.session_id);
+        return made;
     }
 
     /**
@@ -159,7 +181,17 @@ class SessionService {
      * `{}` instead of throwing or reflecting the failure.
      */
     async updateSession(session) {
-        return await sessionRepository.updateSession(session);
+        // A dive or line corrected (Start work's upkeep, #418): the transect follows it.
+        const moves = session && session.session_id && ('dive' in session || 'line' in session);
+        const [before] = moves ? await db.sequelize.query('SELECT dive, line FROM sessions WHERE session_id = :id',
+            { replacements: { id: session.session_id }, type: db.Sequelize.QueryTypes.SELECT }) : [];
+        const out = await sessionRepository.updateSession(session);
+        if (before) {
+            const [after] = await db.sequelize.query('SELECT dive, line FROM sessions WHERE session_id = :id',
+                { replacements: { id: session.session_id }, type: db.Sequelize.QueryTypes.SELECT });
+            if (after && (after.dive !== before.dive || after.line !== before.line)) await linkTransect(session.session_id);
+        }
+        return out;
     }
 
     /**

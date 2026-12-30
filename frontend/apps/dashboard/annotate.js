@@ -530,7 +530,7 @@
         const sessions = encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }));
         open('picker', `/apps/dashboard/annotate-picker.html#${sessions}`);
         open('data', `/apps/dashboard/annotate-data.html#${sessions}`);
-        if (state.opened.diveId) open('map', `/apps/dashboard/dive-map.html?project=${state.opened.projectId}&dive=${state.opened.diveId}`);
+        if (state.opened.diveId) open('map', `/apps/dashboard/dive-map.html?project=${state.opened.projectId}&dive=${state.opened.diveId}&sessions=${state.opened.sessionIds.join(',')}`);
     }
 
     async function start() {
