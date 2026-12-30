@@ -198,6 +198,14 @@
         drawMine();
         record();
     }
+    // The left and right arrow keys turn the pages, as in the Mosaic -- not while typing or choosing.
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || pop || state.mode !== 'mine' || state.lineView) return;
+        if (e.target.closest && e.target.closest('input, select, textarea, [contenteditable]')) return;
+        e.preventDefault();
+        goToPage(state.page + (e.key === 'ArrowRight' ? 1 : -1));
+    });
     // Sessions made or changed here: every page is read again.
     function forgetAll() { pageCache.clear(); totals.clear(); drawMine(); }
 
@@ -400,7 +408,16 @@
         out.push(go(p - 1, [icon('chevron-left')], 'The page before', p <= 1));
         nums.forEach((n, i) => {
             if (i && n - nums[i - 1] > 1) out.push(el('span', 'gap', '…'));
-            out.push(go(n, String(n), `Page ${n}`, false));
+            if (n !== p) { out.push(go(n, String(n), `Page ${n}`, false)); return; }
+            // This page's number is a box to type another into, as in the Mosaic.
+            const box = el('input', 'inp pg');
+            box.value = String(p);
+            box.id = 'pageInput';
+            box.inputMode = 'numeric';
+            box.title = `Type a page number from 1 to ${fmt(last)} and press Enter. The arrow keys turn the pages.`;
+            box.setAttribute('aria-label', 'Page');
+            box.addEventListener('change', () => { const n2 = Number(box.value); if (Number.isInteger(n2)) goToPage(n2); else box.value = String(p); });
+            out.push(box);
         });
         out.push(go(p + 1, [icon('chevron-right')], 'The next page', p >= last));
         const from = (p - 1) * PAGE_SIZE + 1;
