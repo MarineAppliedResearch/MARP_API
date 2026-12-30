@@ -127,25 +127,25 @@
         $('lineSub').textContent = s ? [s.projectName, `Dive ${s.session.dive}`, `Line ${s.session.line}`].filter(Boolean).join(' · ') : '';
     }
 
+    /* One slim row of tabs across the top: the main tabs, then the open one's sub-tabs. The
+       species take the rest of the window, as they did in the old chooser. */
     function drawTabs() {
         const s = showing();
         const tabs = (s && s.tabs) || [];
         const count = (tab) => tab.subs.reduce((n, sub) => n + sub.items.length, 0);
-        const make = (tab, i, cls) => {
-            const a = el(cls === 'rail' ? 'a' : 'button', i === state.tab && !state.find ? 'on' : '', cls === 'rail'
-                ? [icon(i === 0 && tab.name === 'Home' ? 'house' : 'grid-3x3-gap'), el('span', null, tab.name), el('span', 'n', String(count(tab)))]
-                : tab.name);
-            if (cls === 'rail') { a.tabIndex = 0; if (i === state.tab && !state.find) a.setAttribute('aria-current', 'page'); }
-            else a.type = 'button';
-            a.addEventListener('click', () => { state.tab = i; state.sub = 0; state.find = ''; $('find').value = ''; rail(false); draw(); });
-            return a;
-        };
-        $('mainTabs').replaceChildren(...tabs.map((t, i) => make(t, i, 'rail')));
-        $('phoneTabs').replaceChildren(...tabs.map((t, i) => make(t, i, 'phone')));
-        $('tabsTitle').textContent = s ? A.typeName(s.session.type) : 'Species';
+        $('mainTabs').replaceChildren(...tabs.map((tab, i) => {
+            const b = button(i === state.tab && !state.find ? 'on' : '', [tab.name, el('span', 'n', String(count(tab)))],
+                () => { state.tab = i; state.sub = 0; state.find = ''; $('find').value = ''; draw(); });
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', String(i === state.tab && !state.find));
+            return b;
+        }));
+        $('mainTabs').hidden = tabs.length < 2;
+        $('title').textContent = s ? A.typeName(s.session.type) : 'Species';
         const tab = tabs[state.tab];
         const subs = tab ? tab.subs : [];
         $('subTabs').hidden = subs.length < 2 || Boolean(state.find);
+        $('tabsDivider').hidden = $('subTabs').hidden || $('mainTabs').hidden;
         $('subTabs').replaceChildren(...subs.map((sub, i) => {
             const b = button(i === state.sub ? 'on' : '', `${sub.name}`, () => { state.sub = i; draw(); });
             b.setAttribute('role', 'tab');
@@ -255,22 +255,10 @@
     function drawRecord() {
         const row = state.current;
         const body = $('recordBody');
-        $('recentPanel').hidden = state.recent.length < 2;
-        $('recentCount').textContent = state.recent.length ? `(${state.recent.length})` : '';
-        $('recent').replaceChildren(...state.recent.map((r) => {
-            const b = button('', [el('b', null, `${r.comname} · ${r.count}`), el('span', null, `${r.obs_id} · ${r.clock}`)], () => { state.current = r; confirmDelete = false; drawRecord(); });
-            b.setAttribute('aria-current', String(r === row));
-            return b;
-        }));
-        $('record').classList.toggle('rec-idle', !row);
-        if (!row) {
-            $('recordCount').textContent = '';
-            body.replaceChildren(el('p', 'empty-list', 'Tap a species to record it at the moment on screen'));
-            return;
-        }
+        $('record').hidden = !row;
+        if (!row) { body.replaceChildren(); return; }
         const kind = kindOf(row.session.type);
-        $('recordCount').textContent = `obs ${row.obs_id}`;
-        const parts = [el('div', 'who', [el('b', null, row.comname), el('span', null, `${A.typeName(row.session.type)} · ${row.clock}${row.etc ? ` to ${row.etc}` : ''}`)])];
+        const parts = [el('div', 'who', [el('b', null, row.comname), el('span', null, `obs ${row.obs_id} · ${row.clock}${row.etc ? ` to ${row.etc}` : ''}`)])];
         // The old program's checks on this record, as the data screen shows them: warnings, never a block.
         const found = Q.problems(row, row.session.type, { recordMax: row.recordMax });
         if (Q.shortCount(row, row.session.type)) found.push('The count is less than the seconds it spans');
@@ -299,7 +287,7 @@
             const seg = el('div', 'seg', ['M', 'F', 'U'].map((v) => button(row.sex === v || (v === 'U' && !row.sex) ? 'on' : '', v === 'U' ? 'Unknown' : v === 'M' ? 'Male' : 'Female', () => save({ sex: v === 'U' ? null : v }, v === 'U' ? 'Sex cleared' : `Sex ${v}`))));
             parts.push(el('div', 'rec-row', [el('span', null, 'Sex'), seg]));
         }
-        parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` End: ${row.etc} · set again here` : ' Set the end here'], setEnd, 'When it leaves the picture: the moment the video is showing'));
+        parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` End ${row.etc}` : ' End here'], setEnd, 'When it leaves the picture: the moment the video is showing'));
         const toggles = [];
         const noteOn = (text) => String(row.note || '').toLowerCase() === text.toLowerCase();
         const noteToggle = (text) => { const b = button('btn', text, () => save({ note: noteOn(text) ? null : text }, noteOn(text) ? 'Note cleared' : text)); b.setAttribute('aria-pressed', String(noteOn(text))); return b; };
@@ -316,18 +304,19 @@
             toggles.push(size);
         }
         if (toggles.length) parts.push(el('div', 'toggles', toggles));
-        parts.push(el('div', 'actions', [
-            el('span', 'saved', ''),
-            button(`btn sm${confirmDelete ? ' danger' : ''}`, [icon('trash'), confirmDelete ? ' Delete it' : ' Delete'], remove, 'Delete this record'),
-        ]));
-        body.replaceChildren(...parts);
+        // The records made in this sitting, to pick an earlier one and change it.
+        const earlier = el('select', 'sel earlier');
+        earlier.setAttribute('aria-label', 'This sitting');
+        earlier.append(...state.recent.map((r, i) => { const o = el('option', null, `${r.comname} · obs ${r.obs_id} · ${r.clock}`); o.value = String(i); o.selected = r === row; return o; }));
+        earlier.addEventListener('change', () => { state.current = state.recent[Number(earlier.value)]; confirmDelete = false; drawRecord(); });
+        parts.push(el('span', 'grow'), el('span', 'saved', ''),
+            state.recent.length > 1 ? earlier : null,
+            button(`btn sm${confirmDelete ? ' danger' : ''}`, [icon('trash'), confirmDelete ? ' Delete it' : ' Delete'], remove, 'Delete this record'));
+        body.replaceChildren(...parts.filter(Boolean));
     }
 
     /* ---------------------------------------------------------------- loading */
 
-    function rail(open) { document.body.dataset.rail = open ? 'open' : 'closed'; $('scrim').hidden = !open; }
-    $('railBtn').addEventListener('click', () => rail(document.body.dataset.rail !== 'open'));
-    $('scrim').addEventListener('click', () => rail(false));
     $('find').addEventListener('input', () => { state.find = $('find').value.trim(); drawTabs(); drawTiles(); });
 
     function sessionIds() {
