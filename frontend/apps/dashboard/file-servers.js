@@ -150,7 +150,7 @@ window.MarpFileServers = (() => {
                 m.files ? null : button('Remove', 'x-lg', 'Stop working for that MARP', () => trying(() => send(`${path}/marps/${m.id}/remove`, 'POST')))));
         }
         if (s.manages) {
-            const other = el('input', { class: 'form-control form-control-sm', style: 'max-width: 20rem', type: 'url', placeholder: 'https://192.0.2.10:3000', 'aria-label': 'Address of another MARP', title: 'The address and port of another MARP. Somebody there then has to use it', required: true });
+            const other = el('input', { class: 'form-control form-control-sm', style: 'max-width: 20rem', type: 'url', placeholder: 'https://…:3000', 'aria-label': 'Address of another MARP', title: 'The address and port of another MARP. Somebody there then has to use it', required: true });
             marps.append(el('form', { class: 'fs-marp', onsubmit: (event) => { event.preventDefault(); trying(() => send(`${path}/marps`, 'POST', { address: other.value.trim() })); } }, other, el('button', { class: 'btn btn-outline-secondary btn-sm', type: 'submit' }, icon('plus-lg'), ' Add a MARP')));
         }
         more.append(marps);
