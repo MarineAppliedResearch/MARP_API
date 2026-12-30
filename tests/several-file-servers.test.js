@@ -221,6 +221,17 @@ describe('spread over two', () => {
         await fileServer.setKind('map-tiles', { workersMayWrite: false, maxBytes: 4000 });
         expect([a.kinds.get('map-tiles').maxBytes, b.kinds.get('map-tiles').maxBytes]).toEqual([1000, 3000]);
     });
+
+    test('a server new to a limit takes only what the others have not used, so nothing is deleted for it', async () => {
+        a.store('map-tiles', 'tile', Buffer.alloc(3000));
+        await fileServer.setKind('map-tiles', { workersMayWrite: false, maxBytes: 4000 });
+        expect([a.kinds.get('map-tiles').maxBytes, b.kinds.get('map-tiles').maxBytes]).toEqual([3500, 500]);
+        // All used: the new one gets a little all the same, or it would never be used.
+        a.store('map-tiles', 'another', Buffer.alloc(1000));
+        await fileServer.setKind('map-tiles', { workersMayWrite: false, maxBytes: 4000 });
+        expect(b.kinds.get('map-tiles').maxBytes).toBeGreaterThan(150);
+        expect(a.kinds.get('map-tiles').maxBytes + b.kinds.get('map-tiles').maxBytes).toBeLessThanOrEqual(4000);
+    });
 });
 
 describe('mirrored on two', () => {

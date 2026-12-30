@@ -216,11 +216,13 @@ const room = ({ disk_free_bytes: free, disk_keep_free_bytes: keep }) => (free ==
 const weight = ({ disk_total_bytes: total }) => Math.max(Number(total) || 0, 1);
 /**
  * For spread files, which to try, best first. Each gets new files in proportion to its room, so
- * they fill together and share the work. For files with a limit that is by its share of the limit.
+ * they fill together and share the work. For files with a limit, that is the room in its share.
  */
 function byRoom(kind, members) {
     const limited = GROUPS[groupOf(kind)]?.limited;
-    const score = ({ server }) => Math.log(Math.random()) / Math.max(limited ? weight(server) : room(server), 1);
+    const shares = limited ? parts.get(groupOf(kind)) : null;
+    const left = ({ id }) => { const p = shares?.get(id); return p ? Math.max(p.bytes - p.used, p.bytes / 50) : null; };
+    const score = ({ server }) => Math.log(Math.random()) / Math.max(limited ? left(server) ?? weight(server) : room(server), 1);
     return members.map((m) => ({ m, up: isUp(m), full: room(m.server) <= 0 && m.server.disk_free_bytes !== null, at: score(m) }))
         .sort((a, b) => b.up - a.up || a.full - b.full || b.at - a.at).map(({ m }) => m);
 }
@@ -261,6 +263,8 @@ async function store(kind, path, size, send) {
             try {
                 await send(clientOf(member));
                 if (member.server.disk_free_bytes !== null && member.server.disk_free_bytes !== undefined) member.server.disk_free_bytes = Number(member.server.disk_free_bytes) - size;
+                const part = parts.get(groupOf(kind))?.get(member.server.id);
+                if (part) part.used += size;
                 hint(`${kind}/${path}`, member.server.id);
                 await miss([...cannotSay.filter((m) => m !== member), ...await dropFrom(kind, path, withIt.filter((m) => m !== member))], 'store');
                 return undefined;
@@ -300,11 +304,33 @@ async function remove(kind, path) {
 
 /* ------------------------------------------------------------------------------ settings */
 
-/** What each server gets of a limit: all of it when mirrored, or its part by the size of its disk. */
-function shareOf(kind, member, maxBytes) {
-    if (isMirror(kind) || isThinning(kind)) return maxBytes;
-    const all = writersOf(kind).reduce((n, m) => n + weight(m.server), 0);
-    return Math.max(Math.floor(maxBytes * (weight(member.server) / all)), 1);
+/** What each server was given of a group's limit, and what it uses of that. */
+const parts = new Map();
+const LEAST_PART = 0.1;
+
+/**
+ * What each server gets of a limit: all of it when mirrored. When spread, what it uses now and
+ * a part of what is left over, by the size of its disk. So adding a server deletes nothing,
+ * unless the limit is all but used up: then the new one still gets a little of it.
+ *
+ * @param {(client: Client) => Promise<number>} usedOn - Bytes the limited files use on one server.
+ * @returns {Promise<(member: Object) => number>}
+ */
+async function shares(kind, maxBytes, usedOn) {
+    const writers = writersOf(kind);
+    parts.delete(groupOf(kind));
+    if (isMirror(kind) || isThinning(kind) || writers.length < 2) return () => maxBytes;
+    const used = await Promise.all(writers.map((m) => (async () => usedOn(clientOf(m)))().catch(() => 0)));
+    const disks = writers.reduce((n, m) => n + weight(m.server), 0);
+    const over = used.reduce((n, u) => n + u, 0);
+    const wanted = writers.map((m, i) => {
+        const even = maxBytes * (weight(m.server) / disks);
+        return Math.max(over > maxBytes ? used[i] * (maxBytes / over) : used[i] + (maxBytes - over) * (weight(m.server) / disks), even * LEAST_PART);
+    });
+    const sum = wanted.reduce((n, w) => n + w, 0);
+    const given = new Map(writers.map((m, i) => [m.server.id, { bytes: Math.max(Math.floor(wanted[i] * (maxBytes / sum)), 1), used: used[i] }]));
+    parts.set(groupOf(kind), given);
+    return (member) => given.get(member.server.id)?.bytes ?? 1;
 }
 
 const NOTHING = { files: 0, bytes: 0, more: false };
@@ -326,14 +352,18 @@ async function onEachWriter(kind, work) {
  * @returns {Promise<{removed: {files: number, bytes: number}, all: boolean}>} `all` false when one was away.
  */
 async function setKind(kind, about) {
-    const { answers, all } = await onEachWriter(kind, (client, member) => client.setKind(kind, about.maxBytes ? { ...about, maxBytes: shareOf(kind, member, about.maxBytes) } : about));
+    await ready();
+    const share = about.maxBytes ? await shares(kind, about.maxBytes, async (client) => (await client.kinds()).find((k) => k.name === kind)?.bytes ?? 0) : null;
+    const { answers, all } = await onEachWriter(kind, (client, member) => client.setKind(kind, share ? { ...about, maxBytes: share(member) } : about));
     return { removed: total(answers.map((a) => a?.removed)), all };
 }
 
 /** One limit for several kinds, which must be arranged together. */
 async function setLimit(name, limit) {
     const [kind] = limit.kinds;
-    const { answers, all } = await onEachWriter(kind, (client, member) => client.setLimit(name, { ...limit, maxBytes: shareOf(kind, member, limit.maxBytes) }));
+    await ready();
+    const share = await shares(kind, limit.maxBytes, async (client) => (await client.kinds()).filter((k) => limit.kinds.includes(k.name)).reduce((n, k) => n + k.bytes, 0));
+    const { answers, all } = await onEachWriter(kind, (client, member) => client.setLimit(name, { ...limit, maxBytes: share(member) }));
     return { removed: total(answers.map((a) => a?.removed)), all };
 }
 
@@ -349,14 +379,21 @@ async function askEach(members, ask) {
     if (results.every((r) => r.status === 'rejected')) throw results[0].reason;
     return results.map((r) => (r.status === 'fulfilled' ? r.value : null));
 }
+/** What each really uses, now that it has been asked. */
+function noteUse(kind, members, all) {
+    members.forEach((m, i) => { const part = parts.get(groupOf(kind))?.get(m.server.id); if (part && all[i]) part.used = all[i].bytes ?? 0; });
+}
 async function usage(kind) {
-    const all = await askEach(await holders(kind), async (client) => (await client.kinds()).find((k) => k.name === kind));
+    const members = await holders(kind);
+    const all = await askEach(members, async (client) => (await client.kinds()).find((k) => k.name === kind));
+    noteUse(kind, members, all);
     return added(kind, all.filter(Boolean));
 }
 /** What a limit's kinds use, and whether every server has it. */
 async function limitUse(name, kind) {
     const members = await holders(kind);
     const all = await askEach(members, async (client) => (await client.limits()).find((l) => l.name === name));
+    noteUse(kind, members, all);
     return { ...added(kind, all.filter(Boolean)), told: members.every((m, i) => m.task === 'leave' || Boolean(all[i])) };
 }
 

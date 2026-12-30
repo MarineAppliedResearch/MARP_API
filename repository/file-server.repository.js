@@ -15,8 +15,9 @@ const MOST_WAITING = 50;             // joining needs no sign-in, so it cannot b
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 const { SELECT } = db.Sequelize.QueryTypes;
-const read = (sql, replacements = {}, transaction = undefined) => db.sequelize.query(sql, { replacements, transaction, type: SELECT });
-const run = (sql, replacements = {}, transaction = undefined) => db.sequelize.query(sql, { replacements, transaction });
+// Asked every few seconds, so not written in the log.
+const read = (sql, replacements = {}, transaction = undefined) => db.sequelize.query(sql, { replacements, transaction, type: SELECT, logging: false });
+const run = (sql, replacements = {}, transaction = undefined) => db.sequelize.query(sql, { replacements, transaction, logging: false });
 /** The migration has not run: MARP goes on with the one file server in .env. */
 const noTables = (error) => (error.original || error).code === '42P01';
 

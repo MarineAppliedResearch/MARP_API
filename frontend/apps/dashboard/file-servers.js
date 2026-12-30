@@ -143,7 +143,7 @@ window.MarpFileServers = (() => {
         const line = (what, state, detail, ...rest) => el('div', { class: 'fs-marp' }, el('span', { class: 'fs-name' }, what), badge(state, state === 'joined' ? 'good' : 'wait', detail), ...rest);
         marps.append(line('This MARP', s.phoneHome === false ? 'not phoning' : 'joined', '', s.phoneHome === null ? null : phoneSwitch(`fsPhone${s.id}`, s.phoneHome, 'It reports here every few seconds. Without it, MARP asks it instead', (on) => trying(() => send(path, 'PUT', { phoneHome: on })))));
         for (const m of s.otherMarps) {
-            marps.append(line(m.name ? `${m.name} · ${m.address}` : m.address, m.home.state, m.home.reason, el('span', { class: 'small' }, `${m.files.toLocaleString()} files · ${tools.formatBytes(m.bytes)}`),
+            marps.append(line(m.name ? `${m.name} · ${m.address}` : m.address, m.home.state, m.home.reason, el('span', { class: 'small' }, `${m.files.toLocaleString()} ${m.files === 1 ? 'file' : 'files'} · ${tools.formatBytes(m.bytes)}`),
                 phoneSwitch(`fsPhone${s.id}-${m.id}`, m.phoneHome, 'It reports to that MARP every few seconds', (on) => trying(() => send(`${path}/marps/${m.id}`, 'PUT', { phoneHome: on }))),
                 m.files ? null : button('Remove', 'x-lg', 'Stop working for that MARP', () => trying(() => send(`${path}/marps/${m.id}/remove`, 'POST')))));
         }

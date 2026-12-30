@@ -211,10 +211,20 @@ async function trying(name, work) {
     }
 }
 
+/** How full each server's part of a limit is, which decides where new files go. */
+let usedAt = 0;
+async function lookAtUse(groups) {
+    if (Date.now() - usedAt < 60000) return;
+    usedAt = Date.now();
+    if (groups.get('map-tiles').members.length > 1) await fileServer.usage('map-tiles');
+    if (groups.get('review-pictures').members.length > 1) await fileServer.limitUse('review-pictures', 'thumbnails');
+}
+
 async function pass() {
     const { servers, groups } = await fileServer.ready();
     const used = [...servers.values()].filter((s) => s.state === 'used');
     for (const server of used) await trying(`Asking ${server.name} how it is`, () => look(server));
+    await trying('Asking what the pictures use', () => lookAtUse(groups));
     for (const server of used) if (server.missed && server.client && !server.client.isDown) await trying(`Bringing ${server.name} up to date`, () => settle(server));
     for (const group of groups.values()) {
         for (const member of group.members) {
