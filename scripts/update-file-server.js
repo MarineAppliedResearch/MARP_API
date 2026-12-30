@@ -4,7 +4,7 @@
  *   node scripts/update-file-server.js <a checkout of marp-file-server>
  *
  * The copy is committed, storage engine and all, so that MARP needs nothing from anywhere else to
- * run it. It is never edited here: change marp-file-server, then run this.
+ * run it. **File servers on other computers update themselves from it.** It is never edited here: change marp-file-server, then run this.
  * `vendor/marp-file-server.json` says which commit it is, and what each file adds up to.
  */
 
@@ -41,7 +41,9 @@ function update(from) {
         files[name] = sha256(path.join(COPY, name));
     }
     const commit = git('rev-parse', 'HEAD').trim();
-    fs.writeFileSync(LIST, `${JSON.stringify({ commit, files }, null, 2)}\n`);
+    // When it was made, by which a file server knows whether it is newer than its own.
+    const release = Number(git('log', '-1', '--format=%ct').trim());
+    fs.writeFileSync(LIST, `${JSON.stringify({ commit, release, files }, null, 2)}\n`);
     return { commit, count: names.length };
 }
 

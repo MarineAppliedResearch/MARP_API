@@ -60,7 +60,7 @@ async function builtInRow(make = false) {
 }
 const envRow = async () => (await read('SELECT * FROM file_servers WHERE from_env'))[0] || null;
 
-const REPORTED = ['name', 'address', 'certificate', 'version', 'storage_state', 'disk_total_bytes', 'disk_free_bytes', 'disk_keep_free_bytes'];
+const REPORTED = ['name', 'address', 'certificate', 'version', 'storage_state', 'disk_total_bytes', 'disk_free_bytes', 'disk_keep_free_bytes', 'program_commit', 'program_release', 'update_state', 'update_reason'];
 /** Set columns of one server. Only names written here ever reach the statement. */
 const WRITABLE = new Set([...REPORTED, 'server_uid', 'area', 'state', 'address_is_set', 'name_is_set', 'sealed_key', 'public_url', 'removals_server', 'removals_after', 'chosen', 'emptied', 'service_token_id', 'changed_by_user_id']);
 async function update(id, fields, { seen = false, transaction } = {}) {

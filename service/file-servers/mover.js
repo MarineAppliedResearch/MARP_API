@@ -240,13 +240,7 @@ async function pass() {
         }
     }
     if (used.some((s) => s.missed)) await fileServer.ready(true);
-    // Once, when it is MARP's own that keeps them now. It goes on beside the next passes.
-    if (!tookIn && used.length === 1 && used[0].built_in) {
-        tookIn = true;
-        trying('Moving pictures out of their old folders', () => require('./take-in').takeIn().catch((error) => { tookIn = false; throw error; }));
-    }
 }
-let tookIn = false;
 
 /** One pass now, or the one that is under way. */
 function run() {
@@ -257,9 +251,12 @@ function run() {
 function start() {
     stopping = false;
     require('./built-in').expect();
-    run();
+    // What is in the old folders goes beside the passes. Only from here, so that a test of a
+    // pass never touches the folders of the MARP it is run in.
+    const tick = async () => { await run(); if (!stopping) await trying('Sending older files to the file server', () => require('./older-files').send()); };
+    tick();
     clearInterval(timer);
-    timer = setInterval(run, EVERY_MS);
+    timer = setInterval(tick, EVERY_MS);
     timer.unref();
 }
 async function stop() {
