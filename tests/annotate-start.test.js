@@ -22,8 +22,10 @@ describe('Start work (#418)', () => {
         expect(TYPE_GROUPS).toEqual(['Survey', 'Habitat detail', 'Gulf', 'Hawaii', 'BVI', 'Other']);
         expect([typeName('GULF_Fish'), typeName('HAWAII_Habitat'), typeName('Fish'), typeName('PatchCover')])
             .toEqual(['Gulf Fish', 'Hawaii Habitat', 'Fish', 'Patch Cover']);
-        // The two with no species list say so rather than pretending to one.
-        expect(SESSION_TYPES.filter((t) => t.list === null).map((t) => t.type)).toEqual(['InvertGULF', 'Other']);
+        // Every type has a list: Other opens Inverts and InvertGULF is GULF_Inverts, as the old program does.
+        expect(SESSION_TYPES.filter((t) => t.list === null).map((t) => t.type)).toEqual([]);
+        expect(SESSION_TYPES.find((t) => t.type === 'Other').list).toBe('Inverts');
+        expect(SESSION_TYPES.find((t) => t.type === 'InvertGULF').list).toBe('GULF_Inverts');
     });
 
     it('reads when a recording started from its file name', () => {

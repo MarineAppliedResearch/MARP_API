@@ -13,9 +13,8 @@
  * a particular day, and importing a live module into one would let a later edit
  * here silently change what a past migration means.
  *
- * Two session types in the development database fall outside this (`InvertGULF`
- * and `Other`, two observations between them). They are reported rather than
- * guessed at -- `Other` genuinely does not say which list was in use.
+ * `InvertGULF` and `Other` are mapped from what the annotation GUI did with them,
+ * not from their data (one usable observation between them). See the map.
  *
  * **This map is not the whole answer any more, and must not be treated as one.**
  * A session type that names a list this map has never heard of still resolves,
@@ -47,6 +46,13 @@ const SESSION_TYPE_TO_SPECIES_LIST = Object.freeze({
     Habitat: 'Habitat',
     Substrate60Second: 'Substrate_60Seconds',
     MarineDebris: 'MarineDebris',
+    // The GUI opens an `Other` session with the Invert window, which loads
+    // `Inverts` (SessionViewer.xaml.cs, CreateSessionWindow.xaml.cs; its own
+    // test pins the fallback). So `Other` reads the Inverts list.
+    Other: 'Inverts',
+    // The GUI's old name for GULF_Inverts. Renamed in January 2023
+    // (VIDEO_PROCESSING_GUI 2ca5a7b), when InvertsGULF.csv became GULF_Inverts.csv.
+    InvertGULF: 'GULF_Inverts',
     // FathomNet-family detectors classify morphotaxonomic groups rather than
     // species, so each model's vocabulary is its own list and needs its own
     // session type. `scripts/seed-morphotaxa-vocabulary.js` writes the rows and

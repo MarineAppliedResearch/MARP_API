@@ -9,8 +9,8 @@
 
     /*
      * Every session type in use (Isaac, 2026-12-29), grouped as a biologist picks them. `list`
-     * is the species list the type annotates from (db/species-lists.js), or null where none
-     * exists yet; Patch Cover and Video Quality are parts of the Habitat list.
+     * is the species list the type annotates from (db/species-lists.js); Patch Cover and Video
+     * Quality are parts of the Habitat list.
      */
     const SESSION_TYPES = Object.freeze([
         { type: 'Fish', label: 'Fish', group: 'Survey', list: 'Fish' },
@@ -22,14 +22,16 @@
         { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity' },
                 { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish' },
         { type: 'GULF_Inverts', label: 'Inverts', group: 'Gulf', list: 'GULF_Inverts' },
-        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: null },
+        // The old name for GULF_Inverts (VIDEO_PROCESSING_GUI 2ca5a7b, 2023); db/species-lists.js maps it.
+        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: 'GULF_Inverts' },
         { type: 'HAWAII_Fish', label: 'Fish', group: 'Hawaii', list: 'HAWAII_Fish' },
         { type: 'HAWAII_Inverts', label: 'Inverts', group: 'Hawaii', list: 'HAWAII_Inverts' },
         { type: 'HAWAII_Habitat', label: 'Habitat', group: 'Hawaii', list: 'HAWAII_Habitat' },
         { type: 'BVI_Inverts', label: 'Inverts', group: 'BVI', list: 'BVI_Inverts' },
         { type: 'BVI_Habitat', label: 'Habitat', group: 'BVI', list: 'BVI_Habitat' },
         { type: 'MarineDebris', label: 'Marine Debris', group: 'Other', list: 'MarineDebris' },
-        { type: 'Other', label: 'Other', group: 'Other', list: null },
+        // The old program opens Other with the Inverts list (SessionViewer.xaml.cs 256-259).
+        { type: 'Other', label: 'Other', group: 'Other', list: 'Inverts' },
     ]);
 
     /* The groups in the order they are drawn. */

@@ -658,3 +658,106 @@ describe('a seeded species list resolves without a deploy', () => {
     await expect(ingestService.speciesListForSession('Never_Seeded_223')).resolves.toBeNull();
   });
 });
+
+/**
+ * The two session types the old GUI opened with another type's list (#418).
+ *
+ * The GUI opens `Other` with the Invert window, so it reads `Inverts`; `InvertGULF`
+ * is GULF_Inverts under the name the GUI used before January 2023.
+ */
+describe('session types the GUI mapped onto another list', () => {
+  const { speciesListForSessionType } = require('../db/species-lists');
+
+  it('reads Other against Inverts, as the GUI did', () => {
+    expect(speciesListForSessionType('Other')).toBe('Inverts');
+  });
+
+  it('reads InvertGULF against GULF_Inverts, its later name', () => {
+    expect(speciesListForSessionType('InvertGULF')).toBe('GULF_Inverts');
+  });
+
+  it('leaves the inverse alone: Inverts and GULF_Inverts still make their own types', () => {
+    const { sessionTypeForSpeciesList } = require('../db/species-lists');
+
+    expect(sessionTypeForSpeciesList('Inverts')).toBe('Invert');
+    expect(sessionTypeForSpeciesList('GULF_Inverts')).toBe('GULF_Inverts');
+  });
+});
+
+/**
+ * The importer's deciding part, without a database (#418). The CSV is written to a
+ * temporary folder so the real reader parses it.
+ */
+describe('importing the GUI species lists', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { readSpeciesLists } = require('../seed-data/species/species-source');
+  const { planImport } = require('../scripts/import-gui-species-lists');
+
+  let dir;
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gui-species-'));
+    fs.writeFileSync(path.join(dir, 'Inverts.csv'), [
+      'taxserial,COMNAME,GUI_MainTab,GUI_SubTab,GUI_ItemOrder,GUI_DisplayName,species',
+      '61,Red sea urchin,Echinoderm,Urchin,1,Red urchin,Mesocentrotus franciscanus',
+      '57,"Sponge, branched",Other,Sponge,2,Branched sponge,',
+      ',,,,,,',
+      '99,New thing,Other,Misc,3,New thing,',
+    ].join('\r\n'));
+  });
+
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads the list name from the file and the layout columns from the row', () => {
+    const { records, skippedEmpty } = readSpeciesLists({ dir });
+    const urchin = records.find((r) => r.taxserial === 61);
+
+    expect(records).toHaveLength(3);
+    expect(skippedEmpty).toHaveLength(1);
+    expect(urchin).toMatchObject({
+      species_list: 'Inverts', comname: 'Red sea urchin', gui_maintab: 'Echinoderm',
+      gui_subtab: 'Urchin', gui_item_order: '1', gui_display_name: 'Red urchin',
+    });
+    // A quoted comma is part of the name, not a column break.
+    expect(records.find((r) => r.taxserial === 57).comname).toBe('Sponge, branched');
+  });
+
+  it('adds only entries whose list and taxserial MARP lacks, and changes nothing else', () => {
+    const { records } = readSpeciesLists({ dir });
+    const existing = [
+      { species_list: 'Inverts', taxserial: '61', comname: 'RED SEA URCHIN' },
+      { species_list: 'Inverts', taxserial: 57, comname: 'Branched sponge' },
+      // Same taxserial on another list is another species.
+      { species_list: 'Fish', taxserial: 99, comname: 'Some fish' },
+    ];
+
+    const plan = planImport(records, existing);
+
+    expect(plan.toAdd.map((r) => r.taxserial)).toEqual([99]);
+    expect(plan.present).toBe(2);
+    // Case is not a different name; a real difference is reported, not written.
+    expect(plan.differentName).toEqual([
+      { species_list: 'Inverts', taxserial: 57, marp: 'Branched sponge', gui: 'Sponge, branched' },
+    ]);
+  });
+
+  it('finds nothing to add once the additions are in', () => {
+    const { records } = readSpeciesLists({ dir });
+    const first = planImport(records, []);
+    const second = planImport(records, first.toAdd);
+
+    expect(first.toAdd).toHaveLength(3);
+    expect(second.toAdd).toEqual([]);
+  });
+
+  it('sets aside a row with no taxserial rather than guessing one', () => {
+    const plan = planImport([{ species_list: 'Inverts', taxserial: null, comname: 'Unnumbered' }], []);
+
+    expect(plan.toAdd).toEqual([]);
+    expect(plan.noTaxserial).toHaveLength(1);
+  });
+});

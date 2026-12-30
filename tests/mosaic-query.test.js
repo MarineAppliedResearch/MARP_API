@@ -249,7 +249,9 @@ describe('the mosaic query (#105)', () => {
         // Two sessions whose `type` the species-list map has an opinion about, so
         // `species_list` can be asserted as a value rather than only as a key: one
         // that names a list and one that deliberately names none.
-        for (const [key, type] of [['invertList', 'Invert'], ['otherList', 'Other']]) {
+        // `Other` used to be the type with no list; it opens Inverts now, as the old program does
+        // (#418), so a made-up type stands in for one the map does not name.
+        for (const [key, type] of [['invertList', 'Invert'], ['otherList', 'JestUnlistedType']]) {
             const [session] = await q(
                 `INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, "createdAt", "updatedAt")
                  VALUES (:projectId, NULL, :dive, 'L1', 'LID1', :type, NOW(), NOW())
@@ -1248,9 +1250,9 @@ describe('the mosaic query (#105)', () => {
 
             const row = res.body.pages[0].rows[0];
 
-            // `Other` genuinely does not say which list was in use, and a default
+            // A type the map does not name says no list, rather than a default that
             // would attribute the observation to a list nobody chose.
-            expect(row.session_type).toBe('Other');
+            expect(row.session_type).toBe('JestUnlistedType');
             expect(row.species_list).toBeNull();
         });
 
