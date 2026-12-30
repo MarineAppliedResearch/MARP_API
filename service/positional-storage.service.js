@@ -34,10 +34,10 @@ const backupDir = () => dirFrom(process.env.POSITIONAL_BACKUP_DIR, null);
 /** A file name safe on any disk, keeping it recognisable. */
 const safeName = (name) => String(name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120);
 
-/** Whether the file server is making second copies. A biologist is told when it is not. */
+/** Whether there are two copies: on a second disk, or on two file servers. A biologist is told when there are not. */
 async function secondCopy() {
-    const { state } = (await fileServer.status()).secondCopy || {};
-    if (state === 'running') return { backedUp: true, backupProblem: null };
+    const { safe, state } = await fileServer.safety(KIND);
+    if (safe) return { backedUp: true, backupProblem: null };
     return { backedUp: false, backupProblem: state === 'unavailable'
         ? 'This file has no second copy yet: the backup disk is not answering. It is copied when the disk is back.'
         : 'This file was not backed up: the backup location has not been set up yet. Ask the MARP administrator.' };
@@ -78,9 +78,10 @@ async function read(storageKey) {
 
 /** Where files are kept, for the admin page. */
 async function locations() {
+    await fileServer.ready();
     if (!storedFiles.onFileServer()) return { storageLocation: storageDir(), backupLocation: backupDir() };
-    const { secondCopy: copy = {} } = await fileServer.status();
-    return { storageLocation: 'File server', backupLocation: copy.state === 'running' ? copy.folder : null };
+    const { safe, mirrored, folder } = await fileServer.safety(KIND);
+    return { storageLocation: 'File server', backupLocation: mirrored ? 'On another file server' : safe ? folder : null };
 }
 
 module.exports = { keep, has, read, locations, keyFor, storageDir, backupDir };

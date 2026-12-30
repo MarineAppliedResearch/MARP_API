@@ -141,17 +141,6 @@ async function touch(kind, observationId) {
     );
 }
 
-/** How far MARP has read the file server's record of what it removed, and whose record it was. */
-async function readRemovals() {
-    const [row] = await db.sequelize.query('SELECT removals_server AS server, removals_after AS after FROM file_server_settings WHERE id = 1',
-        { type: QueryTypes.SELECT });
-    return { server: row?.server ?? null, after: Number(row?.after ?? 0) };
-}
-
-const writeRemovals = (server, after) => db.sequelize.query(
-    'UPDATE file_server_settings SET removals_server = :server, removals_after = :after WHERE id = 1',
-    { replacements: { server, after }, type: QueryTypes.UPDATE });
-
 /** Every file a ready picture of one kind names. */
 async function readyFilenames(kind) {
     const [column, status] = kind === 'full_frame' ? ['full_frame_filename', 'full_frame_status'] : ['filename', 'status'];
@@ -161,8 +150,6 @@ async function readyFilenames(kind) {
 }
 
 module.exports = {
-    readRemovals,
-    writeRemovals,
     readyFilenames,
     evictionCandidates,
     markFileEvicted,

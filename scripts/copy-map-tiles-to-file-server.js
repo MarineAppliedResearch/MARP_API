@@ -24,7 +24,8 @@ const mapTiles = require('../service/map-tile-cache.service');
 const AT_ONCE = 16;
 
 async function main() {
-    if (!fileServer.isSetUp()) throw new Error('No file server is set up: MARP_FILES_URL and MARP_FILES_KEY are not in .env.');
+    await fileServer.ready();
+    if (!fileServer.isSetUp()) throw new Error('No file server is set up. See the admin page, or MARP_FILES_URL in .env.');
     const { totalBytes } = await mapTiles.status();          // tells it the limit first
     if (totalBytes === null) throw new Error('The file server is not answering.');
 

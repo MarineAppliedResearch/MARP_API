@@ -117,6 +117,8 @@ function runPgDump(file) {
         '-U', String(config.username),
         '-d', String(config.database),
         '--format=custom',
+        // Which file servers this MARP uses is about this machine, not about its data.
+        '--exclude-table-data=public.file_server*',
         '--file', file,
     ], {
         env: { ...process.env, PGPASSWORD: config.password || '' },
@@ -242,6 +244,7 @@ async function main() {
         await client.end();
     }
 
+    await require('../service/file-server.service').ready();
     const onFileServer = storedFiles.onFileServer();
     const wanted = onFileServer ? await picturesToFetch() : null;
     const thumbnailFiles = onFileServer ? wanted.length : countThumbnailFiles(THUMBNAIL_STORAGE_DIR);

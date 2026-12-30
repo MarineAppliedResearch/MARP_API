@@ -89,6 +89,10 @@ thumbnailExtraction.start().then((result) => {
     }
 });
 
+// Files between file servers (MARP#40): what one missed while it was away, and what the admin
+// page changed. Does nothing with one file server, or none.
+require('./service/file-servers/mover').start();
+
 // Dataset builds (#268). The API runs these rather than the GPU pool: a build reads
 // video, and streaming that to a worker so it can re-download it makes no sense. Needs
 // the same ffmpeg the extractor above does, and says nothing extra when it is missing --

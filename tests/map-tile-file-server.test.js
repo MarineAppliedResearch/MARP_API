@@ -6,6 +6,7 @@
 'use strict';
 
 const http = require('http');
+const { lookAgain } = require('./support/fake-file-server');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -14,13 +15,14 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marp-tiles-'));
 process.env.MAP_TILE_STORAGE_DIR = dir;
 let mockMaxBytes = 5 * 1024 ** 3;
 let mockPublicUrl = null;
+const mockServer = () => ({ id: 1, from_env: true, name: 'File server', state: 'used', public_url: mockPublicUrl });
 jest.mock('../model', () => ({
     Sequelize: { QueryTypes: { SELECT: 'SELECT' } },
     sequelize: {
         query: async (sql, options = {}) => {
             if (/^UPDATE map_tile_settings/.test(sql)) { mockMaxBytes = options.replacements.maxBytes; return []; }
-            if (/^UPDATE file_server_settings/.test(sql)) { mockPublicUrl = options.replacements.publicUrl; return []; }
-            if (/file_server_settings/.test(sql)) return [{ public_url: mockPublicUrl }];
+            if (/FROM file_servers/.test(sql)) return [mockServer()];
+            if (/file_server_/.test(sql)) return [];
             return [{ max_bytes: mockMaxBytes, changed_at: null, changed_by_user_id: null }];
         },
     },
@@ -117,7 +119,7 @@ describe('map tiles on the file server (MARP#40)', () => {
         const answer = await tiles.updateSettings(200 * 1024 * 1024, null);
         expect(answer).toMatchObject({ eviction: null, maxBytes: 200 * 1024 * 1024, tiles: null });
         held.down = false;
-        await fileServer.status();                           // the admin page looking
+        await lookAgain();
         await tiles.status();
         expect(held.kinds.get('map-tiles').maxBytes).toBe(200 * 1024 * 1024);
     });
@@ -132,28 +134,14 @@ describe('map tiles on the file server (MARP#40)', () => {
     });
 
     test('with a public address, a browser is sent there and a program is not', async () => {
-        await fileServer.setPublicUrl('https://files.example.org:3100/', null);
+        mockPublicUrl = 'https://files.example.org:3100';
+        await fileServer.ready(true);
         // Not kept yet: it is fetched, and served from here this once.
         expect((await tiles.tile('ocean', 4, 3, 6, { mayRedirect: true })).bytes.toString()).toBe('tile');
         expect(await tiles.tile('ocean', 4, 3, 6, { mayRedirect: true })).toEqual({ redirect: 'https://files.example.org:3100/v1/files/map-tiles/ocean/4/3/6.jpg', type: 'jpeg' });
         expect((await tiles.tile('ocean', 4, 3, 6)).bytes.toString()).toBe('tile');
-        await fileServer.setPublicUrl(null, null);
+        mockPublicUrl = null;
+        await fileServer.ready(true);
         expect((await tiles.tile('ocean', 4, 3, 6, { mayRedirect: true })).bytes.toString()).toBe('tile');
-    });
-
-    test('refuses a public address that is not private, or not only an address', async () => {
-        for (const bad of ['files.example.org', 'http://files.example.org', 'https://a:b@files.example.org', 'https://files.example.org/x', 'https://files.example.org/?a']) {
-            await expect(fileServer.setPublicUrl(bad, null)).rejects.toThrow(TypeError);
-        }
-    });
-
-    test('says what state it is in, never the key', async () => {
-        const up = await fileServer.status();
-        expect(up).toMatchObject({ setUp: true, answering: true, version: '1', disk: { freeBytes: 5 } });
-        expect(JSON.stringify(up)).not.toContain(KEY);
-        held.down = true;
-        expect(await fileServer.status()).toMatchObject({ setUp: true, answering: false });
-        delete process.env.MARP_FILES_URL;
-        expect(await fileServer.status()).toMatchObject({ setUp: false, answering: false });
     });
 });

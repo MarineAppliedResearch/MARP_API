@@ -86,7 +86,8 @@ async function copyKind(kind) {
 }
 
 async function main() {
-    if (!fileServer.isSetUp()) throw new Error('No file server is set up: MARP_FILES_URL and MARP_FILES_KEY are not in .env.');
+    await fileServer.ready();
+    if (!fileServer.isSetUp()) throw new Error('No file server is set up. See the admin page, or MARP_FILES_URL in .env.');
     const kinds = process.argv.slice(2);
     for (const kind of kinds) if (!storedFiles.KINDS[kind]) throw new Error(`There is no kind called ${kind}. There are: ${Object.keys(storedFiles.KINDS).join(', ')}.`);
     await pictures.enforceLimit();                               // so it knows the limit before it is filled
