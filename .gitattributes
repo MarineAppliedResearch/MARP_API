@@ -1,1 +1,4 @@
 docs/developer/** -whitespace
+# The file server's own files, byte for byte (scripts/update-file-server.js).
+vendor/marp-file-server/** -text -whitespace linguist-vendored
+*.br binary

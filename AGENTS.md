@@ -443,6 +443,19 @@ npx sequelize-cli db:migrate:status
 Node is pinned in `.nvmrc` and installed via nvm-windows. A shell started before nvm
 was installed needs `C:/nvm4w/nodejs` prepended to `PATH`.
 
+## The file server inside MARP
+
+`vendor/marp-file-server` is a whole copy of marp-file-server, its storage engine included. MARP
+runs it itself when no other file server is in use (`service/file-servers/built-in.js`). It is
+committed because MARP must not depend on downloading parts of itself. **Never edit it here:**
+change marp-file-server, commit that, then
+
+```bash
+node scripts/update-file-server.js <a checkout of marp-file-server>
+```
+
+To try a change before that, set `MARP_FILES_PROGRAM` to the checkout.
+
 ## The development database
 
 **Run `marp db up` from the umbrella workspace.** It produces a self-contained PostgreSQL

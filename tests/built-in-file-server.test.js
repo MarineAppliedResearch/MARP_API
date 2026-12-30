@@ -63,8 +63,24 @@ describe('its program', () => {
         expect(builtIn.program().reason).toMatch(/turned off/);
         process.env.MARP_FILES_BUILT_IN = 'yes';
         process.env.MARP_FILES_PROGRAM = dir;
-        if (supported) expect(builtIn.program().reason).toMatch(/not installed/);
+        if (supported) expect(builtIn.program().reason).toMatch(/not there/);
         expect(builtIn.connection()).toBeNull();
+    });
+});
+
+describe('the copy of it that comes with MARP', () => {
+    const { COPY, LIST, filesIn, sha256 } = require('../scripts/update-file-server');
+
+    test('it is as it left marp-file-server: change it there, and run scripts/update-file-server.js', () => {
+        const { files } = JSON.parse(fs.readFileSync(LIST, 'utf8'));
+        expect(Object.fromEntries(filesIn(COPY).map((name) => [name, sha256(path.join(COPY, name))]))).toEqual(files);
+    });
+
+    test('it is whole: the storage engine for Windows and for Linux is in it, and nothing has to be installed', () => {
+        const { programs } = JSON.parse(fs.readFileSync(path.join(COPY, 'vendor', 'seaweedfs', 'release.json'), 'utf8'));
+        expect(Object.keys(programs).sort()).toEqual(['linux-x64', 'win32-x64']);
+        for (const { packed } of Object.values(programs)) expect(fs.existsSync(path.join(COPY, 'vendor', 'seaweedfs', packed))).toBe(true);
+        expect(JSON.parse(fs.readFileSync(path.join(COPY, 'package.json'), 'utf8')).dependencies).toBeUndefined();
     });
 });
 

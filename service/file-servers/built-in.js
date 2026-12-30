@@ -26,15 +26,13 @@ const LONGEST_WAIT_MS = 60000;
 const PATIENCE_MS = 30000;           // how long a request waits for it to start
 const LEAST_FREE_GB = '5';
 
-/** Where its program is, or why it cannot be run. */
+/** Where its program is, or why it cannot be run. A copy of marp-file-server comes with MARP, whole. */
 function program() {
     if (['no', 'off', 'false'].includes(setting('MARP_FILES_BUILT_IN').toLowerCase())) return { reason: 'It is turned off in .env.' };
     if (!['win32-x64', 'linux-x64'].includes(`${process.platform}-${process.arch}`)) return { reason: 'It does not run on this kind of computer.' };
-    try {
-        const dir = setting('MARP_FILES_PROGRAM') ? path.resolve(REPO_ROOT, setting('MARP_FILES_PROGRAM')) : path.dirname(require.resolve('marp-file-server/package.json'));
-        const file = path.join(dir, 'src', 'part.js');
-        return fs.existsSync(file) ? { file } : { reason: 'Its program is not installed.' };
-    } catch (error) { return { reason: 'Its program is not installed.' }; }
+    const dir = path.resolve(REPO_ROOT, setting('MARP_FILES_PROGRAM') || path.join('vendor', 'marp-file-server'));
+    const file = path.join(dir, 'src', 'part.js');
+    return fs.existsSync(file) ? { file } : { reason: 'Its program is not there.' };
 }
 
 /** Where it is and the key it knows MARP by, or null when it has never run here. */
@@ -60,7 +58,7 @@ async function sparePorts(last) {
 
 let child = null;
 let wanted = false;
-let state = 'off';                   // off, installing, starting, running, failed
+let state = 'off';                   // off, starting, running, failed
 let problem = null;
 let wait = 1000;
 let retry = null;
@@ -93,7 +91,6 @@ async function launch() {
     child = mine;
     for (const stream of [mine.stdout, mine.stderr]) stream.on('data', (text) => { for (const line of String(text).split('\n')) if (line.trim()) console.log(`Built-in file server: ${line.trim()}`); });
     mine.on('message', (message) => {
-        if (message.state === 'installing') now('installing');
         if (message.state === 'ready') { wait = 1000; now('running'); }
         if (message.state === 'failed') now('failed', message.message);
     });
@@ -106,6 +103,7 @@ async function launch() {
         return again();
     });
     mine.send({
+        // Its storage engine is unpacked here, out of the copy that is committed.
         engineDir: path.join(REPO_ROOT, 'storage', 'file-engine'),
         settings: {
             MARP_URL: `http://127.0.0.1:${setting('PORT') || 3000}`, MARP_FILES_KEY: key, MARP_FILES_NAME: 'This MARP',
@@ -115,7 +113,7 @@ async function launch() {
     });
 }
 
-/** An earlier one may still be stopping, a download may have failed: each try waits longer. */
+/** An earlier one may still be stopping, it may have failed to start: each try waits longer. */
 function again() {
     clearTimeout(retry);
     retry = setTimeout(() => { if (wanted && !child) launch().catch((error) => { now('failed', error.message); again(); }); }, wait);
