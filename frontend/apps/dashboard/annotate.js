@@ -585,7 +585,16 @@
     $('project').addEventListener('input', projectTyped);
     $('dive').addEventListener('change', () => { state.video = null; $('line').value = ''; fillLines(); browseToLine(); draw(); });
     $('dive').addEventListener('input', () => { fillLines(); draw(); });
-    $('line').addEventListener('change', () => { state.video = null; draw(); findLineVideo(); });
+    // A browser fires change again when the box loses focus, so typing a line and clicking
+    // Start used to drop the video just found and Start did nothing. Only a new line resets it.
+    let lineLooked = null;
+    $('dive').addEventListener('change', () => { lineLooked = null; });
+    $('line').addEventListener('change', () => {
+        const key = `${dive()}\u0000${line()}`;
+        if (key === lineLooked) return;
+        lineLooked = key;
+        state.video = null; draw(); findLineVideo();
+    });
     $('line').addEventListener('input', () => draw());
     $('start').addEventListener('click', start);
     $('reopen').addEventListener('click', openVideo);
