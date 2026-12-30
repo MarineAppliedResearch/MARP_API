@@ -10271,6 +10271,46 @@
         }
       }
     },
+    "/v2/position/dives/{diveId}/seconds": {
+      "get": {
+        "summary": "Every second of a dive, for the Dive map's data table",
+        "description": "Each second with a position, in time order: `second` (seconds since 2000-01-01 UTC, as the video window counts), the ROV's latitude, longitude, depth, altitude and temperature, the transect it was on (`line`), the habitat ranges covering it (`habitat`, their substrates), the other observations placed at that second (`records`: id, type, name, count, note), and the notes on any of them, a habitat range's at its first second (`notes`). Requires the `observations:read` permission.",
+        "tags": [
+          "Position data"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "diveId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The dive and its seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "description": "No dive with that id has position data."
+          }
+        }
+      }
+    },
     "/v2/position/tiles/{layer}/{z}/{x}/{y}": {
       "get": {
         "summary": "A Dive map base-map tile, kept on this server",
@@ -19278,6 +19318,244 @@
         }
       }
     },
+    "/v2/me/preferences/{name}": {
+      "get": {
+        "summary": "Read one of your own settings",
+        "description": "Returns `value: null` for a setting never saved. Requires a signed-in person.",
+        "tags": [
+          "V2 · Preferences"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "video.shuttle"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The setting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "example": "video.shuttle"
+                    },
+                    "value": {
+                      "description": "The setting, as JSON. Null when it has never been saved.",
+                      "nullable": true
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Save one of your own settings",
+        "description": "Replaces the whole value. Requires a signed-in person.",
+        "tags": [
+          "V2 · Preferences"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "video.shuttle"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "value": {
+                    "description": "Any JSON."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "example": "video.shuttle"
+                    },
+                    "value": {
+                      "description": "The setting, as JSON. Null when it has never been saved.",
+                      "nullable": true
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Forget one of your own settings, back to the default",
+        "description": "Afterwards the setting reads as never saved, so the page's own default applies -- and goes on applying if that default changes. Requires a signed-in person.",
+        "tags": [
+          "V2 · Preferences"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "video.shuttle"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten, or there was nothing to forget."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/species/list/{list}/layout": {
+      "get": {
+        "summary": "A species list's default picker layout version",
+        "description": "The version of the default layout, bumped each time a layout is promoted, and when and by whom. 0 for a list nobody has promoted a layout for. Requires the `species:read` permission.",
+        "tags": [
+          "Species"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The species list, e.g. Fish."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The layout version."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "put": {
+        "summary": "Promote a layout to a species list's default",
+        "description": "Writes each named species' tabs, order, shown name and default picture to its gui_* columns and pictures, and bumps the list's layout version. Body: `{ tiles: { <speciesId>: { places: [{ tab, sub, order }], name, picture } } }`. Requires the `species:write` permission.",
+        "tags": [
+          "Species"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The species list, e.g. Fish."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tiles"
+                ],
+                "properties": {
+                  "tiles": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new layout version."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/applications/{appId}/version": {
       "get": {
         "summary": "Read an application's latest version, and whether an install is behind it",
@@ -24302,13 +24580,28 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "observation_id"
-                ],
                 "properties": {
                   "observation_id": {
                     "type": "integer",
-                    "example": 33236
+                    "example": 33236,
+                    "description": "The observation opened. Or, instead, `video_source` and `moment_s`."
+                  },
+                  "video_source": {
+                    "type": "string",
+                    "example": "20190814_214324_Fwd.mp4",
+                    "description": "A recording, opened at `moment_s` rather than at an observation: the Dive map opens the video at a second (#393)."
+                  },
+                  "moment_s": {
+                    "type": "number",
+                    "example": 277,
+                    "description": "Seconds into `video_source`."
+                  },
+                  "session_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "With `video_source`: sessions to list as well, though they have nothing in this video yet. The start screen hands over the sessions a biologist is working in (#418)."
                   },
                   "filters": {
                     "type": "object",
@@ -25041,9 +25334,6 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "observation_id",
-                  "session_id",
-                  "species_id",
                   "t",
                   "x",
                   "y",
@@ -25053,7 +25343,15 @@
                 "properties": {
                   "observation_id": {
                     "type": "integer",
-                    "description": "The observation the page was opened on."
+                    "description": "The observation the page was opened on. Or, instead, `video_source`."
+                  },
+                  "video_source": {
+                    "type": "string",
+                    "description": "The recording, when the page was opened at a moment rather than on an observation (#393)."
+                  },
+                  "link_observation_id": {
+                    "type": "integer",
+                    "description": "An observation already in the database with no box: the box becomes its track's start instead of a new observation being made (#393). It keeps its id, species, count and times; `session_id` and `species_id` are then not needed. Refused when it has a box already, was found by a model, or is in another video."
                   },
                   "session_id": {
                     "type": "integer"
@@ -25211,6 +25509,82 @@
                     },
                     "version": {
                       "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/mosaic/video/observation/{observation_id}/etc": {
+      "put": {
+        "summary": "Set when an observation ends",
+        "description": "The old program's ETC key (#418): `etc` becomes the clock time at `t` seconds into the observation's video, worked out as a new observation's `tc` is, on the video's clock where it has one. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Mosaic"
+        ],
+        "parameters": [
+          {
+            "name": "observation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "t"
+                ],
+                "properties": {
+                  "t": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The observation's start and end times.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "observation_id": {
+                      "type": "integer"
+                    },
+                    "tc": {
+                      "type": "string"
+                    },
+                    "etc": {
+                      "type": "string"
                     }
                   }
                 }
@@ -26005,6 +26379,49 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/observations/thumbnails/activity": {
+      "get": {
+        "summary": "What the picture worker has done, hour by hour",
+        "description": "For the admin page's picture worker card (#393): for each of the last `hours` hours, the pictures made and their bytes, the failures, and the files removed from the cache (`byHour`); the files on disk now (`onDisk`); the commonest failure reasons, all time and in the window, with quoted names folded (`reasons`); and the last pictures made (`recent`). The live state -- running or paused, streams open, queue -- is `/observations/thumbnails/status`. Requires the `observations:read` permission.",
+        "tags": [
+          "V2 · Observation thumbnails"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 720,
+              "default": 48
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The activity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
           }
         }
       }

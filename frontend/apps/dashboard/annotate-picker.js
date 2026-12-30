@@ -23,6 +23,11 @@
         link: null, heardAt: 0,
         recent: [], current: null,
         waiting: new Map(),    // request id -> { resolve, reject, timer }
+        typed: '',             // digits typed after a tap, for its count or size
+        editing: false,        // Edit layout is on
+        chosen: null,          // the species id picked to edit
+        layouts: new Map(),    // list -> { mine: {version, tiles}|null, def: {version, updated_at, updated_by} }
+        canPromote: false,     // species:write, the head biologist's or an administrator's
     };
 
     async function api(path, { method = 'GET', body } = {}) {
@@ -48,6 +53,7 @@
     /* What the record's buttons offer, by the kind of session (the old data screen's columns). */
     function kindOf(type) {
         const t = String(type || '');
+        if (t === 'Substrate60Second') return 'substrate';
         if (/patch/i.test(t)) return 'patch';
         if (/habitat|videoquality/i.test(t)) return 'habitat';
         if (/fish/i.test(t)) return 'fish';
@@ -131,7 +137,7 @@
        species take the rest of the window, as they did in the old chooser. */
     function drawTabs() {
         const s = showing();
-        const tabs = (s && s.tabs) || [];
+        const tabs = s ? tabsOf(s) : [];
         const count = (tab) => tab.subs.reduce((n, sub) => n + sub.items.length, 0);
         $('mainTabs').replaceChildren(...tabs.map((tab, i) => {
             const b = button(i === state.tab && !state.find ? 'on' : '', [tab.name, el('span', 'n', String(count(tab)))],
@@ -158,12 +164,13 @@
         if (!s) { $('tiles').replaceChildren(); return; }
         if (!s.list) { $('tiles').replaceChildren(el('p', 'empty-list', `${A.typeName(s.session.type)} has no species list yet.`)); return; }
         const items = state.find ? P.search(s.entries, state.find)
-            : ((s.tabs[state.tab] && s.tabs[state.tab].subs[state.sub]) || { items: [] }).items;
+            : ((tabsOf(s)[state.tab] && tabsOf(s)[state.tab].subs[state.sub]) || { items: [] }).items;
         $('tiles').replaceChildren(...(items.length ? items.map((item) => {
             const url = P.pictureOf(item.entry);
             const pic = el('div', 'pic');
             if (url) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = url; pic.append(img); } else pic.append(icon('image'));
-            const tile = button('sp-tile', [pic, el('div', 'sp-name', item.name)], () => record(tile, item.entry), item.entry.comname);
+            const tile = button('sp-tile', [pic, el('div', 'sp-name', item.name)], () => (state.editing ? choose(item.entry.id) : record(tile, item.entry)), item.entry.comname);
+            if (state.editing) editableTile(tile, item);
             return tile;
         }) : [el('p', 'empty-list', state.find ? 'No species matches' : 'Nothing on this tab')]));
     }
@@ -174,6 +181,10 @@
         drawTiles();
         drawRecord();
         drawLink();
+        importShown();
+        drawHighlights();
+        drawEdit();
+        drawNotice();
     }
 
     /* ---------------------------------------------------------------- recording */
@@ -193,6 +204,7 @@
             state.recent.unshift(row);
             state.recent = state.recent.slice(0, 12);
             state.current = row;
+            state.typed = '';
             tile.classList.add('hit');
             warn('');
         } catch (error) {
@@ -236,6 +248,361 @@
         }
     }
 
+    async function updateSubstrate(boxes) {
+        const fields = {};
+        for (const l of boxes) { const b = l.querySelector('input'); fields[b.dataset.key] = b.checked; }
+        await save(fields, 'Substrates saved');
+        if (linked()) channel?.postMessage({ type: 'seek', t: state.link.t + 60 });
+    }
+
+    /* ---------------------------------------------------------------- highlights (#418) */
+
+    /* A highlight is an ordinary record of the list's "Highlight" item, from its TC to its ETC,
+       as in the old program (Highlights.cs); Export joins them into one video (#396). */
+    async function sessionRows() {
+        const s = showing();
+        const rows = await api(`/observations/bySessionID/${s.session.session_id}`);
+        return Array.isArray(rows) ? rows : [];
+    }
+    const isHighlight = (row) => String(row.comname || '').trim().toLowerCase() === 'highlight';
+    const openHighlight = (rows) => rows.filter((r) => isHighlight(r) && !String(r.etc || '').trim()).sort((a, b) => (b.obsID || 0) - (a.obsID || 0))[0] || null;
+
+    async function startHighlight() {
+        const s = showing();
+        const entry = s && s.entries.find(isHighlight);
+        if (!entry) { warn('This list has no Highlight item'); return; }
+        if (openHighlight(await sessionRows())) { warn('A highlight is still open: press Stop HL first'); return; }
+        const tile = $('hlStart');
+        await record(tile, entry);
+        drawHighlights();
+    }
+
+    async function stopHighlight() {
+        const open = openHighlight(await sessionRows());
+        if (!open) { warn('No highlight is open: press Start HL first'); return; }
+        const now = linked() ? P.clockOf(state.link.clock) : '';
+        const secs = (t) => { const m = /(\d+):(\d+):(\d+)/.exec(t || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : null; };
+        if (now && secs(now) != null && secs(open.tc) != null && secs(now) <= secs(open.tc)) { warn('A highlight must end after it starts: move the video on first'); return; }
+        try {
+            const answer = await ask({ type: 'end', observationId: open.observation_id });
+            const mine = state.recent.find((r) => r.observation_id === open.observation_id);
+            if (mine) mine.etc = answer.etc;
+            warn('');
+            channel?.postMessage({ type: 'changed' });
+        } catch (error) { warn(error.message); }
+        drawRecord();
+        drawHighlights();
+    }
+
+    async function exportHighlights() {
+        const rows = await sessionRows();
+        const highlights = rows.filter(isHighlight);
+        if (!highlights.length) { warn('There are no highlights in this session to export'); return; }
+        if (openHighlight(rows)) { warn('A highlight is still open: press Stop HL before exporting'); return; }
+        warn('');
+        // The server cuts and joins the clips; the browser saves the file it sends, named by the server.
+        const a = el('a');
+        a.href = `/api/v2/sessions/${showing().session.session_id}/highlights/video`;
+        a.download = '';
+        document.body.append(a); a.click(); a.remove();
+        warn(`Saving ${highlights.length} highlight${highlights.length === 1 ? '' : 's'} as one video`);
+        setTimeout(() => warn(''), 4000);
+    }
+
+    async function drawHighlights() {
+        const s = showing();
+        if (!s) return;
+        try {
+            const open = openHighlight(await sessionRows());
+            $('hlStart').classList.toggle('open', Boolean(open));
+            $('hlStart').title = open ? `A highlight is open since ${open.tc}` : 'Start a highlight at the moment on screen';
+        } catch { /* Drawn as before. */ }
+    }
+
+    /* ---------------------------------------------------------------- stops and pulls (#418) */
+
+    /* The old Import Stops/Pulls: the Access export's rows for this dive and line, placed on the
+       video by their clock times, checked against the Habitat list and what is already recorded,
+       shown before anything is written. Rules: annotate-stops-pulls.js, a port of StopPullImport.cs. */
+    const SP = () => window.AnnotateStopsPulls;
+    let importing = null;
+    const secondsOfClock = (t) => { const m = /(\d+):(\d+):(\d+)/.exec(t || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : null; };
+
+    function importShown() {
+        const s = showing();
+        $('importSp').hidden = !(s && kindOf(s.session.type) === 'habitat');
+    }
+
+    async function importFile(file) {
+        const s = showing();
+        const said = $('importSaid');
+        said.className = 'imp-said';
+        said.textContent = '';
+        $('importGo').hidden = true;
+        const body = $('importBody');
+        try {
+            if (kindOf(s.session.type) !== 'habitat') throw new Error(SP().HABITAT_ONLY);
+            if (!linked() || state.link.t == null || !P.clockOf(state.link.clock)) throw new Error(SP().NEEDS_SYNC);
+            const rows = SP().parse(SP().decode(new Uint8Array(await file.arrayBuffer())));
+            let clockStart = secondsOfClock(P.clockOf(state.link.clock)) - state.link.t;
+            if (clockStart < 0) clockStart += 86400;
+            const habitatNames = {};
+            for (const e of s.entries) habitatNames[e.comname] = e.taxserial;
+            const planned = SP().plan(rows, {
+                habitatNames, existing: await sessionRows(), clockStart, videoLengthS: state.link.length || 0,
+                dive: s.session.dive, line: s.session.line,
+            });
+            const sum = SP().summary(planned);
+            importing = { planned, session: s };
+            const parts = [el('div', 'stats', [
+                stat('To add', String(sum.add)), stat('Already recorded', String(sum.duplicates)),
+                stat('Left out', String(sum.skipped)), stat('Other lines', String(sum.otherLines)),
+            ])];
+            if (sum.byComname.length) {
+                parts.push(el('h3', null, 'Will be added'));
+                parts.push(el('table', 'tbl', [el('tbody', null, sum.byComname.map((x) => el('tr', null, [el('td', null, x.comname), el('td', 'num', String(x.count))])))]));
+            }
+            if (sum.problems.length) {
+                parts.push(el('h3', null, 'Left out, and why'));
+                parts.push(el('table', 'tbl', [el('tbody', null, sum.problems.map((x) => el('tr', null, [el('td', 'num', `line ${x.fileLine}`), el('td', null, x.reason)])))]));
+            }
+            body.replaceChildren(...parts);
+            $('importGo').hidden = sum.add === 0;
+            $('importGo').textContent = `Add ${sum.add}`;
+        } catch (error) {
+            importing = null;
+            body.replaceChildren(el('div', 'warn', error.message));
+        }
+        if (!$('importDlg').open) $('importDlg').showModal();
+    }
+    const stat = (label, value) => el('div', 'stat', [el('div', 'stat-lab', label), el('div', 'stat-num', value)]);
+
+    async function importGo() {
+        if (!importing) return;
+        const { planned, session } = importing;
+        const go = $('importGo');
+        const said = $('importSaid');
+        go.disabled = true;
+        let done = 0;
+        try {
+            for (const item of planned.add) {
+                const entry = session.entries.find((e) => String(e.comname).toLowerCase() === String(item.comname).toLowerCase());
+                if (!entry) throw new Error(`${item.comname} is not on this session's list`);
+                const rec = await ask({ type: 'record', sessionId: session.session.session_id, speciesId: entry.id, t: item.startS, quiet: true });
+                const id = rec.observation.observation_id;
+                if (item.endS > item.startS) await ask({ type: 'end', observationId: id, t: item.endS, quiet: true });
+                if (item.note) await api('/observation', { method: 'PUT', body: { observation: { observation_id: id, note: item.note } } });
+                done += 1;
+                said.textContent = `Added ${done} of ${planned.add.length}`;
+            }
+            said.textContent = `Added ${done}.`;
+            go.hidden = true;
+            importing = null;
+        } catch (error) {
+            said.className = 'imp-said bad';
+            said.textContent = `Stopped after ${done}: ${error.message}`;
+        }
+        go.disabled = false;
+        channel?.postMessage({ type: 'changed' });
+        drawHighlights();
+    }
+
+    /* ---------------------------------------------------------------- the layout (#418) */
+
+    /* Each person may arrange a list their own way -- order, tabs, shown names, pictures -- kept on
+       their account; the default is the list's own columns, and the head biologist can promote a
+       layout to be everybody's. A default that changes under somebody's own layout is said so. */
+    // Preference names are lower case (user-preference.routes.js), and list names are not.
+    const prefName = (list) => `annotate.picker.${String(list).toLowerCase()}`;
+    const layoutOf = (s) => (s && s.list ? state.layouts.get(s.list) : null);
+    const tilesOf = (s) => { const l = layoutOf(s); return (l && l.mine && l.mine.tiles) || {}; };
+
+    // The tiles as this person has them, and in edit mode a last tab of the list's items not shown.
+    function rebuild(s) {
+        s.entries = P.applyLayout(s.raw, tilesOf(s));
+        s.tabs = P.buildTabs(s.entries);
+        s.unplaced = s.entries.filter((e) => P.placesOf(e).length === 0).map((entry) => ({ entry, name: P.displayName(entry) }));
+    }
+    function tabsOf(s) {
+        if (!state.editing || !s.unplaced || !s.unplaced.length) return s.tabs;
+        return [...s.tabs, { name: 'Not shown', hidden: true, subs: [{ name: 'Not shown', items: s.unplaced }] }];
+    }
+
+    async function loadLayouts() {
+        const me = await api('/auth/me').catch(() => null);
+        state.canPromote = Boolean(me && me.user && (me.user.permissions || []).includes('species:write'));
+        const lists = [...new Set(state.sessions.map((x) => x.list).filter(Boolean))];
+        await Promise.all(lists.map(async (list) => {
+            const [mine, def] = await Promise.all([
+                api(`/me/preferences/${encodeURIComponent(prefName(list))}`).then((r) => (r && r.value) || null).catch(() => null),
+                api(`/species/list/${encodeURIComponent(list)}/layout`).catch(() => ({ version: 0 })),
+            ]);
+            state.layouts.set(list, { mine, def });
+        }));
+        state.sessions.forEach(rebuild);
+    }
+
+    async function saveMine(s, tiles) {
+        const l = layoutOf(s);
+        l.mine = { version: l.mine ? l.mine.version : l.def.version, tiles };
+        state.sessions.filter((x) => x.list === s.list).forEach(rebuild);
+        draw();
+        try { await api(`/me/preferences/${encodeURIComponent(prefName(s.list))}`, { method: 'PUT', body: { value: l.mine } }); editSaid('Saved to your layout'); }
+        catch (error) { editSaid(`Not saved: ${error.message}`, true); }
+    }
+
+    function editSaid(text, bad) {
+        const n = $('editBody').querySelector('.lay-said');
+        if (n) { n.textContent = text; n.style.color = bad ? 'var(--red-400)' : ''; }
+    }
+
+    // One entry's tile settings, starting from where it is now.
+    function tileOf(s, id) {
+        const tiles = tilesOf(s);
+        const entry = s.entries.find((e) => e.id === id);
+        return { places: P.placesOf(entry), ...(tiles[id] || {}) };
+    }
+    function setTile(s, id, change) {
+        saveMine(s, { ...tilesOf(s), [id]: { ...tileOf(s, id), ...change } });
+    }
+
+    function choose(id) { state.chosen = state.chosen === id ? null : id; drawTiles(); drawEdit(); }
+
+    let dragged = null;
+    function editableTile(tile, item) {
+        tile.draggable = true;
+        if (item.entry.id === state.chosen) tile.classList.add('chosen');
+        tile.addEventListener('dragstart', (e) => { dragged = item.entry.id; tile.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(item.entry.id)); });
+        tile.addEventListener('dragend', () => { tile.classList.remove('dragging'); dragged = null; });
+        tile.addEventListener('dragover', (e) => { if (dragged != null && dragged !== item.entry.id) { e.preventDefault(); tile.classList.add('drop-here'); } });
+        tile.addEventListener('dragleave', () => tile.classList.remove('drop-here'));
+        tile.addEventListener('drop', (e) => {
+            e.preventDefault();
+            tile.classList.remove('drop-here');
+            const s = showing();
+            const tab = tabsOf(s)[state.tab];
+            const sub = tab && tab.subs[state.sub];
+            if (dragged == null || !sub || tab.hidden) return;
+            moveBefore(s, tab.name, sub.name, dragged, item.entry.id);
+        });
+    }
+    // Put one tile before another on the tab showing; a tile from elsewhere is added to this tab.
+    function moveBefore(s, tab, sub, fromId, toId) {
+        let tiles = tilesOf(s);
+        const here = (p) => p.tab === tab && p.sub === sub;
+        if (!tileOf(s, fromId).places.some(here)) {
+            tiles = { ...tiles, [fromId]: { ...tileOf(s, fromId), places: [...tileOf(s, fromId).places, { tab, sub, order: 9999 }] } };
+        }
+        saveMine(s, P.reorder(s.raw, tiles, tab, sub, fromId, toId));
+    }
+
+    function drawEdit() {
+        const bar = $('editBar');
+        document.body.classList.toggle('editing', state.editing);
+        $('editLayout').setAttribute('aria-pressed', String(state.editing));
+        bar.hidden = !state.editing;
+        if (!state.editing) return;
+        $('record').hidden = true;
+        const s = showing();
+        const body = $('editBody');
+        if (!s || !s.list) { body.replaceChildren(el('span', 'lay-said', 'This session has no list to arrange.')); return; }
+        const parts = [];
+        const entry = state.chosen != null ? s.entries.find((e) => e.id === state.chosen) : null;
+        if (!entry) {
+            parts.push(el('div', 'lay-group', [el('b', null, `Arranging ${s.list.replace(/_/g, ' ')}`),
+                el('span', null, 'Drag a tile onto another to put it there. Click a tile to rename it, change its picture or its tabs.')]));
+        } else {
+            const t = tileOf(s, entry.id);
+            const name = el('input', 'inp');
+            name.value = P.displayName(entry);
+            name.addEventListener('change', () => setTile(s, entry.id, { name: name.value.trim() }));
+            parts.push(el('div', 'lay-group', [el('span', null, `${entry.comname} · shown as`), name]));
+            const pics = (entry.pictures || []).map((p) => {
+                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture');
+                return b;
+            });
+            parts.push(el('div', 'lay-group', [el('span', null, pics.length ? 'Picture' : 'Picture: none uploaded'), el('div', 'lay-pics', pics)]));
+            const places = t.places.map((p, i) => el('span', 'lay-place', [document.createTextNode(p.tab === p.sub ? p.tab : `${p.tab} › ${p.sub}`),
+                button('', '×', () => setTile(s, entry.id, { places: t.places.filter((_, j) => j !== i) }), 'Take it off this tab')]));
+            const tabIn = el('input', 'inp');
+            tabIn.placeholder = 'Tab'; tabIn.setAttribute('list', 'layTabs');
+            const subIn = el('input', 'inp');
+            subIn.placeholder = 'Sub-tab'; subIn.setAttribute('list', 'laySubs');
+            const tabList = el('datalist'); tabList.id = 'layTabs';
+            tabList.append(...s.tabs.map((x) => Object.assign(document.createElement('option'), { value: x.name })));
+            const subList = el('datalist'); subList.id = 'laySubs';
+            const subsFor = () => { const tab = s.tabs.find((x) => x.name === tabIn.value.trim()); subList.replaceChildren(...(tab ? tab.subs : []).map((x) => Object.assign(document.createElement('option'), { value: x.name }))); };
+            tabIn.addEventListener('input', subsFor);
+            const add = button('btn sm', [icon('plus-lg'), ' Add'], () => {
+                const tab = tabIn.value.trim().replace(/_/g, ' ');
+                const sub = (subIn.value.trim() || (tab === 'Home' ? 'North' : tab)).replace(/_/g, ' ');
+                if (!tab) return;
+                if (tab === 'Home' && !P.HOME_SUBTABS.includes(sub)) { editSaid(`Home's sub-tabs are ${P.HOME_SUBTABS.join(', ')}`, true); return; }
+                if (t.places.some((p) => p.tab === tab && p.sub === sub)) return;
+                setTile(s, entry.id, { places: [...t.places, { tab, sub, order: 9999 }] });
+            }, 'Show it on this tab as well');
+            parts.push(el('div', 'lay-group', [el('span', null, 'On these tabs'), el('div', 'lay-places', places.length ? places : [el('span', 'lay-said', 'Not shown')]),
+                el('div', 'lay-add', [tabIn, subIn, add, tabList, subList])]));
+        }
+        const l = layoutOf(s);
+        const reset = button('btn sm', [icon('arrow-counterclockwise'), ' Reset to default'], async () => {
+            if (!reset.classList.contains('confirm')) { reset.classList.add('confirm'); reset.lastChild.textContent = ' Drop your layout?'; return; }
+            l.mine = null;
+            state.sessions.filter((x) => x.list === s.list).forEach(rebuild);
+            state.chosen = null;
+            await api(`/me/preferences/${encodeURIComponent(prefName(s.list))}`, { method: 'DELETE' }).catch(() => {});
+            draw();
+            editSaid('Back to the default');
+        }, 'Throw your own layout away and use the default');
+        reset.disabled = !l.mine;
+        const end = [el('span', 'lay-said', l.mine ? 'Your own layout' : 'The default layout'), reset];
+        if (state.canPromote) {
+            const promote = button('btn sm', [icon('megaphone'), ' Promote to default'], async () => {
+                if (!promote.classList.contains('confirm')) { promote.classList.add('confirm'); promote.lastChild.textContent = ' Make this everybody\'s default?'; return; }
+                try {
+                    const def = await api(`/species/list/${encodeURIComponent(s.list)}/layout`, { method: 'PUT', body: { tiles: tilesOf(s) } });
+                    // The default is this layout now; the person's own copy is not needed.
+                    await api(`/me/preferences/${encodeURIComponent(prefName(s.list))}`, { method: 'DELETE' }).catch(() => {});
+                    const all = await api(`/species/list/${encodeURIComponent(s.list)}`);
+                    for (const x of state.sessions.filter((y) => y.list === s.list)) { x.raw = P.forSessionType(x.session.type, all); }
+                    Object.assign(l, { mine: null, def });
+                    state.sessions.filter((x) => x.list === s.list).forEach(rebuild);
+                    draw();
+                    editSaid(`Everybody's default now (version ${def.version})`);
+                } catch (error) { editSaid(`Not promoted: ${error.message}`, true); }
+            }, 'Make your layout the default for everyone using this list');
+            promote.disabled = !l.mine;
+            end.push(promote);
+        }
+        end.push(button('btn sm primary', 'Done', () => { state.editing = false; state.chosen = null; draw(); }));
+        parts.push(el('div', 'lay-end', end));
+        body.replaceChildren(...parts);
+    }
+
+    function drawNotice() {
+        const s = showing();
+        const l = layoutOf(s);
+        const box = $('layoutNotice');
+        const changed = l && l.mine && l.def && l.def.version > (l.mine.version || 0);
+        box.hidden = !changed;
+        if (!changed) return;
+        const when = l.def.updated_at ? new Date(l.def.updated_at).toLocaleDateString() : '';
+        box.replaceChildren(icon('info-circle'),
+            el('span', null, `The default ${s.list.replace(/_/g, ' ')} layout was changed${l.def.updated_by ? ` by ${l.def.updated_by}` : ''}${when ? ` on ${when}` : ''}. You are still on your own layout.`),
+            el('span', 'grow'),
+            button('btn sm', 'Use the new default', async () => {
+                l.mine = null;
+                await api(`/me/preferences/${encodeURIComponent(prefName(s.list))}`, { method: 'DELETE' }).catch(() => {});
+                state.sessions.filter((x) => x.list === s.list).forEach(rebuild);
+                draw();
+            }),
+            button('btn sm', 'Keep mine', async () => {
+                l.mine = { ...l.mine, version: l.def.version };
+                await api(`/me/preferences/${encodeURIComponent(prefName(s.list))}`, { method: 'PUT', body: { value: l.mine } }).catch(() => {});
+                draw();
+            }));
+    }
+
     let confirmDelete = false;
     async function remove() {
         const row = state.current;
@@ -259,11 +626,14 @@
         if (!row) { body.replaceChildren(); return; }
         const kind = kindOf(row.session.type);
         const parts = [el('div', 'who', [el('b', null, row.comname), el('span', null, `obs ${row.obs_id} · ${row.clock}${row.etc ? ` to ${row.etc}` : ''}`)])];
+        const typed = el('span', 'pill typed');
+        typed.dataset.state = 'running';
+        parts.push(typed);
         // The old program's checks on this record, as the data screen shows them: warnings, never a block.
         const found = Q.problems(row, row.session.type, { recordMax: row.recordMax });
         if (Q.shortCount(row, row.session.type)) found.push('The count is less than the seconds it spans');
         if (found.length) parts.push(el('div', 'rec-checks', found.map((w) => el('div', 'warn', [icon('exclamation-triangle'), ` ${w}`]))));
-        if (kind !== 'habitat' && kind !== 'patch') {
+        if (kind !== 'habitat' && kind !== 'patch' && kind !== 'substrate') {
             const n = el('input', 'inp');
             n.type = 'number'; n.min = '1'; n.inputMode = 'numeric'; n.value = String(row.count || 1);
             n.addEventListener('change', () => { const v = Math.max(1, Math.round(Number(n.value) || 1)); save({ count: v }, `Count ${v}`); });
@@ -287,13 +657,28 @@
             const seg = el('div', 'seg', ['M', 'F', 'U'].map((v) => button(row.sex === v || (v === 'U' && !row.sex) ? 'on' : '', v === 'U' ? 'Unknown' : v === 'M' ? 'Male' : 'Female', () => save({ sex: v === 'U' ? null : v }, v === 'U' ? 'Sex cleared' : `Sex ${v}`))));
             parts.push(el('div', 'rec-row', [el('span', null, 'Sex'), seg]));
         }
-        parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` End ${row.etc}` : ' End here'], setEnd, 'When it leaves the picture: the moment the video is showing'));
+        if (kind === 'substrate') {
+            // The old 60-second window: tick what the minute shows, Update saves the boxes and the
+            // video jumps a minute on (FishWindow.xaml.cs 5699-5741). Cancel clears the boxes.
+            const boxes = window.AnnotateData.SUBSTRATES.map(([key, label]) => {
+                const l = el('label', 'check');
+                const b = document.createElement('input');
+                b.type = 'checkbox'; b.dataset.key = key; b.checked = Boolean(row[key]);
+                l.append(b, el('span', null, label));
+                return l;
+            });
+            parts.push(el('div', 'substrates', boxes));
+            parts.push(button('btn primary', [icon('fast-forward-fill'), ' Update and jump a minute'], () => updateSubstrate(boxes), 'Save the boxes, then move the video one minute on'));
+            parts.push(button('btn', 'Cancel', () => { boxes.forEach((l) => { l.querySelector('input').checked = false; }); }));
+        } else {
+            parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` End ${row.etc}` : ' End here'], setEnd, 'When it leaves the picture: the moment the video is showing'));
+        }
         const toggles = [];
         const noteOn = (text) => String(row.note || '').toLowerCase() === text.toLowerCase();
         const noteToggle = (text) => { const b = button('btn', text, () => save({ note: noteOn(text) ? null : text }, noteOn(text) ? 'Note cleared' : text)); b.setAttribute('aria-pressed', String(noteOn(text))); return b; };
         if (kind === 'fish') toggles.push(noteToggle('Not Sizeable'));
-        if (kind !== 'habitat' && kind !== 'patch') toggles.push(noteToggle('No ETC Needed'));
-        if (kind !== 'habitat' && kind !== 'patch') {
+        if (!['habitat', 'patch', 'substrate'].includes(kind)) toggles.push(noteToggle('No ETC Needed'));
+        if (!['habitat', 'patch', 'substrate'].includes(kind)) {
             const tax = button('btn', 'Tax review', () => save({ taxReview: String(row.taxReview) === '1' ? '0' : '1' }));
             tax.setAttribute('aria-pressed', String(String(row.taxReview) === '1'));
             toggles.push(tax);
@@ -313,11 +698,49 @@
             state.recent.length > 1 ? earlier : null,
             button(`btn sm${confirmDelete ? ' danger' : ''}`, [icon('trash'), confirmDelete ? ' Delete it' : ' Delete'], remove, 'Delete this record'));
         body.replaceChildren(...parts.filter(Boolean));
+        typedHint();
     }
+
+    /* ---------------------------------------------------------------- the keyboard (#418) */
+
+    /* The old on-screen keyboard's work from the real keyboard: digits typed after a tap, then
+       Enter for its size (a fish or patch cover) or its count, or C for its count. The video keys
+       go to the video window, whichever window has the focus. */
+    function typedHint() {
+        const box = $('recordBody') && $('recordBody').querySelector('.typed');
+        if (box) { box.hidden = !state.typed; box.textContent = state.typed ? `Typed ${state.typed} · Enter for ${['fish', 'patch'].includes(kindOf(state.current && state.current.session.type)) ? 'size' : 'count'}, C for count` : ''; }
+    }
+    document.addEventListener('keydown', (event) => {
+        const W = window.AnnotateWindows;
+        if (W.typing(event.target)) return;
+        const row = state.current;
+        if (row && /^[0-9]$/.test(event.key)) { state.typed = (state.typed + event.key).slice(0, 4); typedHint(); event.preventDefault(); return; }
+        if (row && state.typed && event.key === 'Backspace') { state.typed = state.typed.slice(0, -1); typedHint(); event.preventDefault(); return; }
+        if (state.typed && event.key === 'Escape') { state.typed = ''; typedHint(); return; }
+        if (row && state.typed && (event.key === 'Enter' || event.key.toLowerCase() === 'c')) {
+            const n = Number(state.typed);
+            state.typed = '';
+            event.preventDefault();
+            const kind = kindOf(row.session.type);
+            const asSize = event.key === 'Enter' && (kind === 'fish' || kind === 'patch');
+            if (asSize) save({ coarsesize: n }, `${kind === 'patch' ? 'Cover' : 'Size'} ${n}`);
+            else if (n >= 1) save({ count: n }, `Count ${n}`);
+            return;
+        }
+        if (W.isVideoKey(event)) { event.preventDefault(); channel?.postMessage({ type: 'key', key: event.key }); }
+    });
 
     /* ---------------------------------------------------------------- loading */
 
     $('find').addEventListener('input', () => { state.find = $('find').value.trim(); drawTabs(); drawTiles(); });
+    $('editLayout').addEventListener('click', () => { state.editing = !state.editing; state.chosen = null; if (!state.editing && state.tab >= showing()?.tabs.length) state.tab = 0; draw(); });
+    $('importSp').addEventListener('click', () => $('importFile').click());
+    $('importFile').addEventListener('change', () => { const f = $('importFile').files[0]; $('importFile').value = ''; if (f) importFile(f); });
+    $('importCancel').addEventListener('click', () => $('importDlg').close());
+    $('importGo').addEventListener('click', importGo);
+    $('hlStart').addEventListener('click', startHighlight);
+    $('hlStop').addEventListener('click', stopHighlight);
+    $('hlExport').addEventListener('click', exportHighlights);
 
     function sessionIds() {
         try {
@@ -338,10 +761,11 @@
                 const list = meta ? meta.list : null;
                 if (list && !lists.has(list)) lists.set(list, api(`/species/list/${encodeURIComponent(list)}`).catch(() => []));
                 const all = list ? await lists.get(list) : [];
-                const entries = P.forSessionType(session.type, Array.isArray(all) ? all : []);
+                const raw = P.forSessionType(session.type, Array.isArray(all) ? all : []);
                 const project = (projects || []).find((p) => p.project_id === session.project_id);
-                return { session, list, entries, tabs: P.buildTabs(entries), projectName: project ? String(project.name).trim() : '' };
+                return { session, list, raw, entries: raw, tabs: P.buildTabs(raw), projectName: project ? String(project.name).trim() : '' };
             }));
+            await loadLayouts();
         } catch (error) {
             warn(`The sessions could not be read: ${error.message}`);
         }

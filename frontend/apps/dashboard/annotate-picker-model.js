@@ -128,10 +128,26 @@
     }
 
     /* The picture a tile shows: the species' default, or none. */
+    /*
+     * MARP's own drawings for the items that are events, not animals or ground -- a pull, a stop,
+     * off bottom, off transect -- which no photograph shows (Isaac, 2026-12-29). Used where the
+     * item has no picture of its own; an uploaded picture always wins.
+     */
+    const DRAWN = [
+        [/^pull$/i, 'pull'], [/^stop$/i, 'stop'], [/off[\s-]*bottom/i, 'off-bottom'], [/off[\s-]*transect/i, 'off-transect'],
+        [/^highlight$/i, 'highlight'], [/^unknown$/i, 'unknown'], [/^ledge$/i, 'ledge'], [/^gravel$/i, 'gravel'],
+        [/bottom impact/i, 'bottom-impact'], [/^(other|unidentified)$/i, 'other'],
+    ];
+    function drawnPicture(entry) {
+        const name = text(entry && entry.comname).trim();
+        const hit = DRAWN.find(([re]) => re.test(name));
+        return hit ? `/apps/dashboard/annotate-icons/${hit[1]}.svg` : null;
+    }
+
     function pictureOf(entry) {
         const pictures = (entry && entry.pictures) || [];
         const picture = pictures.find((p) => p.is_default) || pictures[0];
-        return picture ? `/api/v2/species/pictures/${picture.id}` : null;
+        return picture ? `/api/v2/species/pictures/${picture.id}` : drawnPicture(entry);
     }
 
     /* A clock reading as the picker shows it: the time of day, to the second. */
@@ -140,7 +156,103 @@
         return m ? m[1] : '';
     }
 
-    const api = { HOME_SUBTABS, displayName, placements, homePlacements, forSessionType, buildTabs, search, pictureOf, clockOf };
+    /* ---------------------------------------------------------------- layout editing (#418) */
+
+    /* Every place an entry has: its tabs, and Home's sub-tabs as the tab "Home". */
+    function placesOf(entry) {
+        return [
+            ...homePlacements(entry).map((p) => ({ tab: 'Home', sub: p.sub, order: p.order })),
+            ...placements(entry).map((p) => ({ tab: p.tab, sub: p.sub || p.tab, order: p.order })),
+        ];
+    }
+
+    /* The order of each tab and each tab's sub-tabs in a list, as its entries hold them. */
+    function ordersOf(entries) {
+        const tabs = new Map();
+        const subs = new Map();
+        for (const e of entries || []) {
+            for (const p of placements(e)) {
+                if (Number.isFinite(p.tabOrder)) tabs.set(p.tab, Math.min(tabs.get(p.tab) ?? Infinity, p.tabOrder));
+                const key = `${p.tab}\u0000${p.sub || p.tab}`;
+                if (Number.isFinite(p.subOrder)) subs.set(key, Math.min(subs.get(key) ?? Infinity, p.subOrder));
+            }
+        }
+        const maxTab = Math.max(0, ...[...tabs.values()].filter(Number.isFinite));
+        return {
+            tab: (name) => (tabs.has(name) ? tabs.get(name) : maxTab + 1),
+            sub: (tab, sub) => { const k = `${tab}\u0000${sub}`; return subs.has(k) ? subs.get(k) : 1; },
+        };
+    }
+
+    const num = (n) => (Number.isFinite(n) ? String(Math.round(n)) : '');
+
+    /*
+     * Places back into the old program's columns, the encoding placements() and homePlacements()
+     * read: one underscore-joined value per tab placement, and Home as "3_x_7".
+     */
+    function encodePlaces(places, orders) {
+        const home = (places || []).filter((p) => p.tab === 'Home');
+        const rest = (places || []).filter((p) => p.tab !== 'Home');
+        const homeSlots = HOME_SUBTABS.map((sub) => { const p = home.find((h) => h.sub === sub); return p ? num(p.order) || '1' : 'x'; });
+        while (homeSlots.length && homeSlots[homeSlots.length - 1] === 'x') homeSlots.pop();
+        const join = (f) => (rest.length ? rest.map(f).join('_') : null);
+        return {
+            gui_home_order: homeSlots.length ? homeSlots.join('_') : null,
+            gui_maintab: join((p) => p.tab),
+            gui_subtab: join((p) => p.sub || p.tab),
+            gui_main_tab_order: join((p) => num(orders.tab(p.tab))),
+            gui_sub_tab_order: join((p) => num(orders.sub(p.tab, p.sub || p.tab))),
+            gui_item_order: join((p) => num(p.order)),
+        };
+    }
+
+    /*
+     * A person's own layout over the default: `tiles` holds, per species id, its `places`, its
+     * shown `name` and its `picture`. Entries come back with their gui_* columns rewritten, so
+     * buildTabs draws the person's layout from the same code as the default.
+     */
+    function applyLayout(entries, tiles) {
+        const list = entries || [];
+        if (!tiles || !Object.keys(tiles).length) return list;
+        const orders = ordersOf(list);
+        return list.map((entry) => {
+            const t = tiles[entry.id];
+            if (!t) return entry;
+            const out = { ...entry };
+            if (Array.isArray(t.places)) Object.assign(out, encodePlaces(t.places, orders));
+            if (typeof t.name === 'string' && t.name.trim()) out.gui_display_name = t.name.trim();
+            if (t.picture != null && Array.isArray(entry.pictures)) {
+                out.pictures = entry.pictures.map((p) => ({ ...p, is_default: p.id === t.picture }));
+            }
+            return out;
+        });
+    }
+
+    /* Move one entry's place within a sub-tab to a new position, renumbering that sub-tab 1..n. */
+    function reorder(entries, tiles, tab, sub, fromId, toId) {
+        const shown = buildTabs(applyLayout(entries, tiles));
+        const t = shown.find((x) => x.name === tab);
+        const s = t && t.subs.find((x) => x.name === sub);
+        if (!s) return tiles;
+        const ids = s.items.map((i) => i.entry.id);
+        const from = ids.indexOf(fromId);
+        if (from < 0) return tiles;
+        ids.splice(from, 1);
+        const to = toId == null ? ids.length : Math.max(0, ids.indexOf(toId));
+        ids.splice(to, 0, fromId);
+        const next = { ...(tiles || {}) };
+        const byId = new Map(applyLayout(entries, tiles).map((e) => [e.id, e]));
+        ids.forEach((id, i) => {
+            const places = placesOf(byId.get(id)).map((p) => (p.tab === tab && p.sub === sub ? { ...p, order: i + 1 } : p));
+            next[id] = { ...(next[id] || {}), places };
+        });
+        return next;
+    }
+
+    const api = {
+        HOME_SUBTABS, displayName, placements, homePlacements, forSessionType, buildTabs, search, pictureOf, clockOf,
+        placesOf, ordersOf, encodePlaces, applyLayout, reorder,
+    };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotatePicker = api;
 }(typeof self !== 'undefined' ? self : this));

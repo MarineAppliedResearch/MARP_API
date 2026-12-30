@@ -244,6 +244,15 @@ const SUBSYSTEMS = {
             'training_runs',
         ],
     },
+    annotate: {
+        describe: 'the annotation screens that replace the old desktop program (#418)',
+        suites: [
+            'annotate-start', 'annotate-picker', 'annotate-data', 'annotate-checks',
+            'annotate-outputs', 'annotate-stops-pulls',
+            // The picker's default layouts and their version, which the change notice reads.
+            'species-layout',
+        ],
+    },
     species: {
         describe: 'the species list and its pictures',
         suites: ['species', 'species-lists', 'species-pictures', 'v2_species', 'habitat-stop-pull-items', 'highlight-species'],
