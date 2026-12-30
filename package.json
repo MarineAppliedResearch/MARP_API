@@ -8,6 +8,7 @@
     "start": "node ./server.js",
     "predev": "node scripts/ensure-database.js",
     "dev": "nodemon ./server.js",
+    "service": "node scripts/service.js",
     "test": "jest --runInBand --forceExit",
     "test:subsystems": "node scripts/test-subsystem.mjs --audit",
     "test:gpu": "node scripts/test-subsystem.mjs gpu",

@@ -23,6 +23,7 @@ const builtIn = require('./file-servers/built-in');
 const { Client, FileServerError } = require('./file-servers/client');
 const { GROUPS, groupOf } = require('./file-servers/groups');
 const { unseal } = require('./file-servers/secret');
+const updates = require('./file-servers/updates');
 // Only when it is needed, so that nothing connects to a database by being loaded.
 const repository = () => require('../repository/file-server.repository');
 
@@ -46,6 +47,8 @@ function clientFor(row, env, own) {
     const about = row.built_in ? { ...own, whenUp: builtIn.whenUp } : row.from_env
         ? { ...env, certificate: row.certificate, allowUntrustedCert: process.env.MARP_FILES_ALLOW_UNTRUSTED_CERT === 'yes' }
         : { url: row.address, key: unseal(row.sealed_key), certificate: row.certificate };
+    // While it changes to a newer version, requests wait for it.
+    about.whenUp ??= async () => { if (await updates.whenBack(row.id)) clients.get(row.id).client.downUntil = 0; };
     if (!about.url || !about.key) return null;
     const same = JSON.stringify([about.url, about.key, about.certificate, about.allowUntrustedCert]);
     const had = clients.get(row.id);

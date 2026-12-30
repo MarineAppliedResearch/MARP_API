@@ -183,12 +183,37 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
         method: 'post',
         path: '/api/v2/gpu/worker-versions/copies',
         summary: 'Fetch what MARP has no copy of yet',
-        description: 'Starts fetching whatever the newest worker versions download and MARP does not have. Answers at once; `GET /api/v2/gpu/worker-releases/published` says how far it has got. Requires `admin`.',
+        description: 'Starts fetching whatever the newest worker versions download and MARP does not have. Answers at once; `GET` on the same address says how far it has got. Requires `admin`.',
         tags: [TAG],
         responses: { 202: { description: 'Started, or already going.' } },
         handler: [requirePermission('admin'), asyncHandler(async (_req, res) => {
             workerFiles.collect().catch((error) => console.error(`Copying what the worker downloads failed: ${error.message}`));
             res.status(202).json({ started: true });
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'get',
+        path: '/api/v2/gpu/worker-versions/copies',
+        summary: 'See how fetching MARP\'s copies is going',
+        description: 'How many of the files an install downloads MARP has its own copy of, and what is on its way now. Requires `admin`.',
+        tags: [TAG],
+        responses: { 200: { description: '`{files, bytes, have, have_bytes, collecting, cancelled, arriving, failed}`. `arriving` is a list of `{name, size_bytes, received}` and `failed` of `{name, error}`.' } },
+        handler: [requirePermission('admin'), asyncHandler(async (_req, res) => {
+            res.json(await workerFiles.copies());
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'delete',
+        path: '/api/v2/gpu/worker-versions/copies',
+        summary: 'Stop fetching MARP\'s copies',
+        description: 'Stops what `POST` on the same address, or adding a version, started. Files that had arrived whole are kept, and starting again fetches the rest. Requires `admin`.',
+        tags: [TAG],
+        responses: { 200: { description: 'What there is now, as `GET` says it.' } },
+        handler: [requirePermission('admin'), asyncHandler(async (_req, res) => {
+            await workerFiles.stopCollecting();
+            res.json(await workerFiles.copies());
         })],
     });
 

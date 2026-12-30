@@ -10,9 +10,10 @@
 
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 const { registerOpenApiRoute } = require('../docs/openapi-route-registry');
-const { asyncHandler } = require('../middleware/error-contract.middleware');
+const { ApiError, ERROR_CODES, asyncHandler } = require('../middleware/error-contract.middleware');
 const { requireAuthenticated } = require('../middleware/require-permission.middleware');
 const joining = require('../service/file-servers/joining.service');
+const updates = require('../service/file-servers/updates');
 
 const TAGS = ['File storage'];
 const string = (description, more = {}) => ({ type: 'string', description, ...more });
@@ -25,6 +26,8 @@ const report = {
     address: string('Where to reach it, when that is not where it calls from.', { nullable: true }), certificate: string('Its own certificate, which MARP remembers.', { nullable: true }),
     disk: { type: 'object', properties: { total_bytes: { type: 'integer', format: 'int64' }, free_bytes: { type: 'integer', format: 'int64' }, keep_free_bytes: { type: 'integer', format: 'int64' } } },
     storage_state: string('Its storage engine: `starting`, `running`, `restarting` or `stopped`.'),
+    commit: string('Which version it runs.', { nullable: true }), release: { type: 'integer', format: 'int64', description: 'When that version was made, in seconds.' },
+    update_state: string('How updating goes: `current`, `fetching`, `restarting`, `failed`, or `by hand` when it does not update itself.'), update_reason: string('Why it failed.', { nullable: true }),
 };
 const answer = { 200: { description: 'Every file server, and how each group of files is arranged.' }, 400: { $ref: '#/components/responses/BadRequestError' }, 404: { $ref: '#/components/responses/NotFoundError' }, 409: { description: 'It cannot be done now. The message says why.' } };
 
@@ -48,8 +51,34 @@ module.exports = function registerFileServerRoutes(app) {
         description: 'Sent every `heartbeat_seconds` with the credential from joining.',
         tags: TAGS,
         requestBody: body(report, ['name', 'port']),
-        responses: { 200: { description: '`state` is `waiting` or `used`.' }, 401: { $ref: '#/components/responses/UnauthorizedError' }, 403: { description: 'Not a file server\'s credential. It should join again.' }, 410: { description: 'An administrator removed it.' } },
+        responses: { 200: { description: '`state` is `waiting` or `used`. `program`, when there is one, is a newer version of the file server to change to.' }, 401: { $ref: '#/components/responses/UnauthorizedError' }, 403: { description: 'Not a file server\'s credential. It should join again.' }, 410: { description: 'An administrator removed it.' } },
         handler: [requireAuthenticated(), asyncHandler(async (req, res) => { res.json(await joining.heartbeat(req.principal.type === 'service' ? req.principal.tokenId : null, req.body || {}, req.socket.remoteAddress)); })],
+    });
+
+    const tokenOf = (req) => (req.principal.type === 'service' ? req.principal.tokenId : null);
+    registerOpenApiRoute(app, {
+        method: 'get',
+        path: '/api/v2/file-servers/program',
+        summary: 'The version of the file server that MARP carries',
+        description: 'For a file server in use here, which changes to it when it is newer than its own. A larger `release` is newer.',
+        tags: TAGS,
+        responses: { 200: { description: '`commit`, `release` and `files`, each with its `path`, `size` and `sha256`.' }, 401: { $ref: '#/components/responses/UnauthorizedError' }, 403: { description: 'Not a file server in use here.' }, 404: { description: 'This MARP carries none.' } },
+        handler: [requireAuthenticated(), asyncHandler(async (req, res) => { res.json(await joining.programFor(tokenOf(req))); })],
+    });
+    registerOpenApiRoute(app, {
+        method: 'get',
+        path: '/api/v2/file-servers/program/:sha256',
+        summary: 'One file of it',
+        description: 'By its sha256, from the list.',
+        tags: TAGS,
+        parameters: [{ in: 'path', name: 'sha256', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'The file.', content: { 'application/octet-stream': {} } }, 401: { $ref: '#/components/responses/UnauthorizedError' }, 403: { description: 'Not a file server in use here.' }, 404: { $ref: '#/components/responses/NotFoundError' } },
+        handler: [requireAuthenticated(), asyncHandler(async (req, res) => {
+            await joining.programFor(tokenOf(req));
+            const file = updates.fileOf(req.params.sha256);
+            if (!file) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'It has no such file.');
+            res.type('application/octet-stream').sendFile(file);
+        })],
     });
 
     /** Every change answers with how everything is afterwards, so the page never has to guess. */

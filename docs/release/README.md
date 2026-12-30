@@ -141,11 +141,12 @@ to set the file server up. Then, on the MARP machine:
 
 1. **Put `MARP_FILES_URL` and `MARP_FILES_KEY` in `.env` and restart the API.** New files go to
    the file server from then on. Files already here are still found, so nothing is missing.
-2. **Copy the files over,** with MARP running. Each is checked on arrival, nothing here is
-   deleted, and it can be stopped and run again:
+2. **Wait for MARP to send the rest over.** It does so by itself, in the background, and the admin
+   page's File storage section says how far each kind is. Each file is checked on arrival.
+   Originals are copied and their old folders left alone; pictures and map tiles are moved. It
+   carries on after a restart. To have the originals over sooner:
    ```bash
    node scripts/copy-files-to-file-server.js
-   node scripts/copy-map-tiles-to-file-server.js
    ```
 3. **Look:** the admin page's File storage section says Running, a Mosaic page draws, a species
    picture opens, and a GPU worker fetches a dataset.

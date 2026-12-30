@@ -5,7 +5,7 @@
   "description": "Stores MARP's files on their own server, controlled by MARP.",
   "type": "module",
   "scripts": {
-    "start": "node src/main.js",
+    "start": "node src/keeper.js",
     "engine:pack": "node scripts/pack-engine.js",
     "test": "node --test \"test/unit/*.test.js\"",
     "test:engine": "node --test \"test/engine/*.test.js\"",
