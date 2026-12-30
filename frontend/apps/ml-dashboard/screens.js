@@ -10093,7 +10093,9 @@ async function renderWorkerRelease() {
   const version = escapeHtml(newest.version);
 
   const taken = () => {
-    const pool = (workersPool || []).filter((worker) => worker.activity !== 'retired' && worker.activity !== 'offline');
+    /* One that has never been heard from is not reachable, whatever its state says. */
+    const pool = (workersPool || []).filter((worker) => worker.last_seen_at
+      && worker.activity !== 'retired' && worker.activity !== 'offline');
     const have = pool.filter((worker) => worker.worker_version === newest.version).length;
     into.hidden = have === pool.length;
     into.innerHTML = `<p>Workers are offered version <b>${version}</b> and take it when their jobs are done. `
