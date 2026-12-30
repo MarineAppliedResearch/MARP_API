@@ -7,6 +7,9 @@
  * one has come from MARP. **A new version is on trial** until it has started and MARP has
  * answered it. If it does not get that far, the one before it runs again.
  *
+ * **To stop it, make a file called `stop` in the data folder.** Everything is then finished first.
+ * Windows has no other way to ask a program to end, only ways to cut it off.
+ *
  * It does as little as possible, because it is the one part that an update does not replace.
  *
  * @module keeper
@@ -140,10 +143,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     writeWhole(file, { pid: process.pid });
 
     const keeper = new Keeper({ root, dataDir, args });
+    const asked = join(dataDir, 'stop');
+    rmSync(asked, { force: true });
     let ending = false;
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) {
-      process.on(signal, async () => { if (ending) return; ending = true; await keeper.stop(); rmSync(file, { force: true }); process.exit(0); });
-    }
+    const end = async () => {
+      if (ending) return;
+      ending = true;
+      await keeper.stop();
+      for (const done of [file, asked]) rmSync(done, { force: true });
+      process.exit(0);
+    };
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, end);
+    setInterval(() => { if (existsSync(asked)) end(); }, 1000);
     await keeper.run();
   } catch (error) {
     console.error(error.message);

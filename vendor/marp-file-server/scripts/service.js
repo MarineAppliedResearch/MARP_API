@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readConfig } from '../src/config.js';
 
@@ -135,13 +136,20 @@ export function installService({ task, unit, folder, script, about, port, open, 
   say('systemctl', 'restart', unit);
 }
 
-/** @param {string} [service.pidFile] has the `pid` of the program, which is let end by itself on Windows. */
-export async function removeService({ task, unit, pidFile, again }) {
+/**
+ * @param {string} [service.stopFile] made to ask the program to end. Without one it is cut off.
+ * @param {string} service.pidFile has the `pid` of the program.
+ */
+export async function removeService({ task, unit, pidFile, stopFile = null, again }) {
   if (process.platform === 'win32') {
     // Taken away first, so that it is not started again. Ending the task would cut everything off.
     asAdministrator(`schtasks.exe /Delete /TN '${task}' /F; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Remove-NetFirewallRule -DisplayName '${task}' -ErrorAction SilentlyContinue; exit 0`);
-    let pid = null;
-    try { ({ pid } = JSON.parse(readFileSync(pidFile, 'utf8'))); process.kill(pid); } catch { /* it was not running */ }
+    if (stopFile) {
+      writeFileSync(stopFile, '');
+      for (let i = 0; i < 90 && existsSync(pidFile); i += 1) await sleep(1000);
+      rmSync(stopFile, { force: true });
+    }
+    try { process.kill(JSON.parse(readFileSync(pidFile, 'utf8')).pid); } catch { /* it is not running */ }
     return;
   }
   if (withSudo(again)) return;
@@ -167,7 +175,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const config = settings();               // a mistake is better said here than in a log nobody is reading
     const service = {
       ...named(config), folder: root, script: 'src/keeper.js', port: config.port, open: !['127.0.0.1', '::1', 'localhost'].includes(config.host),
-      pidFile: join(config.dataDir, 'keeper.json'), again: [fileURLToPath(import.meta.url), command],
+      pidFile: join(config.dataDir, 'keeper.json'), stopFile: join(config.dataDir, 'stop'), again: [fileURLToPath(import.meta.url), command],
     };
     if (command === 'install') { installService(service); console.log('The file server starts with this computer now, and again whenever it stops.'); }
     if (command === 'remove') { await removeService(service); console.log('The file server no longer starts by itself. Its files are untouched.'); }
