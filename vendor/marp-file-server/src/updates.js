@@ -12,10 +12,10 @@
  */
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { buildFor, sha256File } from './engine/release.js';
+import { buildFor, sha256File, unpack } from './engine/release.js';
 import { request } from './phone.js';
 import { failureOf, folderOf, programsDir, tryNext } from './programs.js';
 
@@ -67,6 +67,20 @@ export class Updates {
     });
   }
 
+  /** Its engine is unpacked while this version still runs, as that is most of the time it would be away. */
+  async #readyEngine(folder) {
+    const packed = join(folder, 'vendor', 'seaweedfs');
+    const { version, programs } = JSON.parse(readFileSync(join(packed, 'release.json'), 'utf8'));
+    const build = programs[`${process.platform}-${process.arch}`];
+    const dir = join(programsDir(this.dataDir), 'engine');
+    const program = join(dir, `weed-${version}${process.platform === 'win32' ? '.exe' : ''}`);
+    if (!build || existsSync(program)) return;
+    mkdirSync(dir, { recursive: true });
+    await unpack(join(packed, build.packed), `${program}.new`, build);
+    chmodSync(`${program}.new`, 0o755);
+    renameSync(`${program}.new`, program);
+  }
+
   async #fetch(record, { commit, release }) {
     const ask = (path) => request(record, path, { allowUntrustedCert: this.allowUntrustedCert });
     const listing = await ask('/api/v2/file-servers/program');
@@ -99,6 +113,7 @@ export class Updates {
       if (hash.digest('hex') !== file.sha256) throw new Error(`${file.path} did not arrive as it was sent`);
     }
     writeFileSync(join(work, 'release.json'), JSON.stringify({ commit, release }));
+    await this.#readyEngine(work);
     rmSync(place, { recursive: true, force: true });
     renameSync(work, place);
     tryNext(this.dataDir, commit);

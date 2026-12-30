@@ -1,6 +1,6 @@
 {
-  "commit": "5b95f2337c8283d3882e0da29a92941c9849346d",
-  "release": 1798661814,
+  "commit": "ee2f526870dac42062255a2eaba904ec5017ebe9",
+  "release": 1798662054,
   "files": {
     ".env.example": "6a720940edb687fe0910d0196dfc28b3ab784b4a3a9c8f7184cbf20c169edf88",
     "LICENSE": "9947399950c056214eb702e218783a26976bf0dbd5795b0d17629245bee03f8c",
@@ -46,7 +46,7 @@
     "src/removals.js": "b9f124b57aee1961a84b26fe340504308e18ed40f7c332016dbcc70f90e1f989",
     "src/server.js": "2bf0854e599e2c8a2ec919eef44e3c7a569833931a99b7fef7df1ff44cd2d173",
     "src/trust.js": "7996316df4112b3d0b6f32474ea5dc4fc93f020d07ffc6f3b48b228d8cd31a0b",
-    "src/updates.js": "2b795f29666a9f6c8b7976114332643e8f8e607de77057555b9bb44fa16dbe13",
+    "src/updates.js": "98de2ba142a076e84c68bea179454041d4fa3530a27c4a14479ac3a3d0409441",
     "src/uploads.js": "15fa1971deb4c0f489ba23ae7b4f57a434197b0c42d5607b1b984917ccf3e9f4",
     "src/usage.js": "69c92e2628da131cff1f733c46d9980fea2d1f39af8b40dcf04011d7ef990fb9",
     "vendor/seaweedfs/release.json": "14bdfa9d9b182219b5c1593a8ebc5e4fc96c058961d158c2975f8e4ed3a92ef0",
