@@ -209,6 +209,32 @@ describe('a worker MARP hosts', () => {
             version, sha256: pack.sha256, download_url: `http://marp.example:3001/worker-files/${pack.sha256}/${pack.name}` });
     });
 
+    it('is asked for again only from workers that can take it', async () => {
+        const place = { state: 'offline', slot_count: 1, platform: 'windows', architecture: 'x86_64', compute_runtime: 'cuda11.8' };
+        const make = (name, more) => db.gpu_workers.create({ ...place, local_id: `again-${name}-${runId}`, name: `again-${name}-${runId}`, ...more });
+        const workers = {
+            old: await make('old', { worker_version: '0.1.39' }),
+            failed: await make('failed', { worker_version: '0.1.40', update_state: 'failed', update_message: 'disk full' }),
+            has: await make('has', { worker_version: version }),
+            linux: await make('linux', { worker_version: '0.1.40', platform: 'linux' }),
+            retired: await make('retired', { worker_version: '0.1.40', state: 'retired' }),
+        };
+        try {
+            const again = await global.api.post('/api/v2/gpu/worker-releases/published').send({ version });
+            const release = again.body.releases.find((one) => one.compute_runtime === 'cuda11.8');
+            for (const worker of Object.values(workers)) await worker.reload();
+            expect(Object.keys(workers).filter((name) => workers[name].desired_release_id === release.id)).toEqual(['failed']);
+            expect(workers.failed).toMatchObject({ update_state: 'update_requested', update_message: null });
+
+            const pool = (await global.api.get('/api/v2/gpu/workers')).body;
+            const listed = Object.fromEntries((pool.workers || pool).map((one) => [one.worker_id, one]));
+            expect(listed[workers.old.id]).toMatchObject({ updates_itself: false });
+            expect(listed[workers.failed.id]).toMatchObject({ updates_itself: true, update_state: 'update_requested' });
+        } finally {
+            await db.gpu_workers.destroy({ where: { local_id: Object.values(workers).map((one) => one.local_id) } });
+        }
+    });
+
     it('cannot be changed once workers are offered it', async () => {
         const other = file('marp-worker.zip', `another package ${runId}`);
         await send(other);

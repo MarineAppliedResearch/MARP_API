@@ -74,6 +74,7 @@ const {
 const { ASSUMED_FPS } = require('../db/timecode');
 const habitatRules = require('../db/habitat-rules');
 const { systemReading } = require('../db/worker-telemetry');
+const { updatesItself } = require('../config/worker-releases');
 
 /**
  * Which job states can be cleared wholesale.
@@ -2047,6 +2048,10 @@ class GpuService {
                     activity: row.state === 'online' ? 'idle' : row.state,
                     slot_count: row.slot_count,
                     worker_version: row.worker_version,
+                    /* Whether it can take a new version by itself, and how the last one went (#424). */
+                    updates_itself: updatesItself(row),
+                    update_state: row.update_state,
+                    update_message: row.update_message,
                     capabilities: row.capabilities,
                     enrolled_at: row.enrolled_at,
                     last_seen_at: row.last_seen_at,

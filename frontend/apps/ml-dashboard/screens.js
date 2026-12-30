@@ -10067,6 +10067,9 @@ function wireWorkerLog(head) {
   new MutationObserver(draw).observe(head, { attributes: true, attributeFilter: ['aria-expanded'] });
 }
 
+/** Draws the update line afresh from the pool as it is now. Set once there is a line. */
+let redrawWorkerRelease = () => {};
+
 /**
  * A new worker version, and the button that offers it to every worker (#424).
  *
@@ -10092,33 +10095,53 @@ async function renderWorkerRelease() {
   if (!newest.version) return;
   const version = escapeHtml(newest.version);
 
+  /* Which workers are left, and why: the one thing somebody who pressed the button wants to know. */
   const taken = () => {
     /* One that has never been heard from is not reachable, whatever its state says. */
     const pool = (workersPool || []).filter((worker) => worker.last_seen_at
       && worker.activity !== 'retired' && worker.activity !== 'offline');
-    const have = pool.filter((worker) => worker.worker_version === newest.version).length;
-    into.hidden = have === pool.length;
-    into.title = 'Workers take it when their jobs are done. Only the ones MARP can reach are counted.';
-    into.innerHTML = `<p>Updating to <b>${version}</b>: ${have} of ${countOf(pool.length, 'worker')} done</p>`;
-  };
-  if (newest.approved) { taken(); return; }
+    const left = pool.filter((worker) => worker.worker_version !== newest.version);
+    const byHand = left.filter((worker) => worker.updates_itself === false);
+    const failed = left.filter((worker) => worker.updates_itself !== false && ['failed', 'rolled_back'].includes(worker.update_state));
+    const named = (list) => escapeHtml(list.length > 2 ? countOf(list.length, 'worker') : list.map((worker) => worker.name).join(', '));
+    const says = [`<b>${version}</b>: ${pool.length - left.length} of ${countOf(pool.length, 'worker')} updated`];
+    if (byHand.length) says.push(`${named(byHand)}: run the installer`);
+    if (failed.length) says.push(`${named(failed)}: failed`);
 
-  into.hidden = false;
-  into.innerHTML = `<p>Worker <b>${version}</b> is ready</p>`
-    + '<button class="btn sm primary" type="button" data-approve-release title="Each worker prepares it while it works, and starts it when its jobs are done. '
-    + `One it does not start on goes back to the version it has.">Update every worker to ${version}</button>`;
-  $('[data-approve-release]', into).addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    if (!window.confirm(`Update every worker to ${newest.version}?`)) return;
+    into.hidden = !left.length;
+    into.title = ['Workers update when their jobs are done. Before 0.1.40 they cannot update themselves, and need the installer once.',
+      ...left.map((worker) => `${worker.name}: has ${worker.worker_version || 'an unknown version'}`
+        + `${worker.update_message ? `, ${worker.update_message}` : ''}`)].join('\n');
+    const line = says.join(' · ');
+    const canAsk = left.length > byHand.length;
+    /* The button is left where it is while nothing has changed, so it is not pulled from under a click. */
+    if (into.dataset.says === `${line} ${canAsk}`) return;
+    into.dataset.says = `${line} ${canAsk}`;
+    into.innerHTML = `<p>${line}</p>${canAsk ? '<button class="btn sm" type="button" data-approve-release>Update again</button>' : ''}`;
+  };
+  const press = async (event) => {
+    const button = event.target.closest('[data-approve-release]');
+    if (!button || !window.confirm(`Update every worker to ${newest.version}?`)) return;
     button.disabled = true;
     try {
       await window.MarpApi.approveWorkerRelease(newest.version);
+      newest.approved = true;
       taken();
     } catch (error) {
-      button.disabled = false;
       window.alert(`Could not offer the update: ${error.message || error}`);
     }
-  });
+    button.disabled = false;
+  };
+  into.onclick = press;
+  /* Called again whenever the pool is read, so it counts up as they finish. */
+  redrawWorkerRelease = () => { if (newest.approved) taken(); };
+  if (newest.approved) { taken(); return; }
+
+  into.hidden = false;
+  delete into.dataset.says;
+  into.innerHTML = `<p>Worker <b>${version}</b> is ready</p>`
+    + '<button class="btn sm primary" type="button" data-approve-release title="Each worker prepares it while it works, and starts it when its jobs are done. '
+    + `One it does not start on goes back to the version it has.">Update every worker to ${version}</button>`;
 }
 
 /** How often a download under way is asked about. */
@@ -10674,6 +10697,7 @@ async function renderWorkersTable() {
           workersPool = next;
           patchWorkerRows(next);
           fillPoolPower(next);
+          redrawWorkerRelease();
         },
       });
     }

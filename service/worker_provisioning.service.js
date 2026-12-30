@@ -132,12 +132,12 @@ class WorkerProvisioningService {
     /**
      * Offers a version MARP hosts to every worker it suits (#424).
      *
-     * Each takes it at its next check-in once its jobs are done. Approving one twice changes
-     * nothing.
+     * Each takes it at its next check-in once its jobs are done. Approving one again leaves the
+     * version as it is, and asks the workers that do not have it once more.
      *
      * @param {Object} body - `{version}`; without one, the newest there is.
      * @param {number|null} userId - Who approved it.
-     * @returns {Promise<Object>} `{version, releases}`, one release per runtime.
+     * @returns {Promise<Object>} `{version, releases, asked}`: one release per runtime, and how many workers were asked.
      */
     async approvePublished(body, userId) {
         const wanted = body.version === undefined || body.version === null ? null : requiredString(body.version, 'version', 64);
@@ -160,7 +160,7 @@ class WorkerProvisioningService {
             approved_at: new Date(),
             approved_by_user_id: userId || null,
         }, manifest.compute_runtimes);
-        return { version, releases };
+        return { version, releases, asked: await repository.askWorkersToTake(version, releases) };
     }
 
     /**

@@ -2424,6 +2424,9 @@ const buildOpenApiSpec = () => {
                             },
                             slot_count: { type: 'integer', example: 2, description: 'How many attempts this machine will run at once.' },
                             worker_version: { type: 'string', nullable: true, example: '0.4.1' },
+                            updates_itself: { type: 'boolean', description: 'Whether it can take a new version by itself. One from before 0.1.40 needs the installer run once.' },
+                            update_state: { type: 'string', example: 'current', description: 'How its last update went: `current`, `update_available`, `update_requested`, `updating`, `succeeded`, `failed` or `rolled_back`.' },
+                            update_message: { type: 'string', nullable: true, description: 'Why it failed.' },
                             capabilities: {
                                 type: 'object',
                                 nullable: true,
