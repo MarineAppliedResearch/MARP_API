@@ -686,6 +686,8 @@ async function rereadRows() {
     unboxed: new Map((read.answer.unboxed || []).map((u) => [u.observation_id, u])),
     sessions: read.answer.sessions || showing.sessions
   };
+  // The sessions' counts too: the species picker adds to them from another window (#418).
+  showSessions();
   refreshList();
 }
 
