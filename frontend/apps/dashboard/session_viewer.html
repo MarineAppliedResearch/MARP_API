@@ -41,6 +41,25 @@
     .panel.grow > .panel-bd { min-height: 0; overflow: auto; }
 
     /* Sessions */
+    /* Filters in the column headers (Isaac, 2026-12-30): a header is a button opening its list. */
+    .tbl thead th .hf { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; padding: 2px 4px; margin: -2px -4px;
+      border-radius: 4px; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+    .tbl thead th .hf:hover { background: var(--card-flat); color: var(--text); }
+    .tbl thead th .hf i { font-size: 10px; opacity: .7; }
+    .tbl thead th.filtered .hf { color: var(--cyan-300); }
+    .tbl thead th.filtered .hf i { opacity: 1; }
+    .hf-n { font-weight: 700; }
+    .hf-pop { position: fixed; z-index: 1000; width: 280px; display: grid; gap: 8px; padding: 10px;
+      background: var(--rail); border: 1px solid var(--hairline-2); border-radius: var(--r-sm); box-shadow: var(--lift); backdrop-filter: blur(8px); }
+    .hf-pop .inp { width: 100%; }
+    .hf-list { max-height: 320px; overflow-y: auto; display: grid; gap: 2px; }
+    .hf-list .check { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; font-size: 12.5px; cursor: pointer; }
+    .hf-list .check:hover { background: var(--card-flat); }
+    .hf-list .check span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+    .hf-list .check small { color: var(--faint); font-size: 11px; }
+    .hf-list .hf-all { border-bottom: 1px solid var(--hairline); padding-bottom: 6px; margin-bottom: 2px; font-weight: 600; }
+    .hf-note { margin: 4px; color: var(--faint); font-size: 11.5px; }
+    .hf-foot { display: flex; justify-content: flex-end; }
     .mine-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .mine-tools .sel { min-width: 200px; }
     .mine-tools .sel.narrow { min-width: 140px; }
@@ -212,12 +231,7 @@
           <header class="panel-hd">
             <h2 title="The lines that have sessions. Choose a line to see each of its sessions.">Sessions <span class="count" id="mineLines"></span></h2>
             <div class="panel-tools mine-tools">
-              <select class="sel" id="mineProject" aria-label="Project" title="Which project's sessions to list. All projects lists every one."><option value="all">All projects</option></select>
-              <select class="sel narrow" id="mineDive" aria-label="Dive" title="Narrow to one dive. Choose one project first."><option value="">All dives</option></select>
-              <select class="sel narrow" id="mineLine" aria-label="Line" title="Narrow to one line, to see and tick its sessions"><option value="">All lines</option></select>
-              <label class="search" title="Type part of a site name to show only the lines there"><i class="bi bi-geo-alt ico"></i><input class="inp" id="fSite" type="search" placeholder="Site" aria-label="Site" autocomplete="off"></label>
-              <label class="search" title="Type part of a name to show only that person's sessions"><i class="bi bi-person ico"></i><input class="inp" id="fWho" type="search" placeholder="Processor" aria-label="Processor" autocomplete="off"></label>
-              <label class="search" title="Type part of a date to show sessions last worked then: 2026, 2026-12 or 2026-12-24"><i class="bi bi-calendar3 ico"></i><input class="inp" id="fLast" type="search" placeholder="Last worked" aria-label="Last worked" autocomplete="off"></label>
+              <button class="btn sm" type="button" id="clearFilters" title="Take every filter off the column headers" hidden><i class="bi bi-funnel"></i> Clear filters</button>
             </div>
           </header>
           <div class="panel-bd flush">

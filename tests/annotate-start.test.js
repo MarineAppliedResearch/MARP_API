@@ -192,8 +192,8 @@ describe('Start work (#418)', () => {
     });
 });
 
-describe('Session Viewer filters (#418)', () => {
-    const { allLines, filterSessions, filterLines, lastWorked } = require('../frontend/apps/dashboard/annotate-start');
+describe('Session Viewer header filters (#418)', () => {
+    const { allLines, NO_FILTERS, applyFilters, filterOptions, tickValue, lastWorked } = require('../frontend/apps/dashboard/annotate-start');
     const at = (id, project, dive, line, name, when) => ({ session_id: id, project_id: project, dive, line, type: 'Fish', user: { name }, updatedAt: when });
     const sessions = [
         at(1, 7, '24', '800', 'Maddy Frost', '2026-12-24T00:00:00Z'),
@@ -207,18 +207,37 @@ describe('Session Viewer filters (#418)', () => {
         expect(rows[1].projectId).toBe(7);
     });
 
-    it("narrows the sessions by any part of a processor's name or a date, ignoring case", () => {
-        expect(filterSessions(sessions, { who: 'maddy' }).map((s) => s.session_id)).toEqual([1]);
-        expect(filterSessions(sessions, { last: '2026-1' }).map((s) => s.session_id)).toEqual([1, 2]);
-        expect(filterSessions(sessions, { who: '  ', last: '' })).toHaveLength(3);
+    const ctx = { projectName: (id) => ({ 7: 'CAMPA 2026-A', 9: 'CAMPA 2019' }[id]), siteOf: (r) => (r.projectId === 7 ? 'East Point' : '') };
+
+    it('shows everything until a column is filtered, and nothing when a column has none ticked', () => {
+        expect(applyFilters(sessions, NO_FILTERS, ctx)).toHaveLength(2);
+        expect(applyFilters(sessions, { ...NO_FILTERS, projects: [] }, ctx)).toHaveLength(0);
+    });
+
+    it('narrows the lines by one or several projects or sites', () => {
+        expect(applyFilters(sessions, { ...NO_FILTERS, projects: ['CAMPA 2019'] }, ctx).map((r) => r.projectId)).toEqual([9]);
+        expect(applyFilters(sessions, { ...NO_FILTERS, projects: ['CAMPA 2019', 'CAMPA 2026-A'] }, ctx)).toHaveLength(2);
+        expect(applyFilters(sessions, { ...NO_FILTERS, sites: ['East Point'] }, ctx).map((r) => r.site)).toEqual(['East Point']);
+    });
+
+    it('narrows the sessions on a line by processor and by day last worked', () => {
+        const [row] = applyFilters(sessions, { ...NO_FILTERS, people: ['Maddy Frost'] }, ctx);
+        expect(row.sessions.map((x) => x.session_id)).toEqual([1]);
+        expect(applyFilters(sessions, { ...NO_FILTERS, dates: ['2026-10-01', '2026-09-23'] }, ctx).flatMap((r) => r.sessions.map((x) => x.session_id))).toEqual([3, 2]);
         expect(lastWorked({ createdAt: '2026-01-02T10:00:00Z' })).toBe('2026-01-02');
     });
 
-    it('narrows the lines by any part of the site', () => {
-        const rows = [{ dive: '24', line: '800' }, { dive: '24', line: '900' }];
-        const site = (r) => (r.line === '800' ? 'East Point' : 'Pillar Point');
-        expect(filterLines(rows, { site: 'EAST' }, site).map((r) => r.line)).toEqual(['800']);
-        expect(filterLines(rows, { site: '' }, site)).toHaveLength(2);
+    it("lists a column's values with their session counts, under the other columns' filters only", () => {
+        expect(filterOptions('projects', sessions, { ...NO_FILTERS, projects: ['CAMPA 2019'] }, ctx)).toEqual([{ value: 'CAMPA 2019', count: 1 }, { value: 'CAMPA 2026-A', count: 2 }]);
+        expect(filterOptions('people', sessions, { ...NO_FILTERS, projects: ['CAMPA 2019'] }, ctx)).toEqual([{ value: 'Edith Solorio-Rodriguez', count: 1 }]);
+        expect(filterOptions('dates', sessions, NO_FILTERS, ctx).map((o) => o.value)).toEqual(['2026-12-24', '2026-10-01', '2026-09-23']);
+    });
+
+    it('ticks and unticks one value, and all ticked is no filter', () => {
+        const all = ['a', 'b', 'c'];
+        expect(tickValue(null, 'b', false, all)).toEqual(['a', 'c']);
+        expect(tickValue([], 'b', true, all)).toEqual(['b']);
+        expect(tickValue(['a', 'c'], 'b', true, all)).toBeNull();
     });
 
     it('hands the video the other sessions ticked to show, only when there are some', () => {

@@ -26,10 +26,9 @@
         // Where the video browser is: a trail of { id, name }, and what is in the last.
         trail: [], items: [], browsing: 0,
         opened: null,
-        mineDive: '', mineLine: '', ticked: new Set(),   // Sessions: the dive and line chosen, the sessions ticked
-        viewAll: false,                                  // Sessions: every project, not one
+        lineView: null, ticked: new Set(),   // Sessions: the line opened ({ projectId, dive, line }), its sessions ticked
         allSessions: null, allDives: new Map(), readingAll: null,
-        filters: { site: '', who: '', last: '' },        // Sessions: what is typed in the boxes
+        filters: { ...A.NO_FILTERS },        // Sessions: each column header's filter
         shown: new Set(),          // New session: other sessions on the line ticked to be shown while working
         managing: null,           // the line whose sessions are open for upkeep, as "dive\u0000line"
         confirmDelete: null,      // the session a delete has been asked for once
@@ -48,10 +47,10 @@
         const saved = JSON.parse(localStorage.getItem(REMEMBER) || 'null');
         if (saved && Array.isArray(saved.types)) state.types = new Set(saved.types);
         if (saved && saved.projectId) state.savedProject = saved.projectId;
-        if (saved && saved.all) state.savedAll = true;
+        if (saved && saved.filters) state.savedFilters = saved.filters;
     } catch { /* No storage: the defaults. */ }
     function remember() {
-        try { localStorage.setItem(REMEMBER, JSON.stringify({ projectId: state.project && state.project.project_id, all: state.viewAll, types: [...state.types] })); } catch { /* Not kept. */ }
+        try { localStorage.setItem(REMEMBER, JSON.stringify({ projectId: state.project && state.project.project_id, filters: state.filters, types: [...state.types] })); } catch { /* Not kept. */ }
     }
 
     /* ---------------------------------------------------------------- small helpers */
@@ -152,27 +151,35 @@
         return b;
     };
 
-    /* A line chosen in Sessions, or from a row: its sessions, with the signed-in person's ticked. */
-    function chooseLine(dive, line) {
-        setLineChosen(dive, line);
+    /* ---------------------------------------------------------------- the Sessions table */
+
+    const projectNameOf = (id) => { const p = state.projects.find((x) => x.project_id === id); return p ? String(p.name).trim() : ''; };
+    const filterContext = () => ({ projectName: projectNameOf, siteOf });
+    const filtered = () => A.applyFilters(state.allSessions || [], state.filters, filterContext());
+    const filtering = () => Object.values(state.filters).some((v) => v != null);
+    const sameLine = (r, v) => v && r.projectId === v.projectId && r.dive === v.dive && r.line === v.line;
+
+    /* A line opened from a row: its project is read for opening and upkeep, and the person's own ticked. */
+    async function goToLine(row) {
+        const project = state.projects.find((p) => p.project_id === row.projectId) || null;
+        if (project && project !== state.project) await useProject(project);
+        state.lineView = { projectId: row.projectId, dive: row.dive, line: row.line };
+        state.managing = null;
+        state.confirmDelete = null;
+        tickMine();
         drawMine();
         record();
     }
-    function setLineChosen(dive, line) {
-        state.mineDive = dive;
-        state.mineLine = line;
-        state.managing = null;
-        state.confirmDelete = null;
-        const mine = line ? A.sessionsOnLine(state.sessions, dive, line).filter((s) => s.user_id === state.me.user_id) : [];
-        state.ticked = new Set(mine.map((s) => s.session_id));
+    function tickMine() {
+        const v = state.lineView;
+        const on = v ? (state.allSessions || []).filter((s) => s.project_id === v.projectId && String(s.dive).trim() === v.dive && String(s.line).trim() === v.line) : [];
+        state.ticked = new Set(on.filter((s) => s.user_id === state.me.user_id).map((s) => s.session_id));
     }
-
-    /* A row of All projects: its project becomes the one shown, at that line. */
-    async function goToLine(row) {
-        const project = state.projects.find((p) => p.project_id === row.projectId) || null;
-        state.viewAll = false;
-        if (project !== state.project) await useProject(project);
-        chooseLine(row.dive, row.line);
+    function backToLines() {
+        state.lineView = null;
+        state.managing = null;
+        drawMine();
+        record();
     }
 
     /* Every project's sessions, read six projects at a time (about two seconds for all of them). */
@@ -204,58 +211,44 @@
             state.allDives = dives;
             state.readingAll = null;
             say('');
-            if (failed) warn('pageError', `${failed} ${failed === 1 ? 'project' : 'projects'} could not be read, so ${failed === 1 ? 'its' : 'their'} sessions are missing from All projects`);
+            if (failed) warn('pageError', `${failed} ${failed === 1 ? 'project' : 'projects'} could not be read, so ${failed === 1 ? 'its' : 'their'} sessions are missing`);
+            drawMine();
         })();
         return state.readingAll;
     }
-    // Sessions made or changed here: All projects is read again the next time it is shown.
-    function forgetAll() { if (!state.readingAll) state.allSessions = null; }
-
-    async function showAll() {
-        state.viewAll = true;
-        state.mineDive = '';
-        state.mineLine = '';
-        state.managing = null;
-        drawMine();
-        await readAll();
-        drawMine();
-    }
+    // Sessions made or changed here: the list is read again.
+    function forgetAll() { if (!state.readingAll) { state.allSessions = null; readAll(); } }
 
     /*
      * The Back button undoes the last change to the Sessions list (Isaac, 2026-12-30): leaving the
-     * page by accident was the trouble. Each choice is a step of the browser's history; typing in a
-     * box is one step for the whole word, not one per letter.
+     * page by accident was the trouble. Each change is a step of the browser's history, except that
+     * several ticks in one column's filter in a row are one step.
      */
     let restoring = false;
-    let typingIn = null;
-    function viewState() {
-        return { tab: state.mode, project: state.viewAll ? 'all' : (state.project ? state.project.project_id : null),
-            dive: state.mineDive, line: state.mineLine, ...state.filters };
-    }
-    function record(box = null) {
+    let changing = null;
+    const viewState = () => ({ tab: state.mode, filters: state.filters, line: state.lineView });
+    function record(column = null) {
         if (restoring || !state.me) return;
         const now = viewState();
         if (JSON.stringify(history.state) === JSON.stringify(now)) return;
-        if (box && box === typingIn) history.replaceState(now, '');
+        if (column && column === changing) history.replaceState(now, '');
         else history.pushState(now, '');
-        typingIn = box;
+        changing = column;
+        remember();
     }
     async function restore(view) {
-        if (!view) return;
+        if (!view || !view.filters) return;
         restoring = true;
-        typingIn = null;
+        changing = null;
+        closeFilter();
         try {
-            state.filters = { site: view.site || '', who: view.who || '', last: view.last || '' };
-            $('fSite').value = state.filters.site;
-            $('fWho').value = state.filters.who;
-            $('fLast').value = state.filters.last;
-            if (view.project === 'all') {
-                await showAll();
-            } else {
-                state.viewAll = false;
-                const project = state.projects.find((p) => p.project_id === view.project) || null;
-                if (project !== state.project) await useProject(project);
-                setLineChosen(view.dive || '', view.line || '');
+            state.filters = { ...A.NO_FILTERS, ...view.filters };
+            state.lineView = view.line || null;
+            state.managing = null;
+            if (state.lineView) {
+                const project = state.projects.find((p) => p.project_id === state.lineView.projectId) || null;
+                if (project && project !== state.project) await useProject(project);
+                tickMine();
             }
             setMode(view.tab === 'new' ? 'new' : 'mine');
         } finally {
@@ -264,70 +257,123 @@
     }
     window.addEventListener('popstate', (e) => { restore(e.state); });
 
-    function typedFilter(box, key) {
-        $(box).addEventListener('input', () => {
-            state.filters[key] = $(box).value;
-            state.managing = null;
-            drawMine();
-            record(box);
-        });
-    }
-
-    /* New session, on this line: for adding a session type to a line somebody already started. */
-    function addToLine(dive, line) {
-        setDive(dive);
-        setLine(line);
-        state.video = null;
-        setMode('new');
-        findLineVideo();
-    }
-
     /*
-     * Every session in the project, whoever made it (Isaac, 2026-12-30). A project alone lists
-     * every line with sessions; a dive narrows to its lines; a line lists its sessions one by one,
-     * to tick and open. The person's own are ticked to start with, and only theirs are managed.
+     * A column header's filter: the column's values, each with its count of sessions, to tick one,
+     * several or all of -- and a box to type in to find a value among many.
      */
+    let pop = null;
+    function closeFilter() { if (pop) { pop.box.remove(); pop = null; } }
+    document.addEventListener('mousedown', (e) => { if (pop && !pop.box.contains(e.target) && !e.target.closest('.hf')) closeFilter(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFilter(); });
+    window.addEventListener('resize', closeFilter);
+
+    const COLUMN_TIPS = {
+        projects: 'Show the lines of one, several or all projects', dives: 'Show one, several or all dives',
+        lines: 'Show one, several or all line numbers', sites: 'Show the lines at one, several or all sites',
+        types: 'Show one, several or all session types', people: 'Show the sessions of one, several or all processors',
+        dates: 'Show the sessions last worked on one, several or all days',
+    };
+    function filterHead(key, label, cls, sessionsOf) {
+        const chosen = state.filters[key];
+        const b = el('button', 'hf', [label, chosen ? el('span', 'hf-n', ` ${fmt(chosen.length)}`) : null, icon(chosen ? 'funnel-fill' : 'funnel')]);
+        b.type = 'button';
+        b.title = `${COLUMN_TIPS[key]}. ${chosen ? `${fmt(chosen.length)} chosen.` : 'All shown.'}`;
+        b.addEventListener('click', (e) => { e.stopPropagation(); if (pop && pop.key === key) closeFilter(); else openFilter(key, label, b, sessionsOf); });
+        const th = el('th', `${cls || ''}${chosen ? ' filtered' : ''}`.trim(), [b]);
+        return th;
+    }
+    function openFilter(key, label, anchor, sessionsOf) {
+        closeFilter();
+        const box = el('div', 'hf-pop');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-label', `Filter ${label}`);
+        const find = el('input', 'inp');
+        find.type = 'search';
+        find.placeholder = 'Type to find';
+        find.title = 'Type part of a value to find it in the list';
+        const list = el('div', 'hf-list');
+        const clear = button('', 'x-lg', 'Clear', () => { state.filters = { ...state.filters, [key]: null }; changed(); }, `Show every ${label.toLowerCase()} again`);
+        box.append(find, list, el('div', 'hf-foot', [clear]));
+        document.body.append(box);
+        const at = anchor.getBoundingClientRect();
+        box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
+        box.style.top = `${at.bottom + 4}px`;
+        pop = { key, box };
+        function changed() { drawMine(); record(key); fill(); }
+        function fill() {
+            const options = A.filterOptions(key, sessionsOf(), state.filters, filterContext());
+            const all = options.map((o) => o.value);
+            const text = find.value.trim().toLowerCase();
+            const shown = text ? options.filter((o) => (o.value || 'none').toLowerCase().includes(text)) : options;
+            const chosen = state.filters[key];
+            const has = (v) => chosen == null || chosen.includes(v);
+            const every = el('label', 'check hf-all');
+            const everyBox = document.createElement('input');
+            everyBox.type = 'checkbox';
+            // With text typed, ticked means only what was found is kept -- not merely that it is included.
+            everyBox.checked = shown.length > 0 && (text ? chosen != null : true) && shown.every((o) => has(o.value));
+            everyBox.addEventListener('change', () => {
+                let next;
+                if (!text) next = everyBox.checked ? null : [];
+                else if (everyBox.checked) next = shown.map((o) => o.value);     // only what was found
+                else next = (chosen == null ? all : chosen).filter((v) => !shown.some((o) => o.value === v));
+                state.filters = { ...state.filters, [key]: next };
+                changed();
+            });
+            every.append(everyBox, el('span', null, text ? `All ${fmt(shown.length)} found` : 'All'));
+            every.title = text ? 'Show only the values found, or untick to leave them out' : `Tick for every ${label.toLowerCase()}, untick for none`;
+            const CAP = 300;
+            const rows = shown.slice(0, CAP).map((o) => {
+                const row = el('label', 'check');
+                const tick = document.createElement('input');
+                tick.type = 'checkbox';
+                tick.checked = has(o.value);
+                tick.addEventListener('change', () => { state.filters = { ...state.filters, [key]: A.tickValue(chosen, o.value, tick.checked, all) }; changed(); });
+                row.append(tick, el('span', o.value ? null : 'muted', o.value || 'None'), el('small', null, fmt(o.count)));
+                row.title = `${o.value || 'None'}: ${fmt(o.count)} ${o.count === 1 ? 'session' : 'sessions'}`;
+                return row;
+            });
+            const note = shown.length > CAP ? el('p', 'hf-note', `${fmt(CAP)} of ${fmt(shown.length)} shown. Type to find the others.`) : !shown.length ? el('p', 'hf-note', 'Nothing found') : null;
+            list.replaceChildren(every, ...rows, note || '');
+        }
+        find.addEventListener('input', fill);
+        fill();
+        find.focus();
+    }
+
+    /* The lines, or one line's sessions. */
     function drawMine() {
-        const base = !state.me ? [] : state.viewAll ? state.allSessions || [] : state.project ? state.sessions : [];
-        const all = A.filterSessions(base, state.filters);
-        const one = !state.viewAll && state.project;
-        $('mineProject').value = state.viewAll ? 'all' : one ? String(state.project.project_id) : '';
-        fillSelect($('mineDive'), 'All dives', one ? A.sessionDives(all) : [], state.mineDive);
-        fillSelect($('mineLine'), state.mineDive ? 'All lines' : 'Choose a dive', one && state.mineDive ? A.sessionLines(all, state.mineDive) : [], state.mineLine);
-        $('mineDive').disabled = !one;
-        $('mineLine').disabled = !one || !state.mineDive;
+        const base = state.me ? state.allSessions || [] : [];
         $('mineCount').textContent = base.length ? `(${fmt(base.length)})` : '';
-        const name = one ? String(state.project.name).trim() : '';
-        let rows = state.viewAll
-            ? A.allLines(all, (id) => { const p = state.projects.find((x) => x.project_id === id); return p && p.name; })
-            : A.projectLines(all, { dive: state.mineDive, line: state.mineLine }).map((r) => ({ ...r, projectId: one ? state.project.project_id : null, project: name }));
-        rows = A.filterLines(rows, state.filters, siteOf);
+        $('clearFilters').hidden = !filtering();
+        if (state.me && !state.allSessions) readAll();
+        const rows = filtered();
         const n = rows.reduce((sum, r) => sum + r.sessions.length, 0);
-        $('mineLines').textContent = base.length ? `(${fmt(n)} ${n === 1 ? 'session' : 'sessions'}${state.mineLine ? '' : ` on ${fmt(rows.length)} ${rows.length === 1 ? 'line' : 'lines'}`})` : '';
-        if (state.mineLine && rows.length) drawLine(rows[0]);
+        const line = state.lineView && (rows.find((r) => sameLine(r, state.lineView))
+            || A.applyFilters(base, A.NO_FILTERS, filterContext()).find((r) => sameLine(r, state.lineView)));
+        $('mineLines').textContent = !base.length ? '' : line ? `(${fmt(line.sessions.length)} ${line.sessions.length === 1 ? 'session' : 'sessions'})`
+            : `(${fmt(n)} ${n === 1 ? 'session' : 'sessions'} on ${fmt(rows.length)} ${rows.length === 1 ? 'line' : 'lines'})`;
+        if (line) drawLine(line);
         else drawLines(rows, base);
     }
-
-    const head = (cells) => el('tr', null, cells.map(([cls, text, tip]) => { const th = el('th', cls, text); if (tip) th.title = tip; return th; }));
-    const filtering = () => Boolean(state.filters.site.trim() || state.filters.who.trim() || state.filters.last.trim());
 
     /* The lines: one row each, every processor's sessions on it. A row opens the line. */
     function drawLines(rows, all) {
         $('lineBar').hidden = true;
-        $('mineHead').replaceChildren(head([
-            ...(state.viewAll ? [['proj', 'Project', 'The project the line belongs to']] : []),
-            [null, 'Dive', 'The dive number'], [null, 'Line', 'The line number on that dive'],
-            ['site', 'Site', 'Where the line was surveyed, from the position data'],
-            [null, 'Sessions', 'Each session on the line: its type and how many records it has'],
-            ['who', 'Processors', 'Who made the sessions'], ['last', 'Last worked', 'The last day any of its sessions changed'], [null, '']]));
-        const out = rows.map((r) => {
+        const everything = () => state.allSessions || [];
+        $('mineHead').replaceChildren(el('tr', null, [
+            filterHead('projects', 'Project', 'proj', everything), filterHead('dives', 'Dive', null, everything),
+            filterHead('lines', 'Line', null, everything), filterHead('sites', 'Site', 'site', everything),
+            filterHead('types', 'Sessions', null, everything), filterHead('people', 'Processors', 'who', everything),
+            filterHead('dates', 'Last worked', 'last', everything), el('th')]));
+        const CAP = 1000;
+        const out = rows.slice(0, CAP).map((r) => {
             const mine = r.sessions.filter((s) => s.user_id === state.me.user_id);
             const go = mine.length
                 ? button('primary', 'play-fill', 'Open yours', () => openYours(r, mine), 'Open your sessions on this line in the video, species picker, data screen and dive map')
-                : button('', 'chevron-right', 'View', () => (state.viewAll ? goToLine(r) : chooseLine(r.dive, r.line)), 'See each session on this line');
+                : button('', 'chevron-right', 'View', () => goToLine(r), 'See each session on this line');
             const tr = el('tr', 'pick', [
-                ...(state.viewAll ? [el('td', 'proj', r.project)] : []),
-                el('td', null, r.dive), el('td', null, r.line), el('td', 'site', siteOf(r)),
+                el('td', 'proj', r.project), el('td', null, r.dive), el('td', null, r.line), el('td', 'site', r.site),
                 el('td', 'wrap', r.sessions.map((s) => {
                     const tag = el('span', 'tag', typed(s.type, `${A.typeName(s.type)} · ${fmt(s.observationCount)}`));
                     tag.title = `${A.typeName(s.type)} session ${s.session_id} by ${A.personOf(s)}: ${fmt(s.observationCount)} records`;
@@ -336,18 +382,17 @@
                 el('td', 'who wrap', r.people.length > 3 ? `${r.people.slice(0, 2).join(', ')} and ${r.people.length - 2} more` : r.people.join(', ')), el('td', 'last', r.last.slice(0, 10)), el('td', 'go', [go]),
             ]);
             tr.title = 'See each session on this line';
-            tr.addEventListener('click', () => (state.viewAll ? goToLine(r) : chooseLine(r.dive, r.line)));
+            tr.addEventListener('click', () => goToLine(r));
             return tr;
         });
+        if (rows.length > CAP) {
+            const td = el('td', 'empty', `The first ${fmt(CAP)} of ${fmt(rows.length)} lines. Narrow them with the filters in the headers.`);
+            td.colSpan = 8;
+            out.push(el('tr', null, [td]));
+        }
         if (!out.length) {
-            const td = el('td', 'empty', state.viewAll && !state.allSessions ? 'Reading…' : !state.viewAll && !state.project ? 'Choose a project'
-                : filtering() && all.length ? 'Nothing matches what is typed in the boxes' : all.length ? 'No sessions here' : 'No sessions in this project yet');
-            td.colSpan = state.viewAll ? 8 : 7;
-            if (!state.viewAll && state.project && !all.length) {
-                const go = button('', 'plus-circle', 'New session', () => setMode('new'), 'Start the first sessions in this project');
-                go.style.marginLeft = '10px';
-                td.append(go);
-            }
+            const td = el('td', 'empty', !state.allSessions ? 'Reading…' : filtering() && all.length ? 'Nothing matches the filters' : 'No sessions yet');
+            td.colSpan = 8;
             out.push(el('tr', null, [td]));
         }
         $('mineRows').replaceChildren(...out);
@@ -361,7 +406,8 @@
         const open = button('primary', 'play-fill', ticked.length ? `Open ${ticked.length} ${ticked.length === 1 ? 'session' : 'sessions'}` : 'Open', () => openLine({ ...r, sessions: ticked }), 'Open the ticked sessions in the video, species picker, data screen and dive map');
         open.disabled = !ticked.length;
         open.id = 'openTicked';
-        const bar = [el('span', 'grow', [`Dive ${r.dive} · Line ${r.line}`, siteOf(r) && ` · ${siteOf(r)}`].filter(Boolean).join('')),
+        const bar = [button('', 'arrow-left', 'All lines', backToLines, 'Back to the list of lines'),
+            el('span', 'grow', [r.project, `Dive ${r.dive}`, `Line ${r.line}`, r.site].filter(Boolean).join(' · ')),
             button('', 'plus-circle', 'Add session types', () => addToLine(r.dive, r.line), 'Start more session types on this line')];
         if (mine.length) {
             const manage = button(state.managing === key ? 'on' : '', 'gear', 'Manage yours', () => { state.managing = state.managing === key ? null : key; state.confirmDelete = null; drawMine(); }, 'Change the dive, line or timecode rate of your sessions on this line, or delete one');
@@ -371,9 +417,12 @@
         bar.push(open);
         $('lineBar').replaceChildren(...bar);
         $('lineBar').hidden = false;
-        $('mineHead').replaceChildren(head([['tick', '', 'Tick the sessions to open'], [null, 'Type', 'The session type'],
-            [null, 'Processor', 'Who made the session'], [null, 'Records', 'How many records the session has'],
-            ['last', 'Last worked', 'The last day the session changed'], [null, 'Session', 'The session number']]));
+        // The header filters here choose among this line's sessions.
+        const onLine = () => (state.allSessions || []).filter((s) => s.project_id === r.projectId && String(s.dive).trim() === r.dive && String(s.line).trim() === r.line);
+        const th = (cls, text, tip) => { const c = el('th', cls, text); c.title = tip; return c; };
+        $('mineHead').replaceChildren(el('tr', null, [th('tick', '', 'Tick the sessions to open'), filterHead('types', 'Type', null, onLine),
+            filterHead('people', 'Processor', null, onLine), th(null, 'Records', 'How many records the session has'),
+            filterHead('dates', 'Last worked', 'last', onLine), th(null, 'Session', 'The session number')]));
         const out = r.sessions.map((s) => {
             const box = document.createElement('input');
             box.type = 'checkbox';
@@ -385,7 +434,7 @@
             box.addEventListener('click', (e) => { e.stopPropagation(); flip(); });
             const tr = el('tr', `pick${box.checked ? ' sel' : ''}`, [el('td', 'tick', [box]), el('td', null, typed(s.type)),
                 el('td', null, [A.personOf(s), s.user_id === state.me.user_id ? el('span', 'tag', 'You') : null].filter(Boolean)),
-                el('td', null, fmt(s.observationCount)), el('td', 'last', String(s.updatedAt || s.createdAt || '').slice(0, 10)), el('td', 'muted', String(s.session_id))]);
+                el('td', null, fmt(s.observationCount)), el('td', 'last', A.lastWorked(s)), el('td', 'muted', String(s.session_id))]);
             tr.dataset.session = String(s.session_id);
             tr.title = 'Click to tick or untick this session';
             tr.addEventListener('click', flip);
@@ -413,7 +462,7 @@
             try {
                 for (const s of r.sessions) await api('/session', { session: { session_id: s.session_id, dive: d, line: l, lineId: A.lineIdOf(d, l) } }, 'PUT');
                 state.managing = `${d}\u0000${l}`;
-                if (state.mineLine) { state.mineDive = d; state.mineLine = l; }
+                if (state.lineView) state.lineView = { ...state.lineView, dive: d, line: l };
                 warn('pageError', '');
                 await useProject(state.project, { fromMine: true });
             } catch (error) { warn('pageError', `The dive and line were not changed: ${error.message}`); }
@@ -478,13 +527,6 @@
 
     function fillProjects() {
         $('projectList').replaceChildren(...state.projects.map((p) => { const o = document.createElement('option'); o.value = String(p.name).trim(); return o; }));
-        const every = el('option', null, 'All projects');
-        every.value = 'all';
-        $('mineProject').replaceChildren(every, ...state.projects.map((p) => {
-            const o = el('option', null, String(p.name).trim());
-            o.value = String(p.project_id);
-            return o;
-        }));
     }
 
     /*
@@ -571,13 +613,12 @@
     async function useProject(project, { fromMine = false } = {}) {
         if (project === state.project && !fromMine) return;
         if (fromMine) forgetAll();
-        if (project !== state.project) { state.mineDive = ''; state.mineLine = ''; state.managing = null; }
+        if (project !== state.project) state.managing = null;
         state.project = project;
         state.sessions = [];
         state.dives = [];
         if (project) {
             $('project').value = String(project.name).trim();
-            $('mineProject').value = String(project.project_id);
         }
         remember();
         draw();
@@ -893,19 +934,7 @@
 
     $('tabMine').addEventListener('click', () => setMode('mine'));
     $('tabNew').addEventListener('click', () => setMode('new'));
-    $('mineProject').addEventListener('change', async () => {
-        if ($('mineProject').value === 'all') { const going = showAll(); record(); remember(); await going; return; }
-        state.viewAll = false;
-        drawMine();   // the project may be loaded already, so useProject would not redraw
-        const going = useProject(state.projects.find((p) => p.project_id === Number($('mineProject').value)) || null);
-        record();
-        await going;
-    });
-    $('mineDive').addEventListener('change', () => { state.mineDive = $('mineDive').value; state.mineLine = ''; state.managing = null; drawMine(); record(); });
-    $('mineLine').addEventListener('change', () => { if ($('mineLine').value) chooseLine(state.mineDive, $('mineLine').value); else { state.mineLine = ''; drawMine(); record(); } });
-    typedFilter('fSite', 'site');
-    typedFilter('fWho', 'who');
-    typedFilter('fLast', 'last');
+    $('clearFilters').addEventListener('click', () => { state.filters = { ...A.NO_FILTERS }; closeFilter(); drawMine(); record(); });
     $('diveSel').addEventListener('change', () => chosen($('diveSel'), $('dive')));
     $('lineSel').addEventListener('change', () => chosen($('lineSel'), $('line')));
     $('project').addEventListener('change', projectTyped);
@@ -947,17 +976,16 @@
         } catch (error) {
             warn('pageError', `The projects could not be read: ${error.message}`);
         }
-        // Back to where this page was (a reload), else the last project, else every project.
+        // New session keeps the last project. The Sessions list goes back to where this page was
+        // (a reload), else to the filters last used.
         restoring = true;
         try {
-            if (history.state && history.state.tab) { await restore(history.state); restoring = true; }
-            else {
-                const saved = state.projects.find((p) => p.project_id === state.savedProject) || null;
-                if (saved) await useProject(saved);
-                if (!saved || state.savedAll) await showAll();
-                // A project nobody has started yet opens on New session.
-                else if (!state.sessions.length) setMode('new');
-            }
+            const saved = state.projects.find((p) => p.project_id === state.savedProject) || null;
+            if (saved) await useProject(saved);
+            if (history.state && history.state.filters) await restore(history.state);
+            else if (state.savedFilters) state.filters = { ...A.NO_FILTERS, ...state.savedFilters };
+            readAll();
+            drawMine();
         } finally { restoring = false; }
         history.replaceState(viewState(), '');
     }());

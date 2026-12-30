@@ -240,17 +240,51 @@
     }
 
     /*
-     * The typed filters (Isaac, 2026-12-30): processor and last worked narrow the sessions
-     * themselves, so a line shows only the matching ones; site narrows the lines. Each matches
-     * any part, ignoring case, and a date is matched as YYYY-MM-DD -- "2026-12" is December.
+     * Filters in the table's column headers (Isaac, 2026-12-30): each column keeps the values
+     * chosen -- null for all of them, a list for some, an empty list for none. Type, processor and
+     * last worked narrow the sessions themselves, so a line shows only the matching ones; project,
+     * dive, line and site narrow the lines.
      */
-    const contains = (text, part) => String(text || '').toLowerCase().includes(String(part || '').trim().toLowerCase());
+    const SESSION_COLUMNS = ['types', 'people', 'dates'];
+    const LINE_COLUMNS = ['projects', 'dives', 'lines', 'sites'];
+    const NO_FILTERS = Object.freeze({ projects: null, dives: null, lines: null, sites: null, types: null, people: null, dates: null });
     const lastWorked = (session) => String(session.updatedAt || session.createdAt || '').slice(0, 10);
-    function filterSessions(sessions, { who = '', last = '' } = {}) {
-        return (sessions || []).filter((s) => (!who.trim() || contains(personOf(s), who)) && (!last.trim() || contains(lastWorked(s), last)));
+    function sessionValue(key, s) {
+        if (key === 'types') return typeName(s.type);
+        if (key === 'people') return personOf(s);
+        return lastWorked(s);
     }
-    function filterLines(rows, { site = '' } = {}, siteOf = () => '') {
-        return site.trim() ? rows.filter((r) => contains(siteOf(r), site)) : rows;
+    const lineValue = (key, r) => String({ projects: r.project, dives: r.dive, lines: r.line, sites: r.site }[key] ?? '');
+    const valueOf = (key, r, s) => (SESSION_COLUMNS.includes(key) ? sessionValue(key, s) : lineValue(key, r));
+
+    /* The lines left by every filter but `skip` -- each row carrying its site. */
+    function applyFilters(sessions, filters, { projectName = () => '', siteOf = () => '', skip = null } = {}) {
+        const keep = (key, v) => key === skip || filters[key] == null || filters[key].includes(v);
+        const left = (sessions || []).filter((s) => SESSION_COLUMNS.every((k) => keep(k, sessionValue(k, s))));
+        return allLines(left, projectName).map((r) => ({ ...r, site: siteOf(r) || '' }))
+            .filter((r) => LINE_COLUMNS.every((k) => keep(k, lineValue(k, r))));
+    }
+
+    /* A column's values, with how many sessions each has, under every other column's filter. */
+    function filterOptions(key, sessions, filters, options = {}) {
+        const counts = new Map();
+        for (const r of applyFilters(sessions, filters, { ...options, skip: key })) {
+            for (const s of r.sessions) { const v = valueOf(key, r, s); counts.set(v, (counts.get(v) || 0) + 1); }
+        }
+        const out = [...counts].map(([value, count]) => ({ value, count }));
+        if (key === 'dates') return out.sort((x, y) => y.value.localeCompare(x.value));
+        if (key === 'dives' || key === 'lines') return out.sort((x, y) => numeric(x.value, y.value));
+        return out.sort((x, y) => x.value.localeCompare(y.value, undefined, { numeric: true }));
+    }
+
+    /*
+     * One value ticked or unticked in a column of `all` values. All of them ticked is no filter;
+     * unticking one of "all" keeps every other.
+     */
+    function tickValue(chosen, value, on, all) {
+        const set = new Set(chosen == null ? all : chosen);
+        if (on) set.add(value); else set.delete(value);
+        return all.every((v) => set.has(v)) ? null : [...set];
     }
 
     /* The dives of a project that have sessions, and the lines of a dive that do, with counts. */
@@ -321,7 +355,7 @@
 
     const api = {
         SESSION_TYPES, TYPE_GROUPS, typeIcon, typeName, typeLabel, recordedAt, lineSummary, lineIdOf,
-        projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, allLines, filterSessions, filterLines, lastWorked, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
+        projectByName, diveChoices, lineChoices, secondOf, myLines, personOf, projectLines, allLines, NO_FILTERS, applyFilters, filterOptions, tickValue, lastWorked, sessionDives, sessionLines, libraryFor, diveFolderFor, isVideo, sessionsOnLine, startPlan, newSession, recordingName, lengthOf, videosOf, videoAddress,
     };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateStart = api;
