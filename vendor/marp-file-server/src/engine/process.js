@@ -42,7 +42,9 @@ export function engineArgs({ ports, filesDir, s3Config, minFreeBytes, tuning = {
     '-master.heartbeatInterval=200ms',
     `-volume.port=${ports.volume}`,
     `-volume.port.grpc=${ports.volumeGrpc}`,
-    `-volume.max=${tuning.maxVolumes ?? 0}`, // 0: as many as the disk has room for
+    // Left to itself (0) it counts every part-full volume as a whole gigabyte, and refuses new
+    // ones on a disk with room. The free space below is what protects the disk.
+    `-volume.max=${tuning.maxVolumes ?? 100_000}`,
     `-volume.minFreeSpace=${Math.max(1, Math.round(minFreeBytes / 1024 ** 3))}GiB`,
     '-filer',
     `-filer.port=${ports.filer}`,
