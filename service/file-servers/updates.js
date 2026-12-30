@@ -19,7 +19,7 @@ const path = require('path');
 const VENDOR = path.join(__dirname, '..', '..', 'vendor');
 const COPY = path.join(VENDOR, 'marp-file-server');
 const TURN_MS = 15 * 60 * 1000;      // to fetch, start and be answered, or to have gone back
-const AWAY_MS = 45000;               // the longest a request waits for one that is restarting
+const AWAY_MS = 60000;               // the longest a request waits for one that is restarting
 
 let program;                         // read once: it is part of MARP
 /** The version MARP carries, with its files. Null when there is none. */
