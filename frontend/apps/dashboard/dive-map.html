@@ -703,11 +703,12 @@
     }
     // Travelling across the screen: the label above; travelling up or down it: to the right.
     const labelPlace = (heading) => (heading && !heading.across ? { direction: 'right', offset: [18, 0] } : { direction: 'top', offset: [0, -18] });
-    async function showVideoAt(diveId, second, { centre = false } = {}) {
+    async function showVideoAt(diveId, second, { centre = false, frame = null } = {}) {
       const track = await trackOf(diveId);
       const at = track && placeOn(track, second);
       if (!at) return;
-      const label = `<i class="bi bi-camera-video"></i> Video ${utc(new Date((second + 946684800) * 1000).toISOString()).slice(11)}`;
+      // The frame number with the time (Isaac, 2026-12-30), when the video says it.
+      const label = `<i class="bi bi-camera-video"></i> Video ${utc(new Date((second + 946684800) * 1000).toISOString()).slice(11)}${Number.isInteger(frame) ? ` · frame ${frame.toLocaleString()}` : ''}`;
       const heading = headingAt(track, second) || lastHeading;
       lastHeading = heading;
       const place = labelPlace(heading);
@@ -724,8 +725,8 @@
     }
     SYNC?.addEventListener('message', (e) => {
       const m = e.data; if (!m || m.from === syncMe || !m.diveId) return;
-      if (m.type === 'playhead') showVideoAt(m.diveId, m.second);
-      if (m.type === 'focus') showVideoAt(m.diveId, m.second, { centre: true });
+      if (m.type === 'playhead') showVideoAt(m.diveId, m.second, { frame: m.frame });
+      if (m.type === 'focus') showVideoAt(m.diveId, m.second, { centre: true, frame: m.frame });
     });
     /* "Watch in the video" and "Data table" in any popup, caught on the page rather than on each
        link: a popup redraws its content after it opens (its picture arriving), and links bound one

@@ -114,6 +114,8 @@ async function videoObservations(body = {}) {
     const { video, nominal } = await videoOf(opened.video_source);
     const answer = {
         jellyfin_server: jellyfinRepository.baseUrl ? PROXY_PATH : null,
+        // The video server's own address, for opening a video there from the player (#418).
+        jellyfin_web: jellyfinRepository.baseUrl ? String(jellyfinRepository.baseUrl).replace(/\/+$/, '') : null,
         video,
         opened: { observation_id: id, session_id: opened.session_id, moment_s: ms === null ? null : ms / 1000 },
         observations: [],
@@ -171,6 +173,8 @@ async function recordingObservations(body, filters) {
     const { video, nominal } = await videoOf(source);
     const answer = {
         jellyfin_server: jellyfinRepository.baseUrl ? PROXY_PATH : null,
+        // The video server's own address, for opening a video there from the player (#418).
+        jellyfin_web: jellyfinRepository.baseUrl ? String(jellyfinRepository.baseUrl).replace(/\/+$/, '') : null,
         video,
         opened: { observation_id: null, session_id: null, moment_s: moment },
         observations: [],
