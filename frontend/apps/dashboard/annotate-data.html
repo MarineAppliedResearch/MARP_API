@@ -19,6 +19,7 @@
   <script src="/apps/dashboard/annotate-windows.js"></script>
   <script src="/apps/dashboard/annotate-data-model.js"></script>
   <script src="/apps/dashboard/annotate-checks.js"></script>
+  <script src="/apps/dashboard/annotate-outputs.js"></script>
   <style>
     /* Layout and row states; the table is positional-table.css, every colour a token. */
     body { margin: 0; }
@@ -70,6 +71,7 @@
     .del:hover { border-color: var(--red-400); color: var(--red-400); }
     .del.confirm { border-color: var(--red-400); background: color-mix(in srgb, var(--red-400) 22%, transparent); color: var(--white); }
     .tick { color: var(--cyan-300); }
+    .outs button { padding: 5px 10px; }
     .muted { color: var(--faint); }
     @media (max-width: 759px) {
       .topbar { flex-wrap: wrap; }
@@ -108,6 +110,11 @@
         <button class="btn sm" type="button" id="clear" hidden><i class="bi bi-x-circle"></i> Clear filters</button>
         <span class="spacer"></span>
         <span class="tally" id="count"></span>
+        <div class="seg outs" role="group" aria-label="Outputs">
+          <button type="button" id="csv" title="Save the rows shown as a CSV file, the columns as they are"><i class="bi bi-filetype-csv"></i> CSV</button>
+          <button type="button" id="compare" title="Compare this line with the other processors who worked it"><i class="bi bi-people"></i> Compare</button>
+          <button type="button" id="summary" title="Test Line Summary: every processor's counts and sizes on this line, as a spreadsheet"><i class="bi bi-file-earmark-spreadsheet"></i> Test line summary</button>
+        </div>
         <span class="save ok" id="save">Saves as you go</span>
       </div>
       <div class="warn page-warn" id="pageError" hidden><i class="bi bi-exclamation-triangle ico"></i><span></span></div>

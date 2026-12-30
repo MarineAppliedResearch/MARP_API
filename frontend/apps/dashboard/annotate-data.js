@@ -501,6 +501,61 @@
     window.MARP_DATA = { get picked() { return state.picked; }, get current() { return state.current; }, get inside() { return [...state.inside]; } };
 
     $('find').addEventListener('input', () => { if (table) applyFilter(); });
+    // The old video keys work from here too, sent to the video window, unless a cell is being edited (#418).
+    document.addEventListener('keydown', (event) => {
+        const W = window.AnnotateWindows;
+        if (W.typing(event.target) || document.querySelector('.tabulator-editing')) return;
+        if (W.isVideoKey(event)) { event.preventDefault(); channel?.postMessage({ type: 'key', key: event.key }); }
+    });
+
+    /* ---------------------------------------------------------------- outputs (#418) */
+
+    /* Hand the browser a file to save, named for the line. */
+    function download(name, bytes, type) {
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const a = el('a');
+        a.href = url; a.download = name;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+    const lineName = () => { const s = state.sessions[0] && state.sessions[0].session; return s ? `Dive ${s.dive || '-'} Line ${s.line || '-'}` : 'records'; };
+
+    // Export Data: what is on screen -- the rows the filters leave and the columns shown, in order.
+    $('csv').addEventListener('click', () => {
+        if (!table) return;
+        const columns = table.getColumns().filter((c) => c.isVisible() && c.getField() && !['checks', 'goto', 'delete'].includes(c.getField()))
+            .map((c) => ({ key: c.getField(), label: c.getDefinition().title || c.getField() }));
+        const rows = table.getData('active');
+        download(`${lineName()}.csv`, window.AnnotateOutputs.toCsv(rows, columns), 'text/csv');
+    });
+
+    // Every session on the line, whoever made it, with its records: what the comparison and the summary read.
+    async function lineSessions() {
+        const first = state.sessions[0] && state.sessions[0].session;
+        if (!first) return [];
+        const all = await api(`/sessions/project/${first.project_id}`);
+        const O = window.AnnotateOutputs;
+        const same = (Array.isArray(all) ? all : []).filter((x) => O.sameTestLine(first.dive, first.line, x.dive, x.line));
+        return Promise.all(same.map(async (x) => ({ ...x, observations: await api(`/observations/bySessionID/${x.session_id}`).catch(() => []) })));
+    }
+
+    $('summary').addEventListener('click', async () => {
+        const b = $('summary');
+        b.disabled = true;
+        try {
+            const O = window.AnnotateOutputs;
+            const rows = O.testLineSummary(await lineSessions());
+            download(`${lineName()} Test Line Summary.xlsx`, O.testLineWorkbook(rows), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            warn('');
+        } catch (error) { warn(`The test line summary could not be made: ${error.message}`); }
+        b.disabled = false;
+    });
+
+    $('compare').addEventListener('click', () => {
+        const ids = state.sessions.map((x) => x.session.session_id).join(',');
+        window.open(`/apps/dashboard/annotate-compare.html?sessions=${ids}`, 'marp-work-compare');
+    });
+
     $('onlyWarn').addEventListener('click', () => {
         state.onlyWarn = !state.onlyWarn;
         $('onlyWarn').setAttribute('aria-pressed', String(state.onlyWarn));
