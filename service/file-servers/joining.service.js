@@ -147,7 +147,7 @@ async function overview() {
         servers: list,
         groups: Object.entries(GROUPS).map(([name, { label, limited = false }]) => {
             const { mode, members } = groups.get(name);
-            return { name, label, limited, mode, members: members.map((m) => ({ id: m.server.id, task: m.task, done: m.taskDone })) };
+            return { name, label, limited, mode, older: require('./older-files').progressOf(name), members: members.map((m) => ({ id: m.server.id, task: m.task, done: m.taskDone })) };
         }),
     };
 }
