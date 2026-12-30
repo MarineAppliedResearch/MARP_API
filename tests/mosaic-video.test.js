@@ -27,8 +27,17 @@ const runId = Date.now();
 const VIDEO = `jest-mosaic-video-${runId}.mp4`;
 const OTHER_VIDEO = `jest-mosaic-video-other-${runId}.mp4`;
 
-/** Not 25, so the GUI rule and the GPU rule give different times. */
+/** Not 25, so a row read at an assumed 25 would show the wrong times. */
 const NOMINAL = 29.97;
+
+/* A moment's frame at the video's rate: a person's row counts at it as a model's does (#418). */
+const f = (seconds) => Math.round(seconds * NOMINAL);
+
+/** Times in seconds, each to within 0.05 s of what was seeded. */
+function expectSeconds(actual, expected) {
+    expect(actual).toHaveLength(expected.length);
+    expected.forEach((seconds, i) => expect(actual[i]).toBeCloseTo(seconds, 1));
+}
 
 const seeded = { projectId: null, jobId: null, observationIds: [], species: [] };
 
@@ -76,16 +85,16 @@ beforeAll(async () => {
     // Two catalogue species, only referenced: the baseline builds the catalogue.
     seeded.species = (await q('SELECT id FROM species ORDER BY id LIMIT 2')).map((row) => row.id);
 
-    // On VIDEO: a GUI row of the first species (frames at 25: 10 s to 20 s), a GPU row of
-    // the second species (frames at 29.97: 100 s to 110 s), and a GUI row of the second
-    // species long enough to cross the window used below (frames 0 s to 400 s, with
-    // middles at 100 s and 300 s). One observation on another video.
+    // On VIDEO, every frame at the video's 29.97, as the legacy program stored them: a GUI row
+    // of the first species (10 s to 20 s), a GPU row of the second species (100 s to 110 s),
+    // and a GUI row of the second species long enough to cross the window used below (0 s to
+    // 400 s, with middles at 100 s and 300 s). One observation on another video.
     const [a, b] = seeded.species;
     ids = {
-        gui: await addObservation({ video: VIDEO, speciesId: a, frames: [250, 375, 500] }),
-        gpu: await addObservation({ video: VIDEO, jobId: seeded.jobId, speciesId: b, frames: [Math.round(100 * NOMINAL), Math.round(110 * NOMINAL)] }),
-        long: await addObservation({ video: VIDEO, speciesId: b, frames: [0, 2500, 7500, 10000] }),
-        elsewhere: await addObservation({ video: OTHER_VIDEO, speciesId: a, frames: [250, 500] }),
+        gui: await addObservation({ video: VIDEO, speciesId: a, frames: [f(10), f(15), f(20)] }),
+        gpu: await addObservation({ video: VIDEO, jobId: seeded.jobId, speciesId: b, frames: [f(100), f(110)] }),
+        long: await addObservation({ video: VIDEO, speciesId: b, frames: [0, f(100), f(300), f(400)] }),
+        elsewhere: await addObservation({ video: OTHER_VIDEO, speciesId: a, frames: [f(10), f(20)] }),
         // No box at all: an imported record, at 12 s in the video (#415).
         unboxed: await addObservation({ video: VIDEO, speciesId: a, frames: [] }),
     };
@@ -113,7 +122,7 @@ afterAll(async () => {
 });
 
 describe('the video page\'s observations (#181)', () => {
-    it('answers every observation in the video the query matches, with spans in seconds by each row\'s rule', async () => {
+    it('answers every observation in the video the query matches, with spans in seconds at the video\'s measured rate (#418)', async () => {
         const response = await global.api.post(OBSERVATIONS).send({ observation_id: ids.gui, filters: {} });
         expect(response.status).toBe(200);
         expect(response.body.video).toMatchObject({ video_source: VIDEO, jellyfin_item_id: `jest-item-${runId}`, frame_rate: NOMINAL });
@@ -121,8 +130,10 @@ describe('the video page\'s observations (#181)', () => {
 
         const byId = new Map(response.body.observations.map((row) => [row.observation_id, row]));
         expect([...byId.keys()].sort()).toEqual([ids.gui, ids.gpu, ids.long].sort());
-        // GUI rows at 25, whatever the video; GPU rows at its nominal rate.
-        expect(byId.get(ids.gui)).toMatchObject({ start_s: 10, end_s: 20, species_id: seeded.species[0] });
+        // A person's row and a model's both at the video's measured rate; a person's row read
+        // at 25 would span 12 s to 24 s.
+        expect(byId.get(ids.gui)).toMatchObject({ species_id: seeded.species[0] });
+        expectSeconds([byId.get(ids.gui).start_s, byId.get(ids.gui).end_s], [10, 20]);
         expect(byId.get(ids.gpu).start_s).toBeCloseTo(100, 1);
         expect(byId.get(ids.gpu).end_s).toBeCloseTo(110, 1);
         // Who found it, for the panel (#415): a model's row says so, a person's does not.
@@ -174,22 +185,22 @@ describe('the video page\'s keyframes, a window at a time (#181)', () => {
 
         const times = (id) => response.body.keyframes.filter((k) => k.observation_id === id).map((k) => k.t);
         // GUI row: 15 s is inside; 10 s and 20 s are its neighbours either side.
-        expect(times(ids.gui)).toEqual([10, 15, 20]);
+        expectSeconds(times(ids.gui), [10, 15, 20]);
         // The long row has nothing inside; its keyframes either side, 0 s and 100 s, still come,
         // so its box is drawn across the window.
-        expect(times(ids.long)).toEqual([0, 100]);
+        expectSeconds(times(ids.long), [0, 100]);
 
         const keyframe = response.body.keyframes[0];
         expect(Number.isInteger(keyframe.keyframe_id)).toBe(true);
         expect(keyframe).toMatchObject({ x: 0.1235, y: 0.5, width: 0.1, height: 0.1, subset: '1' });
     });
 
-    it('turns the window into each row\'s own frame numbers', async () => {
-        const response = await global.api.post(KEYFRAMES).send({ observation_ids: [ids.gpu], from_s: 99, to_s: 101 });
-        const times = response.body.keyframes.map((k) => k.t);
-        expect(times).toHaveLength(2);
-        expect(times[0]).toBeCloseTo(100, 1);
-        expect(times[1]).toBeCloseTo(110, 1);
+    it('turns the window into the video\'s frame numbers, for a model\'s row and a person\'s alike (#418)', async () => {
+        const response = await global.api.post(KEYFRAMES).send({ observation_ids: [ids.gpu, ids.long], from_s: 99, to_s: 101 });
+        const times = (id) => response.body.keyframes.filter((k) => k.observation_id === id).map((k) => k.t);
+        expectSeconds(times(ids.gpu), [100, 110]);
+        // The person's middle at 100 s is inside the window, with 0 s and 300 s either side.
+        expectSeconds(times(ids.long), [0, 100, 300]);
     });
 
     it('refuses observations from two videos, a backwards window, and a window too long', async () => {

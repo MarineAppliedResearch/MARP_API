@@ -4,8 +4,8 @@
  *
  * At the HTTP tier, through the real routes and permissions, against a project, two sessions
  * and observations this file seeds in a video of its own, all removed afterwards -- with every
- * observation the routes create, found by that video. Jellyfin is stubbed for a GPU row's
- * nominal rate; the picture's decode and crop, which need a real video, are stubbed at
+ * observation the routes create, found by that video. Jellyfin is stubbed for the video's
+ * measured rate, which every row's frame numbers count at (#418); the picture's decode and crop, which need a real video, are stubbed at
  * `cutChosenPicture` and checked for what they were asked to cut.
  *
  * @fileoverview Endpoint tests for the /api/v2/mosaic/video/observation routes.
@@ -24,6 +24,9 @@ const ROUTE = '/api/v2/mosaic/video/observation';
 const runId = Date.now();
 const VIDEO = `jest-mosaic-video-annotate-${runId}.mp4`;
 const NOMINAL = 29.97;
+
+/* A moment's frame at the video's rate, as a legacy row on a 29.97 video holds it (#418). */
+const f = (seconds) => Math.round(seconds * NOMINAL);
 
 const seeded = { projectId: null, sessionIds: [], speciesIds: [], jobId: null };
 
@@ -106,9 +109,9 @@ afterAll(async () => {
 
 describe('annotating from the video page (#181)', () => {
     it('adds an observation from a drawn box, every column filled, with one start keyframe (R1)', async () => {
-        const opened = await addObservation({ sessionIndex: 0, keyframes: [[250, 'start'], [300, 'end']] });
+        const opened = await addObservation({ sessionIndex: 0, keyframes: [[f(10), 'start'], [f(12), 'end']] });
         // The second session has observations in this video too, so a new one may join it (A8).
-        await addObservation({ sessionIndex: 1, keyframes: [[400, 'start']] });
+        await addObservation({ sessionIndex: 1, keyframes: [[f(16), 'start']] });
         const before = await q('SELECT max("obsID") AS m FROM observations WHERE session_id = :s', { s: seeded.sessionIds[1] });
         const response = await global.api.post(ROUTE).send({
             observation_id: opened, session_id: seeded.sessionIds[1], species_id: seeded.speciesIds[1],
@@ -127,13 +130,33 @@ describe('annotating from the video page (#181)', () => {
         });
         expect(created.obsID).toBe((before[0].m || 0) + 1);
         expect(created.user_id).not.toBeNull();
-        // 12.48 s at 25 is frame 312: a start, and no end until one is set (A4).
-        expect((await track(id)).map((k) => [k.framenum, k.type, k.comname])).toEqual([[312, 'start', species.comname]]);
-        expect(response.body.keyframes[0]).toMatchObject({ type: 'start', t: 12.48, x: 0.3 });
+        // 12.48 s at the video's 29.97 is frame 374: a start, and no end until one is set (A4).
+        expect((await track(id)).map((k) => [k.framenum, k.type, k.comname])).toEqual([[374, 'start', species.comname]]);
+        expect(response.body.keyframes[0]).toMatchObject({ type: 'start', x: 0.3 });
+        expect(response.body.keyframes[0].t).toBeCloseTo(12.48, 2);
+    });
+
+    it('a new observation on a 29.97 fps video counts its frames at 29.97 and keeps the exact moment (#418)', async () => {
+        const opened = await addObservation({ sessionIndex: 0, keyframes: [[f(10), 'start']] });
+        // 7.95 s is off the 25-fps grid: at an assumed 25 it was frame 199, stored as 7.96 s.
+        const response = await global.api.post(ROUTE).send({
+            observation_id: opened, session_id: seeded.sessionIds[0], species_id: seeded.speciesIds[0],
+            t: 7.95, x: 0.3, y: 0.4, width: 0.1, height: 0.2,
+        });
+        expect(response.status).toBe(200);
+        const id = response.body.observation.observation_id;
+        // Frame 238 is 7.95 x 29.97, rounded.
+        expect((await track(id)).map((k) => [k.framenum, k.type])).toEqual([[Math.round(7.95 * NOMINAL), 'start']]);
+        expect(Math.round(7.95 * NOMINAL)).toBe(238);
+        // The position is the moment itself; the sub-second frame is 950 ms at 29.97, which is
+        // 28 -- a number 25 cannot reach.
+        expect(await row(id)).toMatchObject({ mediaPosition: '00:00:07.9500000', actualPosition: '00:00:07.9500000', tc: '00:00:07', frame: '28' });
+        expect(response.body.observation.start_s).toBe(7.95);
+        expect(response.body.keyframes[0].t).toBeCloseTo(238 / NOMINAL, 4);
     });
 
     it('links a drawn box to an observation already in the database that has none, by its id (#393)', async () => {
-        const opened = await addObservation({ sessionIndex: 0, keyframes: [[250, 'start']] });
+        const opened = await addObservation({ sessionIndex: 0, keyframes: [[f(10), 'start']] });
         // An octopus the annotators recorded without a box, and without a video name.
         const bare = await addObservation({ sessionIndex: 1, keyframes: [], speciesIndex: 1 });
         await q("UPDATE observations SET video_source = NULL, \"mediaPosition\" = NULL, count = 3 WHERE observation_id = :id", { id: bare });
@@ -147,7 +170,8 @@ describe('annotating from the video page (#181)', () => {
         // Its own species, count and time stay; it gains the video and where in it.
         expect(after).toMatchObject({ species_id: before.species_id, comname: before.comname, count: 3, tc: before.tc,
             video_source: VIDEO, mediaPosition: '00:00:20.0000000' });
-        expect((await track(bare)).map((k) => [k.framenum, k.type, k.comname])).toEqual([[500, 'start', before.comname]]);
+        // 20 s at the video's 29.97 is frame 599.
+        expect((await track(bare)).map((k) => [k.framenum, k.type, k.comname])).toEqual([[f(20), 'start', before.comname]]);
         // No second observation was made: the only one new to this video is the linked one.
         expect(await count()).toBe(inVideo + 1);
 
@@ -279,12 +303,12 @@ describe('annotating from the video page (#181)', () => {
         expect(await q('SELECT 1 FROM keyframes WHERE observation_id = :b', { b })).toHaveLength(0);
     });
 
-    it('puts a GPU row\'s frames on the survivor\'s count when merging (R4)', async () => {
-        const a = await addObservation({ keyframes: [[250, 'start'], [260, 'end']] });
-        // 360 at 29.97 is 12.012 s, which is frame 300 at 25.
-        const b = await addObservation({ jobId: seeded.jobId, keyframes: [[360, 'start']] });
+    it('a GPU row merged into a person\'s keeps its frame numbers: both count at the video\'s rate (R4, #418)', async () => {
+        const a = await addObservation({ keyframes: [[f(10), 'start'], [f(11), 'end']] });
+        // 12 s is frame 360 on either row. Converted to 25 it would be 300, the start's frame.
+        const b = await addObservation({ jobId: seeded.jobId, keyframes: [[f(12), 'start']] });
         await global.api.post(`${ROUTE}/${a}/merge`).send({ from_observation_id: b });
-        expect((await track(a)).map((k) => [k.framenum, k.type])).toEqual([[250, 'start'], [260, 'middle'], [300, 'end']]);
+        expect((await track(a)).map((k) => [k.framenum, k.type])).toEqual([[f(10), 'start'], [f(11), 'middle'], [f(12), 'end']]);
     });
 
     it('refuses to merge observations in different videos, or one into itself', async () => {
@@ -300,7 +324,7 @@ describe('annotating from the video page (#181)', () => {
     });
 
     it('cuts the Mosaic picture from the chosen box, pinning it first, and queues no automatic cut over it (R6)', async () => {
-        const id = await addObservation({ keyframes: [[250, 'start'], [350, 'end']] });
+        const id = await addObservation({ keyframes: [[f(10), 'start'], [f(14), 'end']] });
         // Cropped from its box, so with a subset: a ready picture with none is a whole
         // frame (#393), which pinning a box queues again -- the case below.
         await q(
@@ -309,14 +333,14 @@ describe('annotating from the video page (#181)', () => {
              VALUES (:id, 'ready', false, 1, 0, 0, 0, '1', NOW(), NOW())
              ON CONFLICT (observation_id) DO UPDATE SET status = 'ready', subset = '1'`, { id }
         );
-        const cut = jest.spyOn(extraction, 'cutChosenPicture').mockResolvedValue({ framenum: 300, subset: '1', filename: 'jest.jpg' });
+        const cut = jest.spyOn(extraction, 'cutChosenPicture').mockResolvedValue({ framenum: f(12), subset: '1', filename: 'jest.jpg' });
         const response = await global.api.post(`${ROUTE}/${id}/picture`).send({ t: 12, subset: '1', x: 0.4, y: 0.5, width: 0.2, height: 0.2 });
         expect(response.status).toBe(200);
 
-        // Frame 300 was between keyframes, so the box there is a keyframe now.
-        expect((await track(id)).map((k) => [k.framenum, k.type])).toEqual([[250, 'start'], [300, 'middle'], [350, 'end']]);
+        // 12 s is frame 360 at 29.97, between keyframes, so the box there is a keyframe now.
+        expect((await track(id)).map((k) => [k.framenum, k.type])).toEqual([[f(10), 'start'], [f(12), 'middle'], [f(14), 'end']]);
         expect(cut).toHaveBeenCalledWith(expect.objectContaining({ observation_id: id }),
-            { framenum: 300, subset: '1', box: { x: 0.4, y: 0.5, width: 0.2, height: 0.2 } });
+            { framenum: f(12), subset: '1', box: { x: 0.4, y: 0.5, width: 0.2, height: 0.2 } });
         // Not queued: the extractor would claim it and cut the automatic picture over this one.
         const [thumbnail] = await q('SELECT status FROM observation_thumbnails WHERE observation_id = :id', { id });
         expect(thumbnail.status).toBe('ready');

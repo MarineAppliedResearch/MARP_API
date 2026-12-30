@@ -75,7 +75,8 @@ function boxOf(body = {}) {
  * @returns {Promise<number>}
  */
 async function rateOf(observation) {
-    if (observation.gpu_job_id == null) return ASSUMED_FPS;
+    // The video's measured rate for a person's rows as for a model's (#418); 25 only when the
+    // video server cannot say.
     const video = observation.video_source ? await resolveVideo(observation.video_source) : null;
     return (video && video.frameRate) || ASSUMED_FPS;
 }

@@ -207,7 +207,9 @@ async function recordingObservations(body, filters) {
  * @returns {Object}
  */
 function pageRow(row, nominal) {
-    const rate = row.machine ? nominal : ASSUMED_FPS;
+    // Every row's frames count at the video's measured rate, a person's as a model's: the old
+    // program stored the file's own frames, and MARP now does too (Isaac, 2026-12-29, #418).
+    const rate = nominal;
     /* An annotated habitat stretch has no keyframes in the table and is drawn from the
        two worked out from its times (#287, A20 and A22). */
     if (Number(row.keyframe_rows) === 0) {
@@ -396,7 +398,7 @@ async function videoKeyframes(body = {}) {
     }
 
     const { nominal, video } = await videoOf([...sources][0]);
-    const rateOf = new Map(rows.map((row) => [row.observation_id, row.machine ? nominal : ASSUMED_FPS]));
+    const rateOf = new Map(rows.map((row) => [row.observation_id, nominal]));
 
     // The window in each row's own frame numbers.
     const windowIds = [];

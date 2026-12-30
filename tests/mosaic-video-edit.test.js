@@ -4,7 +4,8 @@
  * one start and one end, and the thumbnail asked for again.
  *
  * At the HTTP tier, through the real routes and `keyframes:write`, against rows this file
- * seeds and removes. Jellyfin is stubbed for the GPU row's nominal rate.
+ * seeds and removes. Jellyfin is stubbed for the video's measured rate, which every row's
+ * frame numbers count at, a person's as a model's (#418).
  *
  * @fileoverview Endpoint tests for the /api/v2/mosaic/video/keyframe routes.
  * @module tests/mosaic-video-edit
@@ -21,6 +22,9 @@ const ROUTE = '/api/v2/mosaic/video/keyframe';
 const runId = Date.now();
 const VIDEO = `jest-mosaic-video-edit-${runId}.mp4`;
 const NOMINAL = 29.97;
+
+/* A moment's frame at the video's rate, as a legacy row on a 29.97 video holds it (#418). */
+const f = (seconds) => Math.round(seconds * NOMINAL);
 
 const seeded = { projectId: null, jobId: null, observationIds: [] };
 
@@ -84,32 +88,34 @@ afterAll(async () => {
 
 describe('box edits from the video page (#181)', () => {
     it('moves a keyframe\'s box, keeping its frame and type, and asks for the thumbnail again', async () => {
-        const { id, keyframes } = await addObservation({ frames: [250, 300, 350] });
+        const { id, keyframes } = await addObservation({ frames: [f(10), f(12), f(14)] });
         const response = await global.api.put(`${ROUTE}/${keyframes[1]}`).send({ x: 0.25, y: 0.75, width: 0.2, height: 0.3 });
         expect(response.status).toBe(200);
-        expect(response.body.changed).toEqual([expect.objectContaining({ keyframe_id: keyframes[1], t: 12, type: 'middle', x: 0.25, y: 0.75 })]);
+        expect(response.body.changed).toEqual([expect.objectContaining({ keyframe_id: keyframes[1], type: 'middle', x: 0.25, y: 0.75 })]);
+        // Frame 360 at 29.97 is 12.012 s; at 25 it would read 14.4.
+        expect(response.body.changed[0].t).toBeCloseTo(12, 1);
 
         const [middle] = (await track(id)).filter((row) => row.keyframe_id === keyframes[1]);
-        expect(middle).toMatchObject({ framenum: 300, type: 'middle', x: 0.25, y: 0.75, width: 0.2, height: 0.3 });
+        expect(middle).toMatchObject({ framenum: f(12), type: 'middle', x: 0.25, y: 0.75, width: 0.2, height: 0.3 });
         const [thumbnail] = await q('SELECT status, candidate_index FROM observation_thumbnails WHERE observation_id = :id', { id });
         expect(thumbnail).toEqual({ status: 'queued', candidate_index: 0 });
     });
 
-    it('adds a middle at a time in seconds, by each row\'s own rate', async () => {
-        const gui = await addObservation({ frames: [250, 350] });
+    it('adds a middle at a time in seconds, at the video\'s measured rate for a person\'s row and a model\'s alike (#418)', async () => {
+        const gui = await addObservation({ frames: [f(10), f(14)] });
         const added = await global.api.post(ROUTE).send({ observation_id: gui.id, t: 12.48, x: 0.4, y: 0.4, width: 0.1, height: 0.1 });
         expect(added.status).toBe(200);
-        // 12.48 s at 25 is frame 312.
-        expect((await track(gui.id)).map((row) => [row.framenum, row.type])).toEqual([[250, 'start'], [312, 'middle'], [350, 'end']]);
+        // 12.48 s at 29.97 is frame 374; it was 312 when a person's row counted at 25.
+        expect((await track(gui.id)).map((row) => [row.framenum, row.type])).toEqual([[f(10), 'start'], [374, 'middle'], [f(14), 'end']]);
 
-        const gpu = await addObservation({ jobId: seeded.jobId, frames: [300, 400] });
-        await global.api.post(ROUTE).send({ observation_id: gpu.id, t: 11, x: 0.4, y: 0.4, width: 0.1, height: 0.1 });
-        // 11 s at 29.97 is frame 330.
-        expect((await track(gpu.id)).map((row) => row.framenum)).toEqual([300, Math.round(11 * NOMINAL), 400]);
+        const gpu = await addObservation({ jobId: seeded.jobId, frames: [f(10), f(14)] });
+        await global.api.post(ROUTE).send({ observation_id: gpu.id, t: 12.48, x: 0.4, y: 0.4, width: 0.1, height: 0.1 });
+        // The same moment is the same frame on a model's row.
+        expect((await track(gpu.id)).map((row) => row.framenum)).toEqual([f(10), 374, f(14)]);
     });
 
     it('moves the keyframe already at that time rather than adding a second', async () => {
-        const { id, keyframes } = await addObservation({ frames: [250, 300, 350] });
+        const { id, keyframes } = await addObservation({ frames: [f(10), f(12), f(14)] });
         await global.api.post(ROUTE).send({ observation_id: id, t: 12, x: 0.1, y: 0.2, width: 0.3, height: 0.4 });
         const rows = await track(id);
         expect(rows).toHaveLength(3);
@@ -117,23 +123,23 @@ describe('box edits from the video page (#181)', () => {
     });
 
     it('extends the track: before the start is the new start, after the end the new end (R2)', async () => {
-        const { id } = await addObservation({ frames: [250, 300, 350] });
+        const { id } = await addObservation({ frames: [f(10), f(12), f(14)] });
         const box = { x: 0.1, y: 0.2, width: 0.3, height: 0.4 };
-        // 9.6 s at 25 is frame 240, before the start.
+        // 9.6 s at 29.97 is frame 288, before the start.
         const before = await global.api.post(ROUTE).send({ observation_id: id, t: 9.6, ...box });
         expect(before.status).toBe(200);
         expect(before.body.changed.map((k) => k.type).sort()).toEqual(['middle', 'start']);
-        // 16 s is frame 400, after the end.
+        // 16 s is frame 480, after the end.
         await global.api.post(ROUTE).send({ observation_id: id, t: 16, ...box });
         expect((await track(id)).map((row) => [row.framenum, row.type])).toEqual([
-            [240, 'start'], [250, 'middle'], [300, 'middle'], [350, 'middle'], [400, 'end']
+            [f(9.6), 'start'], [f(10), 'middle'], [f(12), 'middle'], [f(14), 'middle'], [f(16), 'end']
         ]);
     });
 
     it('after the last keyframe of a track with no end yet, adds a middle (R2)', async () => {
-        const { id } = await addObservation({ frames: [250] });
+        const { id } = await addObservation({ frames: [f(10)] });
         await global.api.post(ROUTE).send({ observation_id: id, t: 12, x: 0.1, y: 0.2, width: 0.3, height: 0.4 });
-        expect((await track(id)).map((row) => [row.framenum, row.type])).toEqual([[250, 'start'], [300, 'middle']]);
+        expect((await track(id)).map((row) => [row.framenum, row.type])).toEqual([[f(10), 'start'], [f(12), 'middle']]);
     });
 
     it('sets the end, and the end that was becomes a middle', async () => {
