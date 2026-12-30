@@ -10,37 +10,22 @@
  */
 
 import { statfs } from 'node:fs/promises';
-import http from 'node:http';
-import https from 'node:https';
 import { hostname } from 'node:os';
 import { FIRST } from './areas.js';
-import { certificateOf, trusting } from './trust.js';
+import { request } from './phone.js';
+import { certificateOf } from './trust.js';
 
 const EVERY_MS = 10_000;
 const LONGEST_WAIT_MS = 60_000;
 
 /** One request to a MARP, with its answer. */
-function send(record, path, body, { allowUntrustedCert = false } = {}) {
-  const url = new URL(path, record.url);
-  const text = Buffer.from(JSON.stringify(body));
-  const options = {
-    method: 'POST', timeout: 15_000, headers: { 'content-type': 'application/json', 'content-length': text.length, ...(record.credential ? { authorization: `Bearer ${record.credential}` } : {}) },
-    ...(url.protocol === 'https:' ? { ...trusting(record.certificate), ...(allowUntrustedCert ? { rejectUnauthorized: false } : {}), agent: false } : {}),
-  };
-  return new Promise((done, failed) => {
-    const req = (url.protocol === 'https:' ? https : http).request(url, options, async (res) => {
-      try {
-        const chunks = [];
-        for await (const chunk of res) chunks.push(chunk);
-        let answer = null;
-        try { answer = JSON.parse(Buffer.concat(chunks).toString()); } catch { /* not ours */ }
-        done({ status: res.statusCode, body: answer });
-      } catch (error) { failed(error); }
-    });
-    req.once('timeout', () => req.destroy(new Error('it did not answer')));
-    req.once('error', failed);
-    req.end(text);
-  });
+async function send(record, path, body, options) {
+  const res = await request(record, path, { method: 'POST', body, ...options });
+  const chunks = [];
+  for await (const chunk of res) chunks.push(chunk);
+  let answer = null;
+  try { answer = JSON.parse(Buffer.concat(chunks).toString()); } catch { /* not ours */ }
+  return { status: res.statusCode, body: answer };
 }
 
 export class Home {
@@ -48,10 +33,12 @@ export class Home {
    * @param {object} options
    * @param {import('./areas.js').Areas} options.areas
    * @param {object} options.about `id`, `version`, `engine`.
+   * @param {import('./updates.js').Updates} [options.updates]
+   * @param {() => void} [options.answered] called each time the MARP that manages this server answers.
    * @param {{port: number, secure: boolean, address: string|null, certificate: string|null}} options.here how this server is reached.
    */
-  constructor({ areas, config, about, here, everyMs = EVERY_MS, say = console.error }) {
-    Object.assign(this, { areas, config, about, here, everyMs, say });
+  constructor({ areas, config, about, here, updates = null, answered = () => {}, everyMs = EVERY_MS, say = console.error }) {
+    Object.assign(this, { areas, config, about, here, updates, answered, everyMs, say });
     this.timers = new Map();
     this.stopped = false;
   }
@@ -81,11 +68,14 @@ export class Home {
     this.timers.set(area.record.id, timer);
   }
 
+  /** Phones the MARP that manages this server now, beside its usual time. */
+  async tell() { if (this.areas.manager) await this.#phone(this.areas.manager); }
+
   async #report() {
     const { bsize, blocks, bavail } = await statfs(this.config.dataDir);
     return {
       name: this.config.name || hostname(), version: this.about.version, port: this.here.port, secure: this.here.secure, address: this.here.address, certificate: this.here.certificate,
-      disk: { total_bytes: blocks * bsize, free_bytes: bavail * bsize, keep_free_bytes: this.config.minFreeBytes }, storage_state: this.about.engine.state,
+      disk: { total_bytes: blocks * bsize, free_bytes: bavail * bsize, keep_free_bytes: this.config.minFreeBytes }, storage_state: this.about.engine.state, ...this.updates?.report(),
     };
   }
 
@@ -125,6 +115,10 @@ export class Home {
       if (answer.body?.marp_name && answer.body.marp_name !== record.name) { record.name = answer.body.marp_name; this.areas.save(); }
       said(answer.body?.state === 'waiting' ? 'waiting to be used' : 'joined');
       area.failures = 0;
+      if (area === this.areas.manager) {
+        this.answered();
+        if (answer.body?.program) this.updates?.offer(record, answer.body.program);
+      }
       return this.everyMs !== EVERY_MS ? this.everyMs : Math.max(2, Number(answer.body?.heartbeat_seconds) || EVERY_MS / 1000) * 1000;
     } catch (error) {
       const changed = /self.signed|unable to verify|certificate/i.test(error.message) && record.certificate;

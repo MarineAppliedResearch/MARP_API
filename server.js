@@ -36,6 +36,13 @@ if (path.resolve(process.cwd()) !== path.resolve(__dirname)
     );
 }
 
+/* Started by scripts/keep-running.js, it ends when that does, however that ends. Otherwise the
+ * next one could not have the port. */
+if (process.env.MARP_KEPT === 'yes') {
+    if (!process.connected) process.exit(0);
+    process.once('disconnect', () => process.exit(0));
+}
+
 /**
  * TCP port used by the HTTP server.
  *

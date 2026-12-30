@@ -20,10 +20,18 @@ name: verify
 
 on:
   push:
-    # A feature branch is verified by its pull request. Running again for the
-    # push duplicates both jobs against the same commit.
-    branches: [develop, master]
+    # A change is verified by its pull request, once. Running it all again on develop after
+    # the merge took another eight minutes to say the same thing.
+    branches: [master]
   pull_request:
+    # Nothing here reads these, except the harness, which `marp harness check` runs locally.
+    paths-ignore: ['.marp/**', 'docs/decisions/**']
+  workflow_dispatch:
+
+# A newer push to a pull request stops the run of the one before it.
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -34,6 +42,7 @@ jobs:
         with:
           path: marp-api
           fetch-depth: 0        # the OpenAPI diff below needs the merge base
+          filter: blob:none     # its history, without every version of every file
 
       # The harness checks live in the umbrella, which is public. Checking it out is
       # cheaper than vendoring four copies of the same script and keeping them in step.
@@ -137,6 +146,13 @@ jobs:
   api:
     runs-on: ubuntu-latest
 
+    # The suite in five parts, each on a machine and a database of its own. One file at a
+    # time took seven minutes, and nearly all of it was each file loading the API afresh.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+
     services:
       postgres:
         image: postgres:18
@@ -216,4 +232,4 @@ jobs:
           echo "::notice::the media server and the development corpus. npm run test:datasets."
           echo "::notice::tests/highlight-export-real.test.js is not run here: it needs ffmpeg."
           echo "::notice::npm run test:clips."
-          npx jest --runInBand --forceExit             --testPathIgnorePatterns '/node_modules/' 'tests/walkthrough' 'tests/jellyfin.test.js' 'tests/dataset-build-real.test.js' 'tests/highlight-export-real.test.js'
+          npx jest --runInBand --forceExit --shard=${{ matrix.part }}/5 --testPathIgnorePatterns '/node_modules/' 'tests/walkthrough' 'tests/jellyfin.test.js' 'tests/dataset-build-real.test.js' 'tests/highlight-export-real.test.js'
