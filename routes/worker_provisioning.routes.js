@@ -1,7 +1,8 @@
 'use strict';
 
 const controller = require('../controller/worker_provisioning.controller');
-const { asyncHandler } = require('../middleware/error-contract.middleware');
+const workerFiles = require('../service/worker-files.service');
+const { ApiError, ERROR_CODES, asyncHandler } = require('../middleware/error-contract.middleware');
 const { requirePermission } = require('../middleware/require-permission.middleware');
 const { registerOpenApiRoute } = require('../docs/openapi-route-registry');
 
@@ -104,10 +105,10 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
     registerOpenApiRoute(app, {
         method: 'get',
         path: '/api/v2/gpu/worker-releases/published',
-        summary: 'See the newest published worker version',
-        description: 'Asks GitHub which worker version was published last and says whether workers are being offered it. `version` is null when none has been published. Requires `admin`.',
+        summary: 'See the newest worker version MARP hosts',
+        description: 'Says which worker version was added last, whether workers are being offered it, and how many of the files an install downloads MARP has its own copy of. `version` is null when there is none. Requires `admin`.',
         tags: [TAG],
-        responses: { 200: { description: '`{version, approved}`.' }, 502: { description: 'GitHub did not answer.' } },
+        responses: { 200: { description: '`{version, approved, copies}`.' } },
         handler: [requirePermission('admin'), asyncHandler(async (_req, res) => {
             res.json(await controller.newestPublished());
         })],
@@ -116,23 +117,108 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
     registerOpenApiRoute(app, {
         method: 'post',
         path: '/api/v2/gpu/worker-releases/published',
-        summary: 'Offer a published worker version to every worker',
-        description: 'Reads the version\'s own `release.json` from its GitHub release and approves it for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.',
+        summary: 'Offer a worker version to every worker',
+        description: 'Approves a version MARP hosts for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.',
         tags: [TAG],
         requestBody: {
             required: false,
             content: { 'application/json': { schema: {
                 type: 'object',
-                properties: { version: { type: 'string', maxLength: 64, description: 'The newest published when left out.' } },
+                properties: { version: { type: 'string', maxLength: 64, description: 'The newest there is when left out.' } },
             } } },
         },
         responses: {
             200: { description: '`{version, releases}`, one release per runtime.' },
-            404: { description: 'That version has not been published.' },
-            502: { description: 'GitHub did not answer, or the release does not describe itself.' },
+            404: { description: 'MARP does not have that version.' },
         },
         handler: [requirePermission('admin'), asyncHandler(async (req, res) => {
             res.json(await controller.approvePublished(req.body || {}, userId(req)));
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'put',
+        path: '/api/v2/gpu/worker-versions/files/:sha256',
+        summary: 'Send one of a worker version\'s own files',
+        description: 'Takes in an update package or an installer, before the version that names it. The body is the file. It is kept only when it hashes to `sha256`. Sending one MARP has already changes nothing. Requires `admin`.',
+        tags: [TAG],
+        parameters: [{ in: 'path', name: 'sha256', required: true, schema: { type: 'string', pattern: '^[0-9a-f]{64}$' } }],
+        requestBody: { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+        responses: { 200: { description: '`{sha256, stored}`; `stored` is false when it was there already.' } },
+        handler: [requirePermission('admin'), asyncHandler(async (req, res) => {
+            res.json(await workerFiles.receive(req.params.sha256, req));
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'post',
+        path: '/api/v2/gpu/worker-versions',
+        summary: 'Add a worker version to MARP',
+        description: 'Takes the `release.json` a worker build writes, once the files it names as its own have been sent. MARP then fetches its own copy of everything the version\'s installer downloads, in the background, checking each against its SHA-256. A version workers are already offered cannot be changed. Requires `admin`.',
+        tags: [TAG],
+        requestBody: { required: true, content: { 'application/json': { schema: {
+            type: 'object', required: ['version', 'platform', 'architecture'],
+            properties: {
+                version: { type: 'string', maxLength: 128 },
+                platform: { type: 'string', maxLength: 128 },
+                architecture: { type: 'string', maxLength: 128 },
+                compute_runtimes: { type: 'array', items: { type: 'string' }, description: 'Needed with a package.' },
+                package: { type: 'object', description: 'What an installed worker updates from: `{name, size_bytes, sha256}`.' },
+                installer: { type: 'object', description: 'What a new computer runs: `{name, size_bytes, sha256}`.' },
+                downloads: { type: 'array', items: { type: 'object' }, description: 'What an install fetches: `{name, url, size_bytes, sha256}` each.' },
+            },
+        } } } },
+        responses: {
+            201: { description: '`{version, platform, architecture}`.' },
+            409: { description: 'Workers are already offered that version, and this is a different one.' },
+        },
+        handler: [requirePermission('admin'), asyncHandler(async (req, res) => {
+            const { version, platform, architecture } = await workerFiles.addVersion(req.body, userId(req));
+            workerFiles.collect().catch((error) => console.error(`Copying what the worker downloads failed: ${error.message}`));
+            res.status(201).json({ version, platform, architecture });
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'post',
+        path: '/api/v2/gpu/worker-versions/copies',
+        summary: 'Fetch what MARP has no copy of yet',
+        description: 'Starts fetching whatever the newest worker versions download and MARP does not have. Answers at once; `GET /api/v2/gpu/worker-releases/published` says how far it has got. Requires `admin`.',
+        tags: [TAG],
+        responses: { 202: { description: 'Started, or already going.' } },
+        handler: [requirePermission('admin'), asyncHandler(async (_req, res) => {
+            workerFiles.collect().catch((error) => console.error(`Copying what the worker downloads failed: ${error.message}`));
+            res.status(202).json({ started: true });
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'get',
+        path: '/api/v2/gpu/worker-installers',
+        summary: 'List the worker installers MARP has',
+        description: 'The newest installer for each platform. Requires `jobs:read`.',
+        tags: [TAG],
+        responses: { 200: { description: 'A list of `{platform, version, name, size_bytes}`.' } },
+        handler: [requirePermission('jobs:read'), asyncHandler(async (_req, res) => {
+            res.json(await workerFiles.installers());
+        })],
+    });
+
+    registerOpenApiRoute(app, {
+        method: 'get',
+        path: '/api/v2/gpu/worker-installers/:platform',
+        summary: 'Download the worker installer',
+        description: 'The newest installer for a platform. For somebody signed in, because an installer can carry a code that joins a worker to MARP. Requires `jobs:read`.',
+        tags: [TAG],
+        parameters: [{ in: 'path', name: 'platform', required: true, schema: { type: 'string', enum: ['windows', 'linux'] } }],
+        responses: {
+            200: { description: 'The installer.', content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+            404: { $ref: '#/components/responses/NotFoundError' },
+        },
+        handler: [requirePermission('jobs:read'), asyncHandler(async (req, res) => {
+            if (!await workerFiles.sendInstaller(req, res, req.params.platform)) {
+                throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, 'MARP has no installer for that yet.');
+            }
         })],
     });
 
@@ -246,7 +332,7 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
         },
         responses: { 200: { description: 'Worker state and update instructions.' } },
         handler: [requirePermission('jobs:execute'), asyncHandler(async (req, res) => {
-            res.json(await controller.checkIn(req.params.id, req.principal.tokenId, req.body || {}));
+            res.json(await controller.checkIn(req.params.id, req.principal.tokenId, req.body || {}, `${req.protocol}://${req.get('host')}`));
         })],
     });
 };

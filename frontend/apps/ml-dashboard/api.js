@@ -902,13 +902,14 @@
       /* A FormData body is sent as it is: the browser writes its own multipart
          boundary into the content type, so this must not set one (#321). */
       const form = typeof FormData !== 'undefined' && body instanceof FormData;
+      const file = typeof Blob !== 'undefined' && body instanceof Blob;
       response = await fetch(url, {
         method,
         credentials: 'same-origin',
         headers: body === undefined || form
           ? { accept: 'application/json' }
-          : { accept: 'application/json', 'content-type': 'application/json' },
-        body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+          : { accept: 'application/json', 'content-type': file ? 'application/octet-stream' : 'application/json' },
+        body: body === undefined ? undefined : form || file ? body : JSON.stringify(body),
       });
     } catch (error) {
       // No status at all: the request never arrived. Distinct from a 500, and a
@@ -1264,9 +1265,9 @@
   }
 
   /**
-   * `GET /api/v2/gpu/worker-releases/published` -- the newest worker version on GitHub (#424).
+   * `GET /api/v2/gpu/worker-releases/published` -- the newest worker version MARP hosts (#424).
    *
-   * @returns {Promise<Object>} `{version, approved}`; `version` is null when there is none.
+   * @returns {Promise<Object>} `{version, approved, copies}`; `version` is null when there is none.
    */
   function newestWorkerRelease() {
     return request('/gpu/worker-releases/published');
@@ -1280,6 +1281,33 @@
    */
   function approveWorkerRelease(version) {
     return request('/gpu/worker-releases/published', { method: 'POST', body: { version } });
+  }
+
+  /** `GET /api/v2/gpu/worker-installers` -- the newest installer for each platform (MARP#40). */
+  function workerInstallers() {
+    return request('/gpu/worker-installers');
+  }
+
+  /** `POST /api/v2/gpu/worker-versions/copies` -- fetch what MARP has no copy of yet (MARP#40). */
+  function copyWorkerFiles() {
+    return request('/gpu/worker-versions/copies', { method: 'POST' });
+  }
+
+  /**
+   * Gives MARP a worker version: its own files, then the `release.json` that names them (MARP#40).
+   *
+   * @param {Array<File>} files - What the worker's build made, `release.json` among them.
+   * @returns {Promise<Object>} `{version, platform, architecture}`.
+   */
+  async function addWorkerVersion(files) {
+    const named = new Map(files.map((file) => [file.name, file]));
+    if (!named.has('release.json')) throw new Error('Choose release.json as well as the files beside it.');
+    const release = JSON.parse((await named.get('release.json').text()).replace(/^\uFEFF/, ''));
+    const own = [release.package, release.installer].filter(Boolean);
+    const absent = own.filter((one) => !named.has(one.name)).map((one) => one.name);
+    if (absent.length) throw new Error(`Choose ${absent.join(' and ')} too.`);
+    for (const one of own) await request(`/gpu/worker-versions/files/${one.sha256}`, { method: 'PUT', body: named.get(one.name) });
+    return request('/gpu/worker-versions', { method: 'POST', body: release });
   }
 
   /**
@@ -2246,6 +2274,9 @@
     listWorkerLogs,
     newestWorkerRelease,
     approveWorkerRelease,
+    workerInstallers,
+    copyWorkerFiles,
+    addWorkerVersion,
     ApiError,
     /* Exposed for the checks, not for the screens. A screen reading these is a
        screen that has learned something the real API will not tell it. */

@@ -104,8 +104,10 @@ const SUBSYSTEMS = {
                at -- no seeding scopes that. */
             'gpu-job-delete',
             'worker-provisioning',
-            // #424: a worker's own log, and approving a published worker version.
+            // #424: a worker's own log.
             'gpu-worker-logs',
+            // MARP#40: worker versions hosted by MARP, and its copies of what an install downloads.
+            'worker-files',
             /* #268: the GPU reading a polling worker sends, which used to be dropped
                unless it was given work -- so the activity charts saw only leased minutes. */
             'gpu-idle-telemetry',

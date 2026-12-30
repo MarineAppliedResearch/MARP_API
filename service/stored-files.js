@@ -47,6 +47,8 @@ const KINDS = {
     // Packaged datasets, `<sha256>.tar`, and the crops their pages show, `<dataset id>/...`.
     datasets: { dir: () => DATASET_DIRECTORY, about: { workersMayWrite: false, keep: true } },
     'dataset-crops': { dir: () => path.join(DATASET_DIRECTORY, 'pictures'), about: { workersMayWrite: false, keep: true } },
+    // The GPU worker's own versions, and a copy of what installing one downloads, each named by its sha256.
+    'worker-files': { dir: () => path.join(REPO_ROOT, 'storage', 'worker-files'), about: { workersMayWrite: false, keep: true } },
 };
 
 const { FileServerError } = fileServer;

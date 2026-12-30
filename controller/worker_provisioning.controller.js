@@ -16,7 +16,7 @@ class WorkerProvisioningController {
     readLogs(query) { return service.readLogs(query); }
     setDesiredRelease(workerId, body) { return service.setDesiredRelease(workerId, body); }
     getWorkerUpdate(workerId) { return service.getWorkerUpdate(workerId); }
-    checkIn(workerId, tokenId, body) { return service.checkIn(workerId, tokenId, body); }
+    checkIn(workerId, tokenId, body, reachedAt) { return service.checkIn(workerId, tokenId, body, reachedAt); }
 }
 
 module.exports = new WorkerProvisioningController();

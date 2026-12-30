@@ -23980,23 +23980,20 @@
     },
     "/v2/gpu/worker-releases/published": {
       "get": {
-        "summary": "See the newest published worker version",
-        "description": "Asks GitHub which worker version was published last and says whether workers are being offered it. `version` is null when none has been published. Requires `admin`.",
+        "summary": "See the newest worker version MARP hosts",
+        "description": "Says which worker version was added last, whether workers are being offered it, and how many of the files an install downloads MARP has its own copy of. `version` is null when there is none. Requires `admin`.",
         "tags": [
           "V2 · Worker Provisioning"
         ],
         "responses": {
           "200": {
-            "description": "`{version, approved}`."
-          },
-          "502": {
-            "description": "GitHub did not answer."
+            "description": "`{version, approved, copies}`."
           }
         }
       },
       "post": {
-        "summary": "Offer a published worker version to every worker",
-        "description": "Reads the version's own `release.json` from its GitHub release and approves it for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.",
+        "summary": "Offer a worker version to every worker",
+        "description": "Approves a version MARP hosts for each runtime it serves. Workers take it at their next check-in, once their jobs are done. Approving a version twice changes nothing. Requires `admin`.",
         "tags": [
           "V2 · Worker Provisioning"
         ],
@@ -24010,7 +24007,7 @@
                   "version": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "The newest published when left out."
+                    "description": "The newest there is when left out."
                   }
                 }
               }
@@ -24022,10 +24019,178 @@
             "description": "`{version, releases}`, one release per runtime."
           },
           "404": {
-            "description": "That version has not been published."
+            "description": "MARP does not have that version."
+          }
+        }
+      }
+    },
+    "/v2/gpu/worker-versions/files/{sha256}": {
+      "put": {
+        "summary": "Send one of a worker version's own files",
+        "description": "Takes in an update package or an installer, before the version that names it. The body is the file. It is kept only when it hashes to `sha256`. Sending one MARP has already changes nothing. Requires `admin`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{sha256, stored}`; `stored` is false when it was there already."
+          }
+        }
+      }
+    },
+    "/v2/gpu/worker-versions": {
+      "post": {
+        "summary": "Add a worker version to MARP",
+        "description": "Takes the `release.json` a worker build writes, once the files it names as its own have been sent. MARP then fetches its own copy of everything the version's installer downloads, in the background, checking each against its SHA-256. A version workers are already offered cannot be changed. Requires `admin`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "platform",
+                  "architecture"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "platform": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "architecture": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "compute_runtimes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Needed with a package."
+                  },
+                  "package": {
+                    "type": "object",
+                    "description": "What an installed worker updates from: `{name, size_bytes, sha256}`."
+                  },
+                  "installer": {
+                    "type": "object",
+                    "description": "What a new computer runs: `{name, size_bytes, sha256}`."
+                  },
+                  "downloads": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    },
+                    "description": "What an install fetches: `{name, url, size_bytes, sha256}` each."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "`{version, platform, architecture}`."
           },
-          "502": {
-            "description": "GitHub did not answer, or the release does not describe itself."
+          "409": {
+            "description": "Workers are already offered that version, and this is a different one."
+          }
+        }
+      }
+    },
+    "/v2/gpu/worker-versions/copies": {
+      "post": {
+        "summary": "Fetch what MARP has no copy of yet",
+        "description": "Starts fetching whatever the newest worker versions download and MARP does not have. Answers at once; `GET /api/v2/gpu/worker-releases/published` says how far it has got. Requires `admin`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "responses": {
+          "202": {
+            "description": "Started, or already going."
+          }
+        }
+      }
+    },
+    "/v2/gpu/worker-installers": {
+      "get": {
+        "summary": "List the worker installers MARP has",
+        "description": "The newest installer for each platform. Requires `jobs:read`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "responses": {
+          "200": {
+            "description": "A list of `{platform, version, name, size_bytes}`."
+          }
+        }
+      }
+    },
+    "/v2/gpu/worker-installers/{platform}": {
+      "get": {
+        "summary": "Download the worker installer",
+        "description": "The newest installer for a platform. For somebody signed in, because an installer can carry a code that joins a worker to MARP. Requires `jobs:read`.",
+        "tags": [
+          "V2 · Worker Provisioning"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "windows",
+                "linux"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The installer.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           }
         }
       }
