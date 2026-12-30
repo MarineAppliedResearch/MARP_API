@@ -4,7 +4,9 @@
   "description": "MARP API and static frontend applications: Express, Sequelize, and PostgreSQL, with the MARP video engine.",
   "main": "server.js",
   "scripts": {
+    "prestart": "node scripts/ensure-database.js",
     "start": "node ./server.js",
+    "predev": "node scripts/ensure-database.js",
     "dev": "nodemon ./server.js",
     "service": "node scripts/service.js",
     "test": "jest --runInBand --forceExit",

@@ -9,7 +9,8 @@
  *   enough for every call these screens make;
  * - a project, its dive 130, line 1300 and a track of ROV positions under it;
  * - the clock of a real recording on the video server, so Start work finds the line's video;
- * - somebody else's session on the same line, with one record, which these windows must not show.
+ * - somebody else's session on the same line, with one record, which these windows must not show
+ *   and Start work must list.
  *
  * One test, in order, because each step is the state the next one starts from.
  */
@@ -25,6 +26,7 @@ const { PRESETS } = require('../../frontend/apps/dashboard/permission-presets');
 
 const DB_NAME = process.env.MARP_TESTING_DB_NAME;
 const TAG = `annotate-browser-${Date.now()}`;
+const OTHER = `${TAG}-other`;
 const PASSWORD = `pw-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 /* A recording on the video server, named as observations name it, and when it started. */
 const VIDEO = '20210624_231401_Fwd.mp4';
@@ -71,8 +73,10 @@ test.beforeAll(async () => {
     }
 
     // Somebody else's copy of the line, with one record five seconds in.
-    const [other] = await q(`INSERT INTO sessions (project_id, dive, line, "lineId", type, transect_id, "createdAt", "updatedAt")
-                             VALUES ($1, '130', '1300', '130_1300', 'Fish', $2, NOW(), NOW()) RETURNING session_id`, [p.project_id, x.id]);
+    const [o] = await q(`INSERT INTO users (name, username, status, "createdAt", "updatedAt") VALUES ($1, $1, 'active', NOW(), NOW()) RETURNING user_id`, [OTHER]);
+    seeded.other = o.user_id;
+    const [other] = await q(`INSERT INTO sessions (project_id, user_id, dive, line, "lineId", type, transect_id, "createdAt", "updatedAt")
+                             VALUES ($1, $3, '130', '1300', '130_1300', 'Fish', $2, NOW(), NOW()) RETURNING session_id`, [p.project_id, x.id, o.user_id]);
     await q(`INSERT INTO observations (project_id, session_id, tc, comname, count, video_source, "obsID", "createdAt", "updatedAt")
              VALUES ($1, $2, $3, 'Black Rockfish', 1, $4, 1, NOW(), NOW())`, [p.project_id, other.session_id, clock(LINE_AT + 5), VIDEO]);
 });
@@ -90,6 +94,7 @@ test.afterAll(async () => {
         for (const t of ['user_preferences', 'user_permissions', 'auth_sessions', 'auth_identities']) await q(`DELETE FROM ${t} WHERE user_id = $1`, [seeded.user]).catch(() => {});
         await q('DELETE FROM users WHERE user_id = $1', [seeded.user]);
     }
+    if (seeded.other) await q('DELETE FROM users WHERE user_id = $1', [seeded.other]);
     await db.end();
 });
 
@@ -105,14 +110,12 @@ const videoState = (video) => video.evaluate(() => window.MARP_VIDEO && { t: win
  */
 async function startWork(context, types) {
     const start = await context.newPage();
-    await start.goto('/apps/dashboard/annotate.html');
+    await start.goto('/apps/dashboard/session_viewer.html');
     await start.locator('#tabNew').click();
     await start.locator('#project').fill(TAG);
     await start.locator('#project').press('Tab');
-    await start.locator('#dive').fill('130');
-    await start.locator('#dive').press('Tab');
-    await start.locator('#line').fill('1300');
-    await start.locator('#line').press('Tab');
+    await start.locator('#diveSel').selectOption('130');
+    await start.locator('#lineSel').selectOption('1300');
     await expect(start.locator('#revVideo')).toContainText('20210624_231401', { timeout: 30_000 });
     for (const tile of await start.locator('#survey .type-tile').all()) {
         const want = types.includes(await tile.getAttribute('data-type'));
@@ -140,14 +143,12 @@ test('a line annotated from Start work through the four windows', async ({ conte
     // --- Start work: the project, dive and line typed in; MARP finds the line's video.
     const start = await context.newPage();
     start.on('response', (r) => { if (r.url().includes('/api/') && r.status() === 403) fail.push(`403 ${new URL(r.url()).pathname}`); });
-    await start.goto('/apps/dashboard/annotate.html');
+    await start.goto('/apps/dashboard/session_viewer.html');
     await start.locator('#tabNew').click();
     await start.locator('#project').fill(TAG);
     await start.locator('#project').press('Tab');
-    await start.locator('#dive').fill('130');
-    await start.locator('#dive').press('Tab');
-    await start.locator('#line').fill('1300');
-    await start.locator('#line').press('Tab');
+    await start.locator('#diveSel').selectOption('130');
+    await start.locator('#lineSel').selectOption('1300');
     await expect(start.locator('#revVideo')).toContainText('20210624_231401', { timeout: 30_000 });
     const fish = start.locator('#survey .type-tile', { hasText: 'Fish' }).first();
     if ((await fish.getAttribute('aria-pressed')) !== 'true') await fish.click();
@@ -244,6 +245,29 @@ test('a line annotated from Start work through the four windows', async ({ conte
     await expect(data.locator('.tabulator-row')).toHaveCount(1, { timeout: 10_000 });
     await expect.poll(async () => (await ours(sessionIds)).map((r) => r.observation_id), { timeout: 10_000 }).toEqual([first.observation_id]);
     await expect.poll(() => onMap(map), { timeout: 15_000 }).toBe(1);
+
+    // --- Start work's Sessions lists everybody's, by line, then each session of a line.
+    await start.reload();
+    await start.locator('#tabMine').click();
+    await start.locator('#mineProject').selectOption({ label: TAG });
+    const lineRow = start.locator('#mineRows tr', { hasText: '1300' });
+    await expect(lineRow).toContainText(OTHER);
+    await expect(lineRow).toContainText(TAG);
+    await expect(start.locator('#mineDive option[value="130"]')).toHaveText('130 · 3 sessions');
+    await start.locator('#mineDive').selectOption('130');
+    await start.locator('#mineLine').selectOption('1300');
+    const rows = start.locator('#mineRows tr[data-session]');
+    await expect(rows).toHaveCount(3);
+    // Ours are ticked to open, the other person's is listed and left unticked.
+    const listed = await rows.evaluateAll((trs) => trs.map((tr) => ({ who: tr.children[2].textContent, on: tr.querySelector('input').checked })));
+    expect(listed.filter((r) => r.on).map((r) => r.who).sort()).toEqual([`${TAG}You`, `${TAG}You`]);
+    expect(listed.filter((r) => !r.on).map((r) => r.who)).toEqual([OTHER]);
+    await expect(start.locator('#openTicked')).toHaveText(/Open 2 sessions/);
+    // New session on that line shows what is already there.
+    await start.locator('#lineBar button', { hasText: 'Add session types' }).click();
+    await expect(start.locator('#lineSel')).toHaveValue('1300');
+    await expect(start.locator('#lineSessions')).toContainText('Already on this line (3)');
+    await expect(start.locator('#lineSessions')).toContainText(OTHER);
 
     expect(fail, 'no call was refused for want of a permission').toEqual([]);
 });

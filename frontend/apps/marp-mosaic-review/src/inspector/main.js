@@ -67,7 +67,37 @@ if (scrubTrack) scrubTrack.insertAdjacentElement('beforebegin', $('habitatStrip'
 const playTime = playerRoot.querySelector('.marp-time');
 if (playTime) playTime.insertAdjacentElement('afterend', $('clockNow'));
 // And which session this is, after it (#372).
-if (playTime) $('clockNow').insertAdjacentElement('afterend', $('sessionNow'));
+// The frame number beside the clock (Isaac, 2026-12-30), then which session this is (#372).
+const frameNow = document.createElement('span');
+frameNow.id = 'frameNow';
+frameNow.className = 'inspect-clock-now';
+frameNow.title = 'The frame on screen, counted from the start of the video';
+if (playTime) $('clockNow').insertAdjacentElement('afterend', frameNow);
+if (playTime) frameNow.insertAdjacentElement('afterend', $('sessionNow'));
+/* The video's name and "Open on the Jellyfin server" at the top of the player's settings menu
+   (Isaac, 2026-12-30). Filled in when a video is shown. */
+const videoAbout = document.createElement('div');
+videoAbout.className = 'marp-video-about';
+const settingsMenu = playerRoot.querySelector('.marp-settings-menu');
+if (settingsMenu) settingsMenu.prepend(videoAbout);
+function sayVideo(video, web) {
+  const name = document.createElement('div');
+  name.className = 'marp-video-name';
+  name.textContent = video.video_source || '';
+  name.title = 'The video file';
+  const out = [name];
+  if (web && video.jellyfin_item_id) {
+    const open = document.createElement('a');
+    open.className = 'marp-video-open';
+    open.href = `${web}/web/#/details?id=${encodeURIComponent(video.jellyfin_item_id)}`;
+    open.target = 'marp-jellyfin';
+    open.rel = 'noopener';
+    open.textContent = 'Open on the Jellyfin server';
+    open.title = 'This video on the Jellyfin server, in a new tab';
+    out.push(open);
+  }
+  videoAbout.replaceChildren(...out);
+}
 /* The side panel's menu button, after the session (#415). Which kinds of box are drawn, Show on
    map, the data table and the ShuttleXpress set-up live in the side panel, leaving the controls
    to the video; they are moved there once the panel is built. */
@@ -309,6 +339,8 @@ function sayFrameClock(t) {
   // The time in the controls, the day on hover: the readout is beside the play time now (#367).
   $('clockNow').textContent = now ? now.slice(11) : '';
   $('clockNow').title = now ? `This frame: ${now}` : '';
+  const frame = frameAt(t);
+  frameNow.textContent = frame == null ? '' : `frame ${frame}`;
   sayDiveSecond(t);
 }
 
@@ -321,6 +353,7 @@ let diveSync = null;
 const diveChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-dive-map') : null;
 const diveMe = Math.random().toString(36).slice(2);
 let diveSecondSent = null;
+let diveFrameSentAt = 0;
 /* The second on screen, by the video's clock, or null without one. */
 function diveSecondAt(t) {
   if (!clock || !clock.recorded_start || !Number.isFinite(t)) return null;
@@ -337,17 +370,31 @@ $('toTable').addEventListener('click', () => {
 $('toMap').addEventListener('click', () => {
   const second = player.engine ? diveSecondAt(shownAt ?? player.engine.currentTime) : null;
   if (!diveSync || !diveChannel || second === null) { status('This video has no clock, so there is no second to show on the map.'); return; }
-  diveChannel.postMessage({ type: 'focus', diveId: diveSync.diveId, second, from: diveMe });
+  diveChannel.postMessage({ type: 'focus', diveId: diveSync.diveId, second, frame: player.engine ? frameAt(shownAt ?? player.engine.currentTime) : null, from: diveMe });
   diveChannel.postMessage({ type: 'mark', diveId: diveSync.diveId, seconds: [second], from: diveMe });
 });
+/* Which frame of its second this one is (Isaac, 2026-12-30): 0 up to the frame rate, as a
+   timecode's last field counts -- of the clock's second when the video has a clock, else of the
+   video's own. */
+function frameAt(t) {
+  const rate = showing && showing.video && Number(showing.video.frame_rate);
+  if (!(rate > 0) || !Number.isFinite(t)) return null;
+  const ms = clock && clock.recorded_start ? Date.parse(clock.recorded_start) + t * 1000 : t * 1000;
+  const into = ((ms % 1000) + 1000) % 1000 / 1000;
+  return Math.min(Math.ceil(rate) - 1, Math.floor(into * rate + 1e-6));
+}
 function sayDiveSecond(t) {
   $('toMap').hidden = !diveSync;
   $('toTable').hidden = !diveSync;
   if (!diveSync || !diveChannel || !clock || !clock.recorded_start || !Number.isFinite(t)) return;
   const second = Math.floor((Date.parse(clock.recorded_start) + t * 1000) / 1000) - 946684800;
-  if (second === diveSecondSent) return;
-  diveSecondSent = second;
-  diveChannel.postMessage({ type: 'playhead', diveId: diveSync.diveId, second, from: diveMe });
+  // Each frame of the second, so the map's label counts with the video -- at most ten a second.
+  const frame = frameAt(t);
+  const key = `${second}:${frame}`;
+  if (key === diveSecondSent || (second === Number(String(diveSecondSent).split(':')[0]) && performance.now() - diveFrameSentAt < 100)) return;
+  diveSecondSent = key;
+  diveFrameSentAt = performance.now();
+  diveChannel.postMessage({ type: 'playhead', diveId: diveSync.diveId, second, frame, from: diveMe });
 }
 /* The recording running at a second of the dive, found by its clock, opened there. */
 async function goToSecond(diveId, second, filters) {
@@ -364,17 +411,19 @@ async function goToSecond(diveId, second, filters) {
   const v = here || found.videos[0];
   // The sessions Start work handed over stay with it, so the species picker and the data screen
   // keep working when the Dive map moves the video (#418).
-  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
+  await show({ type: 'show', videoSource: v.videoSource, moment: v.momentS, filters: filters ?? showing?.filters ?? lastRequest?.filters ?? {}, sync: { diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds, showIds: showing?.showIds ?? lastRequest?.showIds });
 }
 diveChannel?.addEventListener('message', (event) => {
   const m = event.data;
   if (!m || !diveSync || m.from === diveMe) return;
   // Sent to this window by name: another dive is a new video, a record is opened as one.
   if (m.type === 'video') {
-    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds });
+    if (m.observationId) show({ type: 'show', observationId: m.observationId, filters: m.filters ?? showing?.filters ?? {}, sync: { diveId: m.diveId }, sessionIds: showing?.sessionIds ?? lastRequest?.sessionIds, showIds: showing?.showIds ?? lastRequest?.showIds });
     else goToSecond(m.diveId, m.second, m.filters);
   }
   if (m.type === 'select' && m.diveId === diveSync.diveId && m.seconds?.length) goToSecond(m.diveId, Math.min(...m.seconds));
+  // A map just opened or refreshed asks where the video is: say it again, even if it has not moved.
+  if (m.type === 'where' && player.engine) { diveSecondSent = null; sayDiveSecond(shownAt ?? player.engine.currentTime); }
 });
 
 /* ---------------------------------------------------------------- the old keys (#418) */
@@ -441,7 +490,7 @@ workChannel?.addEventListener('message', async (event) => {
   // of the same sessions, paused there as the old GoTo did.
   if (m.type === 'seek' && Number.isFinite(m.t) && showing.sessionIds) {
     if (m.videoSource && m.videoSource !== showing.video.video_source) {
-      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, filters: showing.filters, sync: diveSync ? { diveId: diveSync.diveId } : undefined });
+      show({ type: 'show', videoSource: m.videoSource, moment: m.t, sessionIds: showing.sessionIds, showIds: showing.showIds, filters: showing.filters, sync: diveSync ? { diveId: diveSync.diveId } : undefined });
     } else if (player.engine) {
       player.engine.pause();
       player.engine.currentTime = Math.max(0, m.t);
@@ -587,6 +636,8 @@ async function readObservations(target, filters) {
 async function show(request) {
   const mine = ++latest;
   lastRequest = request;
+  // One of a session's windows: closing it closes the others, and theirs closes this (#418).
+  if (request.sessionIds) window.AnnotateWindows?.closeTogether(request.sessionIds, 'video');
   status('Finding the video…', { stay: true });
 
   let read;
@@ -608,6 +659,7 @@ async function show(request) {
     : `${comname || 'Observation'} · ${request.observationId}`;
   openedTitle = $('inspectTitle').textContent;
   $('inspectDetail').textContent = video.video_source || '';
+  sayVideo(video, answer.jellyfin_web);
   showClock(video.video_source, mine);
 
   if (!video.jellyfin_item_id) {
@@ -638,13 +690,15 @@ async function show(request) {
     openedSession: answer.opened.session_id,
     // Handed over by the start screen (#418): read again with them, and a new box joins them.
     sessionIds: Array.isArray(request.sessionIds) ? request.sessionIds : undefined,
+    // Other sessions on the line the start screen ticked to be shown alongside them.
+    showIds: Array.isArray(request.showIds) ? request.showIds : [],
     server
   };
   // A new video: every session ticked again, and the last one's details gone.
   hiddenSessions.clear();
   // Opened by Start work (#418): only the sessions being recorded are ticked, so a new copy of a
   // line is not steered by somebody else's records. Their tick boxes bring them back.
-  if (showing.sessionIds) for (const x of showing.sessions) if (!showing.sessionIds.includes(x.session_id)) hiddenSessions.add(x.session_id);
+  if (showing.sessionIds) for (const x of showing.sessions) if (!showing.sessionIds.includes(x.session_id) && !showing.showIds.includes(x.session_id)) hiddenSessions.add(x.session_id);
   syncKinds();
   habitatsShown = null;
   syncLanes();
@@ -653,7 +707,9 @@ async function show(request) {
   refreshList();
   side.details(null);
   // Which session this is, by the timecode (#372).
-  $('sessionNow').textContent = sessionLine(showing.sessions.find((s) => s.session_id === showing.openedSession));
+  // Opened from the Session Viewer there is no record to open, so it is the first session handed over.
+  const sessionShown = showing.openedSession ?? (showing.sessionIds && showing.sessionIds[0]);
+  $('sessionNow').textContent = sessionLine(showing.sessions.find((s) => s.session_id === sessionShown));
   if (answer.truncated) status(`Only the first ${answer.observations.length} matching observations are drawn.`);
   // The boxes around the moment start loading now, so they are there when the picture is.
   followPlayhead(showing.moment);

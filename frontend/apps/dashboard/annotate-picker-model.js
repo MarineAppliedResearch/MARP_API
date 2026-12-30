@@ -150,7 +150,9 @@
     function pictureOf(entry) {
         const pictures = (entry && entry.pictures) || [];
         const picture = pictures.find((p) => p.is_default) || pictures[0];
-        return picture ? `/api/v2/species/pictures/${picture.id}` : drawnPicture(entry);
+        // The tile size, compressed: a tab of them loads quickly (Isaac, 2026-12-30). `?v=2`: the
+        // pictures were re-stored from seed-data that day, and browsers keep old ones for a year.
+        return picture ? `/api/v2/species/pictures/${picture.id}/tile?v=2` : drawnPicture(entry);
     }
 
     /* A clock reading as the picker shows it: the time of day, to the second. */

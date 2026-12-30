@@ -89,7 +89,7 @@
             const opened = JSON.parse(localStorage.getItem(OPENED) || 'null');
             if (opened && opened.videoSource) { window.open(A.videoAddress(opened), 'marp-work-video'); return; }
         } catch { /* Nothing remembered. */ }
-        window.open('/apps/dashboard/annotate.html', '_blank');
+        window.open('/apps/dashboard/session_viewer.html', '_blank');
     }
 
     channel?.addEventListener('message', (event) => {
@@ -176,7 +176,7 @@
         $('tiles').replaceChildren(...(items.length ? items.map((item) => {
             const url = P.pictureOf(item.entry);
             const pic = el('div', 'pic');
-            if (url) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = url; pic.append(img); } else pic.append(icon('image'));
+            if (url) { const img = document.createElement('img'); img.decoding = 'async'; img.alt = ''; img.src = url; pic.append(img); } else pic.append(icon('image'));
             const tile = button('sp-tile', [pic, el('div', 'sp-name', item.name)], () => (state.editing ? choose(item.entry.id) : record(tile, item.entry)), item.entry.comname);
             if (state.editing) editableTile(tile, item);
             return tile;
@@ -504,6 +504,166 @@
         saveMine(s, P.reorder(s.raw, tiles, tab, sub, fromId, toId));
     }
 
+    /*
+     * A new picture for a species (Isaac, 2026-12-30): chosen from the computer, cropped to the
+     * tiles' shape by dragging it and zooming, and uploaded. MARP resizes it to the width every
+     * species picture has. Needs species:write, as making it everybody's default does.
+     */
+    const TILE_RATIO = 244 / 165;
+    function cropPicture(file) {
+        return new Promise((resolve) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            const dlg = el('dialog', 'sp-crop');
+            const VW = Math.min(640, Math.round(innerWidth * 0.8));
+            const VH = Math.round(VW / TILE_RATIO);
+            const view = Object.assign(document.createElement('canvas'), { width: VW, height: VH });
+            view.title = 'Drag the picture to place it; zoom with the slider or the mouse wheel';
+            const zoom = Object.assign(document.createElement('input'), { type: 'range', min: '1', max: '4', step: '0.01', value: '1' });
+            zoom.title = 'Zoom in or out';
+            const done = (blob) => { URL.revokeObjectURL(url); dlg.close(); dlg.remove(); resolve(blob); };
+            const use = button('btn primary', [icon('check2'), ' Upload this']);
+            use.title = 'Upload the part inside the frame';
+            const cancel = button('btn', 'Cancel', () => done(null), 'Upload nothing');
+            dlg.append(el('div', 'crop-head', [el('b', null, 'Crop the picture'), el('span', null, file.name)]), view,
+                el('div', 'crop-foot', [icon('zoom-out'), zoom, icon('zoom-in'), el('span', 'grow'), cancel, use]));
+            document.body.append(dlg);
+            const ctx = view.getContext('2d');
+            let cover = 1, scale = 1, x = 0, y = 0;
+            const clamp = () => {
+                const w = img.width * scale, h = img.height * scale;
+                x = Math.min(0, Math.max(VW - w, x));
+                y = Math.min(0, Math.max(VH - h, y));
+            };
+            const paint = () => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, VW, VH); ctx.drawImage(img, x, y, img.width * scale, img.height * scale); };
+            const zoomTo = (z, cx = VW / 2, cy = VH / 2) => {
+                const next = cover * Math.min(4, Math.max(1, z));
+                x = cx - (cx - x) * (next / scale);
+                y = cy - (cy - y) * (next / scale);
+                scale = next; zoom.value = String(scale / cover); clamp(); paint();
+            };
+            img.onload = () => {
+                cover = Math.max(VW / img.width, VH / img.height);
+                scale = cover; x = (VW - img.width * scale) / 2; y = (VH - img.height * scale) / 2;
+                clamp(); paint(); dlg.showModal();
+            };
+            img.onerror = () => { done(null); };
+            img.src = url;
+            zoom.addEventListener('input', () => zoomTo(Number(zoom.value)));
+            view.addEventListener('wheel', (e) => { e.preventDefault(); const r = view.getBoundingClientRect(); zoomTo(scale / cover * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+            view.addEventListener('pointerdown', (e) => {
+                view.setPointerCapture(e.pointerId);
+                const sx = e.clientX - x, sy = e.clientY - y;
+                const move = (m) => { x = m.clientX - sx; y = m.clientY - sy; clamp(); paint(); };
+                const up = () => { view.removeEventListener('pointermove', move); view.removeEventListener('pointerup', up); };
+                view.addEventListener('pointermove', move); view.addEventListener('pointerup', up);
+            });
+            dlg.addEventListener('cancel', () => done(null));
+            use.addEventListener('click', () => {
+                // Four times the tile's size: MARP resizes it down, and a crop this size keeps it sharp.
+                const out = Object.assign(document.createElement('canvas'), { width: 976, height: 660 });
+                const f = out.width / VW;
+                out.getContext('2d').drawImage(img, x * f, y * f, img.width * scale * f, img.height * scale * f);
+                out.toBlob((blob) => done(blob), 'image/jpeg', 0.92);
+            });
+        });
+    }
+
+    async function uploadPicture(s, entry) {
+        const chooser = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
+        chooser.addEventListener('change', async () => {
+            const file = chooser.files && chooser.files[0];
+            if (!file) return;
+            const blob = await cropPicture(file);
+            if (!blob) return;
+            const form = new FormData();
+            form.append('pictures', blob, `${(entry.comname || 'species').replace(/[^\w.-]+/g, '_')}.jpg`);
+            editSaid('Uploading…');
+            try {
+                const r = await fetch(`/api/v2/species/${entry.id}/pictures`, { method: 'POST', credentials: 'same-origin', body: form });
+                const json = await r.json().catch(() => null);
+                if (!r.ok) throw new Error((json && json.error && json.error.message) || `the server answered ${r.status}`);
+                const made = (Array.isArray(json) ? json : (json && json.pictures) || []);
+                entry.pictures = [...(entry.pictures || []), ...made];
+                draw();
+                editSaid('Uploaded. Click it to use it yourself, or make it everybody\'s default.');
+            } catch (error) { editSaid(`Not uploaded: ${error.message}`, true); }
+        });
+        chooser.click();
+    }
+
+    /* A picture as every species button shows it unless someone has chosen another for themselves. */
+    async function makeDefaultPicture(s, entry, picture) {
+        try {
+            await api(`/species/pictures/${picture.id}/default`, { method: 'PUT' });
+            for (const p of entry.pictures || []) p.is_default = p.id === picture.id;
+            draw();
+            editSaid(`Everybody's ${entry.comname} picture now`);
+        } catch (error) { editSaid(`Not made the default: ${error.message}`, true); }
+    }
+
+    /*
+     * Add a species to the list being arranged (Isaac, 2026-12-30): search every species MARP has,
+     * on any list, and copy one here; or, when it is not there, make a new one. It starts on the
+     * tab being looked at. Needs species:write.
+     */
+    function addSpeciesGroup(s) {
+        const here = tabsOf(s)[state.tab];
+        const tab = here && !here.hidden ? here.name : (s.tabs[0] && s.tabs[0].name) || 'Home';
+        const sub = tab === 'Home' ? ((here && here.subs[state.sub] && here.subs[state.sub].name) || P.HOME_SUBTABS[0]) : tab;
+        const where = tab === sub ? tab : `${tab} › ${sub}`;
+        const find = el('input', 'inp');
+        find.type = 'search';
+        find.placeholder = 'Find a species in MARP';
+        find.title = 'Type part of a common or scientific name, from any list';
+        const results = el('div', 'lay-results');
+        const newOne = button('btn sm', [icon('plus-lg'), ' Make a new one'], () => showForm(), `Not in MARP: make a new species on ${s.list.replace(/_/g, ' ')}`);
+        const form = el('div', 'lay-new');
+        form.hidden = true;
+
+        async function added(created) {
+            const all = await api(`/species/list/${encodeURIComponent(s.list)}`);
+            for (const x of state.sessions.filter((y) => y.list === s.list)) { x.raw = P.forSessionType(x.session.type, all); rebuild(x); }
+            state.chosen = created.id;
+            draw();
+            editSaid(`${created.comname} added to ${where}`);
+        }
+        async function add(body) {
+            try { await added(await api(`/species/list/${encodeURIComponent(s.list)}/entries`, { method: 'POST', body: { ...body, tab, sub } })); }
+            catch (error) { editSaid(`Not added: ${error.message}`, true); }
+        }
+        let asking = 0;
+        find.addEventListener('input', async () => {
+            const q = find.value.trim();
+            const mine = ++asking;
+            if (q.length < 2) { results.replaceChildren(); return; }
+            const found = await api(`/species/search?q=${encodeURIComponent(q)}`).catch(() => []);
+            if (mine !== asking) return;
+            const rows = (Array.isArray(found) ? found : []).slice(0, 12).map((x) => {
+                const onThis = x.species_list === s.list;
+                const entry = onThis && s.entries.find((e) => e.id === x.id);
+                const go = onThis
+                    ? button('btn sm', 'Show it', () => { state.chosen = x.id; draw(); }, entry && P.placesOf(entry).length ? 'It is on this list: open it to move or copy it' : 'It is on this list but on no tab: open it to put it on one')
+                    : button('btn sm primary', [icon('plus-lg'), ` Add to ${where}`], () => add({ from: x.id }), `Copy it from ${x.species_list.replace(/_/g, ' ')} onto ${s.list.replace(/_/g, ' ')}, with its pictures`);
+                return el('div', 'lay-result', [el('b', null, x.comname), el('i', null, x.species || ''), el('small', null, x.species_list.replace(/_/g, ' ')), go]);
+            });
+            results.replaceChildren(...rows, rows.length ? '' : el('span', 'lay-said', 'Not in MARP. Make a new one.'));
+        });
+        function showForm() {
+            form.hidden = false;
+            const com = el('input', 'inp'); com.placeholder = 'Common name'; com.value = find.value.trim(); com.title = 'The name biologists use';
+            const sci = el('input', 'inp'); sci.placeholder = 'Scientific name'; sci.title = 'Genus and species, if known';
+            const tsn = el('input', 'inp'); tsn.placeholder = 'ITIS number'; tsn.inputMode = 'numeric'; tsn.title = 'Its ITIS serial number, if it has one';
+            const make = button('btn sm primary', [icon('check2'), ` Make it on ${where}`], () => {
+                if (!com.value.trim()) { editSaid('A new species needs a common name', true); return; }
+                add({ comname: com.value.trim(), species: sci.value.trim(), itisTsn: tsn.value.trim() || null });
+            }, `Make this species on ${s.list.replace(/_/g, ' ')}, starting on ${where}`);
+            form.replaceChildren(com, sci, tsn, make);
+            com.focus();
+        }
+        return el('div', 'lay-group lay-add-species', [el('span', null, `Add a species to ${where}`), el('div', 'lay-add', [find, newOne]), results, form]);
+    }
+
     function drawEdit() {
         const bar = $('editBar');
         document.body.classList.toggle('editing', state.editing);
@@ -519,6 +679,7 @@
         if (!entry) {
             parts.push(el('div', 'lay-group', [el('b', null, `Arranging ${s.list.replace(/_/g, ' ')}`),
                 el('span', null, 'Drag a tile onto another to put it there. Click a tile to rename it, change its picture or its tabs.')]));
+            if (state.canPromote) parts.push(addSpeciesGroup(s));
         } else {
             const t = tileOf(s, entry.id);
             const name = el('input', 'inp');
@@ -526,31 +687,51 @@
             name.addEventListener('change', () => setTile(s, entry.id, { name: name.value.trim() }));
             parts.push(el('div', 'lay-group', [el('span', null, `${entry.comname} · shown as`), name]));
             const pics = (entry.pictures || []).map((p) => {
-                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture');
-                return b;
+                const b = button(p.is_default ? 'on' : '', [Object.assign(document.createElement('img'), { src: `/api/v2/species/pictures/${p.id}?v=2`, alt: '' })], () => setTile(s, entry.id, { picture: p.id }), 'Use this picture on your own layout');
+                if (!state.canPromote) return b;
+                // Everybody's default: a star under each picture, filled on the one that is.
+                const star = button('lay-star', [icon(p.is_default ? 'star-fill' : 'star')], () => { if (!p.is_default) makeDefaultPicture(s, entry, p); },
+                    p.is_default ? "Everybody's default picture" : "Make this everybody's default picture");
+                return el('span', 'lay-pic', [b, star]);
             });
-            parts.push(el('div', 'lay-group', [el('span', null, pics.length ? 'Picture' : 'Picture: none uploaded'), el('div', 'lay-pics', pics)]));
+            const upload = state.canPromote ? button('btn sm', [icon('upload'), ' Upload…'], () => uploadPicture(s, entry), "Upload a new picture from this computer, cropped to the tile's shape") : null;
+            parts.push(el('div', 'lay-group', [el('span', null, pics.length ? 'Picture' : 'Picture: none uploaded'), el('div', 'lay-pics', [...pics, upload].filter(Boolean))]));
             const places = t.places.map((p, i) => el('span', 'lay-place', [document.createTextNode(p.tab === p.sub ? p.tab : `${p.tab} › ${p.sub}`),
                 button('', '×', () => setTile(s, entry.id, { places: t.places.filter((_, j) => j !== i) }), 'Take it off this tab')]));
-            const tabIn = el('input', 'inp');
-            tabIn.placeholder = 'Tab'; tabIn.setAttribute('list', 'layTabs');
-            const subIn = el('input', 'inp');
-            subIn.placeholder = 'Sub-tab'; subIn.setAttribute('list', 'laySubs');
-            const tabList = el('datalist'); tabList.id = 'layTabs';
-            tabList.append(...s.tabs.map((x) => Object.assign(document.createElement('option'), { value: x.name })));
-            const subList = el('datalist'); subList.id = 'laySubs';
-            const subsFor = () => { const tab = s.tabs.find((x) => x.name === tabIn.value.trim()); subList.replaceChildren(...(tab ? tab.subs : []).map((x) => Object.assign(document.createElement('option'), { value: x.name }))); };
-            tabIn.addEventListener('input', subsFor);
-            const add = button('btn sm', [icon('plus-lg'), ' Add'], () => {
-                const tab = tabIn.value.trim().replace(/_/g, ' ');
-                const sub = (subIn.value.trim() || (tab === 'Home' ? 'North' : tab)).replace(/_/g, ' ');
-                if (!tab) return;
-                if (tab === 'Home' && !P.HOME_SUBTABS.includes(sub)) { editSaid(`Home's sub-tabs are ${P.HOME_SUBTABS.join(', ')}`, true); return; }
-                if (t.places.some((p) => p.tab === tab && p.sub === sub)) return;
-                setTile(s, entry.id, { places: [...t.places, { tab, sub, order: 9999 }] });
-            }, 'Show it on this tab as well');
+            /*
+             * Move or copy it to another tab (Isaac, 2026-12-30): choose the tab -- and on Home its
+             * sub-tab -- from lists. Move takes it off the tab it is being looked at on; copy
+             * leaves it there as well.
+             */
+            const tabSel = el('select', 'sel');
+            tabSel.title = 'The tab to move or copy it to';
+            tabSel.append(...s.tabs.map((x) => Object.assign(document.createElement('option'), { value: x.name, textContent: x.name })));
+            const subSel = el('select', 'sel');
+            subSel.title = "Home's sub-tab";
+            subSel.append(...P.HOME_SUBTABS.map((x) => Object.assign(document.createElement('option'), { value: x, textContent: x })));
+            const here = tabsOf(s)[state.tab];
+            const hereSub = here && here.subs[state.sub];
+            tabSel.value = (s.tabs.find((x) => !here || x.name !== here.name) || s.tabs[0] || {}).name || '';
+            const showSub = () => { subSel.hidden = tabSel.value !== 'Home'; };
+            tabSel.addEventListener('change', showSub);
+            showSub();
+            const target = () => { const tab = tabSel.value; return { tab, sub: tab === 'Home' ? subSel.value : tab }; };
+            const isHere = (p) => here && p.tab === here.name && (p.tab !== 'Home' || !hereSub || p.sub === hereSub.name);
+            const copy = button('btn sm', [icon('copy'), ' Copy here'], () => {
+                const to = target();
+                if (!to.tab || t.places.some((p) => p.tab === to.tab && p.sub === to.sub)) { editSaid('It is on that tab already', true); return; }
+                setTile(s, entry.id, { places: [...t.places, { ...to, order: 9999 }] });
+                editSaid(`Copied to ${to.tab === to.sub ? to.tab : `${to.tab} › ${to.sub}`}`);
+            }, 'Show it on the chosen tab as well, and keep it here');
+            const move = button('btn sm primary', [icon('arrow-right'), ' Move here'], () => {
+                const to = target();
+                if (!to.tab) return;
+                const kept = t.places.filter((p) => !isHere(p) && !(p.tab === to.tab && p.sub === to.sub));
+                setTile(s, entry.id, { places: [...kept, { ...to, order: 9999 }] });
+                editSaid(`Moved to ${to.tab === to.sub ? to.tab : `${to.tab} › ${to.sub}`}`);
+            }, 'Take it off this tab and put it on the chosen one');
             parts.push(el('div', 'lay-group', [el('span', null, 'On these tabs'), el('div', 'lay-places', places.length ? places : [el('span', 'lay-said', 'Not shown')]),
-                el('div', 'lay-add', [tabIn, subIn, add, tabList, subList])]));
+                el('div', 'lay-add', [tabSel, subSel, move, copy])]));
         }
         const l = layoutOf(s);
         const reset = button('btn sm', [icon('arrow-counterclockwise'), ' Reset to default'], async () => {
@@ -762,7 +943,9 @@
 
     async function load() {
         const ids = sessionIds().filter(Number.isInteger);
-        if (!ids.length) { warn('No sessions: open the species picker from Start work.'); drawLink(); return; }
+        if (!ids.length) { warn('No sessions: open the species picker from the Session Viewer.'); drawLink(); return; }
+        // One of a session's windows: closing it closes the others, and theirs closes this.
+        window.AnnotateWindows.closeTogether(ids, 'picker');
         try {
             const [projects, ...sessions] = await Promise.all([api('/projects').catch(() => []), ...ids.map((id) => api(`/session/${id}`))]);
             const lists = new Map();
@@ -781,6 +964,25 @@
         }
         draw();
         channel?.postMessage({ type: 'hello' });
+        warmPictures();
+    }
+
+    /*
+     * Every tab's pictures, fetched quietly once the first tab is drawn (Isaac, 2026-12-30: they
+     * must load fast), so turning to another tab or session shows them at once from the browser's
+     * cache. Six at a time, so the tab on screen is not held up.
+     */
+    function warmPictures() {
+        const urls = [...new Set(state.sessions.flatMap((x) => (x.entries || []).map((e) => P.pictureOf(e)))
+            .filter((u) => u && u.startsWith('/api/')))];
+        let next = 0;
+        const one = () => {
+            if (next >= urls.length) return;
+            const img = new Image();
+            img.onload = img.onerror = one;
+            img.src = urls[next++];
+        };
+        for (let i = 0; i < 6; i += 1) one();
     }
     window.addEventListener('hashchange', () => { state.at = 0; state.tab = 0; state.sub = 0; load(); });
     // Where this window is, kept on the person's account for the next start (#418).

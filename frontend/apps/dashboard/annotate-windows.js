@@ -35,6 +35,34 @@
             : `popup,width=${w.width},height=${w.height}`;
     }
 
+    /*
+     * Where each window goes when there is no usable saved place (Isaac, 2026-12-30): the four in
+     * the four quarters of the screen the Session Viewer is on -- video and map along the top,
+     * species picker and data screen along the bottom.
+     */
+    const QUARTER = { video: [0, 0], map: [1, 0], picker: [0, 1], data: [1, 1] };
+    function defaultPlace(which, screen) {
+        const [col, row] = QUARTER[which] || [0, 0];
+        const width = Math.floor(screen.width / 2);
+        const height = Math.floor(screen.height / 2);
+        return { left: screen.left + col * width, top: screen.top + row * height, width, height };
+    }
+
+    /* A saved place works when most of it lies on one of the screens there are now. */
+    function fits(place, screens) {
+        return (screens || []).some((sc) => {
+            const w = Math.min(place.left + place.width, sc.left + sc.width) - Math.max(place.left, sc.left);
+            const h = Math.min(place.top + place.height, sc.top + sc.height) - Math.max(place.top, sc.top);
+            return w > 0 && h > 0 && w * h >= 0.5 * place.width * place.height;
+        });
+    }
+
+    /* The saved place when it fits a screen there is, else the default one on `home`. */
+    function placeFor(which, saved, screens, home) {
+        const place = placeOf(saved);
+        return place && fits(place, screens) ? place : defaultPlace(which, home);
+    }
+
     /* In a window: save where it is whenever it settles somewhere new. */
     function remember(which, save) {
         const w = WINDOWS[which];
@@ -51,6 +79,33 @@
     /* Ask once to place windows on any screen (Chrome's window management). Not waited for. */
     function askToPlace() {
         try { if (typeof window.getScreenDetails === 'function') window.getScreenDetails().catch(() => {}); } catch { /* Not offered. */ }
+    }
+
+    /*
+     * A session's windows close together (Isaac, 2026-12-30): closing the video, the species
+     * picker, the data screen or the dive map closes the others opened for the same sessions on
+     * this computer -- whether or not the Session Viewer that opened them is still there. Each
+     * says it is here when it loads and gone when it unloads; the others close unless it is back
+     * within a few seconds, which is a refresh, not a close.
+     */
+    const AWAIT_RETURN_MS = 4000;
+    let together = null;
+    function closeTogether(sessionIds, who) {
+        if (typeof BroadcastChannel === 'undefined' || !Array.isArray(sessionIds) || !sessionIds.length) return;
+        const key = sessionIds.map(Number).filter(Number.isInteger).sort((a, b) => a - b).join(',');
+        if (!key) return;
+        if (!together) {
+            together = { key, who, id: Math.random().toString(36).slice(2), channel: new BroadcastChannel('marp-work-windows'), waiting: new Map() };
+            together.channel.onmessage = (e) => {
+                const m = e.data;
+                if (!m || m.key !== together.key || m.id === together.id) return;
+                if (m.type === 'gone' && !together.waiting.has(m.who)) together.waiting.set(m.who, setTimeout(() => window.close(), AWAIT_RETURN_MS));
+                if (m.type === 'here') { clearTimeout(together.waiting.get(m.who)); together.waiting.delete(m.who); }
+            };
+            window.addEventListener('pagehide', () => together.channel.postMessage({ type: 'gone', key: together.key, who: together.who, id: together.id }));
+        } else if (together.key === key) return;
+        together.key = key;
+        together.channel.postMessage({ type: 'here', key, who, id: together.id });
     }
 
     /* A personal setting, saved through MARP. */
@@ -73,7 +128,7 @@
     }
     const typing = (target) => Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
 
-    const api = { WINDOWS, placeOf, features, remember, askToPlace, savePreference, isVideoKey, typing };
+    const api = { WINDOWS, placeOf, features, defaultPlace, fits, placeFor, closeTogether, remember, askToPlace, savePreference, isVideoKey, typing };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateWindows = api;
 }(typeof self !== 'undefined' ? self : this));

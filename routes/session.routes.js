@@ -14,6 +14,7 @@ const sessionController = require('../controller/session.controller');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
 const { registerOpenApiRoute } = require('../docs/openapi-route-registry');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
+const sessionLines = require('../service/session-lines.service');
 
 /**
  * Register every `/api/session(s)` route and its OpenAPI operation on `app`.
@@ -121,6 +122,57 @@ function registerSessionRoutes(app) {
         handler: asyncHandler(async (req, res) => {
             const data = await sessionController.getSessionsByUserIdAndProjectId(req.params.userID, req.params.projectID);
             res.json(data);
+        }),
+    });
+
+    /*
+     * The Session Viewer's table (#418): lines a page at a time under the column filters, and a
+     * column's values for its header filter, so the page shows its first lines at once.
+     */
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'sessions:read',
+        path: '/api/sessions/lines',
+        summary: 'Pages of lines with their sessions, under column filters',
+        description: 'Every session in every project, grouped into lines (a project, dive and line), sorted by project then dive then line, and returned a page at a time. Type, processor and day last worked narrow the sessions on a line; project, dive, line and site narrow the lines. Ask for the visible page with includeTotal, and read pages ahead without it.',
+        tags: ['V1 · Sessions'],
+        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: {
+            filters: { type: 'object', description: 'Per column (projects, dives, lines, sites, types, people, dates): absent or null for every value, a list of values for some, an empty list for none. A project is filtered by its id.', additionalProperties: { type: 'array', nullable: true, items: { type: 'string' } } },
+            pages: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 8, description: '1-based page numbers. Default [1].' },
+            pageSize: { type: 'integer', minimum: 1, maximum: 200, description: 'Lines a page. Default 50.' },
+            includeTotal: { type: 'boolean', description: 'Also count the lines and sessions matching, and every session.' },
+            line: { type: 'object', description: 'One line only: its project, dive and line.', properties: { projectId: { type: 'integer' }, dive: { type: 'string' }, line: { type: 'string' } } },
+        } } } } },
+        responses: {
+            200: { description: 'The pages asked for, keyed by page number, and the totals when asked.', content: { 'application/json': { schema: { type: 'object' } } } },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await sessionLines.linePages(req.body || {}));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'sessions:read',
+        path: '/api/sessions/lines/options',
+        summary: "A column's values for its header filter",
+        description: "The values one column of the Session Viewer's table holds under every other column's filter, each with how many sessions have it.",
+        tags: ['V1 · Sessions'],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['column'], properties: {
+            column: { type: 'string', enum: sessionLines.COLUMNS },
+            filters: { type: 'object', description: 'Per column (projects, dives, lines, sites, types, people, dates): absent or null for every value, a list of values for some, an empty list for none. A project is filtered by its id.', additionalProperties: { type: 'array', nullable: true, items: { type: 'string' } } },
+            line: { type: 'object', description: 'One line only: its project, dive and line.', properties: { projectId: { type: 'integer' }, dive: { type: 'string' }, line: { type: 'string' } } },
+        } } } } },
+        responses: {
+            200: { description: 'Each value, its label and its count of sessions.', content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, label: { type: 'string' }, count: { type: 'integer' } } } } } } },
+            400: { $ref: '#/components/responses/BadRequest' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const { column, filters, line } = req.body || {};
+            if (!sessionLines.COLUMNS.includes(column)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `column must be one of ${sessionLines.COLUMNS.join(', ')}`);
+            res.json(await sessionLines.columnValues({ column, filters, line }));
         }),
     });
 
