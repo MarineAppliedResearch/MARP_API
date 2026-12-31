@@ -58,9 +58,9 @@ async function main() {
             if (!searched.has(day)) searched.set(day, await jellyfin.searchVideoItems(day, 500, {}));
             for (const item of searched.get(day)) {
                 const file = fileOf(item);
-                if (!FORWARD.test(file)) continue;
-                // The moment it began, anywhere in the name: the recorder puts it first, older
-                // cruises' files carry the survey, dive and line ahead of it.
+                // A recording, by the name rule the dive processing uses: the recorder puts the
+                // moment first, older cruises' files the survey, dive and line ahead of it.
+                if (!videoClock.isRecordingName(file) || !FORWARD.test(file)) continue;
                 const start = videoClock.startFromName(file);
                 if (!start) continue;
                 const s = start.getTime(), length = item.runtimeTicks ? Number(item.runtimeTicks) / 1e4 : null;

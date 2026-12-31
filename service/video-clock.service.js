@@ -75,6 +75,16 @@ function startFromName(name) {
     return real ? at : null;
 }
 
+/**
+ * A camera recording's file name: its start, then its camera (`20300102_160000_Fwd.mp4`), or the
+ * older cruises' survey, dive and line ahead of the same (`CIAP2014B_Dive23_Line1730_20140611_171819_Fwd.mp4`).
+ * Clips cut from a recording carry other words around the stamp and are not recordings.
+ */
+const RECORDING_NAME = /^(?:[A-Za-z0-9-]+_Dive\d+_Line\d+_)?\d{8}_\d{6}_[A-Za-z]+\.[A-Za-z0-9]+$/i;
+
+/** Whether a file name is a camera recording's, by {@link RECORDING_NAME}. */
+const isRecordingName = (name) => RECORDING_NAME.test(String(name || ''));
+
 /** Milliseconds into its UTC day. */
 const msOfDay = (date) => ((date.getTime() % DAY_MS) + DAY_MS) % DAY_MS;
 
@@ -399,6 +409,7 @@ class VideoClockService {
 
 module.exports = new VideoClockService();
 module.exports.startFromName = startFromName;
+module.exports.isRecordingName = isRecordingName;
 module.exports.clockAt = clockAt;
 module.exports.START_SOURCES = START_SOURCES;
 module.exports.sameName = sameName;

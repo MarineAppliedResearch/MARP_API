@@ -1857,38 +1857,28 @@ describe('observation thumbnails (#118)', () => {
             expect(plan).toMatchObject({ ok: true, frame: 450, subset: '1', box: null });
         });
 
-        it('refuses a frame rate that disagrees with the derived frame (R21)', () => {
-            // The footage MARP holds is 25.000 exactly, so this cannot fire on
-            // real data -- which is exactly why it has a test. On any other rate
-            // the seek lands elsewhere and produces a confident picture of the
-            // wrong thing.
-            expect(extraction.frameRateRefusal(25)).toBeNull();
-            expect(extraction.frameRateRefusal(25.001)).toBeNull();
-
-            for (const rate of [29.97, 30, 50, 24, 0, null, undefined, Number.NaN]) {
-                const refusal = extraction.frameRateRefusal(rate);
-
-                expect(typeof refusal).toBe('string');
-                // Both rates in the message, so the miss is diagnosable.
-                expect(refusal).toMatch(/25 fps/);
+        it('uses any readable frame rate, and refuses only an unreadable one', () => {
+            // The 2014 CIAP footage is 29.97: it was refused while only 25 was accepted.
+            for (const rate of [25, 29.97002997002997, 30, 50, 24, 24.946007]) {
+                expect(extraction.frameRateRefusal(rate)).toBeNull();
             }
-
-            expect(extraction.frameRateRefusal(29.97)).toMatch(/29\.97/);
-            expect(extraction.frameRateRefusal(null)).toMatch(/unreadable/);
+            for (const rate of [0, -1, null, undefined, Number.NaN]) {
+                expect(extraction.frameRateRefusal(rate)).toMatch(/unreadable/);
+            }
         });
 
         /**
-         * #231. A GPU row is in the video's own frames and its position was
-         * derived at the video's rate, so it is cut at that rate. A GUI row's
-         * frames assume 25, and R21 still refuses it on any other rate.
+         * Isaac, 2026-12-31: always the video's own frame rate. A GUI row and a GPU
+         * row are cut at the same rate, the one the video reports.
          */
-        it('cuts a GPU row at the rate of its own video, and still refuses a GUI row (#231)', () => {
+        it('cuts every row at the rate of its own video, whoever wrote it', () => {
             expect(extraction.frameRateFor({ gpu_job_id: 1 }, 24.946007)).toEqual({ fps: 24.946007 });
-            expect(extraction.frameRateFor({ gpu_job_id: null }, 24.946007).refusal).toMatch(/24\.946007/);
+            expect(extraction.frameRateFor({ gpu_job_id: null }, 29.97002997002997)).toEqual({ fps: 29.97002997002997 });
             expect(extraction.frameRateFor({ gpu_job_id: null }, 25)).toEqual({ fps: 25 });
 
             // Unreadable is refused whoever wrote the row.
             expect(extraction.frameRateFor({ gpu_job_id: 1 }, null).refusal).toMatch(/unreadable/);
+            expect(extraction.frameRateFor({ gpu_job_id: null }, Number.NaN).refusal).toMatch(/unreadable/);
         });
 
         it('plans the own frame of a GPU row from its truncated position (#231)', () => {
