@@ -51,6 +51,18 @@
     .key-panel .key-body { padding: 6px 10px; }
     .key-panel.folded .key-body { display: none; }
     .key-panel.folded .key-head { border-bottom: 0; }
+    .key-grid { display: grid; grid-template-columns: repeat(2, auto); gap: 6px 22px; }
+    .key-sec .key-title { font-size: .68rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #94a3b8; margin: 2px 0 3px; }
+    .key-row { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; column-gap: 8px; min-height: 20px; margin: 3px 0; }
+    .key-row i.bi { display: inline; width: auto; height: auto; margin: 0 3px 0 0; }
+    .key-title .key-note { text-transform: none; letter-spacing: 0; font-weight: 400; }
+    .key-sample { display: flex; justify-content: center; }
+    .key-sample svg { display: block; }
+    .key-size { color: #94a3b8; font-size: .7rem; text-align: right; white-space: nowrap; }
+    .key-note { color: #94a3b8; font-size: .7rem; }
+    .key-chips { display: inline-flex; gap: 4px; margin-left: 4px; vertical-align: middle; }
+    .key-chip { display: inline-flex; align-items: center; gap: 2px; font-size: .68rem; color: #cbd5e1; }
+    .key-chip svg { border-radius: 2px; }
     .range-swatch { display: inline-block; width: 22px; height: 10px; margin-right: 6px; vertical-align: middle; border-radius: 1px; }
     .range-key { display: grid; grid-template-columns: repeat(2, auto); column-gap: 12px; }
     .leaflet-control-layers .layers-close { display: block; width: 100%; margin: 0 0 6px; padding: 2px 6px; font-size: .78rem; text-align: right;
@@ -148,6 +160,7 @@
       .map-key { display: none; }
       body.key-open .map-key { display: block; max-height: 45vh; overflow-y: auto; }
       .legend { font-size: .72rem; }
+      .key-grid { grid-template-columns: 1fr; }
       .query { width: 100%; border-left: 0; }
     }
   </style>
@@ -351,6 +364,14 @@
     try { chosenBasemap = localStorage.getItem(BASEMAP_KEY); } catch (e) { /* storage refused: the default */ }
     (BASEMAPS[chosenBasemap] || ocean).addTo(map);
     map.on('baselayerchange', (e) => { try { localStorage.setItem(BASEMAP_KEY, e.name); } catch (err) { /* not kept */ } });
+    // NOAA relief on from the start (Isaac, 2026-12-31), unless this browser turned it off.
+    let reliefOff = false;
+    try { reliefOff = localStorage.getItem('marp.diveMap.relief') === 'off'; } catch (e) { /* the default */ }
+    if (!reliefOff) relief.addTo(map);
+    map.on('overlayadd overlayremove', (e) => {
+      if (e.layer !== relief) return;
+      try { localStorage.setItem('marp.diveMap.relief', e.type === 'overlayadd' ? 'on' : 'off'); } catch (err) { /* not kept */ }
+    });
 
     // A browser that installed the earlier tile cache (a service worker) drops it and its tiles:
     // the tiles are kept on the server now.
@@ -524,6 +545,21 @@
     // A dive can hold thousands; drawn only close in, where they can be told apart.
     const OBS_ZOOM = 16;
     const obsLayer = L.featureGroup().addTo(map);
+    // Patch cover and video quality ranges, each a switch in the layer list of its own, so either can
+    // be hidden to see the habitat or the other under it (2026-12-31).
+    const patchLayer = L.featureGroup();
+    const qualityLayer = L.featureGroup();
+    if (remembered('marp.diveMap.patch')) patchLayer.addTo(map);
+    if (remembered('marp.diveMap.quality')) qualityLayer.addTo(map);
+    map.on('overlayadd overlayremove', (e) => {
+      if (e.layer !== patchLayer && e.layer !== qualityLayer) return;
+      try { localStorage.setItem(e.layer === patchLayer ? 'marp.diveMap.patch' : 'marp.diveMap.quality', e.type === 'overlayadd' ? 'on' : 'off'); } catch (err) { /* not kept */ }
+      // Turned back on, a band is drawn last and would sit over the fish and inverts.
+      if (e.type === 'overlayadd') stackObservations();
+    });
+    const clearObsLayers = () => { obsLayer.clearLayers(); patchLayer.clearLayers(); qualityLayer.clearLayers(); bandLines.length = 0; thinLines.length = 0; };
+    const bandLines = [];   // patch cover and video quality bands, under the fish and inverts
+    const thinLines = [];   // fish and invert ranges, over the bands and under their own spots
     // A query's matches per transect, drawn while zoomed out; the observations replace them close in.
     const hitLayer = L.featureGroup().addTo(map);
     /* Lines the reader has unticked in the side panel: left off the map, with their matches and
@@ -567,8 +603,16 @@
     function spreadInvertHues(list) {
       const names = [...new Set(list.filter((o) => /invert/i.test(o.sessionType || '')).map((o) => String(o.comname || o.scientific || '')))].sort();
       invertHues = new Map(names.map((n, i) => [n, `hsl(${Math.round(265 + (names.length > 1 ? (55 * i) / (names.length - 1) : 28))}, 85%, ${i % 2 ? 46 : 36}%)`]));
+      // Patch cover in oranges, each species its own: the invert purples were the video quality
+      // types' purples, and the two bands could not be told apart (Isaac, 2026-12-31).
+      const patches = [...new Set(list.filter(isPatch).map((o) => String(o.comname || o.scientific || '')))].sort();
+      patchHues = new Map(patches.map((n, i) => [n, `hsl(${Math.round(12 + (patches.length > 1 ? (26 * i) / (patches.length - 1) : 13))}, 95%, ${i % 2 ? 52 : 44}%)`]));
     }
-    const SPOT_COLOUR = (o) => (/invert/i.test(o.sessionType || '')
+    let patchHues = new Map();
+    // A video quality record is its type's colour, as on the video's bar.
+    const SPOT_COLOUR = (o) => (isQuality(o) ? habitatColour(o.comname)
+      : isPatch(o) ? patchHues.get(String(o.comname || o.scientific || '')) || '#f97316'
+      : /invert/i.test(o.sessionType || '')
       ? invertHues.get(String(o.comname || o.scientific || '')) || OBS_COLOUR(o.sessionType)
       : OBS_COLOUR(o.sessionType));
     let diveObservations = [];
@@ -585,6 +629,9 @@
       'Rubble 1': '#facc15', 'Rubble 2': '#fbbf24', 'TYPE 1': '#c084fc', 'TYPE 2': '#818cf8', 'TYPE 3': '#38bdf8', 'TYPE 4': '#2dd4bf',
       'Off Transect': '#ff8570', 'Off Bottom': '#ff8570', Stop: '#a81c1c', Pull: '#e04f45',
     };
+    // Each layer thinner than the one under it, so each shows round the edges of the next (Isaac,
+    // 2026-12-31): habitat, then video quality, then patch cover, then a fish or invert mark (8 px).
+    const WIDTH = { habitat: 24, quality: 14, patch: 10 };
     const habitatColour = (name) => HABITAT_COLOUR[(name || '').trim()] || '#4ade80';
     const isHabitat = (o) => /habitat/i.test(o.sessionType || '');
     // Records with a TC and an ETC that are not habitat: drawn as stretches too (2026-12-30).
@@ -888,13 +935,13 @@
       const placed = diveObservations.filter((o) => o.lat !== null && (isHabitat(o) || !hiddenAt(o.observedUtc)) && !hiddenLines.has(o.transectId));
       const want = diveObservations.length > 0 && map.getZoom() >= OBS_ZOOM;
       if (!want) {
-        obsLayer.clearLayers(); obsDrawn = false;
+        clearObsLayers(); obsDrawn = false;
         if (hint) hint.textContent = scope ? `Zoom in to see the ${scope.filtered ? 'matching ' : ''}observations in view.`
           : diveObservations.length ? `Zoom in to see ${placed.length.toLocaleString()} observations on this dive.` : '';
         return;
       }
       if (obsDrawn && !force) return;
-      obsLayer.clearLayers(); obsDrawn = true;
+      clearObsLayers(); obsDrawn = true;
       if (hint) hint.textContent = `${placed.length.toLocaleString()} observations shown`
         + (placed.length < diveObservations.length ? ` (${diveObservations.length - placed.length} with no position at their second)` : '') + '.';
       // Habitat ranges first, so the point observations sit on top of them.
@@ -912,7 +959,8 @@
     }
     /*
      * A video quality session must cover its whole line (biologists' walkthrough, 2026-12-30):
-     * each stretch of the line no record spans, drawn along the track as a red dotted line.
+     * each stretch of the line no record spans, drawn along the track as a red cross-hatched band
+     * as wide as the quality bands, so a gap sits in the same lane as the records around it.
      */
     function drawQualityGaps(rows) {
       const track = activeDiveId && (diveTracks.get(activeDiveId) || activeDiveTrack);
@@ -933,9 +981,9 @@
           const pieces = rangeLine({ diveId: activeDiveId, transectId: list[0].transectId, observedUtc: iso(a), endUtc: iso(b), lat: null, lon: null, endLat: null, endLon: null })
             .filter((p) => p.every((ll) => ll[0] != null));
           if (!pieces.length) continue;
-          L.polyline(pieces, { color: '#ff3b3b', weight: 7, opacity: 0.95, dashArray: '2 7', lineCap: 'round', interactive: true })
+          bandLines.push(L.polyline(pieces, { ...QUALITY_BAND, color: hatch('#ff3b3b', 'cross'), interactive: true })
             .bindTooltip(`No video quality from ${utc(iso(a)).slice(11)} to ${utc(iso(b)).slice(11)} (${Math.round(b - a)} s)`, { sticky: true })
-            .addTo(obsLayer);
+            .addTo(qualityLayer));
         }
       }
     }
@@ -950,7 +998,12 @@
       stackQueued = true;
       setTimeout(() => {
         stackQueued = false;
-        for (const m of obsMarkers.values()) m.bringToFront?.(); // habitat ranges were added first, points last
+        // Habitat ranges were added first; then the patch and quality bands, the fish and invert
+        // ranges, and the points last, so a band never hides a fish or an invert.
+        for (const m of obsMarkers.values()) if (m.habitat) m.bringToFront?.();
+        for (const l of bandLines) l.bringToFront?.();
+        for (const l of thinLines) l.bringToFront?.();
+        for (const m of obsMarkers.values()) if (!m.habitat) m.bringToFront?.();
       }, 0);
     }
     for (const layer of [transectLayer, diveLayer, depthLayer]) layer.on('layeradd', () => { if (obsMarkers.size) stackObservations(); });
@@ -987,26 +1040,57 @@
     }
     /*
      * Any other record with a TC and an ETC is a stretch too (biologists' walkthrough,
-     * 2026-12-30): a line along the track from one to the other, under its spot -- thin in the
-     * spot's colour for a fish or an invert, a broad dashed band for patch cover so it is never
-     * read as habitat, and video quality as a narrower band in its type's colour.
+     * 2026-12-30): a line along the track from one to the other, in its spot's colour -- thin for
+     * a fish or an invert. Patch cover and video quality are wider hatched bands (Isaac, 2026-12-31):
+     * wider than a fish or invert mark so they show around a crowd of them, narrower than a habitat
+     * range and striped so the habitat shows round and through them, and under the fish and inverts.
      */
+    // Each kind hatched at its own angle (Isaac, 2026-12-31): video quality's stripes fall to the
+    // right and patch cover's rise, so where both were recorded they cross and both still show.
+    const QUALITY_BAND = { weight: WIDTH.quality, opacity: 1, lineCap: 'butt' };
+    const PATCH_BAND = { weight: WIDTH.patch, opacity: 1, lineCap: 'butt' };
+    /*
+     * Diagonal stripes in a colour, for a band's stroke: the canvas takes a pattern where it takes a
+     * colour, and between the stripes it is clear, so the habitat shows through. The stripes keep
+     * their angle on the screen whichever way the line runs, as hatching on a chart does.
+     */
+    const hatches = new Map();
+    function hatch(colour, rising) {
+      const key = `${colour}|${rising}`;
+      if (!hatches.has(key)) {
+        const n = 7, c = document.createElement('canvas');
+        c.width = c.height = n;
+        const g = c.getContext('2d');
+        g.strokeStyle = colour; g.lineWidth = 2.6;
+        // The diagonal and the two corners that carry it on into the next tile, so the stripes join.
+        const up = [[0, n, n, 0], [-n, n, n, -n], [0, 2 * n, 2 * n, 0]], down = [[0, 0, n, n], [-n, 0, n, 2 * n], [0, -n, 2 * n, n]];
+        // 'cross' is both ways at once: the gaps in a video quality session, so missing reads unlike any record.
+        const lines = rising === 'cross' ? [...up, ...down] : rising ? up : down;
+        g.beginPath();
+        for (const [a, b, x, y] of lines) { g.moveTo(a, b); g.lineTo(x, y); }
+        g.stroke();
+        hatches.set(key, g.createPattern(c, 'repeat'));
+      }
+      return hatches.get(key);
+    }
     function stretchUnder(o, layer, spot) {
       if (!spans(o) || (o.endLat === null && !diveTracks.has(o.diveId))) return;
       const pieces = rangeLine(o);
       if (!pieces.length) return;
-      const style = isQuality(o) ? { color: habitatColour(o.comname), weight: 9, opacity: 0.85, lineCap: 'butt' }
-        : isPatch(o) ? { color: SPOT_COLOUR(o), weight: 11, opacity: 0.9, dashArray: '7 5', lineCap: 'butt' }
-          : { color: SPOT_COLOUR(o), weight: 4, opacity: 0.85 };
-      const line = L.polyline(pieces, style).addTo(layer);
+      const band = isQuality(o) || isPatch(o);
+      const style = band ? { ...(isQuality(o) ? QUALITY_BAND : PATCH_BAND), color: hatch(SPOT_COLOUR(o), isPatch(o)) }
+        : { color: SPOT_COLOUR(o), weight: 4, opacity: 0.85 };
+      const line = L.polyline(pieces, style).addTo(isQuality(o) ? qualityLayer : isPatch(o) ? patchLayer : layer);
+      (band ? bandLines : thinLines).push(line);
       line.on('click', (e) => { L.DomEvent.stopPropagation(e); tellRecord(o); spot?.openPopup?.(); });
-      line.bringToBack();
+      // Above the dive line, which would hide it, but under its own point.
+      spot?.bringToFront?.();
     }
     function drawObservation(o, layer) {
       if (isHabitat(o) && o.endUtc && (o.endLat !== null || diveTracks.has(o.diveId))) {
         const pieces = rangeLine(o);
         if (!pieces.length) return null;   // wholly off the lines, or in a stretch hidden
-        const range = L.polyline(pieces, { color: habitatColour(o.comname), weight: 18, opacity: RANGE_OPACITY, lineCap: 'butt' });
+        const range = L.polyline(pieces, { color: habitatColour(o.comname), weight: WIDTH.habitat, opacity: RANGE_OPACITY, lineCap: 'butt' });
         range.habitat = o;
         range.on('click', () => tellRecord(o));
         return range.bindPopup((l) => {
@@ -1154,7 +1238,7 @@
       BASEMAPS,
       { 'Seafloor relief (NOAA)': relief, 'California MPAs (CDFW)': mpaLayer,
         'Dives': diveLayer, 'Track depth (ROV)': depthLayer, 'Transects': transectLayer, 'Line labels (project · dive · line)': labelLayer, 'Sites': siteLayer,
-        'Observations (zoom in)': obsLayer, 'Query matches': hitLayer,
+        'Observations (zoom in)': obsLayer, 'Patch cover ranges': patchLayer, 'Video quality ranges': qualityLayer, 'Query matches': hitLayer,
         'Stops, pulls and offs (open dive)': segLayer, 'Between lines (open dive)': betweenLayer, 'Boat position (open dive)': boatLayer,
         'Key: map symbols': keyLayer, 'Key: habitat ranges': habitatKeyLayer },
       // Folded into a button: it opens on hover or a tap, and closes when the pointer leaves, the map
@@ -1209,35 +1293,96 @@
       }
       return d;
     }
+    /*
+     * The map symbols key. Every sample is drawn with the same width, dash, colour and opacity
+     * the map draws it with, so the key is the map at full size; the number beside it is that size.
+     */
+    // Nearly solid, so a band reads as the colour the video gives that habitat (2026-12-30).
+    const RANGE_OPACITY = 0.8;
+    const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+    const SEA = '#bcd6ea';
+    const keySvg = (w, h, inner, bg = true) => `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
+      + (bg ? `<rect width="${w}" height="${h}" rx="2" fill="${SEA}"/>` : '') + inner + '</svg>';
+    // A stroke across the sample, as Leaflet strokes a polyline.
+    const keyStroke = (o) => `<line x1="${o.cap === 'round' ? 4 : 0}" y1="50%" x2="${o.cap === 'round' ? 40 : 44}" y2="50%" stroke="${o.colour}" stroke-width="${o.w}"`
+      + ` stroke-opacity="${o.opacity ?? 1}" stroke-linecap="${o.cap || 'butt'}"${o.dash ? ` stroke-dasharray="${o.dash}"` : ''}/>`;
+    const keyLine = (o) => keySvg(44, Math.max(14, o.w + 4), keyStroke(o));
+    // The hatching the map paints into bands (hatch()), as an SVG pattern of the same 7 px tile.
+    let keyPatterns = 0;
+    const keyHatch = (colour, rising) => {
+      const id = `kh${++keyPatterns}`, n = 7;
+      const up = [[0, n, n, 0], [-n, n, n, -n], [0, 2 * n, 2 * n, 0]], down = [[0, 0, n, n], [-n, 0, n, 2 * n], [0, -n, 2 * n, n]];
+      const lines = rising === 'cross' ? [...up, ...down] : rising ? up : down;
+      return { id, def: `<pattern id="${id}" width="${n}" height="${n}" patternUnits="userSpaceOnUse">`
+        + lines.map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${colour}" stroke-width="2.6"/>`).join('') + '</pattern>' };
+    };
+    const keyBand = (colour, rising, w, h = 28) => {
+      const p = keyHatch(colour, rising);
+      return keySvg(44, h, `<defs>${p.def}</defs><rect x="0" y="${(h - w) / 2}" width="44" height="${w}" fill="url(#${p.id})"/>`);
+    };
+    const triPts = (cx, cy, r) => { const h = r * 1.6; return `${cx},${cy - h} ${cx + h * 0.866},${cy + h * 0.5} ${cx - h * 0.866},${cy + h * 0.5}`; };
+    const starPts = (cx, cy, r) => Array.from({ length: 10 }, (_, i) => {
+      const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? r * 0.9 : r * 2;
+      return `${(cx + d * Math.cos(a)).toFixed(1)},${(cy + d * Math.sin(a)).toFixed(1)}`;
+    }).join(' ');
+    const keyRow = (sample, label, size = '') => `<div class="key-row"><span class="key-sample">${sample}</span><span>${label}</span><span class="key-size">${size}</span></div>`;
+    const keyMapSymbols = () => {
+      keyPatterns = 0;
+      const lines = '<div class="key-sec"><div class="key-title">Lines</div>'
+        + keyRow(keyLine({ colour: '#22d3ee', w: 2, opacity: 0.85, cap: 'round' }), 'dive track <span class="key-note">a colour per dive</span>', '2 px')
+        + keyRow(keyLine({ colour: '#fde047', w: 5, opacity: 0.95, cap: 'round' }), 'survey transect', '5 px')
+        + keyRow(keyLine({ colour: '#fde047', w: 5, opacity: 0.95, cap: 'round', dash: '6 6' }), 'transit', '5 px')
+        + keyRow(keyLine({ colour: '#94a3b8', w: 5, opacity: 0.95, cap: 'round' }), 'do not process', '5 px')
+        + keyRow(keyLine({ colour: '#fde047', w: 5, opacity: 0.95, cap: 'round', dash: VIDEO_DASH.none }), '<i class="bi bi-camera-video-off"></i> no video', '5 px')
+        + keyRow(keyLine({ colour: '#fde047', w: 5, opacity: 0.95, cap: 'round', dash: VIDEO_DASH.part }), 'part video', '5 px')
+        + keyRow(keyLine({ colour: '#c084fc', w: 14, opacity: 0.3, cap: 'round' }), 'line <span class="key-note">transects sit inside</span>', '14 px')
+        + keyRow(keyLine({ colour: '#f8fafc', w: 1.5, opacity: 0.9, dash: '5 5' }), 'boat <span class="key-note">ship GPS</span>', '1.5 px')
+        + '</div>';
+      // The quality types in their colours, as small striped chips after the row's own sample.
+      const chips = ['TYPE 1', 'TYPE 2', 'TYPE 3', 'TYPE 4'].map((t) => {
+        const p = keyHatch(HABITAT_COLOUR[t], false);
+        return `<span class="key-chip" title="${t}">${keySvg(14, 14, `<defs>${p.def}</defs><rect width="14" height="14" fill="url(#${p.id})"/>`)}${t.slice(-1)}</span>`;
+      }).join('');
+      // All three bands and a fish as they stack on the map, each showing round the next.
+      const qp = keyHatch(HABITAT_COLOUR['TYPE 1'], false), pp = keyHatch('#f97316', true);
+      const stack = keySvg(44, 28, `<defs>${qp.def}${pp.def}</defs>`
+        + `<rect x="0" y="2" width="44" height="${WIDTH.habitat}" fill="${hexA(HABITAT_COLOUR.Cobble, RANGE_OPACITY)}"/>`
+        + `<rect x="0" y="${14 - WIDTH.quality / 2}" width="44" height="${WIDTH.quality}" fill="url(#${qp.id})"/>`
+        + `<rect x="10" y="${14 - WIDTH.patch / 2}" width="24" height="${WIDTH.patch}" fill="url(#${pp.id})"/>`
+        + '<circle cx="22" cy="14" r="4" fill="#1d4ed8" fill-opacity="0.9"/>');
+      const ranges = '<div class="key-sec"><div class="key-title">Ranges <span class="key-note">bottom to top</span></div>'
+        + keyRow(keySvg(44, 28, `<rect x="0" y="2" width="44" height="${WIDTH.habitat}" fill="${hexA(HABITAT_COLOUR.Cobble, RANGE_OPACITY)}"/>`), 'habitat <span class="key-note">see Habitat ranges</span>', `${WIDTH.habitat} px`)
+        + keyRow(keyBand(HABITAT_COLOUR['TYPE 1'], false, WIDTH.quality), `video quality <span class="key-chips">${chips}</span>`, `${WIDTH.quality} px`)
+        + keyRow(keyBand('#ff3b3b', 'cross', WIDTH.quality), 'no video quality', `${WIDTH.quality} px`)
+        + keyRow(keyBand('#f97316', true, WIDTH.patch), 'patch cover <span class="key-note">an orange per species</span>', `${WIDTH.patch} px`)
+        + keyRow(keyLine({ colour: '#1d4ed8', w: 4, opacity: 0.85 }), 'fish or invert with an ETC', '4 px')
+        + keyRow(stack, 'as they stack')
+        + '</div>';
+      const marks = '<div class="key-sec"><div class="key-title">Observations</div>'
+        + keyRow(keySvg(44, 20, '<circle cx="22" cy="10" r="4" fill="#1d4ed8" fill-opacity="0.9"/>'), 'fish', '8 px')
+        + keyRow(keySvg(44, 20, [265, 292, 320].map((h, i) => `<polygon points="${triPts(10 + 12 * i, 11, 4)}" fill="hsl(${h},85%,41%)" fill-opacity="0.9"/>`).join('')), 'invert <span class="key-note">a hue per species</span>', '10 px')
+        + keyRow(keySvg(44, 20, `<polygon points="${starPts(22, 10.5, 4)}" fill="hsl(292,85%,41%)" fill-opacity="0.9"/>`), 'sea star', '16 px')
+        + keyRow(keySvg(44, 44, '<circle cx="7" cy="22" r="4" fill="#fb923c" fill-opacity="0.85" stroke="#0b1220" stroke-width="1.5"/>'
+          + '<circle cx="27" cy="22" r="14" fill="#fb923c" fill-opacity="0.85" stroke="#0b1220" stroke-width="1.5"/>'), 'query matches <span class="key-note">bigger is more</span>', '8–44 px')
+        + '</div>';
+      const siteDot = (c, ring) => `<circle cx="22" cy="10" r="7" fill="${c}" fill-opacity="0.95" stroke="${ring || '#0b1220'}" stroke-width="2"/>`;
+      const area = (k) => `<rect x="2" y="3" width="40" height="14" fill="${MPA_COLOUR[k]}" fill-opacity="0.15" stroke="${MPA_COLOUR[k]}" stroke-width="1.5"/>`;
+      const sites = '<div class="key-sec"><div class="key-title">Sites and MPAs</div>'
+        + keyRow(keySvg(44, 20, siteDot(SITE_COLOUR.MPA)), 'MPA site', '18 px')
+        + keyRow(keySvg(44, 20, siteDot(SITE_COLOUR.Reference)), 'reference site', '18 px')
+        + keyRow(keySvg(44, 20, siteDot('#94a3b8')), 'other site', '18 px')
+        + keyRow(keySvg(44, 20, siteDot(SITE_COLOUR.MPA, '#f8fafc')), 'no designation, inside an MPA', '18 px')
+        + [['SMR', 'SMR'], ['SMCA', 'SMCA'], ['SMCA (No-Take)', 'SMCA no-take'], ['SMP', 'SMP']]
+          .map(([k, label]) => keyRow(keySvg(44, 20, area(k)), `${label} <span class="key-note">area</span>`)).join('')
+        + '</div>';
+      return `<div class="key-grid">${lines}${ranges}${marks}${sites}</div>`;
+    };
     const legend = L.control({ position: 'bottomright' });
-    legend.onAdd = () => keyPanel('Map symbols', keyLayer, true, '<div><i style="background:#22d3ee;height:2px"></i>dive track (one colour per dive)</div>'
-        + '<div><i style="background:#fde047"></i>survey transect</div>'
-        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 4px,transparent 4px 7px)"></i>transit</div>'
-        + '<div><i style="background:#94a3b8"></i>do not process</div>'
-        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 2px,transparent 2px 8px)"></i><i class="bi bi-camera-video-off" style="background:none;width:auto;height:auto"></i> no video</div>'
-        + '<div><i style="background:repeating-linear-gradient(90deg,#fde047 0 10px,transparent 10px 13px,#fde047 13px 14px,transparent 14px 17px)"></i>part video</div>'
-        + '<div><i style="background:#c084fc;opacity:.5;height:8px"></i>line (transects sit inside it)</div>'
-        + '<div><i style="background:repeating-linear-gradient(90deg,#f8fafc 0 5px,transparent 5px 10px);height:2px"></i>boat (ship GPS, open dive)</div>'
-        + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%"></span>MPA site '
-        + '<span class="swatch ms-2" style="background:#fbbf24;border-radius:50%"></span>reference '
-        + '<span class="swatch ms-2" style="background:#94a3b8;border-radius:50%"></span>other</div>'
-        + '<div><span class="swatch" style="background:#22d3ee;border-radius:50%;box-shadow:0 0 0 2px #f8fafc"></span>'
-        + 'no designation recorded, inside an MPA by CDFW boundary</div>'
-        + '<div class="mt-1">MPAs: <span class="swatch" style="background:#ef4444"></span>SMR '
-        + '<span class="swatch ms-1" style="background:#f59e0b"></span>SMCA '
-        + '<span class="swatch ms-1" style="background:#f97316"></span>SMCA no-take '
-        + '<span class="swatch ms-1" style="background:#a78bfa"></span>SMP</div>'
-        + '<div class="mt-1">Observations: <span class="swatch" style="background:#1d4ed8;border-radius:50%"></span>fish '
-        + '<span class="swatch ms-1" style="background:linear-gradient(90deg,hsl(265,85%,41%),hsl(292,85%,41%),hsl(320,85%,41%));clip-path:polygon(50% 0,100% 100%,0 100%)"></span>inverts (a hue per species) '
-        + '<span class="swatch ms-1" style="background:hsl(292,85%,41%);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)"></span>sea stars</div>'
-        + '<div><span class="swatch" style="background:#fb923c;border-radius:50%"></span>query matches on a transect (bigger is more)</div>');
+    legend.onAdd = () => keyPanel('Map symbols', keyLayer, true, keyMapSymbols());
     legend.addTo(map);
 
     /* The habitat ranges' key, on its own so it can be shown without the rest. Each swatch is drawn
        as a range is: its colour at the range's opacity over the sea, so the two look the same. */
-    // Nearly solid, so a band reads as the colour the video gives that habitat (2026-12-30).
-    const RANGE_OPACITY = 0.8;
-    const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
     const rangeSwatch = (hex) => `<span class="range-swatch" style="background:linear-gradient(${hexA(hex, RANGE_OPACITY)},${hexA(hex, RANGE_OPACITY)}),#bcd6ea"></span>`;
     const habitatKey = L.control({ position: 'bottomright' });
     habitatKey.onAdd = () => keyPanel('Habitat ranges', habitatKeyLayer, true, '<div class="range-key">'
@@ -1357,7 +1502,7 @@
     }
 
     function render(ids) {
-      diveLayer.clearLayers(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
+      diveLayer.clearLayers(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; clearObsLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
       depthLines.length = 0; tucked.length = 0; scope = null; shownIds = ids;
       dives = [];
@@ -1541,7 +1686,7 @@
       document.querySelectorAll('.dive').forEach((el) => { el.classList.remove('active'); el.querySelector('.transects').hidden = true; });
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
       transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
-      diveObservations = []; obsDrawn = false; obsLayer.clearLayers();
+      diveObservations = []; obsDrawn = false; clearObsLayers();
       const s = { q, title, siteCode, back, filtered: filters !== null, tracks: new Map(fc.features.map((f) => [f.properties.transectId, f])), box: null };
       scope = s;
       showOnlyDives(s.filtered ? new Set(fc.transects.map((t) => t.diveId)) : null,
@@ -1642,7 +1787,7 @@
     }
 
     function closeScope() {
-      closeOpen(); live.follow(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; obsLayer.clearLayers();
+      closeOpen(); live.follow(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; clearObsLayers();
       showOnlyDives(null);
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
       refreshDepthRange();
@@ -2374,7 +2519,7 @@
           keepStretches.add(key);
           const pts = g.points.map(([a, b]) => [a, b]);
           if (growing.has(key)) growing.get(key).setLatLngs(pts);
-          else growing.set(key, L.polyline(pts, { color: habitatColour(g.substrate), weight: 18, opacity: 0.25, lineCap: 'butt' })
+          else growing.set(key, L.polyline(pts, { color: habitatColour(g.substrate), weight: WIDTH.habitat, opacity: 0.25, lineCap: 'butt' })
             .bindTooltip(`${esc(g.substrate)}, still growing`).addTo(provLayer));
         }
         clearMarks(p.attemptId, keepTracks, keepStretches);
