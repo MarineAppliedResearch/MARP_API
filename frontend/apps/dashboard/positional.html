@@ -395,7 +395,7 @@
             : ['[data-step="fixes"]', 'The tables are in. You can still fix any row by clicking it. Go on to Queries and fixes.']),
     },
     files: {
-      about: 'Upload every SM file (one per dive, ending .out) and every OSD file (one per day, ending .txt). Only add the Hypack raw files (.RAW) if a dive\'s SM or OSD was not recorded. MARP keeps a copy of each file.',
+      about: 'Upload every SM file (one per dive, ending .out) and every OSD file (one per day, ending .txt). Only add the Hypack raw files (.RAW) if a dive\'s SM or OSD was not recorded. CTD files go in once Sea-Bird\'s software has converted them (.cnv or .txt, not .hex). MARP keeps a copy of each file.',
       next: (o) => (!o.files.length ? ['#drop', 'Drag the files here from Windows Explorer, or click "choose them". You can upload many at once.']
         : !o.files.some((f) => f.kind === 'sm') ? ['#drop', 'There are no SM files yet. Add them here.']
           : ['[data-step="mapping"]', 'Files are uploaded. Go on to Column mapping to read them.']),
@@ -933,7 +933,7 @@
       <div id="fileView"></div>`;
     grid($('filesGrid'), [
       { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
-      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', power: 'Power log', errors: 'Error log' } }, width: 120 },
+      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', power: 'Power log', errors: 'Error log' } }, width: 120 },
       { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
       { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
       { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
@@ -950,20 +950,22 @@
         if (i % 20 === 0) $('uploadStatus').textContent = `Looking at ${i + 1} of ${files.length}…`;
         (rawKind(file.name, await file.slice(0, 65536).text()) ? raw : left).push(file);
       }
-      const got = { sm: 0, osd: 0, hypack: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; let backup = null;
+      const got = { sm: 0, osd: 0, hypack: 0, ctd: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; const ctdProblems = []; let backup = null;
       for (let i = 0; i < raw.length; i += 10) {
         $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, raw.length)} of ${raw.length}…`;
         const form = new FormData(); raw.slice(i, i + 10).forEach((x) => form.append('files', x));
         for (const x of await api(`projects/${state.projectId}/files`, { method: 'POST', body: form })) {
           if (x.skipped) skipped.push(x.name); else if (x.duplicate) already.push(x.name); else if (x.kind) got[x.kind] += 1;
           if (x.backupProblem) backup = x.backupProblem;
+          if (x.kind === 'ctd' && x.read?.problems?.length) ctdProblems.push(`${x.name || 'CTD file'}: ${x.read.problems.join(' ')}`);
         }
       }
-      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
+      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack], ['CTD', got.ctd]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
       state.uploadReport = [
         `<span class="finding-ok"><i class="bi bi-check-circle"></i> ${added ? `Added ${added}` : 'Nothing new added'}</span>`,
         already.length ? `<span class="muted" title="${esc(already.join('\n'))}">${already.length} already here</span>` : '',
-        skipped.length ? `<span class="warn-text" title="${esc(skipped.join('\n'))}">${skipped.length} left out: not SM, OSD or Hypack</span>` : '',
+        skipped.length ? `<span class="warn-text" title="${esc(skipped.join('\n'))}">${skipped.length} left out: not SM, OSD, Hypack or converted CTD</span>` : '',
+        ctdProblems.length ? `<span class="warn-text" title="${esc(ctdProblems.join('\n'))}"><i class="bi bi-exclamation-triangle"></i> ${ctdProblems.length} CTD file${ctdProblems.length === 1 ? '' : 's'} with lines not read</span>` : '',
         backup ? `<span class="warn-text" title="${esc(backup)}"><i class="bi bi-exclamation-triangle"></i> not backed up</span>` : '',
       ].filter(Boolean).join(' · ');
       await refresh(); await go('files');
@@ -1038,6 +1040,8 @@
   function rawKind(name, head) {
     if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
     if (/^\$PDOEC,/m.test(head)) return 'osd';
+    // A converted CTD file: the same rules as kindOf on the server.
+    if (/^\* Sea-Bird[\s\S]*^# name 0 = [\s\S]*^# start_time = /m.test(head) || /^\s*Time, System \[seconds\]\t.*Temperature \[/.test(head)) return 'ctd';
     // Power and error logs: the same rules as kindOf on the server.
     const start = head.search(/\S/);
     if (start >= 0 && /^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}:\d{2}(\.\d+)?\s*:\s*-?\d/.test(head.slice(start))) return 'power';
@@ -1087,13 +1091,15 @@
   const READING_NAMES = { date: 'Date', time: 'Time', dive: 'Dive', x: 'X (easting)', y: 'Y (northing)', depth_m: 'Depth', heading: 'Heading',
     pitch: 'Pitch', roll: 'Roll', camera_tilt: 'Camera tilt', forward_range_m: 'Forward range', altitude_m: 'Down range (altitude)', temperature: 'Temperature',
     conductivity: 'Conductivity', total_dissolved_solids: 'TDS', salinity: 'Salinity', specific_gravity: 'Specific gravity', dissolved_oxygen: 'Dissolved oxygen', o2_saturation: 'O2 saturation' };
-  Object.assign(READING_NAMES, { ship_x: 'Ship X (easting)', ship_y: 'Ship Y (northing)', ship_heading: 'Ship heading', ship_satellites: 'Ship GPS satellites', ship_gps_mode: 'Ship GPS mode' });
-  const FOR_KIND = { sm: ['date', 'time', 'dive', 'x', 'y', 'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
+  Object.assign(READING_NAMES, { ship_x: 'Ship X (easting)', ship_y: 'Ship Y (northing)', ship_heading: 'Ship heading', ship_satellites: 'Ship GPS satellites', ship_gps_mode: 'Ship GPS mode', hypack_line: 'Hypack line', speed: 'Speed (Hypack)' });
+  const FOR_KIND = { sm: ['date', 'time', 'dive', 'hypack_line', 'x', 'y', 'heading', 'depth_m', 'forward_range_m', 'speed', 'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode'], osd: ['date', 'time', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature', 'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation'] };
   // The Read step, as an import wizard does it (mockup 2026-12-22): the files grouped by the shape of
   // their lines, one mapping per shape; the sample as a table whose headings say what each column
   // is; a dry run of the whole shape before anything is stored; then one button.
-  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', power: 'Power log', errors: 'Error log' };
-  const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : n === 'dive' ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
+  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', power: 'Power log', errors: 'Error log' };
+  // Read as they are uploaded: a fixed format, or one that names its own columns.
+  const NO_MAP = ['power', 'errors', 'ctd'];
+  const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : ['dive', 'hypack_line'].includes(n) ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
   const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
   const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
   // Older cruises' SM files: said in the group's title and its mapping's name, so two groups of one width are told apart.
@@ -1102,7 +1108,7 @@
   const fitsShape = (l, g) => l.fields?.fieldCount === g.fieldCount
     && (g.kind !== 'sm' || ((l.fields.separator ?? 'spaces') === g.separator && (!g.dateField || l.fields.fields?.date === g.dateField)));
   const defaultFor = async (g) => (await api('layouts/default', { json: { kind: g.kind, headerText: g.startHeader || undefined } })).layout;
-  const shapeTitle = (g) => (['hypack', 'power', 'errors'].includes(g.kind) ? KIND_NAME[g.kind] : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
+  const shapeTitle = (g) => (['hypack', ...NO_MAP].includes(g.kind) ? KIND_NAME[g.kind] : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
     : g.fieldCount === 0 ? `${KIND_NAME[g.kind]} · empty` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns${shapeNote(g)}`);
   const fileSpan = (g) => (g.files.length === 1 ? g.files[0].name : g.files.length <= 4 ? g.files.map((f) => f.name).join(', ') : `${g.files[0].name} … ${g.files[g.files.length - 1].name}`);
 
@@ -1131,18 +1137,18 @@
     const rows = g.kind === 'hypack' ? (s?.osdFields?.length ? [s.osdFields.map((f) => f.value)] : []) : (s?.lines || []).map((l) => splitLine(l, sep));
     const width = Math.max(g.fieldCount || 0, ...rows.map((r) => r.length), 0);
 
-    const readable = (x) => x.stored && x.fieldCount !== 0 && !['power', 'errors'].includes(x.kind);
+    const readable = (x) => x.stored && x.fieldCount !== 0 && !NO_MAP.includes(x.kind);
     const waiting = shapes.filter((x) => readable(x) && x.read < x.files.length);
     const waitingFiles = waiting.reduce((t, x) => t + x.files.length - x.read, 0);
     body.innerHTML = `
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
-        <button class="btn primary sm" id="readAllBtn" ${waiting.length ? '' : 'disabled'} title="Each group with the mapping it would start from here: the one it was read with, a saved one of the same width, or else 5.8's own. Click a group to check or change its mapping first."><i class="bi bi-box-arrow-in-down"></i> Read all (${waitingFiles} file${waitingFiles === 1 ? '' : 's'} not read)</button>
+        <button class="btn primary sm" id="readAllBtn" ${waiting.length ? '' : 'disabled'} title="Each group with the mapping it would start from here: the one it was read with, a saved one of the same width, or else the usual columns. Click a group to check or change its mapping first."><i class="bi bi-box-arrow-in-down"></i> Read all (${waitingFiles} file${waitingFiles === 1 ? '' : 's'} not read)</button>
         <span class="small" id="readAllResult"></span></div>
       <div class="shapes">${shapes.map((x) => `<button type="button" class="shape${x.key === g.key ? ' on' : ''}" data-shape="${esc(x.key)}" title="${esc(x.files.map((f) => f.name).join('\n'))}">
         <span class="t"><b>${esc(shapeTitle(x))}</b><span class="st" data-state="${!x.stored ? 'failed' : x.read === x.files.length ? 'done' : 'queued'}"><span class="dot"></span>${x.read === x.files.length ? 'read' : x.read ? `${x.read} of ${x.files.length} read` : 'not read'}</span></span>
         <span class="files">${x.files.length} file${x.files.length === 1 ? '' : 's'}: ${esc(fileSpan(x))}</span>
-        <span class="muted">${['power', 'errors'].includes(x.kind) ? 'read as uploaded: nothing to map' : x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
-      ${['power', 'errors'].includes(g.kind) ? '<span class="needs" title="Their format is fixed, so they are read as they are uploaded: nothing to map"><i class="bi bi-check-circle finding-ok"></i> Read as uploaded</span>'
+        <span class="muted">${NO_MAP.includes(x.kind) ? 'read as uploaded: nothing to map' : x.layouts.length ? `with ${x.layouts.map((n) => `"${esc(n)}"`).join(', ')}` : 'no mapping yet'}</span></button>`).join('')}</div>
+      ${NO_MAP.includes(g.kind) ? '<span class="needs" title="Their format is fixed, so they are read as they are uploaded: nothing to map"><i class="bi bi-check-circle finding-ok"></i> Read as uploaded</span>'
         : g.fieldCount === 0 ? '<span class="needs" title="These files have no lines to read">Empty: nothing to read</span>'
         : !g.stored ? '<span class="needs" title="Rotating storage removed these files: upload them again from the backup to read them">Not on this server</span>' : `
       <section class="panel">
@@ -1150,7 +1156,7 @@
             <select class="sel mini" id="mapSample" style="width:auto">${g.files.map((f) => `<option value="${f.id}" ${f.id === m.sampleFile ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></h2>
           <div class="startfrom"><span class="muted">Start from</span><select class="sel" id="mapFrom" style="width:auto">
             ${saved.map((l) => `<option value="saved:${l.id}" ${m.from === `saved:${l.id}` ? 'selected' : ''}>${esc(l.name)}${l.fields?.fieldCount ? ` · ${l.fields.fieldCount} columns` : ''}</option>`).join('')}
-            <option value="default" ${m.from === 'default' ? 'selected' : ''}>5.8's own</option><option value="header">a 5.8 header file…</option><option value="nothing" ${m.from === 'nothing' ? 'selected' : ''}>nothing</option></select>
+            <option value="default" ${m.from === 'default' ? 'selected' : ''}>${g.startHeader ? 'the usual columns' : "5.8's own"}</option><option value="header">a 5.8 header file…</option><option value="nothing" ${m.from === 'nothing' ? 'selected' : ''}>nothing</option></select>
             <input type="file" id="mapHeader" accept=".txt" hidden></div></header>
         ${g.kind === 'hypack' ? `<div class="panel-bd small d-flex gap-3 align-items-center"><label class="d-flex gap-2 align-items-center" title="${esc((s?.devices || []).join('\n'))}">ROV tracking device <input id="rovDevice" type="number" min="0" class="inp" style="width:70px" value="${m.layout.rovDevice ?? ''}"></label><span class="muted">OSD sentences in the file</span></div>` : ''}
         <div class="panel-bd flush"><div class="tblwrap" style="overflow:auto"><table class="tbl pick" id="mapTable"></table></div></div>
@@ -1193,7 +1199,7 @@
       state.map = null; await refresh(); await go('mapping');
       $('readAllResult').innerHTML = lines.join(' · ');
     }));
-    if (!g.stored || g.fieldCount === 0 || ['power', 'errors'].includes(g.kind)) return;
+    if (!g.stored || g.fieldCount === 0 || NO_MAP.includes(g.kind)) return;
 
     /** The sample, its headings each a picker: a column's colour says what it was given. */
     function drawTable() {

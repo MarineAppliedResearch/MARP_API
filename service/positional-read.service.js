@@ -16,7 +16,7 @@
 'use strict';
 
 const db = require('../model');
-const { readText, readHypackText, readPowerText, readErrorText, fieldsOf, linesOf, smShape } = require('./positional-read');
+const { readText, readHypackText, readPowerText, readErrorText, readCtdText, fieldsOf, linesOf, smShape } = require('./positional-read');
 
 const { sequelize } = db;
 
@@ -29,6 +29,7 @@ const COLUMNS = [
     ['dissolved_oxygen', 'float8'], ['o2_saturation', 'float8'],
     ['ship_x', 'float8'], ['ship_y', 'float8'], ['ship_heading', 'float8'], ['ship_satellites', 'float8'], ['ship_gps_mode', 'float8'],
     ['power_v', 'float8'], ['message', 'text'],
+    ['hypack_line', 'text'], ['speed', 'float8'], ['pressure', 'float8'], ['oxygen_saturation', 'float8'],
 ];
 
 /** Rows per insert: large enough to be quick, small enough to keep one statement modest. */
@@ -116,13 +117,15 @@ async function readSmMixed(rawFileId, text, layout, transaction) {
 }
 
 /**
- * A power or error log, read as it is uploaded: its format is fixed, so it needs no mapping.
+ * A power or error log, or a CTD file, read as it is uploaded: its format is fixed, so it needs no mapping.
  * Its readings replace any it had, and it is marked read.
  *
  * @returns {Promise<{stored: number, problems: string[], skipped: number}>}
  */
 async function readLog(rawFileId, text, kind, name, { transaction } = {}) {
-    const result = kind === 'power' ? readPowerText(text) : readErrorText(text, name);
+    const result = kind === 'power' ? readPowerText(text) : kind === 'ctd' ? readCtdText(text) : readErrorText(text, name);
+    // A CTD file that cannot be placed in time is left not read, so it is seen.
+    if (kind === 'ctd' && !result.readings.length) return { stored: 0, problems: result.problems, skipped: result.skipped };
     const work = async (t) => {
         await sequelize.query('DELETE FROM raw_readings WHERE raw_file_id = :file', { replacements: { file: rawFileId }, transaction: t });
         for (let i = 0; i < result.readings.length; i += BATCH) {
@@ -138,4 +141,39 @@ async function readLog(rawFileId, text, kind, name, { transaction } = {}) {
     return { stored: result.readings.length, problems: result.problems, skipped: result.skipped };
 }
 
-module.exports = { readFile, readLog };
+/**
+ * A dive's CTD readings, one a second: the average of each second's scans, from the cruise's CTD files,
+ * inside the dive's times. Whatever the dive had from CTD files is replaced; CTD readings that came
+ * with an imported survey are left alone, and so is a dive no CTD file covers.
+ *
+ * @param {number[]} diveIds
+ * @returns {Promise<number>} The seconds stored.
+ */
+async function fillCtd(diveIds, { transaction } = {}) {
+    let seconds = 0;
+    const work = async (t) => {
+        for (const dive of diveIds) {
+            const opts = { replacements: { dive }, type: db.Sequelize.QueryTypes.SELECT, transaction: t };
+            const rows = await sequelize.query(
+                `WITH scans AS (
+                     SELECT date_trunc('second', r.stamped_at) AS at, r.*
+                       FROM dives d JOIN raw_files f ON f.project_id = d.project_id AND f.kind = 'ctd' JOIN raw_readings r ON r.raw_file_id = f.id
+                      WHERE d.id = :dive AND r.stamped_at >= d.start_utc AND r.stamped_at < d.end_utc + interval '1 second'
+                        AND NOT EXISTS (SELECT 1 FROM ctd_samples c WHERE c.dive_id = d.id AND c.import_id IS NOT NULL)),
+                 gone AS (DELETE FROM ctd_samples WHERE dive_id = :dive AND EXISTS (SELECT 1 FROM scans)
+                             AND recorded_at NOT IN (SELECT at FROM scans))
+                 INSERT INTO ctd_samples (dive_id, recorded_at, temperature, conductivity, pressure, depth_m, dissolved_oxygen, oxygen_saturation, oxygen_percent, salinity)
+                 SELECT :dive, at, AVG(temperature), AVG(conductivity), AVG(pressure), AVG(depth_m), AVG(dissolved_oxygen), AVG(oxygen_saturation), AVG(o2_saturation), AVG(salinity)
+                   FROM scans GROUP BY at
+                 ON CONFLICT (dive_id, recorded_at) DO UPDATE SET temperature = EXCLUDED.temperature, conductivity = EXCLUDED.conductivity, pressure = EXCLUDED.pressure,
+                     depth_m = EXCLUDED.depth_m, dissolved_oxygen = EXCLUDED.dissolved_oxygen, oxygen_saturation = EXCLUDED.oxygen_saturation,
+                     oxygen_percent = EXCLUDED.oxygen_percent, salinity = EXCLUDED.salinity
+                 RETURNING 1`, opts);
+            seconds += rows.length;
+        }
+    };
+    if (transaction) await work(transaction); else await sequelize.transaction(work);
+    return seconds;
+}
+
+module.exports = { readFile, readLog, fillCtd };
