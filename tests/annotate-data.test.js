@@ -15,7 +15,7 @@ describe('Data screen (#418)', () => {
         expect(keys('Invert')).not.toContain('coarsesize');
         expect(keys('Habitat')).toEqual(['goto', 'obsID', 'tc', 'comname', 'etc', 'note', 'delete']);
         expect(columnsFor('Habitat').find((c) => c.key === 'comname').title).toBe('Habitat');
-        expect(columnsFor('PatchCover').find((c) => c.key === 'coarsesize').title).toBe('% Cover');
+        expect(columnsFor('PatchCover').find((c) => c.key === 'coarsesize').title).toBe('Cover category');
         expect(keys('Substrate60Second')).toContain('substrate_sand');
         expect(keys('Substrate60Second')).not.toContain('etc');
         expect([kindOf('GULF_Fish'), kindOf('HAWAII_Habitat'), kindOf('MarineDebris'), kindOf('VideoQuality')]).toEqual(['fish', 'habitat', 'debris', 'quality']);

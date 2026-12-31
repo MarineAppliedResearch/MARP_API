@@ -165,12 +165,16 @@ export function createHabitatStrip(root, host) {
       lanes.append(element);
     }
     for (const mark of marks) {
-      if (mark.t < view.from || mark.t > view.to) continue;
+      const ends = Number.isFinite(mark.end) && mark.end > mark.t;
+      if ((ends ? mark.end : mark.t) < view.from || mark.t > view.to) continue;
       const element = document.createElement('button');
       element.type = 'button';
-      element.className = `hstrip-mark${mark.id === selectedId ? ' selected' : ''}${mark.boxed === false ? ' unboxed' : ''}`;
+      // A record with an ETC is a stretch, a bar from TC to ETC; patch cover's are hatched, so
+      // they are not taken for habitat (walkthrough, 2026-12-30).
+      element.className = `hstrip-mark${ends ? ' range' : ''}${mark.patch ? ' patch' : ''}${mark.id === selectedId ? ' selected' : ''}${mark.boxed === false ? ' unboxed' : ''}`;
       element.dataset.id = mark.id;
-      element.style.left = `${at(mark.t)}%`;
+      element.style.left = `${at(Math.max(mark.t, view.from))}%`;
+      if (ends) element.style.width = `${Math.max(0.3, at(Math.min(mark.end, view.to)) - at(Math.max(mark.t, view.from)))}%`;
       element.style.setProperty('--colour', mark.colour);
       element.title = mark.name;
       element.setAttribute('aria-label', mark.name);

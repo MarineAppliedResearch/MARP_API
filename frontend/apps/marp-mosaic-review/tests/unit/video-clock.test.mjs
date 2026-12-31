@@ -53,3 +53,36 @@ test('#365 #366: a moment is told on the clock to the millisecond, or as its pos
   assert.equal(timeText(unset, 74.64), positionText(74.64));
   assert.equal(timeText(null, 74.64), positionText(74.64));
 });
+
+/* ---- the biologists' walkthrough, 2026-12-30: the clock read as it is burned in ---- */
+import { frameClock, readingParts, partsBody } from '../../src/model/video-clock.js';
+
+test('#418: Set clock takes a date, a 24-hour time and the frame, and the frame is worked out with the frame rate', () => {
+  const body = partsBody({ date: '2021-06-22', time: '23:35:49', frame: '10' }, 25, 30.04, null);
+  assert.equal(body.clock, '2021-06-22T23:35:49.400Z');
+  assert.equal(body.at_media_position, '00:00:30.040');
+  assert.equal(body.source, 'synced');
+  // No AM or PM: 23 is an hour, 24 is not; a frame past the rate is refused.
+  assert.equal(partsBody({ date: '2021-06-22', time: '24:00:00', frame: '0' }, 25, 1, null), null);
+  assert.equal(partsBody({ date: '2021-06-22', time: '23:00:00', frame: '25' }, 25, 1, null), null);
+  assert.equal(partsBody({ date: '', time: '23:00:00', frame: '0' }, 25, 1, null), null);
+});
+
+test('#418: the frame of a second counts from 0, as the burned-in clock does, and survives a millisecond either way', () => {
+  const clock = { recorded_start: new Date(Date.parse('2021-06-22T23:35:49.400Z') - 30040).toISOString() };
+  assert.deepEqual(frameClock(clock, 30.04, 25), { day: '2021-06-22', time: '23:35:49', frame: 10 });
+  assert.equal(frameClock(clock, 30.0395, 25).frame, 10);
+  assert.equal(frameClock(clock, 30.0405, 25).frame, 10);
+  assert.deepEqual(frameClock(clock, 30.64, 25), { day: '2021-06-22', time: '23:35:50', frame: 0 });
+  // 29.97: the second's first frame is 0 and its last 29.
+  const ntsc = { recorded_start: '2021-06-22T23:35:19.000Z' };
+  assert.equal(frameClock(ntsc, 0, 29.97).frame, 0);
+  assert.equal(frameClock(ntsc, 29 / 29.97, 29.97).frame, 29);
+  assert.equal(frameClock(ntsc, 30 / 29.97, 29.97).time, '23:35:20');
+});
+
+test('#418: Set clock offers the clock already there, as its fields', () => {
+  const clock = { recorded_start: '2021-06-22T23:35:19.000Z' };
+  assert.deepEqual(readingParts(clock, 30.4, 25), { date: '2021-06-22', time: '23:35:49', frame: '10' });
+  assert.deepEqual(readingParts(null, 1, 25), { date: '', time: '', frame: '' });
+});

@@ -8,6 +8,23 @@
 (function (root) {
     'use strict';
 
+    /*
+     * Patch cover is kept as a category, 1 to 4, not a percentage (biologists' walkthrough,
+     * 2026-12-30), each a range of cover as they gave it.
+     */
+    const COVER_CATEGORIES = Object.freeze([
+        { value: 1, range: '20–25 %', from: 20, to: 25 },
+        { value: 2, range: '25–50 %', from: 25, to: 50 },
+        { value: 3, range: '50–75 %', from: 50, to: 75 },
+        { value: 4, range: '75–100 %', from: 75, to: 100 },
+    ]);
+    /* Video quality's four types, as the biologists name them (walkthrough, 2026-12-30). */
+    const VIDEO_QUALITY = Object.freeze({
+        'TYPE 1': 'Better than average', 'TYPE 2': 'Average', 'TYPE 3': 'Worse than average', 'TYPE 4': 'Largely unusable',
+    });
+    const coverOf = (v) => COVER_CATEGORIES.find((c) => c.value === Number(v)) || null;
+    const qualityOf = (comname) => VIDEO_QUALITY[String(comname || '').trim().toUpperCase()] || null;
+
     const SUBSTRATES = Object.freeze([
         ['substrate_bedrock', 'Bedrock'], ['substrate_megaclast', 'Megaclast'], ['substrate_boulder', 'Boulder'],
         ['substrate_cobble', 'Cobble'], ['substrate_pebble', 'Pebble'], ['substrate_granule', 'Granule'],
@@ -59,7 +76,7 @@
             { key: 'comname', title: name },
             { key: 'count', title: 'Count' },
             { key: 'sex', title: 'Sex' },
-            { key: 'coarsesize', title: kind === 'patch' ? '% Cover' : 'Size' },
+            { key: 'coarsesize', title: kind === 'patch' ? 'Cover category' : 'Size' },
             { key: 'etc', title: 'ETC' },
             { key: 'taxReview', title: 'Tax review' },
             { key: 'sizereview', title: 'Size review' },
@@ -100,6 +117,21 @@
         const out = order.filter((key) => keys.has(key)).map((key) => titles.get(key) || { key, title: key });
         if (shown.length > 1) out.splice(1, 0, { key: 'session_type', title: 'Type' });
         return out;
+    }
+
+    /*
+     * A time code shows the time alone; its whole day and time is for hovering (biologists' walkthrough,
+     * 2026-12-30). The day is the record's own, from when it was seen (UTC, as the clock is); an
+     * ending time earlier in the day than its start ran past midnight, into the next day.
+     */
+    function dayAndTime(row, which) {
+        const time = String((row && row[which]) || '').trim();
+        if (!time || !row.observed_at) return time;
+        const seen = new Date(row.observed_at);
+        if (Number.isNaN(seen.getTime())) return time;
+        let day = seen.toISOString().slice(0, 10);
+        if (which === 'etc' && row.tc && time < String(row.tc).trim()) day = new Date(seen.getTime() + 86400000).toISOString().slice(0, 10);
+        return `${day} ${time} UTC`;
     }
 
     /* "00:01:15.6000000" as seconds into the video. */
@@ -162,7 +194,7 @@
         return /^\d{1,2}:\d{2}:\d{2}$/.test(t) ? { ok: true, value: t.padStart(8, '0') } : { ok: false };
     }
 
-    const api = { SUBSTRATES, kindOf, columnsFor, columnsShown, secondsOf, spanOf, followed, byTime, etcValue };
+    const api = { COVER_CATEGORIES, VIDEO_QUALITY, coverOf, qualityOf, SUBSTRATES, kindOf, columnsFor, columnsShown, dayAndTime, secondsOf, spanOf, followed, byTime, etcValue };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateData = api;
 }(typeof self !== 'undefined' ? self : this));

@@ -95,11 +95,15 @@
     channel?.addEventListener('message', (event) => {
         const m = event.data;
         if (!m) return;
+        // A record key pressed in the video, the data screen or the map (walkthrough, 2026-12-30).
+        if (m.type === 'recordKey') { runRecordKey(m.key); return; }
         if (m.type === 'time') {
             const mine = state.sessions.some((x) => (m.sessions || []).includes(x.session.session_id));
             if (mine) { state.link = m; state.heardAt = Date.now(); drawLink(); }
             return;
         }
+        // The video's early word of a tap (for the data screen and the map) is not its answer.
+        if (m.type === 'recording' || m.type === 'screenshot') return;
         const waiting = m.id && state.waiting.get(m.id);
         if (!waiting) return;
         clearTimeout(waiting.timer);
@@ -138,6 +142,9 @@
         }));
         $('sessionTabs').hidden = state.sessions.length < 2;
         const s = showing();
+        // A 60 second session keeps a screenshot with each record (walkthrough, 2026-12-30).
+        $('shotsButton').hidden = !(s && kindOf(s.session.type) === 'substrate');
+        $('shotsButton').onclick = () => window.open(`/apps/dashboard/screenshots.html?session=${s.session.session_id}`, 'marp-screenshots');
         $('lineSub').textContent = s ? [s.projectName, `Dive ${s.session.dive}`, `Line ${s.session.line}`].filter(Boolean).join(' · ') : '';
     }
 
@@ -177,7 +184,9 @@
             const url = P.pictureOf(item.entry);
             const pic = el('div', 'pic');
             if (url) { const img = document.createElement('img'); img.decoding = 'async'; img.alt = ''; img.src = url; pic.append(img); } else pic.append(icon('image'));
-            const tile = button('sp-tile', [pic, el('div', 'sp-name', item.name)], () => (state.editing ? choose(item.entry.id) : record(tile, item.entry)), item.entry.comname);
+            // Video quality's types say what they mean (walkthrough, 2026-12-30).
+            const meaning = /videoquality/i.test(s.session.type) ? window.AnnotateData.qualityOf(item.entry.comname) : null;
+            const tile = button('sp-tile', [pic, el('div', 'sp-name', meaning ? [document.createTextNode(item.name), el('small', 'sp-meaning', meaning)] : item.name)], () => (state.editing ? choose(item.entry.id) : record(tile, item.entry)), meaning ? `${item.entry.comname}: ${meaning}` : item.entry.comname);
             if (state.editing) editableTile(tile, item);
             return tile;
         }) : [el('p', 'empty-list', state.find ? 'No species matches' : 'Nothing on this tab')]));
@@ -197,37 +206,55 @@
 
     /* ---------------------------------------------------------------- recording */
 
+    /*
+     * A tap: the record bar shows it at once, at the time the video last said (walkthrough,
+     * 2026-12-30: taps showed late), and fills in its obs ID and exact time when the video window
+     * has had MARP make it. Anything typed meanwhile waits for that (`row.made`).
+     */
     async function record(tile, entry) {
         const s = showing();
         tile.classList.remove('hit', 'miss');
-        tile.classList.add('sp-busy');
+        const row = {
+            observation_id: null, obs_id: '…', comname: entry.comname, count: 1, session_id: s.session.session_id,
+            session: s.session, clock: (linked() && (P.clockOf(state.link.clock) || A.lengthOf(state.link.t * 1e7))) || '…',
+            sex: null, coarsesize: null, note: null, taxReview: '0', sizereview: 0, etc: null,
+            // For the checks: the species' tax serial and its record size.
+            taxserial: entry.taxserial, recordMax: Number(entry.record_max) || null,
+        };
+        state.recent.unshift(row);
+        state.recent = state.recent.slice(0, 12);
+        state.current = row;
+        state.typed = '';
+        tile.classList.add('hit');
+        setTimeout(() => tile.classList.remove('hit', 'miss'), 900);
+        drawRecord();
+        row.made = ask({ type: 'record', sessionId: s.session.session_id, speciesId: entry.id, comname: entry.comname });
+        // A 60 second record: its window opens at once, for the secondary substrates.
+        if (kindOf(s.session.type) === 'substrate') openSubstrates(row);
         try {
-            const answer = await ask({ type: 'record', sessionId: s.session.session_id, speciesId: entry.id });
-            const o = answer.observation;
-            const row = {
-                ...o, session: s.session, clock: P.clockOf(answer.clock) || A.lengthOf(answer.t * 1e7), sex: null, coarsesize: null, note: null, taxReview: '0', sizereview: 0, etc: null,
-                // For the checks: the species' tax serial and its record size.
-                taxserial: entry.taxserial, recordMax: Number(entry.record_max) || null,
-            };
-            state.recent.unshift(row);
-            state.recent = state.recent.slice(0, 12);
-            state.current = row;
-            state.typed = '';
-            tile.classList.add('hit');
+            const answer = await row.made;
+            Object.assign(row, answer.observation, { clock: P.clockOf(answer.clock) || A.lengthOf(answer.t * 1e7) });
             warn('');
         } catch (error) {
+            state.recent = state.recent.filter((r) => r !== row);
+            if (state.current === row) state.current = state.recent.find((r) => r.session.session_id === s.session.session_id) || null;
+            tile.classList.remove('hit');
             tile.classList.add('miss');
             warn(error.message);
         } finally {
-            tile.classList.remove('sp-busy');
-            setTimeout(() => tile.classList.remove('hit', 'miss'), 900);
+            row.made = null;
             drawRecord();
         }
+    }
+    /* The record, once MARP has made it: null when it was not made. */
+    async function madeRow(row) {
+        if (row && row.made) await row.made.catch(() => {});
+        return row && row.observation_id ? row : null;
     }
 
     /* Save fields of the current record, then tell the video window to read again. */
     async function save(fields, said) {
-        const row = state.current;
+        const row = await madeRow(state.current);
         if (!row) return;
         const note = $('recordBody').querySelector('.saved');
         try {
@@ -243,7 +270,8 @@
     }
 
     async function setEnd() {
-        const row = state.current;
+        const row = await madeRow(state.current);
+        if (!row) return;
         try {
             const answer = await ask({ type: 'end', observationId: row.observation_id });
             row.etc = answer.etc;
@@ -256,11 +284,37 @@
         }
     }
 
-    async function updateSubstrate(boxes) {
-        const fields = {};
-        for (const l of boxes) { const b = l.querySelector('input'); fields[b.dataset.key] = b.checked; }
-        await save(fields, 'Substrates saved');
-        if (linked()) channel?.postMessage({ type: 'seek', t: state.link.t + 60 });
+    /* The video a minute on, paused there, as the old Next Minute button did (exactly 60 seconds). */
+    function jumpAMinute() { channel?.postMessage({ type: 'jump', by: 60 }); }
+
+    /*
+     * The 60 second substrate window (biologists' walkthrough, 2026-12-30), as the old program's
+     * "Select One Or More and Press Update": it opens on the tap, the secondary substrates are
+     * ticked, and Update saves them and moves the video a minute on, ready for the next tap.
+     * Cancel clears the boxes and saves nothing (Substrate60SecondCheckbox.xaml.cs).
+     */
+    function openSubstrates(row) {
+        const dlg = $('substrateDlg');
+        const boxes = window.AnnotateData.SUBSTRATES.map(([key, label]) => {
+            const l = el('label', 'check');
+            const b = document.createElement('input');
+            b.type = 'checkbox'; b.dataset.key = key; b.checked = Boolean(row[key]);
+            l.append(b, el('span', null, label));
+            return l;
+        });
+        $('substrateWhat').textContent = `${row.comname} · ${row.clock}`;
+        $('substrateBoxes').replaceChildren(...boxes);
+        $('substrateUpdate').onclick = async () => {
+            const fields = {};
+            for (const l of boxes) { const b = l.querySelector('input'); fields[b.dataset.key] = b.checked; }
+            dlg.close();
+            await save(fields, 'Substrates saved');
+            jumpAMinute();
+        };
+        $('substrateNext').onclick = () => { dlg.close(); jumpAMinute(); };
+        $('substrateCancel').onclick = () => { boxes.forEach((l) => { l.querySelector('input').checked = false; }); dlg.close(); };
+        if (!dlg.open) dlg.showModal();
+        $('substrateUpdate').focus();
     }
 
     /* ---------------------------------------------------------------- highlights (#418) */
@@ -808,86 +862,160 @@
         }
     }
 
+    /* Patch cover's pictures: a square with about as much of it covered as the category says. */
+    const COVER = window.AnnotateData.COVER_CATEGORIES;
+    function coverPicture(c) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('class', 'cover-pic');
+        svg.setAttribute('aria-hidden', 'true');
+        // Cells of a 5 by 5 grid filled to the top of the range, in a scattered order, the lower
+        // end of the range a lighter shade: a patch, not a bar.
+        const ORDER = [12, 6, 18, 2, 22, 8, 16, 0, 24, 10, 14, 4, 20, 7, 17, 1, 23, 11, 13, 3, 21, 9, 15, 5, 19];
+        const full = Math.round(c.to / 4);
+        const low = Math.round(c.from / 4);
+        svg.innerHTML = '<rect x="0" y="0" width="20" height="20" rx="2" class="cover-bed"/>'
+            + ORDER.slice(0, full).map((cell, i) => `<rect x="${(cell % 5) * 4}" y="${Math.floor(cell / 5) * 4}" width="4" height="4" class="${i < low ? 'cover-on' : 'cover-maybe'}"/>`).join('');
+        return svg;
+    }
+
+    /*
+     * Quick notes (biologists' walkthrough, 2026-12-30), as the old on-screen keyboard's note
+     * buttons: the old two, then any the person adds, kept on their account. A tap adds the
+     * note to the last record's notes, and a second tap takes it out again.
+     */
+    const QUICK_NOTES_KEY = 'annotate.quickNotes';
+    state.quickNotes = [];
+    api(`/me/preferences/${QUICK_NOTES_KEY}`).then((a) => { if (a && Array.isArray(a.value)) { state.quickNotes = a.value.filter((x) => typeof x === 'string'); drawRecord(); } }).catch(() => {});
+    const saveQuickNotes = () => api(`/me/preferences/${QUICK_NOTES_KEY}`, { method: 'PUT', body: { value: state.quickNotes } }).catch(() => {});
+    const notesOf = (row) => String(row.note || '').split(/\s*;\s*/).map((x) => x.trim()).filter(Boolean);
+    const hasNote = (row, text) => notesOf(row).some((x) => x.toLowerCase() === text.toLowerCase());
+    function toggleNote(row, text) {
+        const kept = notesOf(row).filter((x) => x.toLowerCase() !== text.toLowerCase());
+        const on = !hasNote(row, text);
+        const note = (on ? [...kept, text] : kept).join('; ');
+        save({ note: note || null }, on ? `Note: ${text}` : `${text} taken out`);
+    }
+    function editQuickNotes(anchor) {
+        const old = document.querySelector('.qn-pop');
+        if (old) { old.remove(); return; }
+        const pop = el('div', 'qn-pop');
+        const draw = () => {
+            const add = el('input', 'inp');
+            add.placeholder = 'A note to keep as a button';
+            add.title = 'Type a note and press Enter to keep it as a button';
+            add.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' || !add.value.trim()) return;
+                const text = add.value.trim().replace(/;/g, ',');
+                if (!state.quickNotes.some((x) => x.toLowerCase() === text.toLowerCase())) { state.quickNotes.push(text); saveQuickNotes(); }
+                draw(); drawRecord();
+            });
+            pop.replaceChildren(el('b', null, 'Your note buttons'),
+                ...state.quickNotes.map((text) => el('div', 'qn-row', [el('span', null, text),
+                    button('btn sm', [icon('x-lg')], () => { state.quickNotes = state.quickNotes.filter((x) => x !== text); saveQuickNotes(); draw(); drawRecord(); }, 'Take this button away')])),
+                state.quickNotes.length ? null : el('span', 'lay-said', 'None yet'), add);
+            add.focus();
+        };
+        draw();
+        document.body.append(pop);
+        const r = anchor.getBoundingClientRect();
+        pop.style.top = `${r.bottom + 4}px`;
+        pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 300, r.left - 120))}px`;
+        setTimeout(() => document.addEventListener('pointerdown', function off(e) { if (!pop.contains(e.target) && e.target !== anchor) { pop.remove(); document.removeEventListener('pointerdown', off); } }), 0);
+    }
+
+    /*
+     * The last record, in one slim strip in the empty space beside the tabs at the top
+     * (biologists' walkthrough, 2026-12-30), wrapping under them only when the window is narrow.
+     */
     function drawRecord() {
         const row = state.current;
         const body = $('recordBody');
-        $('record').hidden = !row;
+        $('record').hidden = !row || state.editing;
         if (!row) { body.replaceChildren(); return; }
         const kind = kindOf(row.session.type);
-        const parts = [el('div', 'who', [el('b', null, row.comname), el('span', null, `obs ${row.obs_id} · ${row.clock}${row.etc ? ` to ${row.etc}` : ''}`)])];
+        const day = row.observed_at ? `${String(row.observed_at).slice(0, 10)} ` : '';
+        const who = el('div', 'who', [el('b', null, row.comname), el('span', null, `obs ${row.obs_id} · ${row.clock}${row.etc ? ` → ${row.etc}` : ''}`)]);
+        who.title = `${row.comname}, obs ID ${row.obs_id}, at ${day}${row.clock}${row.etc ? `, to ${row.etc}` : ''}${row.made ? ' (being saved)' : ''}`;
+        const parts = [who];
         const typed = el('span', 'pill typed');
         typed.dataset.state = 'running';
         parts.push(typed);
-        // The old program's checks on this record, as the data screen shows them: warnings, never a block.
+        // The old program's checks on this record: warnings, never a block; the words on hover.
         const found = Q.problems(row, row.session.type, { recordMax: row.recordMax });
         if (Q.shortCount(row, row.session.type)) found.push('The count is less than the seconds it spans');
-        if (found.length) parts.push(el('div', 'rec-checks', found.map((w) => el('div', 'warn', [icon('exclamation-triangle'), ` ${w}`]))));
+        if (kind === 'fish' && Number(row.coarsesize) >= 80) found.push('A really big fish: check the size');
+        if (found.length) { const w = el('span', 'rec-warn', [icon('exclamation-triangle'), ` ${found.length}`]); w.title = found.join('\n'); parts.push(w); }
         if (kind !== 'habitat' && kind !== 'patch' && kind !== 'substrate') {
             const n = el('input', 'inp');
             n.type = 'number'; n.min = '1'; n.inputMode = 'numeric'; n.value = String(row.count || 1);
+            n.title = 'Count: type a number, or press digits then C on any window';
             n.addEventListener('change', () => { const v = Math.max(1, Math.round(Number(n.value) || 1)); save({ count: v }, `Count ${v}`); });
             parts.push(el('div', 'rec-row', [el('span', null, 'Count'), el('div', 'stepper', [
-                button('btn', [icon('dash-lg')], () => save({ count: Math.max(1, (row.count || 1) - 1) }), 'One fewer'),
+                button('btn', [icon('dash')], () => save({ count: Math.max(1, (row.count || 1) - 1) }), 'One fewer'),
                 n,
-                button('btn', [icon('plus-lg')], () => save({ count: (row.count || 1) + 1 }), 'One more'),
+                button('btn', [icon('plus')], () => save({ count: (row.count || 1) + 1 }), 'One more'),
             ])]));
         }
-        if (kind === 'fish' || kind === 'patch') {
+        if (kind === 'fish') {
             const s = el('input', 'inp');
             s.type = 'number'; s.min = '0'; s.inputMode = 'numeric'; s.value = row.coarsesize == null ? '' : String(row.coarsesize);
-            s.placeholder = kind === 'patch' ? '%' : 'cm';
-            const go = () => { const v = s.value === '' ? null : Math.round(Number(s.value)); save({ coarsesize: v }, v == null ? 'Size cleared' : `${kind === 'patch' ? 'Cover' : 'Size'} ${v}${kind === 'patch' ? '%' : ' cm'}`); };
+            s.placeholder = 'cm';
+            s.title = 'Size in cm: type it and press Enter, or press digits then Enter on any window';
+            const go = () => { const v = s.value === '' ? null : Math.round(Number(s.value)); save({ coarsesize: v }, v == null ? 'Size cleared' : `Size ${v} cm`); };
             s.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-            parts.push(el('div', 'rec-row', [el('span', null, kind === 'patch' ? '% Cover' : 'Size'), el('div', 'size', [s, button('btn', 'Set', go)])]));
-            // The old program warned at 80 cm and saved anyway; this says so and saves too.
-            if (kind === 'fish' && Number(row.coarsesize) >= 80) parts.push(el('div', 'warn', [icon('exclamation-triangle'), ' A really big fish: check the size']));
-        }
-        if (kind === 'fish') {
-            const seg = el('div', 'seg', ['M', 'F', 'U'].map((v) => button(row.sex === v || (v === 'U' && !row.sex) ? 'on' : '', v === 'U' ? 'Unknown' : v === 'M' ? 'Male' : 'Female', () => save({ sex: v === 'U' ? null : v }, v === 'U' ? 'Sex cleared' : `Sex ${v}`))));
+            s.addEventListener('change', go);
+            parts.push(el('div', 'rec-row', [el('span', null, 'Size'), s]));
+            const seg = el('div', 'seg', ['M', 'F'].map((v) => button(row.sex === v ? 'on' : '', v, () => save({ sex: row.sex === v ? null : v }, row.sex === v ? 'Sex cleared' : `Sex ${v}`),
+                `${v === 'M' ? 'Male' : 'Female'} (key ${v}); press again to clear`)));
             parts.push(el('div', 'rec-row', [el('span', null, 'Sex'), seg]));
         }
+        if (kind === 'patch') {
+            // Patch cover: a category 1 to 4, each a range of cover, with a picture of it.
+            const seg = el('div', 'seg cover', COVER.map((c) => {
+                const b = button(Number(row.coarsesize) === c.value ? 'on' : '', [coverPicture(c), el('b', null, String(c.value)), el('small', null, c.range)],
+                    () => save({ coarsesize: Number(row.coarsesize) === c.value ? null : c.value }, Number(row.coarsesize) === c.value ? 'Cover cleared' : `Cover category ${c.value} (${c.range})`),
+                    `Cover category ${c.value}: ${c.range} of the patch covered (key ${c.value} then Enter)`);
+                return b;
+            }));
+            parts.push(el('div', 'rec-row', [el('span', null, 'Cover'), seg]));
+        }
         if (kind === 'substrate') {
-            // The old 60-second window: tick what the minute shows, Update saves the boxes and the
-            // video jumps a minute on (FishWindow.xaml.cs 5699-5741). Cancel clears the boxes.
-            const boxes = window.AnnotateData.SUBSTRATES.map(([key, label]) => {
-                const l = el('label', 'check');
-                const b = document.createElement('input');
-                b.type = 'checkbox'; b.dataset.key = key; b.checked = Boolean(row[key]);
-                l.append(b, el('span', null, label));
-                return l;
-            });
-            parts.push(el('div', 'substrates', boxes));
-            parts.push(button('btn primary', [icon('fast-forward-fill'), ' Update and jump a minute'], () => updateSubstrate(boxes), 'Save the boxes, then move the video one minute on'));
-            parts.push(button('btn', 'Cancel', () => { boxes.forEach((l) => { l.querySelector('input').checked = false; }); }));
+            parts.push(button('btn', [icon('ui-checks-grid'), ' Substrates…'], () => openSubstrates(row), 'Tick what this minute shows, then save and jump a minute'));
+            parts.push(button('btn', [icon('fast-forward-fill'), ' Next minute'], jumpAMinute, 'Move the video one minute on, saving nothing'));
         } else {
-            parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` End ${row.etc}` : ' End here'], setEnd, 'When it leaves the picture: the moment the video is showing'));
+            parts.push(button('btn end', [icon('stopwatch'), row.etc ? ` ETC ${row.etc}` : ' ETC'], setEnd, 'Ending time code: where the video is now (key X)'));
         }
         const toggles = [];
-        const noteOn = (text) => String(row.note || '').toLowerCase() === text.toLowerCase();
-        const noteToggle = (text) => { const b = button('btn', text, () => save({ note: noteOn(text) ? null : text }, noteOn(text) ? 'Note cleared' : text)); b.setAttribute('aria-pressed', String(noteOn(text))); return b; };
+        const noteToggle = (text) => { const b = button('btn', text, () => toggleNote(row, text), hasNote(row, text) ? `Take "${text}" out of the notes` : `Add "${text}" to the notes`); b.setAttribute('aria-pressed', String(hasNote(row, text))); return b; };
         if (kind === 'fish') toggles.push(noteToggle('Not Sizeable'));
         if (!['habitat', 'patch', 'substrate'].includes(kind)) toggles.push(noteToggle('No ETC Needed'));
+        for (const text of state.quickNotes) toggles.push(noteToggle(text));
+        const pen = button('btn', [icon('pencil')], (e) => editQuickNotes(e.currentTarget), 'Add or take away your own note buttons');
+        toggles.push(pen);
         if (!['habitat', 'patch', 'substrate'].includes(kind)) {
-            const tax = button('btn', 'Tax review', () => save({ taxReview: String(row.taxReview) === '1' ? '0' : '1' }));
+            const tax = button('btn', 'Tax review', () => save({ taxReview: String(row.taxReview) === '1' ? '0' : '1' }), 'Mark it for a taxonomist to check');
             tax.setAttribute('aria-pressed', String(String(row.taxReview) === '1'));
             toggles.push(tax);
         }
         if (kind === 'fish') {
-            const size = button('btn', 'Size review', () => save({ sizereview: Number(row.sizereview) === 1 ? 0 : 1 }));
+            const size = button('btn', 'Size review', () => save({ sizereview: Number(row.sizereview) === 1 ? 0 : 1 }), 'Mark its size to be checked');
             size.setAttribute('aria-pressed', String(Number(row.sizereview) === 1));
             toggles.push(size);
         }
-        if (toggles.length) parts.push(el('div', 'toggles', toggles));
+        parts.push(el('div', 'toggles', toggles));
         // The records made in this sitting, to pick an earlier one and change it.
         const earlier = el('select', 'sel earlier');
         earlier.setAttribute('aria-label', 'This sitting');
+        earlier.title = 'An earlier record from this sitting, to change it instead';
         // Only this session's: the bar belongs to the tab on show.
         const mine = state.recent.filter((r) => r.session.session_id === row.session.session_id);
         earlier.append(...mine.map((r) => { const o = el('option', null, `${r.comname} · obs ${r.obs_id} · ${r.clock}`); o.value = String(state.recent.indexOf(r)); o.selected = r === row; return o; }));
         earlier.addEventListener('change', () => { state.current = state.recent[Number(earlier.value)]; confirmDelete = false; drawRecord(); });
-        parts.push(el('span', 'grow'), el('span', 'saved', ''),
+        parts.push(el('span', 'saved', ''),
             mine.length > 1 ? earlier : null,
-            button(`btn sm${confirmDelete ? ' danger' : ''}`, [icon('trash'), confirmDelete ? ' Delete it' : ' Delete'], remove, 'Delete this record'));
+            button(`btn${confirmDelete ? ' danger' : ''}`, [icon('trash'), confirmDelete ? ' Delete it' : ''], remove, confirmDelete ? 'Press again to delete it' : 'Delete this record'),
+            button('btn', [icon('keyboard')], () => window.AnnotateWindows.showKeys(), 'Keyboard shortcuts (key ?)'));
         body.replaceChildren(...parts.filter(Boolean));
         typedHint();
     }
@@ -899,25 +1027,55 @@
        go to the video window, whichever window has the focus. */
     function typedHint() {
         const box = $('recordBody') && $('recordBody').querySelector('.typed');
-        if (box) { box.hidden = !state.typed; box.textContent = state.typed ? `Typed ${state.typed} · Enter for ${['fish', 'patch'].includes(kindOf(state.current && state.current.session.type)) ? 'size' : 'count'}, C for count` : ''; }
+        const kind = kindOf(state.current && state.current.session.type);
+        if (box) { box.hidden = !state.typed; box.textContent = state.typed ? `Typed ${state.typed} · Enter for ${{ fish: 'size', patch: 'cover category' }[kind] || 'count'}, C for count` : ''; }
+    }
+    /* The number being typed, said to the other windows: they pass Enter, C, Backspace and Esc here only while there is one. */
+    function sayTyped() { channel?.postMessage({ type: 'typed', typed: state.typed }); }
+    /* A note in the record bar's saved slot, for a key that cannot apply here. */
+    function keyNote(text) { const n = $('recordBody').querySelector('.saved'); if (n) { n.classList.add('bad'); n.textContent = text; } }
+    /*
+     * One record key (walkthrough, 2026-12-30), from this window or passed from another, applied
+     * to the last record made, as the old keyboard's were. True when it was the picker's to use.
+     */
+    function runRecordKey(key) {
+        if (key === '?') { window.AnnotateWindows.showKeys(); return true; }
+        const row = state.current;
+        if (!row) return false;
+        const kind = kindOf(row.session.type);
+        if (/^[0-9]$/.test(key)) { state.typed = (state.typed + key).slice(0, 4); typedHint(); sayTyped(); return true; }
+        if (key === 'Backspace' && state.typed) { state.typed = state.typed.slice(0, -1); typedHint(); sayTyped(); return true; }
+        if (key === 'Escape' && state.typed) { state.typed = ''; typedHint(); sayTyped(); return true; }
+        if ((key === 'Enter' || key === 'c') && state.typed) {
+            const n = Number(state.typed);
+            state.typed = '';
+            typedHint();
+            sayTyped();
+            if (key === 'Enter' && kind === 'patch') {
+                if (n >= 1 && n <= 4) save({ coarsesize: n }, `Cover category ${n} (${COVER[n - 1].range})`);
+                else keyNote('A cover category is 1, 2, 3 or 4');
+            } else if (key === 'Enter' && kind === 'fish') save({ coarsesize: n }, `Size ${n} cm`);
+            else if (n >= 1) save({ count: n }, `Count ${n}`);
+            return true;
+        }
+        if (key === 'm' || key === 'f') {
+            if (kind !== 'fish') { keyNote('Sex is kept for fish only'); return true; }
+            const v = key.toUpperCase();
+            save({ sex: row.sex === v ? null : v }, row.sex === v ? 'Sex cleared' : `Sex ${v}`);
+            return true;
+        }
+        if (key === 'x') {
+            if (kind === 'substrate') { keyNote('A 60 second record has no ETC'); return true; }
+            setEnd();
+            return true;
+        }
+        return false;
     }
     document.addEventListener('keydown', (event) => {
         const W = window.AnnotateWindows;
         if (W.typing(event.target)) return;
-        const row = state.current;
-        if (row && /^[0-9]$/.test(event.key)) { state.typed = (state.typed + event.key).slice(0, 4); typedHint(); event.preventDefault(); return; }
-        if (row && state.typed && event.key === 'Backspace') { state.typed = state.typed.slice(0, -1); typedHint(); event.preventDefault(); return; }
-        if (state.typed && event.key === 'Escape') { state.typed = ''; typedHint(); return; }
-        if (row && state.typed && (event.key === 'Enter' || event.key.toLowerCase() === 'c')) {
-            const n = Number(state.typed);
-            state.typed = '';
-            event.preventDefault();
-            const kind = kindOf(row.session.type);
-            const asSize = event.key === 'Enter' && (kind === 'fish' || kind === 'patch');
-            if (asSize) save({ coarsesize: n }, `${kind === 'patch' ? 'Cover' : 'Size'} ${n}`);
-            else if (n >= 1) save({ count: n }, `Count ${n}`);
-            return;
-        }
+        const k = W.recordKey(event, state.typed);
+        if (k && runRecordKey(k)) { event.preventDefault(); return; }
         if (W.isVideoKey(event)) { event.preventDefault(); channel?.postMessage({ type: 'key', key: event.key }); }
     });
 
@@ -987,5 +1145,6 @@
     window.addEventListener('hashchange', () => { state.at = 0; state.tab = 0; state.sub = 0; load(); });
     // Where this window is, kept on the person's account for the next start (#418).
     window.AnnotateWindows.remember('picker', window.AnnotateWindows.savePreference);
+    window.AnnotateWindows.relayShuttle('picker');
     load();
 }());

@@ -1534,3 +1534,33 @@ body.panel-open .side-panel {
 .marp-player .marp-settings-menu .marp-video-open { display: inline-block; justify-self: start; padding: 4px 10px; border: 1px solid rgba(34, 211, 238, .6);
   border-radius: 4px; color: #67e8f9; font-size: 12px; text-decoration: none; }
 .marp-player .marp-settings-menu .marp-video-open:hover { background: rgba(34, 211, 238, .15); }
+
+/* ---- the biologists' walkthrough (#418, 2026-12-30) ---- */
+
+/* The perspective guide over the picture, as the old program drew it: 60 % strength, no clicks. */
+.inspect-guide { position: absolute; pointer-events: none; opacity: .6; }
+.inspect-guide[hidden] { display: none; }
+.marp-player .marp-settings-menu .marp-guide-option { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid rgba(255, 255, 255, .12); cursor: pointer; font-size: 13px; }
+
+/* Controls hidden: nothing at the foot but the menu button, so the bottom of the picture shows. */
+.marp-player.controls-hidden .marp-controls-bar { background: transparent !important; box-shadow: none !important; }
+.marp-player.controls-hidden .marp-controls-bar,
+.marp-player.controls-hidden .marp-controls-bar * { visibility: hidden; }
+.marp-player.controls-hidden .marp-controls-bar #panelToggle,
+.marp-player.controls-hidden .marp-controls-bar #panelToggle * { visibility: visible; }
+.side-tools .inspect-hide-controls[aria-pressed="true"] { background: rgba(34, 211, 238, .18); }
+
+/* Trickplay: Jellyfin's thumbnail of the moment under the pointer, over the scrub bar. */
+.inspect-trick { position: absolute; z-index: 30; pointer-events: none; display: grid; gap: 3px; justify-items: center;
+  padding: 3px; border-radius: 6px; background: rgba(8, 12, 18, .88); border: 1px solid rgba(255, 255, 255, .18); }
+.inspect-trick[hidden] { display: none; }
+.inspect-trick-picture { background-repeat: no-repeat; border-radius: 3px; }
+.inspect-trick-picture[hidden] { display: none; }
+.inspect-trick-time { font: 600 12px/1.2 system-ui, sans-serif; color: #fff; font-variant-numeric: tabular-nums; padding: 0 4px 1px; }
+
+/* A record from its TC to its ETC: a bar along the markers' row (walkthrough, 2026-12-30). */
+.hstrip-mark.range { width: auto; margin-left: 0; top: 6px; bottom: 3px; border-radius: 3px; opacity: .85; }
+.hstrip-mark.range::after { left: 0; margin-left: -3.5px; }
+.hstrip-mark.range.unboxed { background: color-mix(in srgb, var(--colour) 55%, transparent); }
+/* Patch cover: hatched, and taller, so it is never read as a habitat bar. */
+.hstrip-mark.range.patch { top: 3px; bottom: 0; background: repeating-linear-gradient(135deg, var(--colour) 0 3px, transparent 3px 6px); border: 1px solid var(--colour); opacity: 1; }

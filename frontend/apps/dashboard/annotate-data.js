@@ -99,6 +99,7 @@
         const judged = state.checks.get(id);
         element.classList.toggle('qa-warn', Boolean(judged && judged.problems.length));
         element.classList.toggle('qa-short', Boolean(judged && judged.short));
+        element.classList.toggle('pending', Boolean(row.getData().pending));
     }
 
     /* The old checks over every session, each judged with its own rows and its list's records. */
@@ -137,8 +138,13 @@
             const mine = state.sessions.some((x) => (m.sessions || []).includes(x.session.session_id));
             if (mine) { state.link = m; state.heardAt = Date.now(); drawLink(); follow(); }
         }
-        // A tap in the species picker, answered by the video window: read again, and pick it.
+        // A tap in the species picker: shown the moment the video window takes it, then the record
+        // MARP made in its place, then everything read again (walkthrough, 2026-12-30).
+        if (m.type === 'recording' && state.sessions.some((x) => x.session.session_id === m.sessionId)) addPending(m);
+        if (m.type === 'failed' && m.id) dropPending(m.id);
         if (m.type === 'recorded' && m.observation && state.sessions.some((x) => x.session.session_id === m.observation.session_id)) {
+            const made = settlePending(m);
+            if (made != null) pick(made);
             reload().then(() => pick(m.observation.observation_id));
         }
         if (m.type === 'changed' || m.type === 'ended') reload();
@@ -247,6 +253,37 @@
 
     /* ---------------------------------------------------------------- the columns */
 
+    /* A record on its way: drawn faint, with what the video window knew when it took it. */
+    const pendingKey = (id) => `pending-${id}`;
+    function addPending(m) {
+        if (!table) return;
+        const s = state.sessions.find((x) => x.session.session_id === m.sessionId);
+        const row = {
+            observation_id: pendingKey(m.id), pending: true, session_id: m.sessionId, session_type: s ? s.session.type : null,
+            comname: m.comname || '…', count: 1, obsID: null, video_source: m.videoSource,
+            tc: m.clock ? String(m.clock).slice(11, 19) : '', observed_at: m.clock ? `${String(m.clock).slice(0, 10)}T${String(m.clock).slice(11, 23)}Z` : null,
+        };
+        state.rows.push(row);
+        table.addData([row]).then(() => pick(row.observation_id)).catch(() => {});
+        count();
+    }
+    function dropPending(id) {
+        const key = pendingKey(id);
+        state.rows = state.rows.filter((r) => r.observation_id !== key);
+        const row = table && table.getRow(key);
+        if (row) row.delete();
+    }
+    /* The record MARP made, in the faint one's place; its id, or null when there was none here. */
+    function settlePending(m) {
+        const key = pendingKey(m.id);
+        const was = state.rows.find((r) => r.observation_id === key);
+        if (!was || !table) return null;
+        dropPending(m.id);
+        const o = m.observation;
+        const row = { ...was, pending: false, observation_id: o.observation_id, obsID: o.obs_id, comname: o.comname || was.comname, count: o.count || 1 };
+        if (!table.getRow(o.observation_id)) { state.rows.push(row); table.addData([row]).catch(() => {}); }
+        return o.observation_id;
+    }
     const tick = (v) => (String(v) === '1' || v === true ? '<i class="bi bi-check-lg tick"></i>' : '<span class="muted">–</span>');
     const clockSorter = (a, b) => (D.secondsOf(a) ?? Infinity) - (D.secondsOf(b) ?? Infinity);
 
@@ -269,11 +306,13 @@
         case 'session_type':
             return { ...base, formatter: (cell) => S.typeName(cell.getValue()), headerFilter: 'list', headerFilterParams: { valuesLookup: true, clearable: true } };
         case 'obsID': return { ...base, sorter: 'number', hozAlign: 'right', width: 90, headerFilter: 'input' };
-        case 'tc': return { ...base, sorter: clockSorter, width: 104, headerFilter: 'input' };
+        case 'tc': return { ...base, sorter: clockSorter, width: 104, headerFilter: 'input', tooltip: (e, cell) => D.dayAndTime(cell.getRow().getData(), 'tc') };
         case 'frame': case 'taxserial': return { ...base, sorter: 'number', hozAlign: 'right', headerFilter: 'input' };
         case 'comname':
             return {
                 ...base, minWidth: 170, headerFilter: 'input',
+                // Video quality's types by what they mean (walkthrough, 2026-12-30).
+                formatter: (cell) => { const q = /videoquality/i.test(cell.getRow().getData().session_type || '') ? D.qualityOf(cell.getValue()) : null; return q ? `${cell.getValue()} · ${q}` : (cell.getValue() ?? ''); },
                 editor: 'list',
                 editorParams: (cell) => {
                     const s = state.sessions.find((x) => x.session.session_id === cell.getRow().getData().session_id);
@@ -283,8 +322,27 @@
         case 'count': return { ...base, sorter: 'number', hozAlign: 'right', width: 84, editor: 'number', editorParams: { min: 1, step: 1 }, headerFilter: 'input' };
         case 'sex':
             return { ...base, width: 74, hozAlign: 'center', editor: 'list', editorParams: { values: ['', 'M', 'F', 'U'] }, headerFilter: 'list', headerFilterParams: { values: ['M', 'F', 'U'], clearable: true } };
-        case 'coarsesize': return { ...base, sorter: 'number', hozAlign: 'right', width: 90, editor: 'number', editorParams: { min: 0, step: 1 }, headerFilter: 'input' };
-        case 'etc': return { ...base, sorter: clockSorter, width: 104, editor: 'input', headerFilter: 'input' };
+        case 'coarsesize':
+            // Patch cover is a category 1 to 4, shown with its range (walkthrough, 2026-12-30).
+            return {
+                ...base, sorter: 'number', hozAlign: 'right', width: 90, headerFilter: 'input',
+                formatter: (cell) => { const row = cell.getRow().getData(); const c = /patch/i.test(row.session_type || '') ? D.coverOf(cell.getValue()) : null; return c ? `${c.value} · ${c.range}` : (cell.getValue() ?? ''); },
+                editor: (cell, onRendered, success, cancel) => {
+                    const patch = /patch/i.test(cell.getRow().getData().session_type || '');
+                    const input = document.createElement(patch ? 'select' : 'input');
+                    if (patch) input.append(new Option('', ''), ...D.COVER_CATEGORIES.map((c) => new Option(`${c.value} · ${c.range}`, String(c.value))));
+                    else { input.type = 'number'; input.min = '0'; input.step = '1'; }
+                    input.value = cell.getValue() == null ? '' : String(cell.getValue());
+                    input.style.cssText = 'width:100%;box-sizing:border-box';
+                    onRendered(() => input.focus());
+                    const done = () => success(input.value === '' ? null : Number(input.value));
+                    input.addEventListener('change', done);
+                    input.addEventListener('blur', done);
+                    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') cancel(); });
+                    return input;
+                },
+            };
+        case 'etc': return { ...base, sorter: clockSorter, width: 104, editor: 'input', headerFilter: 'input', tooltip: (e, cell) => D.dayAndTime(cell.getRow().getData(), 'etc') };
         case 'taxReview': case 'sizereview':
             return {
                 ...base, width: 100, hozAlign: 'center', formatter: (cell) => tick(cell.getValue()),
@@ -338,9 +396,22 @@
     function columns() {
         const defs = D.columnsShown(shownTypes(), state.rows).map(columnDef);
         if (defs.length) defs.splice(1, 0, checksColumn);
-        // The person's own widths, as they left them.
-        for (const def of defs) if (state.widths[def.field]) def.width = state.widths[def.field];
-        return defs;
+        /*
+         * The columns share the window's width (biologists' walkthrough, 2026-12-30: all of them
+         * on screen without scrolling, where they fit): each may shrink to about two thirds of its
+         * usual width, and the names and notes take the most of what is left. A width the person
+         * dragged stays as they left it.
+         */
+        return defs.map((d) => {
+            const def = { ...d };
+            if (state.widths[def.field]) { def.width = state.widths[def.field]; return def; }
+            if (def.field === 'goto' || def.field === 'delete') return def;
+            const usual = def.width || def.minWidth || 90;
+            delete def.width;
+            def.minWidth = Math.max(46, Math.round(usual * 0.62));
+            def.widthGrow = def.field === 'comname' || def.field === 'note' ? 3 : 1;
+            return def;
+        });
     }
 
     let widthsTimer = null;
@@ -362,6 +433,46 @@
         const key = shownTypes().join('|');
         if (key !== state.columnsKey) { state.columnsKey = key; table.setColumns(columns()); }
         count();
+    }
+
+    /*
+     * A video quality session must cover its whole line (biologists' walkthrough, 2026-12-30):
+     * the stretches no record spans, between the line's start and end as the positional data
+     * has them, said beside the count, and drawn on the map. The line's times are read once.
+     */
+    let lineWindow;
+    async function lineTimes() {
+        if (lineWindow !== undefined) return lineWindow;
+        lineWindow = null;
+        const first = state.sessions[0] && state.sessions[0].session;
+        if (!first || !state.diveId) return null;
+        const track = await api(`/position/dives/${state.diveId}/track`).catch(() => null);
+        const line = track && (track.features || []).find((f) => f.properties && f.properties.kind === 'transect' && String(f.properties.label).trim() === String(first.line).trim());
+        if (line && line.properties.startUtc && line.properties.endUtc) {
+            const sod = (iso) => { const d = new Date(iso); return d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds(); };
+            lineWindow = { from: sod(line.properties.startUtc), to: sod(line.properties.endUtc) };
+        }
+        return lineWindow;
+    }
+    async function drawGaps() {
+        const box = $('qualityGaps');
+        const quality = state.sessions.filter((x) => /videoquality/i.test(x.session.type));
+        if (!quality.length) { box.hidden = true; return; }
+        const line = await lineTimes();
+        const hms = (s) => new Date(Math.round(s) * 1000).toISOString().slice(11, 19);
+        const words = [];
+        for (const x of quality) {
+            const rows = state.rows.filter((r) => r.session_id === x.session.session_id && !r.pending);
+            const starts = rows.map((r) => Q.timeOf(r.tc)).filter((v) => v != null);
+            const from = line ? line.from : (starts.length ? Math.min(...starts) : null);
+            if (from == null) continue;
+            for (const [a, b] of Q.qualityGaps(rows, from, line ? line.to : null)) words.push(`${hms(a)} to ${hms(b)}`);
+        }
+        box.hidden = !words.length && !!line;
+        box.innerHTML = '';
+        box.append(Object.assign(document.createElement('i'), { className: 'bi bi-exclamation-triangle' }),
+            document.createTextNode(words.length ? ` Video quality: ${words.length} gap${words.length === 1 ? '' : 's'} on the line` : ' Video quality: the line\'s start and end are not known, so only gaps between records are checked'));
+        box.title = words.length ? `No video quality recorded from\n${words.join('\n')}\n\nThey are drawn on the map in red.` : 'There is no positional data for this line.';
     }
 
     function count(visible) {
@@ -427,6 +538,7 @@
                 await table.replaceData(state.rows);
                 drawKinds();
                 count();
+                drawGaps();
                 warn('');
             } catch (error) {
                 warn(`The records could not be read again: ${error.message}`);
@@ -470,12 +582,12 @@
         table = new Tabulator('#table', {
             data: state.rows,
             index: 'observation_id',
-            layout: 'fitDataStretch',
+            layout: 'fitColumns',
             height: '100%',
             columns: columns(),
             placeholder: 'No records yet: tap a species in the picker',
             rowFormatter: mark,
-            columnDefaults: { headerFilterPlaceholder: '', resizable: true },
+            columnDefaults: { headerFilterPlaceholder: '', resizable: true, headerWordWrap: true, editable: (cell) => !cell.getRow().getData().pending },
         });
         state.columnsKey = shownTypes().join('|');
         table.on('cellEdited', edited);
@@ -485,6 +597,7 @@
         table.on('rowClick', (e, row) => { if (!e.target.closest('button')) { pick(row.getData().observation_id, { scroll: false }); tellMap(row.getData()); } });
         // Starting to change a cell picks its row too.
         table.on('cellEditing', (cell) => pick(cell.getRow().getData().observation_id, { scroll: false }));
+        drawGaps();
         table.on('tableBuilt', () => {
             const holder = document.querySelector('.tabulator-tableholder');
             // A hand on the scroll bar or wheel pauses following for a few seconds, as on the video page.
@@ -504,9 +617,15 @@
 
     $('find').addEventListener('input', () => { if (table) applyFilter(); });
     // The old video keys work from here too, sent to the video window, unless a cell is being edited (#418).
+    // And the record keys, to the species picker, for the last record made (walkthrough, 2026-12-30).
+    let typedThere = '';
+    channel?.addEventListener('message', (event) => { if (event.data && event.data.type === 'typed') typedThere = event.data.typed || ''; });
     document.addEventListener('keydown', (event) => {
         const W = window.AnnotateWindows;
         if (W.typing(event.target) || document.querySelector('.tabulator-editing')) return;
+        const k = W.recordKey(event, typedThere);
+        if (k === '?') { event.preventDefault(); W.showKeys(); return; }
+        if (k) { event.preventDefault(); channel?.postMessage({ type: 'recordKey', key: k }); return; }
         if (W.isVideoKey(event)) { event.preventDefault(); channel?.postMessage({ type: 'key', key: event.key }); }
     });
 
@@ -573,5 +692,6 @@
     window.addEventListener('hashchange', () => window.location.reload());
     // Where this window is, kept on the person's account for the next start (#418).
     window.AnnotateWindows.remember('data', window.AnnotateWindows.savePreference);
+    window.AnnotateWindows.relayShuttle('data');
     load();
 }());

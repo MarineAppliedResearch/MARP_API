@@ -13445,6 +13445,193 @@
         }
       }
     },
+    "/v2/sessions/lines": {
+      "post": {
+        "summary": "Pages of lines with their sessions, under column filters",
+        "description": "Every session in every project, grouped into lines (a project, dive and line), sorted by project then dive then line, and returned a page at a time. Type, processor and day last worked narrow the sessions on a line; project, dive, line and site narrow the lines. Ask for the visible page with includeTotal, and read pages ahead without it. Requires the `sessions:read` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filters": {
+                    "type": "object",
+                    "description": "Per column (projects, dives, lines, sites, types, people, dates): absent or null for every value, a list of values for some, an empty list for none. A project is filtered by its id.",
+                    "additionalProperties": {
+                      "type": "array",
+                      "nullable": true,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "pages": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "maxItems": 8,
+                    "description": "1-based page numbers. Default [1]."
+                  },
+                  "pageSize": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Lines a page. Default 50."
+                  },
+                  "includeTotal": {
+                    "type": "boolean",
+                    "description": "Also count the lines and sessions matching, and every session."
+                  },
+                  "line": {
+                    "type": "object",
+                    "description": "One line only: its project, dive and line.",
+                    "properties": {
+                      "projectId": {
+                        "type": "integer"
+                      },
+                      "dive": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pages asked for, keyed by page number, and the totals when asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/sessions/lines/options": {
+      "post": {
+        "summary": "A column's values for its header filter",
+        "description": "The values one column of the Session Viewer's table holds under every other column's filter, each with how many sessions have it. Requires the `sessions:read` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "column"
+                ],
+                "properties": {
+                  "column": {
+                    "type": "string",
+                    "enum": [
+                      "projects",
+                      "dives",
+                      "lines",
+                      "sites",
+                      "types",
+                      "people",
+                      "dates"
+                    ]
+                  },
+                  "filters": {
+                    "type": "object",
+                    "description": "Per column (projects, dives, lines, sites, types, people, dates): absent or null for every value, a list of values for some, an empty list for none. A project is filtered by its id.",
+                    "additionalProperties": {
+                      "type": "array",
+                      "nullable": true,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "line": {
+                    "type": "object",
+                    "description": "One line only: its project, dive and line.",
+                    "properties": {
+                      "projectId": {
+                        "type": "integer"
+                      },
+                      "dive": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each value, its label and its count of sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
     "/v2/sessions/project/{projectID}": {
       "get": {
         "summary": "Fetch every session in a project, with browser detail",
@@ -13630,6 +13817,163 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/observations/{id}/screenshot": {
+      "put": {
+        "summary": "Keep a record's screenshot of the video",
+        "description": "The video as it was when a 60 second substrate record was made, sent by the video window as a JPEG in the request body: the picture alone, at the video's own size. Kept in MARP's stored files (the file server, where there is one), one per record; a second one replaces the first. `?at=` is where in the video it was taken, in seconds. Nothing is queued for the picture worker. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "observation_id of the record."
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Seconds into the video."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The screenshot kept: `{ id, observation_id, width, height, byte_size, video_position_s, created_at }`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      },
+      "get": {
+        "summary": "A record's screenshot of the video",
+        "description": "The JPEG kept with a 60 second substrate record. 404 when it has none. Requires the `observations:read` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "observation_id of the record."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The screenshot.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/v2/screenshots": {
+      "get": {
+        "summary": "The screenshots of a project, dive, line or session",
+        "description": "Every 60 second record's screenshot matching the filters, in order along each line. At least one filter is needed. Requires the `sessions:read` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "project_id"
+          },
+          {
+            "in": "query",
+            "name": "dive",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The dive, as sessions name it."
+          },
+          {
+            "in": "query",
+            "name": "line",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The line, as sessions name it."
+          },
+          {
+            "in": "query",
+            "name": "session",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "session_id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The screenshots, with their record, session, project, dive and line."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -14270,6 +14614,54 @@
         }
       }
     },
+    "/v2/species/pictures/{pictureId}/tile": {
+      "get": {
+        "summary": "Fetch a species picture at tile size, compressed",
+        "description": "The picture at its stored width as WebP, for the species picker's tiles. Cached by the client through an immutable ETag, as the full-size picture is. Requires the `species:read` permission.",
+        "tags": [
+          "V2 · Species"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pictureId",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifier of the picture."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture, as WebP.",
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
     "/v2/species/pictures/{pictureId}/default": {
       "put": {
         "summary": "Make a picture the species default",
@@ -14443,6 +14835,88 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/species/list/{list}/entries": {
+      "post": {
+        "summary": "Add a species to a list",
+        "description": "With `from`, copies that species entry -- from any list -- onto this one, pictures included; an animal on two lists is two entries, one each. Without it, makes a new entry from `comname`, `species` and `itisTsn`. A new entry with no ITIS number gets the next free negative taxserial on the list and no itis_tsn. It starts on `tab` (and on Home, `sub`). Requires the `species:write` permission.",
+        "tags": [
+          "V2 · Species"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The list, e.g. Inverts."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "integer",
+                    "description": "A species entry to copy onto this list."
+                  },
+                  "comname": {
+                    "type": "string"
+                  },
+                  "species": {
+                    "type": "string"
+                  },
+                  "itisTsn": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "tab": {
+                    "type": "string"
+                  },
+                  "sub": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Species"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It is on the list already."
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"

@@ -1,7 +1,8 @@
 /**
  * The old program's video keys (#418), so a biologist's hands keep working: VideoPlayer.xaml.cs
  * OnKeyDownHandler. Q-Y play backwards and U-\ forwards along the speed ladder; J plays back at
- * 1x, K pauses, L plays at the current rate, M or Down plays at 1x. The player already owns
+ * 1x, K pauses, L plays at the current rate, Down plays at 1x (M did too, and is the record's sex
+ * now -- biologists' walkthrough, 2026-12-30). The player already owns
  * Space (play/pause), Left/Right (speed down/up) and A/S (a frame back/forward).
  *
  * Pure, so the unit tier holds the mapping; the page and the other windows ask it.
@@ -27,7 +28,7 @@ export function videoKey(key) {
   const k = key.length === 1 ? key.toLowerCase() : key;
   if (Object.prototype.hasOwnProperty.call(LADDER, k)) return { action: 'rate', rate: LADDER[k] };
   if (k === 'j') return { action: 'rate', rate: -1 };
-  if (k === 'm' || k === 'ArrowDown') return { action: 'rate', rate: 1 };
+  if (k === 'ArrowDown') return { action: 'rate', rate: 1 };
   if (k === 'k') return { action: 'pause' };
   if (k === 'l') return { action: 'play' };
   if (k === ' ') return { action: 'playPause' };

@@ -23,6 +23,9 @@
     const NO_ETC_NEEDED = 'No ETC Needed';
     const ETC_BEFORE_TC = 'ETC is earlier than TC';
     const OVERLAPPING = 'This substrate overlaps another record of the same substrate';
+    // Video quality may not overlap at all, whatever the type (biologists' walkthrough, 2026-12-30).
+    const QUALITY_OVERLAP = 'This video quality overlaps another video quality record';
+    const isQuality = (type) => /videoquality/i.test(String(type || ''));
     const COMMA = 'Note has a comma; it becomes a semicolon when the row is next saved';
 
     const t = (type) => String(type || '');
@@ -101,7 +104,7 @@
             out.push(`A count over 10 needs an ETC, or the note ${NO_ETC_NEEDED}`);
         }
         if (duplicate) out.push('The same species is recorded again in this second');
-        if (overlaps) out.push(OVERLAPPING);
+        if (overlaps) out.push(isQuality(type) ? QUALITY_OVERLAP : OVERLAPPING);
         return out;
     }
 
@@ -135,8 +138,10 @@
             const start = timeOf(row.tc);
             const end = timeOf(row.etc);
             if (!name || isHighlight(name) || start == null || end == null || end <= start) continue;
-            if (!groups.has(name)) groups.set(name, []);
-            groups.get(name).push({ id: row.observation_id, start, end });
+            // Habitat may overlap another habitat; video quality may overlap nothing.
+            const key = isQuality(type) ? 'video quality' : name;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push({ id: row.observation_id, start, end });
         }
         for (const group of groups.values()) {
             for (let i = 0; i < group.length; i += 1) {
@@ -160,6 +165,33 @@
         return count < span + 1;
     }
 
+    /*
+     * Where a video quality session leaves its line uncovered (walkthrough, 2026-12-30): every
+     * stretch of at least a second between `from` and `to` that no record spans. Times are seconds
+     * of the day, as TC and ETC are; a line running past midnight is counted on from its start.
+     *
+     * @returns {Array<[number, number]>} The gaps, earliest first, as seconds of the day.
+     */
+    function qualityGaps(rows, from, to) {
+        const f = Number(from);
+        const day = 86400;
+        const on = (x) => ((x - f) % day + day) % day;
+        const length = to == null || !Number.isFinite(Number(to)) ? null : on(Number(to)) || day;
+        const spans = (rows || []).map((r) => [timeOf(r.tc), timeOf(r.etc)])
+            .filter(([a, b]) => a != null && b != null)
+            .map(([a, b]) => { const x = on(a); let y = on(b); if (y < x) y += day; return [x, y]; })
+            .sort((a, b) => a[0] - b[0]);
+        const gaps = [];
+        let reached = 0;
+        for (const [a, b] of spans) {
+            if (length != null && a >= length) break;
+            if (a - reached >= 1) gaps.push([reached, a]);
+            reached = Math.max(reached, b);
+        }
+        if (length != null && length - reached >= 1) gaps.push([reached, length]);
+        return gaps.map(([a, b]) => [(a + f) % day, (b + f) % day]);
+    }
+
     /* A session's rows judged together: observation id -> { problems, short }. */
     function checkSession(rows, type, recordMaxFor) {
         const dup = duplicateIds(rows, type);
@@ -175,7 +207,7 @@
         return out;
     }
 
-    const api = { problems, sizeWarning, duplicateIds, overlappingIds, shortCount, checkSession, timeOf, NOT_SIZEABLE, NO_ETC_NEEDED };
+    const api = { problems, sizeWarning, duplicateIds, overlappingIds, shortCount, checkSession, qualityGaps, timeOf, NOT_SIZEABLE, NO_ETC_NEEDED };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateChecks = api;
 }(typeof self !== 'undefined' ? self : this));
