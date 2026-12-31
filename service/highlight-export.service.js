@@ -127,6 +127,8 @@ function clipFor(row) {
             jellyfinItemId,
             startMs: start,
             durationMs: span,
+            // Its time code, for the exported file's name.
+            tc: row.tc == null ? null : String(row.tc).trim(),
             observedAt: row.observed_at ? new Date(row.observed_at).getTime() : null,
         },
     };
@@ -208,6 +210,21 @@ function runFfmpeg(args) {
             resolve({ code, stderr, timedOut });
         });
     });
+}
+
+/*
+ * The exported video's file name (Isaac, 2026-12-30):
+ * projectname_dive_line_TC-of-start-of-highlight_HIGHLIGHTVID.mp4. Underscores part the fields,
+ * so anything else in a name that a file name cannot carry -- a space, a colon in the time
+ * code -- becomes a hyphen: "CAMPA 2021", dive 126, line 2, from 23:35:28 is
+ * CAMPA-2021_126_2_23-35-28_HIGHLIGHTVID.mp4. The time code is the first highlight's, in time
+ * order, as the clips are joined.
+ */
+function exportName(projectName, session, firstClip) {
+    const part = (value) => String(value ?? '').trim().replace(/[^A-Za-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
+    const fields = [part(projectName) || 'project', part(session && session.dive) || 'dive', part(session && session.line) || 'line',
+        part(String((firstClip && firstClip.tc) || '').replace(/(\d:\d{2}:\d{2})\.\d+$/, '$1')) || 'TC', 'HIGHLIGHTVID'];
+    return `${fields.join('_')}.mp4`;
 }
 
 const internals = { runFfmpeg };
@@ -429,11 +446,11 @@ async function exportSessionHighlights(sessionId) {
             await joinClips(parts, directory, file);
         }
 
-        const name = [session.dive, session.line].filter(Boolean).join(' ').replace(/[^\w.-]+/g, '_');
+        const project = session.project_id ? await db.projects.findByPk(session.project_id, { raw: true }) : null;
 
         return {
             file,
-            filename: `${name || `session_${id}`}_highlights.mp4`,
+            filename: exportName(project && project.name, session, clips[0]),
             clips: clips.length,
             cleanup,
         };
@@ -446,6 +463,7 @@ async function exportSessionHighlights(sessionId) {
 module.exports = {
     HIGHLIGHT_NAME,
     planClips,
+    exportName,
     exportSessionHighlights,
     internals,
 };
