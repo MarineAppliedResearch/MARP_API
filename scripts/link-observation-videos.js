@@ -28,7 +28,6 @@ const jellyfin = require('../repository/jellyfin.repository');
 const videoClock = require('../service/video-clock.service');
 
 const HOUR = 3600e3, DAY = 86400e3;
-const RECORDING = /^\d{8}_\d{6}/;     // the recorder's names start with the moment they began
 const FORWARD = /_fwd/i;              // the forward camera, which the observations were read from
 
 const q = (sql, replacements = {}) => db.sequelize.query(sql, { type: QueryTypes.SELECT, replacements });
@@ -59,7 +58,9 @@ async function main() {
             if (!searched.has(day)) searched.set(day, await jellyfin.searchVideoItems(day, 500, {}));
             for (const item of searched.get(day)) {
                 const file = fileOf(item);
-                if (!RECORDING.test(file) || !FORWARD.test(file)) continue;
+                if (!FORWARD.test(file)) continue;
+                // The moment it began, anywhere in the name: the recorder puts it first, older
+                // cruises' files carry the survey, dive and line ahead of it.
                 const start = videoClock.startFromName(file);
                 if (!start) continue;
                 const s = start.getTime(), length = item.runtimeTicks ? Number(item.runtimeTicks) / 1e4 : null;
