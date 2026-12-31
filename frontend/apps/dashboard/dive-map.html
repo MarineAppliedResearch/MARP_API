@@ -467,8 +467,12 @@
     });
     /** The boat during a dive; nothing when its files were read without the ship's columns. */
     async function drawBoat(diveId) {
+      const asked = openAsked;
       const pts = await getJson(`/api/v2/positional/dives/${diveId}/ship`).catch(() => []);
-      if (activeDiveId !== diveId || !pts.length) return;
+      // Every open dive has its boat, so one opened after this must not lose it or draw it twice.
+      if (asked !== openAsked || !shownOpen().includes(diveId) || !pts.length) return;
+      const d = dives.find((x) => x.id === diveId);
+      const whose = `${esc(d.projectName)} · dive ${esc(d.diveNumber)}`;
       // A gap of more than a minute is a break in the line, not a straight jump across it.
       const runs = [[]];
       pts.forEach((p, i) => {
@@ -476,11 +480,12 @@
         runs[runs.length - 1].push([p.lat, p.lon]);
       });
       L.polyline(runs, { color: '#f8fafc', weight: 1.5, opacity: 0.9, dashArray: '5 5' })
-        .bindTooltip('Boat (ship GPS)', { sticky: true })
+        .bindTooltip(`Boat (ship GPS)<br>${whose}`, { sticky: true })
         .on('click', (e) => {
           let best = pts[0], d = Infinity;
           for (const p of pts) { const x = map.distance(e.latlng, [p.lat, p.lon]); if (x < d) { d = x; best = p; } }
           L.popup().setLatLng([best.lat, best.lon]).setContent('<strong>Boat</strong> <span class="muted">ship GPS</span>'
+            + `<div class="muted">${whose}</div>`
             + `<div class="muted">${utc(new Date(Date.UTC(2000, 0, 1) + best.second * 1000).toISOString())}</div>`
             + (best.heading !== null ? `<div>heading ${Math.round(best.heading)}°</div>` : '')).openOn(map);
         })
@@ -1892,7 +1897,7 @@
     /*
      * The dives whose transects are open, the newest last (Isaac, 2026-12-31: two at a time, to compare
      * a dive processed twice). The newest is the open dive to everything else here -- its observations,
-     * its boat, its stops; the others keep their transects. One whose project is unticked is kept in
+     * its stops; the others keep their transects and their boats. One whose project is unticked is kept in
      * the list, so ticking the project again brings it back. Each keeps its colour while it is open.
      */
     const openDives = [];
@@ -1956,7 +1961,7 @@
       if (asked !== openAsked) return;
       diveObservations = workOnly(observations);
       activeSegments = fc.segments || [];
-      drawBoat(diveId);
+      for (const id of shownOpen()) drawBoat(id);
       obsDrawn = false;
       closeOpen();
       setSheetSummary(`Dive ${d.diveNumber} · ${d.projectName}`);
