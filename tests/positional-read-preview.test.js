@@ -125,7 +125,7 @@ test("one cruise's SM files written two ways are two groups, and each is tried w
     ]);
     const shapes = await service.shapesOf(7);
     expect(shapes.map((g) => [g.key, g.separator, g.dateField, Boolean(g.startHeader)])).toEqual([
-        ['sm|21|comma', 'comma', 1, false], ['sm|21', 'spaces', 1, false], ['sm|21|line first', 'spaces', 2, true],
+        ['sm|21|comma', 'comma', 1, true], ['sm|21', 'spaces', 1, true], ['sm|21|line first', 'spaces', 2, true],
     ]);
 
     const fields = { fieldCount: 21, fields: { date: 1, dive: 3, time: 4, x: 7, y: 8, ship_x: 15, ship_y: 16 } };

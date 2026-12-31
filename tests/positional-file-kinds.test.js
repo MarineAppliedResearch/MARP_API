@@ -46,7 +46,7 @@ describe('uploading a file that is not a raw file', () => {
         });
         const keep = jest.spyOn(storage, 'keep');
         await expect(service.addFile(7, { name: 'notes.docx', buffer: Buffer.from('not a raw file at all') }, 1))
-            .rejects.toThrow('notes.docx is not an SM, OSD or Hypack raw file, so it was left out.');
+            .rejects.toThrow('notes.docx is not an SM, OSD, Hypack raw or CTD file, so it was left out.');
         expect(keep).not.toHaveBeenCalled();
         expect(sqls.some((s) => /INSERT/.test(s))).toBe(false);
     });
@@ -82,7 +82,7 @@ describe('an SM file whose lines start with a stray dot', () => {
 });
 
 describe('SM files of older cruises', () => {
-    const { smShape, readText, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, LINE_FIRST_SM_HEADER } = require('../service/positional-read');
+    const { smShape, readText, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, smHeaderFor, readCtdText } = require('../service/positional-read');
     const rest = ['400000.25', '4000000.50', '90.00', '40.10', '1.20', '0.50', '3600.0000', '12000.0000', '400010.00', '4000020.00', '12.30', '9', '1', '0.00', '0.00'];
     // A project folder with a space in its name, and a second line with no Hypack file: as Hypack 2013 wrote them.
     const COMMA = [['01/02/2030', 'D:\\HYPACK 2013\\x.ini', '7', '16:00:00.241', 'D:\\HYPACK 2013\\Raw\\100.RAW', '100', ...rest], ['01/02/2030', 'D:\\HYPACK 2013\\x.ini', '7', '16:00:01.241', ' ', '100', ...rest]].map((f) => f.join(',')).join('\r\n');
@@ -103,10 +103,34 @@ describe('SM files of older cruises', () => {
         expect(kindOf('Dive7.out', LINE_FIRST)).toBe('sm');
         expect(kindOf('7sm.out', `\r\n\r\n${LINE_FIRST}`)).toBe('sm'); // PRNS 2009 starts with blank lines
         expect(smShape(LINE_FIRST)).toEqual({ separator: 'spaces', dateField: 2 });
-        const r = readText('sm', LINE_FIRST, layoutFromHeaderConfig(LINE_FIRST_SM_HEADER, 'sm').layout);
+        const r = readText('sm', LINE_FIRST, layoutFromHeaderConfig(smHeaderFor(LINE_FIRST, 21), 'sm').layout);
         expect(r.problems).toEqual([]);
         expect(r.readings).toHaveLength(2);
         expect(r.readings[0]).toMatchObject(START);
+    });
+
+    test('the starting mapping names the ship and the rest; the 2009-2012 files have the GPS mode first', () => {
+        const read = (text, separator) => readText('sm', text, { ...layoutFromHeaderConfig(smHeaderFor(text, 21), 'sm').layout, separator }).readings[0];
+        const all = { heading: 90, depth_m: 40.1, forward_range_m: 1.2, speed: 0.5, ship_x: 400010, ship_y: 4000020, ship_heading: 12.3 };
+        expect(read(COMMA, 'comma')).toMatchObject({ ...START, ...all, hypack_line: '100', ship_satellites: 9, ship_gps_mode: 1 });
+        expect(read(LINE_FIRST, 'spaces')).toMatchObject({ ...START, ...all, hypack_line: '1390', ship_satellites: 1, ship_gps_mode: 9 });
+    });
+
+    test("a converted CTD file is placed by its start time, and a raw one or one with no time is not", () => {
+        const names = ['tv290C: Temperature [ITS-90, deg C]', 'prdM: Pressure, Strain Gauge [db]', 'sbeox0PS: Oxygen, SBE 43 [% saturation]', 'timeS: Time, Elapsed [seconds]', 'flag:  0.000e+00'];
+        const head = (zone) => ['* Sea-Bird SBE 19plus V2 Data File:', ...names.map((n, i) => `# name ${i} = ${n}`), '# interval = seconds: 0.25', `# start_time = Jan 02 2030 16:00:00 [${zone}, header]`, '# bad_flag = -9.990e-29', '*END*'].join('\r\n');
+        const file = `${head('System UTC')}\r\n  11.5  40.2  95.5  0.000  0.000e+00\r\n  11.6  -9.990e-29  95.6  0.250  0.000e+00\r\n`;
+        expect(kindOf('DIVE7.txt', file)).toBe('ctd');
+        const r = readCtdText(file);
+        expect(r.problems).toEqual([]);
+        expect(r.readings).toMatchObject([{ stamped_at: new Date('2030-01-02T16:00:00Z'), temperature: 11.5, pressure: 40.2, o2_saturation: 95.5 },
+            { stamped_at: new Date('2030-01-02T16:00:00.250Z'), temperature: 11.6, pressure: null }]);
+        expect(readCtdText(file.replace('System UTC', "Instrument's time stamp")).problems[0]).toMatch('does not say it is UTC');
+        expect(kindOf('DIVE7.hex', '* Sea-Bird SBE 19plus V2 Data File:\r\n*END*\r\n041FB818385608192B41398CE3\r\n')).toBeNull();
+        const table = 'Time, System [seconds]\tScan Count\tTemperature [ITS-90, deg C]\r\n1893600000\t1\t11.5\r\n';
+        expect(kindOf('7.txt', table)).toBe('ctd');
+        expect(readCtdText(table).readings).toMatchObject([{ stamped_at: new Date(1893600000000), temperature: 11.5 }]);
+        expect(kindOf('7.txt', table.replace('Time, System [seconds]\t', ''))).toBeNull();
     });
 
     test('a processed CSV with a heading line, and a dive table, are not SM files', () => {
