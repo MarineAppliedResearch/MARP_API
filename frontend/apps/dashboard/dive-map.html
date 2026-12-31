@@ -33,10 +33,9 @@
     .dive { border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; cursor: pointer; }
     .dive:hover { border-color: var(--accent); }
     .dive.active { border-color: var(--accent); background: rgba(34,211,238,.08); }
-    /* More than one dive open: each in its own colour, with its own close; the rest offer to join them. */
-    .dive [data-close-dive], .dive [data-add-dive], .dive .open-swatch { display: none; }
-    .dive.active [data-close-dive] { display: inline; }
-    #diveList.has-open .dive:not(.active) [data-add-dive] { display: inline; }
+    /* A box beside each dive: tick as many as you like, each in its own colour. */
+    .dive .dive-toggle { width: 1.15em; height: 1.15em; margin: 1px 6px 0 0; vertical-align: text-top; cursor: pointer; }
+    .dive .open-swatch { display: none; }
     #diveList.several-open .dive.active .open-swatch { display: inline-block; width: 22px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
     .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
@@ -1368,14 +1367,14 @@
             const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`
               + (d && diveVideo(d) ? ` ${videoBadge(diveVideo(d), d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0))}` : '');
             // Built when opened: which cruises are set up for positional processing may arrive after the tracks.
-            const open = () => `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a>${positionalLink(id)}</div>`;
+            const open = () => `<div class="mt-1">${openDives.includes(p.diveId) ? 'Its transects are shown' : `<a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a>`}${positionalLink(id)}</div>`;
             const video = d ? diveVideo(d) : null;
             L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85, dashArray: VIDEO_DASH[video] || null, lineCap: 'round' } })
               .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
-                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}`).openOn(map))
+                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}${otherDivesAt(e.latlng, p.diveId)}`).openOn(map))
               .addTo(diveLayer).diveId = p.diveId;
             addDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
-              .setContent(`${title}${readingAt(f, e.latlng)}${open()}`).openOn(map));
+              .setContent(`${title}${readingAt(f, e.latlng)}${open()}${otherDivesAt(e.latlng, p.diveId)}`).openOn(map));
           } else if (p.kind === 'site') {
             const [lon, lat] = f.geometry.coordinates;
             const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
@@ -1407,10 +1406,8 @@
           + ` <a href="#" class="small ms-1" data-zoom-project="${id}" title="Zoom the map to this project"><i class="bi bi-zoom-in"></i></a></div>`
           + projectData.get(id).dives.map((d) => `
           <div class="dive" data-dive="${d.id}">
-            <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
+            <div><input type="checkbox" class="form-check-input dive-toggle" data-dive-toggle="${d.id}" title="Show this dive's transects" aria-label="Show dive ${esc(d.diveNumber)}'s transects"><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
               ${videoBadge(diveVideo(d), d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0))}
-              <a href="#" class="small float-end" data-close-dive="${d.id}" title="Close this dive's transects">close</a>
-              <a href="#" class="small float-end" data-add-dive="${d.id}" title="Show this dive's transects as well as the open ones"><i class="bi bi-plus-lg"></i> add</a>
               <span class="open-swatch"></span><span class="muted">${d.vehicle ? esc(d.vehicle) : ''} · ${d.startUtc ? utc(d.startUtc).slice(0, 10) : 'no time'} · ${d.transects.length} transect(s)</span></div>
             <div class="transects" hidden></div>
           </div>`).join('');
@@ -1465,7 +1462,8 @@
               + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
               + (video ? `<div>${videoBadge(video, p.videoMissing)}</div>` : '');
           L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
-            + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)).openOn(map);
+            + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)
+            + otherDivesAt(e.latlng)).openOn(map);
         });
         if (!isDive) {
           byId.set(p.transectId, layer); lineLayers.set(p.transectId, layer);
@@ -1867,6 +1865,22 @@
     $('queryRun').addEventListener('click', () => runQuery());
     $('queryClear').addEventListener('click', clearQuery);
 
+    /**
+     * Links that open the dives whose tracks pass where the map was clicked and are not open yet. Two
+     * tracks of one dive lie on top of each other, and the open one's transects take the click, so
+     * every popup offers the others (Isaac, 2026-12-31).
+     */
+    function otherDivesAt(latlng, except = null) {
+      const near = new Set();
+      const click = map.latLngToLayerPoint(latlng);
+      diveLayer.eachLayer((g) => {
+        if (g.diveId === except || near.has(g.diveId) || openDives.includes(g.diveId)) return;
+        g.eachLayer((l) => { const p = l._parts?.length ? l.closestLayerPoint(click) : null; if (p && p.distance <= 25) near.add(g.diveId); });
+      });
+      return [...near].slice(0, 6).map((id) => { const d = dives.find((x) => x.id === id); return d
+        ? `<div><a href="#" data-open-dive="${id}">Show ${esc(d.projectName)} · dive ${esc(d.diveNumber)}'s transects</a></div>` : ''; }).join('');
+    }
+
     /*
      * The dives whose transects are open, the newest last (Isaac, 2026-12-31: two at a time, to compare
      * a dive processed twice). The newest is the open dive to everything else here -- its observations,
@@ -1884,12 +1898,12 @@
         if (!openColours.has(id)) openColours.set(id, OPEN_COLOURS.find((c) => ![...openColours.values()].includes(c)) || OPEN_COLOURS[openColours.size % OPEN_COLOURS.length]);
       }
       const shown = shownOpen();
-      $('diveList').classList.toggle('has-open', shown.length > 0);
       $('diveList').classList.toggle('several-open', shown.length > 1);
       $('diveList').querySelectorAll('.dive[data-dive]').forEach((el) => {
         const id = Number(el.dataset.dive), on = shown.includes(id);
         el.classList.toggle('active', on);
         el.querySelector('.transects').hidden = !on;
+        el.querySelector('.dive-toggle').checked = on;
         el.querySelector('.open-swatch').style.background = on ? openColours.get(id) : '';
       });
     }
@@ -2001,10 +2015,9 @@
       const p = e.target.closest('[data-open-project]');
       if (p) { e.preventDefault(); openScope([Number(p.dataset.openProject)], null, `${p.dataset.name}: all transects`).catch(showError); return; }
       if (e.target.closest('#scopeBox')) return;
-      const shut = e.target.closest('[data-close-dive]');
-      if (shut) { e.preventDefault(); closeDive(shut.dataset.closeDive).catch(showError); return; }
-      const more = e.target.closest('[data-add-dive]');
-      if (more) { e.preventDefault(); openDive(more.dataset.addDive, { add: true, fit: false }).catch(showError); return; }
+      // A dive's box shows or hides that dive alone, and never moves the map.
+      const box = e.target.closest('[data-dive-toggle]');
+      if (box) { (box.checked ? openDive(box.dataset.diveToggle, { add: true, fit: false }) : closeDive(box.dataset.diveToggle)).catch(showError); return; }
       const el = e.target.closest('.dive');
       // An open dive's row makes it the newest, the others staying open; any other row opens it alone.
       if (el && Number(el.dataset.dive) !== activeDiveId) {
@@ -2021,8 +2034,7 @@
           ? mosaicNarrowedUrl({ transect: a.dataset.mosaicTransect })
           : mosaicNarrowedUrl({ project: a.dataset.mosaicProject, site: a.dataset.mosaicSite });
       }
-      const a = e.popup.getElement().querySelector('[data-open-dive]');
-      if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup();
+      for (const a of e.popup.getElement().querySelectorAll('[data-open-dive]')) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup();
         // Clicked on the map, so it is already in view: it joins the open dives and the map stays put.
         openDive(a.dataset.openDive, { add: true, fit: false }).catch(showError); });
       // A query's circle: close enough in to draw the matching observations.
