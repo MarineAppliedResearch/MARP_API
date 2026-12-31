@@ -5,7 +5,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 
@@ -34,9 +34,6 @@ export function readConfig(env = process.env) {
   for (const file of [cert, certKey]) if (file && !existsSync(file)) problems.push(`There is no file at ${file}.`);
 
   const dataDir = resolve(env.MARP_FILES_DATA || './data');
-  const copyDir = env.MARP_FILES_COPY_DIR ? resolve(env.MARP_FILES_COPY_DIR) : null;
-  const inside = (a, b) => !relative(b, a).startsWith('..') && !isAbsolute(relative(b, a));
-  if (copyDir && (inside(copyDir, dataDir) || inside(dataDir, copyDir))) problems.push('MARP_FILES_COPY_DIR and MARP_FILES_DATA must not be inside one another. The copies belong on another disk.');
 
   const config = {
     host,
@@ -46,7 +43,6 @@ export function readConfig(env = process.env) {
     name: env.MARP_FILES_NAME || null,
     address: env.MARP_FILES_ADDRESS || (LOOPBACK.has(host) ? host : null),
     dataDir,
-    copyDir,
     key,
     marpUrl,
     allowUntrustedCert: env.MARP_ALLOW_UNTRUSTED_CERT === 'yes',

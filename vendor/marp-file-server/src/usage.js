@@ -21,11 +21,12 @@ export class Usage {
   /**
    * @param {object} options
    * @param {import('./removals.js').Removals} [options.removals] told what is about to go.
+   * @param {(kind: string, paths: string[]) => Promise<void>} [options.gone] told what went.
    * @param {string} [options.viewsFile] where views are remembered between starts.
    * @param {number} [options.viewGapMs] a file looked at again within this long is not moved again.
    */
-  constructor({ store, kinds, removals = null, viewsFile = null, viewGapMs = 60_000, say = console.error }) {
-    Object.assign(this, { store, kinds, removals, viewsFile, viewGapMs, say });
+  constructor({ store, kinds, removals = null, gone = async () => {}, viewsFile = null, viewGapMs = 60_000, say = console.error }) {
+    Object.assign(this, { store, kinds, removals, gone, viewsFile, viewGapMs, say });
     this.all = new Map();
     this.limits = new Map();
     this.unsaved = [];
@@ -241,6 +242,7 @@ export class Usage {
         this.forget(name, path);
         removed.files += 1; removed.bytes += size;
       }
+      await this.gone(name, mine.map((f) => f.path).filter((path) => !left.has(path)));
       if (left.size) throw new Error(`storage would not delete ${left.size} files`);
     }));
   }

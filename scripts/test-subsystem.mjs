@@ -329,6 +329,7 @@ const SUBSYSTEMS = {
             'several-file-servers',
             'built-in-file-server',
             'file-server-updates',
+            'file-server-backups',
             'keep-running',
             'older-files-to-file-server',
             // #405: positional processing -- reading raw ROV files with a biologist's column

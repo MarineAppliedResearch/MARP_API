@@ -39,7 +39,6 @@ export class Kinds {
       // Written before a kind could be kept for good: one with no limit was.
       about.keep ??= (about.maxBytes ?? null) === null;
       about.removeFirst ??= REMOVE_FIRST[0];
-      about.secondCopy ??= about.keep;
     }
   }
 
@@ -61,14 +60,14 @@ export class Kinds {
    * @param {number} files how many it holds now.
    * @returns {object|{refused: string}}
    */
-  settle(name, { workersMayWrite, keep, maxBytes, removeFirst, secondCopy }, files) {
+  settle(name, { workersMayWrite, keep, maxBytes, removeFirst }, files) {
     const now = this.get(name);
     if (now?.keep && files && keep === false) return { refused: `${name} holds files that are kept for good, so it stays that way.` };
     const kept = keep ?? now?.keep ?? maxBytes === null;
     if (kept && maxBytes !== null) return { refused: `${name} is kept for good, so it cannot have a size limit.` };
     const shared = this.limitOf(name);
     if (shared && (kept || maxBytes !== null)) return { refused: `${name} is under the shared limit ${shared.name}. Take it out of that first.` };
-    return { workersMayWrite, keep: kept, maxBytes, removeFirst: removeFirst ?? now?.removeFirst ?? REMOVE_FIRST[0], secondCopy: secondCopy ?? now?.secondCopy ?? kept };
+    return { workersMayWrite, keep: kept, maxBytes, removeFirst: removeFirst ?? now?.removeFirst ?? REMOVE_FIRST[0] };
   }
 
   set(name, about) {

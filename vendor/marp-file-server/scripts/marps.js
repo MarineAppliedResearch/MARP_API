@@ -6,6 +6,7 @@
  *   npm run marps -- phone <id> on|off      phones it every few seconds, or does not
  *   npm run marps -- moved <id> https://... the same MARP, at a new address
  *   npm run marps -- trust <id>             its certificate was changed on purpose
+ *   npm run marps -- manage <id>            it manages this server from now on, instead of the one that does
  *   npm run marps -- remove <id>            stops working for it, once it has no files here
  *
  * The file server must be running.
@@ -47,7 +48,8 @@ export async function run(config, [command = 'list', first, second], say = conso
   else if (command === 'phone' && ['on', 'off'].includes(second)) say(line(await ask(config, 'PUT', at, { phoneHome: second === 'on' })));
   else if (command === 'moved' && second) say(line(await ask(config, 'PUT', at, { url: second })));
   else if (command === 'trust' && first) say(line(await ask(config, 'PUT', at, { trustAgain: true })));
-  else if (command === 'remove' && first) { await ask(config, 'DELETE', at); say('It is gone.'); } else throw new Error('Use one of: list, add <address>, phone <id> on|off, moved <id> <address>, trust <id>, remove <id>');
+  else if (command === 'manage' && first) say(line(await ask(config, 'PUT', at, { manages: true })));
+  else if (command === 'remove' && first) { await ask(config, 'DELETE', at); say('It is gone.'); } else throw new Error('Use one of: list, add <address>, phone <id> on|off, moved <id> <address>, trust <id>, manage <id>, remove <id>');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

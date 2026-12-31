@@ -12916,6 +12916,363 @@
         }
       }
     },
+    "/v2/admin/file-servers/{id}/folders": {
+      "get": {
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "`drives`, or `folder`, `up` and `folders`, with the free space."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It is not in use."
+          }
+        },
+        "summary": "Look through the drives and folders of a file server's computer",
+        "description": "For choosing where backups go. Without `in`, the drives. Files are never listed. Only for a file server this MARP manages. Requires the `admin` permission.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          },
+          {
+            "in": "query",
+            "name": "in",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The whole path of a folder."
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "`drives`, or `folder`, `up` and `folders`, with the free space."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It is not in use."
+          }
+        },
+        "summary": "Make a folder on a file server's computer",
+        "description": "Answers with the new folder. Requires the `admin` permission.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "in",
+                  "name"
+                ],
+                "properties": {
+                  "in": {
+                    "type": "string",
+                    "description": "The whole path of the folder to make it in."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Its name."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/backups": {
+      "post": {
+        "summary": "Back up a file server to a folder",
+        "description": "On any drive of its computer. Unless `groups` says otherwise, everything that cannot be made again goes there. A folder with a backup in it already is refused with `BACKUP_FOUND`, and `details` says whose. Ask again with `carryOn`: the `dir` of one to take over, or null to begin another. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "folder"
+                ],
+                "properties": {
+                  "folder": {
+                    "type": "string",
+                    "description": "The whole path of the folder."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "What to call it."
+                  },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The groups of files that go there.",
+                    "example": [
+                      "raw-files",
+                      "models"
+                    ]
+                  },
+                  "carryOn": {
+                    "type": "string",
+                    "description": "A backup to take over.",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/backups/{backup}": {
+      "put": {
+        "summary": "Say which files go to a backup",
+        "description": "What is already there of a group taken off stays, but is not kept up. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          },
+          {
+            "in": "path",
+            "name": "backup",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The backup location, by its id on that file server."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The groups of files that go there.",
+                    "example": [
+                      "raw-files",
+                      "models"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "What to call it."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/admin/file-servers/{id}/backups/{backup}/remove": {
+      "post": {
+        "summary": "Stop backing up to a folder",
+        "description": "What is there stays there. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          },
+          {
+            "in": "path",
+            "name": "backup",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The backup location, by its id on that file server."
+          }
+        ]
+      }
+    },
+    "/v2/admin/file-servers/{id}/backups/{backup}/restore": {
+      "post": {
+        "summary": "Put back files a file server has lost",
+        "description": "And those it holds that are damaged. A good file is never replaced. It carries on in the background: `restoring` says how far it is. Requires the `admin` permission.",
+        "tags": [
+          "File storage"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every file server, and how each group of files is arranged."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "description": "It cannot be done now. The message says why."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "The file server."
+          },
+          {
+            "in": "path",
+            "name": "backup",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The backup location, by its id on that file server."
+          }
+        ]
+      }
+    },
     "/v2/admin/file-servers/{id}/marps": {
       "post": {
         "summary": "Have a file server work for another MARP too",
