@@ -80,3 +80,38 @@ describe('an SM file whose lines start with a stray dot', () => {
         expect(fieldsOf('.5 is a value', 'comma')[0]).toBe('.5 is a value'); // only space-separated lines lose it
     });
 });
+
+describe('SM files of older cruises', () => {
+    const { smShape, readText, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, LINE_FIRST_SM_HEADER } = require('../service/positional-read');
+    const rest = ['400000.25', '4000000.50', '90.00', '40.10', '1.20', '0.50', '3600.0000', '12000.0000', '400010.00', '4000020.00', '12.30', '9', '1', '0.00', '0.00'];
+    // A project folder with a space in its name, and a second line with no Hypack file: as Hypack 2013 wrote them.
+    const COMMA = [['01/02/2030', 'D:\\HYPACK 2013\\x.ini', '7', '16:00:00.241', 'D:\\HYPACK 2013\\Raw\\100.RAW', '100', ...rest], ['01/02/2030', 'D:\\HYPACK 2013\\x.ini', '7', '16:00:01.241', ' ', '100', ...rest]].map((f) => f.join(',')).join('\r\n');
+    const LINE_FIRST = ['16:00:00.241', '16:00:01.241'].map((t) => ['1390', '01/02/2030', 'C:\\HYPACK\\x.ini', '7', t, '_', ...rest].join(' ')).join('\r');
+    const START = { dive: '7', x: 400000.25, y: 4000000.5, stamped_at: new Date('2030-01-02T16:00:00.241Z'), line_number: 1 };
+
+    test('comma-separated: known for what it is, and read with the usual columns', () => {
+        expect(kindOf('7.out', COMMA)).toBe('sm');
+        expect(smShape(COMMA)).toEqual({ separator: 'comma', dateField: 1 });
+        const { layout } = layoutFromHeaderConfig(DEFAULT_HEADER_CONFIG.sm, 'sm');
+        const r = readText('sm', COMMA, { ...layout, separator: 'comma' });
+        expect(r.problems).toEqual([]);
+        expect(r.readings).toHaveLength(2);
+        expect(r.readings[0]).toMatchObject(START);
+    });
+
+    test('the line number before the date, and old Mac line endings', () => {
+        expect(kindOf('Dive7.out', LINE_FIRST)).toBe('sm');
+        expect(kindOf('7sm.out', `\r\n\r\n${LINE_FIRST}`)).toBe('sm'); // PRNS 2009 starts with blank lines
+        expect(smShape(LINE_FIRST)).toEqual({ separator: 'spaces', dateField: 2 });
+        const r = readText('sm', LINE_FIRST, layoutFromHeaderConfig(LINE_FIRST_SM_HEADER, 'sm').layout);
+        expect(r.problems).toEqual([]);
+        expect(r.readings).toHaveLength(2);
+        expect(r.readings[0]).toMatchObject(START);
+    });
+
+    test('a processed CSV with a heading line, and a dive table, are not SM files', () => {
+        const row = `01/02/2030,1,16:00:00.369,0.00,0.00,775329833${','.repeat(14)}`;
+        expect(kindOf('SM.csv', `Date,Dive,Time,X,Y,Sec${','.repeat(14)}\r\n${row}\r\n${row}\r\n`)).toBeNull();
+        expect(kindOf('dives.txt', '7 01/02/2030 16:00:00 17:00:00 SITE-1 good\r\n'.repeat(3))).toBeNull();
+    });
+});

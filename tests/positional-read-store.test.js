@@ -81,3 +81,31 @@ describe('storing a raw file\'s readings', () => {
         expect(out).toEqual({ stored: 0, problems: ['This mapping is for OSD files; this file is SM.'], skipped: 0 });
     }));
 });
+
+describe('an older cruise\'s comma-separated SM file', () => {
+    const OLD = { separator: 'comma', fieldCount: 21, fields: { date: 1, dive: 3, time: 4, x: 7, y: 8 } };
+    const old = ['0', '1'].map((s) => `01/02/2030,D:\\HYPACK 2013\\x.ini,7,16:00:0${s}.241, ,100,500000.25,4000000.50${',0.00'.repeat(13)}`).join('\r\n');
+
+    test('is stored with a comma mapping', () => rolledBack(async (t) => {
+        const { file, layoutId, q } = await fixture(t, OLD);
+        expect(await readFile(file, old, layoutId, { transaction: t })).toEqual({ stored: 2, problems: [], skipped: 0 });
+        const [row] = await q('SELECT dive, x, y FROM raw_readings WHERE raw_file_id = :file AND line_number = 2', { file });
+        expect(row).toEqual({ dive: '7', x: 500000.25, y: 4000000.5 });
+    }));
+
+    test('with a mapping made for spaces, nothing is stored and it says why', () => rolledBack(async (t) => {
+        const { file, layoutId } = await fixture(t, { ...OLD, separator: 'spaces' });
+        expect(await readFile(file, old, layoutId, { transaction: t })).toEqual({ stored: 0, skipped: 0,
+            problems: ["This mapping is for fields separated by spaces; this file's are separated by commas."] });
+    }));
+
+    test('a file that changes to spaces partway is read with the saved mapping for each part', () => rolledBack(async (t) => {
+        const { file, layoutId, q } = await fixture(t, OLD);
+        const mixed = `${old}\r\n01/02/2030 D:\\HYPACK_2013\\x.ini 7 16:00:02.241 _ 100 500002.25 4000000.50${' 0.00'.repeat(13)}`;
+        await q(`INSERT INTO positional_setups (project_id, vehicle_id, utm_zone) SELECT f.project_id, l.vehicle_id, 11 FROM raw_files f, column_layouts l WHERE f.id = :file AND l.id = :layoutId RETURNING project_id`, { file, layoutId });
+        await q(`INSERT INTO column_layouts (vehicle_id, kind, name, fields) SELECT vehicle_id, 'sm', 'test spaces', :fields FROM column_layouts WHERE id = :layoutId RETURNING id`, { layoutId, fields: JSON.stringify({ ...OLD, separator: 'spaces' }) });
+        expect(await readFile(file, mixed, layoutId, { transaction: t })).toEqual({ stored: 3, problems: [], skipped: 0 });
+        const rows = await q('SELECT line_number, x FROM raw_readings WHERE raw_file_id = :file ORDER BY line_number', { file });
+        expect(rows).toEqual([{ line_number: 1, x: 500000.25 }, { line_number: 2, x: 500000.25 }, { line_number: 3, x: 500002.25 }]);
+    }));
+});

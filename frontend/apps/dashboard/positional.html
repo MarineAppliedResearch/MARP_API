@@ -1026,6 +1026,14 @@
     await go('tables');
   }
 
+  // The ways an SM file's lines are written: the same table as SM_SHAPES in service/positional-read.js.
+  const DATE_RE = String.raw`(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})`;
+  const SM_SHAPES = [
+    { separator: 'spaces', starts: new RegExp(String.raw`^\s*\.?${DATE_RE}\s`), least: 8 },
+    { separator: 'comma', starts: new RegExp(String.raw`^\s*${DATE_RE}\s*,`), least: 18 },
+    { separator: 'spaces', starts: new RegExp(String.raw`^\s*[^\s,]+\s+${DATE_RE}\s`), least: 18 },
+  ];
+
   /** Which kind of raw file this is, from its first part: the same rules as kindOf in service/positional-read.js. */
   function rawKind(name, head) {
     if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
@@ -1036,11 +1044,11 @@
     const logLines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
     if (/^error/i.test(name) && logLines.every((l) => /^\s*\d{1,2}:\d{2}:\d{2}\s+\S/.test(l))) return 'errors';
     if (!logLines.length && /^power/i.test(name)) return 'power';
-    const lines = head.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
-    const sm = lines.filter((l) => /^\s*\.?(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
-      && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
-    if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
-    if (!lines.length && /\.out$/i.test(name)) return 'sm';
+    for (const { separator, starts, least } of SM_SHAPES) {
+      const fits = (l) => { const n = splitLine(l, separator).length; return starts.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && n >= least && n <= 60; };
+      if (logLines.length && logLines.filter(fits).length >= Math.ceil(logLines.length / 2) && (separator !== 'comma' || fits(logLines[0]))) return 'sm';
+    }
+    if (!logLines.length && /\.out$/i.test(name)) return 'sm';
     return null;
   }
 
@@ -1088,8 +1096,14 @@
   const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : n === 'dive' ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
   const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
   const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
+  // Older cruises' SM files: said in the group's title and its mapping's name, so two groups of one width are told apart.
+  const shapeNote = (g) => (g.kind !== 'sm' ? '' : g.separator === 'comma' ? ', commas' : g.dateField === 2 ? ', line number first' : '');
+  // Whether a saved mapping suits a group: as wide, with the same separator, and the date in the same column.
+  const fitsShape = (l, g) => l.fields?.fieldCount === g.fieldCount
+    && (g.kind !== 'sm' || ((l.fields.separator ?? 'spaces') === g.separator && (!g.dateField || l.fields.fields?.date === g.dateField)));
+  const defaultFor = async (g) => (await api('layouts/default', { json: { kind: g.kind, headerText: g.startHeader || undefined } })).layout;
   const shapeTitle = (g) => (['hypack', 'power', 'errors'].includes(g.kind) ? KIND_NAME[g.kind] : !g.stored ? `${KIND_NAME[g.kind]} · not on this server`
-    : g.fieldCount === 0 ? `${KIND_NAME[g.kind]} · empty` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns`);
+    : g.fieldCount === 0 ? `${KIND_NAME[g.kind]} · empty` : `${KIND_NAME[g.kind]} · ${g.fieldCount ?? '?'} columns${shapeNote(g)}`);
   const fileSpan = (g) => (g.files.length === 1 ? g.files[0].name : g.files.length <= 4 ? g.files.map((f) => f.name).join(', ') : `${g.files[0].name} … ${g.files[g.files.length - 1].name}`);
 
   async function viewMapping(body) {
@@ -1103,9 +1117,9 @@
     // Start from what these files were read with; else a saved mapping of the same width; else 5.8's own.
     if (!state.map || state.map.key !== g.key) {
       const usedId = g.files.map((f) => f.layoutId).filter(Boolean).sort((a, b) => b - a)[0];
-      const pick = saved.find((l) => l.id === usedId) || saved.find((l) => l.fields?.fieldCount === g.fieldCount);
+      const pick = saved.find((l) => l.id === usedId) || saved.find((l) => fitsShape(l, g));
       state.map = pick ? { key: g.key, from: `saved:${pick.id}`, layout: structuredClone(pick.fields), name: pick.name }
-        : { key: g.key, from: 'default', layout: (await api('layouts/default', { json: { kind: g.kind } })).layout, name: `${o.project.name} ${KIND_NAME[g.kind]}, ${g.fieldCount ?? ''} columns`.replace(/, $/, '') };
+        : { key: g.key, from: 'default', layout: await defaultFor(g), name: `${o.project.name} ${KIND_NAME[g.kind]}, ${g.fieldCount ?? ''} columns${shapeNote(g)}`.replace(/, $/, '') };
       state.map.sampleFile = g.files[0]?.id; state.map.line = 0; state.map.preview = null;
     }
     const m = state.map;
@@ -1113,7 +1127,7 @@
     core.fields ||= {};
     const readings = g.kind === 'sm' ? FOR_KIND.sm : FOR_KIND.osd;
     const s = g.stored && m.sampleFile ? await api(`files/${m.sampleFile}/sample`).catch(() => null) : null;
-    const sep = g.kind === 'sm' ? 'spaces' : 'comma';
+    const sep = g.kind === 'sm' ? g.separator || 'spaces' : 'comma';
     const rows = g.kind === 'hypack' ? (s?.osdFields?.length ? [s.osdFields.map((f) => f.value)] : []) : (s?.lines || []).map((l) => splitLine(l, sep));
     const width = Math.max(g.fieldCount || 0, ...rows.map((r) => r.length), 0);
 
@@ -1162,12 +1176,12 @@
         const mine = layouts.filter((l) => l.kind === x.kind);
         const usedId = x.files.map((fl) => fl.layoutId).filter(Boolean).sort((a, b) => b - a)[0];
         // Hypack files have no width to match: the ROV's newest saved Hypack mapping (its tracking device).
-        let layoutId = (mine.find((l) => l.id === usedId) || (x.kind === 'hypack' ? mine.sort((a, b) => b.id - a.id)[0] : mine.find((l) => l.fields?.fieldCount === x.fieldCount)))?.id;
+        let layoutId = (mine.find((l) => l.id === usedId) || (x.kind === 'hypack' ? mine.sort((a, b) => b.id - a.id)[0] : mine.find((l) => fitsShape(l, x))))?.id;
         if (!layoutId) {
-          const d = (await api('layouts/default', { json: { kind: x.kind } })).layout;
+          const d = await defaultFor(x);
           if (x.kind === 'hypack' && !Number.isInteger(d.rovDevice)) { lines.push(`${ICON.look} ${esc(shapeTitle(x))}: choose the ROV tracking device first (click the group)`); continue; }
-          const c = x.kind === 'hypack' ? d : { separator: x.kind === 'sm' ? 'spaces' : 'comma', fieldCount: x.fieldCount || undefined, fields: { ...(d.fields || {}) }, ...(x.kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}) };
-          const s = await api('layouts', { json: { vehicleId: o.setup.vehicleId, kind: x.kind, name: `${o.project.name} ${KIND_NAME[x.kind]}, ${x.fieldCount ?? ''} columns`.replace(/, $/, ''), fields: c } });
+          const c = x.kind === 'hypack' ? d : { separator: x.kind === 'sm' ? x.separator || 'spaces' : 'comma', fieldCount: x.fieldCount || undefined, fields: { ...(d.fields || {}) }, ...(x.kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}) };
+          const s = await api('layouts', { json: { vehicleId: o.setup.vehicleId, kind: x.kind, name: `${o.project.name} ${KIND_NAME[x.kind]}, ${x.fieldCount ?? ''} columns${shapeNote(x)}`.replace(/, $/, ''), fields: c } });
           if (s.problems.length) { lines.push(`${ICON.look} ${esc(shapeTitle(x))}: ${esc(s.problems.join('; '))} (click the group to map it)`); continue; }
           layoutId = s.id;
         }
@@ -1249,7 +1263,7 @@
       const v = e.target.value;
       if (v === 'header') { $('mapHeader').click(); e.target.value = m.from; return; }
       if (v === 'nothing') m.layout = g.kind === 'hypack' ? { rovDevice: m.layout.rovDevice, osd: { fields: {} } } : { fields: {} };
-      else if (v === 'default') m.layout = (await api('layouts/default', { json: { kind: g.kind } })).layout;
+      else if (v === 'default') m.layout = await defaultFor(g);
       else { const l = saved.find((x) => `saved:${x.id}` === v); m.layout = structuredClone(l.fields); m.name = l.name; }
       m.from = v; await go('mapping');
     }));

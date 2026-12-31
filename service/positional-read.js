@@ -8,8 +8,9 @@
  *
  * Three Beagle files:
  * - **OSD**: comma-separated `$PDOEC` lines, one a second, one file a day.
- * - **SM**: Hypack's shared-memory log, space-separated, one file a dive. Its layout changes
- *   between cruises and even between dives (an empty field makes a line one field shorter).
+ * - **SM**: Hypack's shared-memory log, one file a dive. Its layout changes between cruises and
+ *   even between dives (an empty field makes a line one field shorter). Older cruises separate
+ *   the fields with commas, or put the line number before the date (smShape says which).
  * - **Hypack raw**: only used when SM or OSD was not recorded. The ROV's fixes are `POS <n>`
  *   lines (n is the ROV's device number in that cruise's Hypack setup) timed in seconds since
  *   the midnight of the file's `TND` date; the OSD sentences ride along as `MSG` lines.
@@ -83,6 +84,9 @@ function stamp(date, time) {
     // Reject 2/30 and 25:00 rather than letting Date roll them over.
     return at.getUTCMonth() === m - 1 && at.getUTCDate() === d && +t[1] < 24 && +t[2] < 60 && +t[3] < 60 ? at : null;
 }
+
+/** A file's lines, whatever ends them: PGE 2012's SM files have old Mac-style \r alone. */
+const linesOf = (text) => String(text ?? '').split(/\r\n|\r|\n/);
 
 /** A line's fields, by the mapping's separator. */
 function fieldsOf(line, separator) {
@@ -187,7 +191,7 @@ function readText(fileKind, text, layout) {
     const readings = [];
     const problems = [];
     let skipped = 0;
-    String(text).split(/\r?\n/).forEach((line, i) => {
+    linesOf(text).forEach((line, i) => {
         const r = readLine(line, layout, kind);
         if (r === null) skipped += 1;
         else if (r.problem) problems.push({ line: i + 1, problem: r.problem });
@@ -278,6 +282,9 @@ const DEFAULT_HEADER_CONFIG = {
     sm: 'Date NA1 Dive Time NA2 NA3 X Y NA4 NA5 NA6 NA7 NA8 NA9 NA10 NA11 NA12 NA13 NA14 NA15 NA16',
 };
 
+/** The starting mapping for SM files with the line number before the date (2009, 2011 and 2012 cruises). */
+const LINE_FIRST_SM_HEADER = 'NA1 Date NA2 Dive Time NA3 X Y NA4 NA5 NA6 NA7 NA8 NA9 NA10 NA11 NA12 NA13 NA14 NA15 NA16';
+
 /** Header-config names (case ignored) and the reading each one is. */
 const HEADER_NAMES = {
     date: 'date', tc: 'time', time: 'time', dive: 'dive', x: 'x', y: 'y', depth: 'depth_m', heading: 'heading',
@@ -344,7 +351,7 @@ function zoneFromHypackHeader(text) {
  *
  * - Hypack raw: its header starts `FTP`, with `VER`, `DEV` or `POS` records.
  * - OSD: lines starting `$PDOEC,`.
- * - SM: lines starting with a date (M/D/YYYY or YYYY/M/D), then a time and many fields, space-separated.
+ * - SM: lines with a date (M/D/YYYY or YYYY/M/D), then a time and many fields: see smShape.
  * - Power log: lines of `YYYY/MM/DD hh:mm:ss : volts`.
  * - Error log: lines of `hh:mm:ss message`, in a file named Error_M_D_YYYY. An empty error log
  *   (no errors that day) is kept; so is an empty power log or `.out` file. Any other empty file is nothing.
@@ -359,21 +366,52 @@ const POWER_RECORD = /(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2}(?
 const powerRecords = (text) => [...String(text ?? '').matchAll(POWER_RECORD)];
 const ERROR_LINE = /^\s*(\d{1,2}):(\d{2}):(\d{2})\s+(\S.*?)\s*$/;
 
+const DATE = String.raw`(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})`;
+/**
+ * The ways Hypack's shared-memory log has been written, told apart by what a line starts with. The
+ * page has the same table (SM_SHAPES). The two older ones ask for more fields, because a line of
+ * a table or of notes can start much like them.
+ */
+const SM_SHAPES = [
+    { separator: 'spaces', dateField: 1, starts: new RegExp(String.raw`^\s*\.?${DATE}\s`), least: 8 },
+    // CIMPA 2005, 2008, 2014 and 2015, CCMPA 2008, CIAP 2014, NCMPA 2014.
+    { separator: 'comma', dateField: 1, starts: new RegExp(String.raw`^\s*${DATE}\s*,`), least: 18 },
+    // CIMPA and CCMPA 2009, NCCMPA 2011, PGE 2012: the line number, then the date.
+    { separator: 'spaces', dateField: 2, starts: new RegExp(String.raw`^\s*[^\s,]+\s+${DATE}\s`), least: 18 },
+];
+
+/**
+ * How an SM file's lines are written, from its first lines that are not blank: the separator, and
+ * which field the date is. Worked out for each file, because one cruise can hold two (CIMPA 2015).
+ *
+ * @param {string} text - The file, or its first part.
+ * @returns {{separator: 'comma'|'spaces', dateField: number}|null} null when it is not an SM file.
+ */
+function smShape(text) {
+    const lines = linesOf(text).filter((l) => l.trim()).slice(0, 20);
+    for (const { separator, dateField, starts, least } of SM_SHAPES) {
+        const fits = (l) => { const n = fieldsOf(l, separator).length; return starts.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && n >= least && n <= 60; };
+        // A raw comma file has no heading line; a spreadsheet's CSV of positions does.
+        if (lines.length && lines.filter(fits).length >= Math.ceil(lines.length / 2) && (separator !== 'comma' || fits(lines[0]))) return { separator, dateField };
+    }
+    return null;
+}
+
+/** How a file's fields are separated: always commas in an OSD file, whatever the file uses in an SM one. */
+const separatorOf = (kind, text) => (kind === 'osd' ? 'comma' : smShape(text)?.separator ?? 'spaces');
+
 function kindOf(name, head) {
     const text = String(head ?? '');
     if (/^FTP\s/.test(text) && /^(VER|DEV|POS|INF)\s/m.test(text)) return 'hypack';
     if (/^\$PDOEC,/m.test(text)) return 'osd';
     const n = String(name ?? '');
-    const first = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
+    const first = linesOf(text).filter((l) => l.trim()).slice(0, 20);
     if (first.length && powerRecords(text.slice(0, 2000)).some((m) => m.index === text.search(/\S/))) return 'power';
     if (/^error/i.test(n) && first.every((l) => ERROR_LINE.test(l))) return 'errors';
     if (!first.length && /^power/i.test(n)) return 'power';
-    // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
-    const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
-    const sm = lines.filter((l) => /^\s*\.?(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
-        && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
-    if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
-    if (!lines.length && /\.out$/i.test(String(name ?? ''))) return 'sm';
+    if (smShape(text)) return 'sm';
+    if (!first.length && /\.out$/i.test(String(name ?? ''))) return 'sm';
     return null;
 }
 
@@ -418,5 +456,9 @@ module.exports = {
     readPowerText,
     readErrorText,
     kindOf,
+    linesOf,
+    smShape,
+    separatorOf,
+    LINE_FIRST_SM_HEADER,
     zoneFromHypackHeader,
     READINGS, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };

@@ -16,7 +16,7 @@
 'use strict';
 
 const db = require('../model');
-const { readText, readHypackText, readPowerText, readErrorText, fieldsOf } = require('./positional-read');
+const { readText, readHypackText, readPowerText, readErrorText, fieldsOf, linesOf, smShape } = require('./positional-read');
 
 const { sequelize } = db;
 
@@ -55,6 +55,12 @@ async function readFile(rawFileId, text, columnLayoutId, { transaction } = {}) {
         const name = { osd: 'OSD', sm: 'SM', hypack: 'Hypack raw' };
         return { stored: 0, problems: [`This mapping is for ${name[file.layout_kind]} files; this file is ${name[file.kind]}.`], skipped: 0 };
     }
+    // Said plainly, rather than every line having "1 field".
+    const shape = file.kind === 'sm' ? smShape(text) : null;
+    if (shape && file.fields?.separator && shape.separator !== file.fields.separator) {
+        const by = (s) => (s === 'comma' ? 'commas' : 'spaces');
+        return { stored: 0, problems: [`This mapping is for fields separated by ${by(file.fields.separator)}; this file's are separated by ${by(shape.separator)}.`], skipped: 0 };
+    }
     const result = file.kind === 'hypack' ? readHypackText(text, file.fields)
         : file.kind === 'sm' ? await readSmMixed(rawFileId, text, file.fields, transaction) : readText(file.kind, text, file.fields);
     // A mapping that cannot be used reads nothing; keep whatever the file had rather than wiping it.
@@ -82,23 +88,26 @@ async function readFile(rawFileId, text, columnLayoutId, { transaction } = {}) {
  * An SM file read line by line with the mapping for that line's number of columns. A file can hold
  * two layouts -- CAMPA 2026-A's Dive01 and Dive02 start with a tracking test in 17 columns and
  * then the dive in 18 -- so lines of another width are read with the ROV's saved SM mapping for
- * that width, when it has one; every line keeps its own line number.
+ * that width, when it has one; every line keeps its own line number. CIMPA 2015's 529 also changes
+ * from commas to spaces partway, so a line is matched by its separator as well.
  */
 async function readSmMixed(rawFileId, text, layout, transaction) {
-    const lines = String(text).split(/\r?\n/);
-    const width = (l) => fieldsOf(l, 'spaces').length;
-    const widths = new Set(lines.map(width).filter(Boolean));
+    const lines = linesOf(text);
+    const separator = layout?.separator ?? 'spaces';
+    const shape = (l) => { const s = separator === 'comma' && !l.includes(',') ? 'spaces' : separator; return `${s}|${fieldsOf(l, s).length}`; };
+    const shapes = new Set(lines.filter((l) => l.trim()).map(shape));
     const own = Number(layout?.fieldCount) || null;
-    if (!own || widths.size < 2) return readText('sm', text, layout);
+    if (!own || shapes.size < 2) return readText('sm', text, layout);
     const saved = await sequelize.query(
         `SELECT l.fields FROM column_layouts l JOIN raw_files f ON f.id = :file JOIN positional_setups s ON s.project_id = f.project_id
           WHERE l.vehicle_id = s.vehicle_id AND l.kind = 'sm' ORDER BY l.id DESC`,
         { replacements: { file: rawFileId }, type: db.Sequelize.QueryTypes.SELECT, transaction });
-    const forWidth = (n) => (n === own ? layout : saved.find((x) => Number(x.fields?.fieldCount) === n)?.fields || layout);
+    const of = (f) => `${f?.separator ?? 'spaces'}|${Number(f?.fieldCount)}`;
+    const forShape = (s) => (s === of(layout) ? layout : saved.find((x) => of(x.fields) === s)?.fields || layout);
     const out = { readings: [], problems: [], skipped: lines.filter((l) => !l.trim()).length };
-    for (const n of widths) {
-        // Only this width's lines; the rest left blank so the line numbers stay the file's.
-        const part = readText('sm', lines.map((l) => (width(l) === n ? l : '')).join('\n'), forWidth(n));
+    for (const s of shapes) {
+        // Only this shape's lines; the rest left blank so the line numbers stay the file's.
+        const part = readText('sm', lines.map((l) => (l.trim() && shape(l) === s ? l : '')).join('\n'), forShape(s));
         out.readings.push(...part.readings);
         out.problems.push(...part.problems);
     }
