@@ -22,7 +22,7 @@ const storedFiles = require('../stored-files');
 const { groupOf } = require('./groups');
 
 // What cannot be made again goes first.
-const KINDS = ['models', 'raw-files', 'species-pictures', 'datasets', 'gpu-files', 'dataset-crops', 'worker-files', 'thumbnails', 'full-frames', 'map-tiles'];
+const KINDS = ['models', 'raw-files', 'species-pictures', 'screenshots', 'datasets', 'gpu-files', 'dataset-crops', 'worker-files', 'thumbnails', 'full-frames', 'map-tiles'];
 const LARGE = new Set(['datasets', 'models']);           // these are gigabytes, a few at a time
 const TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.tar': 'application/x-tar' };
 const AGAIN_MS = 5 * 60 * 1000;                          // after one could not take them

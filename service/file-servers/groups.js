@@ -15,6 +15,8 @@ const GROUPS = {
     'worker-files': { label: 'GPU worker versions', kinds: ['worker-files'] },
     'review-pictures': { label: 'Review pictures', kinds: ['thumbnails', 'full-frames'], limited: true },
     'species-pictures': { label: 'Species pictures', kinds: ['species-pictures'] },
+    // The video at each 60 second substrate record (#418): kept for good, so backed up.
+    screenshots: { label: 'Screenshots', kinds: ['screenshots'] },
     'map-tiles': { label: 'Map tiles', kinds: ['map-tiles'], limited: true },
 };
 const GROUP_OF = new Map(Object.entries(GROUPS).flatMap(([name, { kinds }]) => kinds.map((kind) => [kind, name])));

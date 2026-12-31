@@ -36,9 +36,9 @@ afterAll(() => tables.putBack());
 test('a new place takes everything that cannot be made again, and nothing that can', async () => {
     await joining.addBackup(ids.get(a), { folder: '/drive' });
     expect(a.backups[0].folder).toBe('/drive');
-    expect([...a.backups[0].kinds].sort()).toEqual(['dataset-crops', 'datasets', 'gpu-files', 'models', 'raw-files', 'species-pictures', 'worker-files']);
+    expect([...a.backups[0].kinds].sort()).toEqual(['dataset-crops', 'datasets', 'gpu-files', 'models', 'raw-files', 'screenshots', 'species-pictures', 'worker-files']);
     const [shown] = (await serverOf(a)).backups;
-    expect(shown.groups).toEqual(['raw-files', 'models', 'datasets', 'gpu-files', 'worker-files', 'species-pictures']);
+    expect(shown.groups).toEqual(['raw-files', 'models', 'datasets', 'gpu-files', 'worker-files', 'species-pictures', 'screenshots']);
 });
 
 test('a group is ticked and unticked with every kind in it', async () => {
