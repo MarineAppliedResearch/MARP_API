@@ -3,8 +3,8 @@
  *
  * MARP never removes a raw file: it is the original, and cannot be made again.
  *
- * With a file server they are kept there (MARP#40), and it makes the second copy, on another disk
- * of its own. Without one there are two places here:
+ * With a file server they are kept there (MARP#40), and it backs them up to the drives chosen on the
+ * admin page. Without one there are two places here:
  * - **This server**: POSITIONAL_STORAGE_DIR (default storage/positional, relative to the repository).
  * - **Backup**: a second copy, in POSITIONAL_BACKUP_DIR. With none set, uploads still work and say
  *   the backup was not made.
@@ -38,8 +38,8 @@ const safeName = (name) => String(name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(
 async function secondCopy() {
     const { safe, state } = await fileServer.safety(KIND);
     if (safe) return { backedUp: true, backupProblem: null };
-    return { backedUp: false, backupProblem: state === 'unavailable'
-        ? 'This file has no second copy yet: the backup disk is not answering. It is copied when the disk is back.'
+    return { backedUp: false, backupProblem: ['unavailable', 'full', 'starting'].includes(state)
+        ? 'This file has no second copy yet: the backup drive is not ready. It is copied when the drive is.'
         : 'This file was not backed up: the backup location has not been set up yet. Ask the MARP administrator.' };
 }
 
@@ -80,8 +80,8 @@ async function read(storageKey) {
 async function locations() {
     await fileServer.ready();
     if (!storedFiles.onFileServer()) return { storageLocation: storageDir(), backupLocation: backupDir() };
-    const { safe, mirrored, folder } = await fileServer.safety(KIND);
-    return { storageLocation: fileServer.placeOf(KIND), backupLocation: mirrored ? 'On another file server' : safe ? folder : null };
+    const { safe, mirrored, places } = await fileServer.safety(KIND);
+    return { storageLocation: fileServer.placeOf(KIND), backupLocation: mirrored ? 'On another file server' : safe ? places.join(', ') : null };
 }
 
 module.exports = { keep, has, read, locations, keyFor, storageDir, backupDir };

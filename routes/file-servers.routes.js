@@ -104,6 +104,27 @@ module.exports = function registerFileServerRoutes(app) {
         requestBody: body({ mode: string('One, or all.', { enum: ['spread', 'mirror'] }), servers: { type: 'array', items: { type: 'integer' } } }, ['mode', 'servers']),
     }, ({ group }, wanted, user) => joining.arrange(group, wanted, user, { byHand: true }));
 
+    const backupParameter = { in: 'path', name: 'backup', required: true, schema: { type: 'string' }, description: 'The backup location, by its id on that file server.' };
+    const groupsField = { type: 'array', items: { type: 'string' }, description: 'The groups of files that go there.', example: ['raw-files', 'models'] };
+    const folderAnswers = { 200: { description: '`drives`, or `folder`, `up` and `folders`, with the free space.' }, 403: { description: 'It may not open that folder, or this MARP does not manage it.' }, 404: { $ref: '#/components/responses/NotFoundError' }, 409: { description: 'It is not in use.' } };
+    registerVersionedRoute(app, {
+        method: 'get', permission: 'admin', path: '/api/admin/file-servers/:id/folders', tags: TAGS, responses: folderAnswers,
+        summary: 'Look through the drives and folders of a file server\'s computer', description: 'For choosing where backups go. Without `in`, the drives. Files are never listed. Only for a file server this MARP manages.',
+        parameters: [idParameter, { in: 'query', name: 'in', schema: { type: 'string' }, description: 'The whole path of a folder.' }],
+        handler: asyncHandler(async (req, res) => { res.json(await joining.folders(req.params.id, typeof req.query.in === 'string' ? req.query.in : null)); }),
+    });
+    registerVersionedRoute(app, {
+        method: 'post', permission: 'admin', path: '/api/admin/file-servers/:id/folders', tags: TAGS, responses: folderAnswers,
+        summary: 'Make a folder on a file server\'s computer', description: 'Answers with the new folder.', parameters: [idParameter], requestBody: body({ in: string('The whole path of the folder to make it in.'), name: string('Its name.') }, ['in', 'name']),
+        handler: asyncHandler(async (req, res) => { res.json(await joining.makeFolder(req.params.id, req.body || {})); }),
+    });
+    admin('post', '/:id/backups', 'Back up a file server to a folder', 'On any drive of its computer. Unless `groups` says otherwise, everything that cannot be made again goes there. A folder with a backup in it already is refused with `BACKUP_FOUND`, and `details` says whose. Ask again with `carryOn`: the `dir` of one to take over, or null to begin another.', {
+        ...one, requestBody: body({ folder: string('The whole path of the folder.'), name: string('What to call it.'), groups: groupsField, carryOn: string('A backup to take over.', { nullable: true }) }, ['folder']),
+    }, ({ id }, wanted) => joining.addBackup(id, wanted));
+    admin('put', '/:id/backups/:backup', 'Say which files go to a backup', 'What is already there of a group taken off stays, but is not kept up.', { parameters: [idParameter, backupParameter], requestBody: body({ groups: groupsField, name: string('What to call it.') }) }, ({ id, backup }, wanted) => joining.changeBackup(id, backup, wanted));
+    admin('post', '/:id/backups/:backup/remove', 'Stop backing up to a folder', 'What is there stays there.', { parameters: [idParameter, backupParameter] }, ({ id, backup }) => joining.removeBackup(id, backup));
+    admin('post', '/:id/backups/:backup/restore', 'Put back files a file server has lost', 'And those it holds that are damaged. A good file is never replaced. It carries on in the background: `restoring` says how far it is.', { parameters: [idParameter, backupParameter] }, ({ id, backup }) => joining.restoreBackup(id, backup));
+
     const marpParameter = { in: 'path', name: 'marp', required: true, schema: { type: 'string' }, description: 'The other MARP, by its id on that file server.' };
     admin('post', '/:id/marps', 'Have a file server work for another MARP too', 'That MARP gets an area of its own there, and neither sees the other\'s files. An administrator there still has to use it. Only for a file server this MARP manages.', { ...one, requestBody: body({ address: string('The other MARP\'s address and port.', { example: 'https://192.0.2.10:3000' }) }, ['address']) }, ({ id }, wanted) => joining.addMarp(id, wanted));
     admin('put', '/:id/marps/:marp', 'Change how a file server phones another MARP', 'Whether it does, where that MARP has moved to, or that its new certificate is to be trusted.', { parameters: [idParameter, marpParameter], requestBody: body({ phoneHome: { type: 'boolean' }, url: string('Its new address.'), trustAgain: { type: 'boolean' } }) }, ({ id, marp }, wanted) => joining.changeMarp(id, marp, wanted));

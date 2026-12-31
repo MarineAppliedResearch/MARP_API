@@ -424,17 +424,20 @@ async function look(server) {
     if (!server.client) return { answering: false, error: 'Its key cannot be read on this computer.' };
     try {
         const s = await server.client.status({ now: true });
-        return { answering: true, version: s.version, startedAt: s.startedAt, storage: s.storage, disk: s.disk, secondCopy: s.secondCopy, manages: s.manages !== false, serverId: s.id };
+        return { answering: true, version: s.version, startedAt: s.startedAt, storage: s.storage, disk: s.disk, backups: s.backups ?? null, manages: s.manages !== false, serverId: s.id };
     } catch (error) { return { answering: false, error: error.message }; }
 }
 
-/** Whether a kind survives losing a disk: a second copy on every server, or two servers with everything. */
+/** Whether a kind survives losing a disk: a backup of every server that has some, or two servers with everything. */
 async function safety(kind) {
     const members = await holders(kind);
-    if (isMirror(kind) && members.filter((m) => !m.task && isUp(m) && !m.server.missed).length > 1) return { safe: true, mirrored: true, folder: null, state: 'running' };
-    const copies = await Promise.all(members.map(async (m) => (await look(m.server)).secondCopy || { state: 'unknown' }));
-    const worst = copies.find((c) => c.state !== 'running') || copies[0];
-    return { safe: worst.state === 'running', mirrored: false, folder: worst.folder ?? null, state: worst.state };
+    if (isMirror(kind) && members.filter((m) => !m.task && isUp(m) && !m.server.missed).length > 1) return { safe: true, mirrored: true, places: [], state: 'running' };
+    const each = await Promise.all(members.map(async (m) => {
+        const mine = ((await look(m.server)).backups || []).filter((b) => b.kinds.includes(kind));
+        return mine.find((b) => b.state === 'running') || mine[0] || { state: 'off' };
+    }));
+    const worst = each.find((b) => b.state !== 'running') || each[0];
+    return { safe: worst.state === 'running', mirrored: false, places: [...new Set(each.map((b) => b.name).filter(Boolean))], state: worst.state };
 }
 
 module.exports = {

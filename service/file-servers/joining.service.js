@@ -153,7 +153,7 @@ async function overview() {
             answering: used ? now.answering : Boolean(at) && Date.now() - at < HERE_MS, error: (s.built_in && builtIn.status().problem) || now.error || null, lastSeenAt: at, version: now.version ?? s.version, startedAt: now.startedAt ?? null,
             storage: now.storage ?? (s.storage_state ? { state: s.storage_state } : null),
             disk: now.disk ?? { totalBytes: number(s.disk_total_bytes), freeBytes: number(s.disk_free_bytes), keepFreeBytes: number(s.disk_keep_free_bytes) },
-            secondCopy: now.secondCopy ?? null, missed: s.missed ?? 0,
+            backups: (now.backups ?? []).map((b) => ({ ...b, groups: Object.keys(GROUPS).filter((name) => GROUPS[name].kinds.every((k) => b.kinds.includes(k))) })), choosesBackups: Boolean(now.answering && now.manages && now.backups), missed: s.missed ?? 0,
             update: s.built_in || !s.update_state ? null : { state: s.update_state, reason: s.update_reason, behind: Boolean(updates.carried()) && updates.carried().release > number(s.program_release) },
             released: number(s.program_release) ? new Date(number(s.program_release) * 1000) : null,
             phoneHome: mine ? mine.phoneHome : null, manages: Boolean(mine && mine.manages) && !s.built_in,
@@ -321,7 +321,7 @@ async function change(id, body, userId) {
 async function onServer(row, work) {
     if (row.state !== 'used' || !row.client) conflict('Use it first.');
     try { return await work(row.client); } catch (error) {
-        if (error.status >= 400 && error.status < 500) throw new ApiError(error.status, error.code || ERROR_CODES.VALIDATION_ERROR, error.message);
+        if (error.status >= 400 && error.status < 500) throw new ApiError(error.status, error.code || ERROR_CODES.VALIDATION_ERROR, error.message, error.said?.found);
         throw error;
     }
 }
@@ -331,4 +331,23 @@ const addMarp = async (id, body) => onServer(await mustGet(id), (client) => clie
 const changeMarp = async (id, marp, body) => onServer(await mustGet(id), (client) => client.askJson('PUT', `/v1/marps/${encodeURIComponent(marp)}`, body));
 const removeMarp = async (id, marp) => onServer(await mustGet(id), (client) => client.ask('DELETE', `/v1/marps/${encodeURIComponent(marp)}`, { accept: [] }));
 
-module.exports = { join, heartbeat, programFor, overview, use, remove, allowBack, empty, arrange, change, addMarp, changeMarp, removeMarp, HEARTBEAT_SECONDS };
+/* ---------------------------------------------------------------------------- backups */
+
+const kindsOf = (groups) => {
+    if (!Array.isArray(groups) || !groups.every((g) => GROUPS[g])) bad('groups is a list of groups of files.');
+    return groups.flatMap((g) => GROUPS[g].kinds);
+};
+
+/** The drives of a file server's computer, or the folders in one of them. */
+const folders = async (id, folder) => onServer(await mustGet(id), (client) => client.folders(folder || null));
+const makeFolder = async (id, body) => onServer(await mustGet(id), (client) => client.askJson('POST', '/v1/folders', { in: body.in, name: body.name }));
+
+/** Back up to a folder there. Unless it is said, everything that cannot be made again goes to it. */
+const addBackup = async (id, body) => onServer(await mustGet(id), (client) => client.askJson('POST', '/v1/backups', {
+    folder: body.folder, kinds: kindsOf(body.groups ?? Object.keys(GROUPS).filter((g) => !GROUPS[g].limited)), ...(body.name ? { name: body.name } : {}), ...(body.carryOn === undefined ? {} : { carryOn: body.carryOn }),
+}, { timeout: 60000 }));
+const changeBackup = async (id, backup, body) => onServer(await mustGet(id), (client) => client.askJson('PUT', `/v1/backups/${encodeURIComponent(backup)}`, { ...(body.name ? { name: body.name } : {}), ...(body.groups ? { kinds: kindsOf(body.groups) } : {}) }, { timeout: 60000 }));
+const removeBackup = async (id, backup) => onServer(await mustGet(id), (client) => client.ask('DELETE', `/v1/backups/${encodeURIComponent(backup)}`, { accept: [], timeout: 60000 }));
+const restoreBackup = async (id, backup) => onServer(await mustGet(id), (client) => client.askJson('POST', `/v1/backups/${encodeURIComponent(backup)}/restore`, undefined, { timeout: 120000 }));
+
+module.exports = { folders, makeFolder, addBackup, changeBackup, removeBackup, restoreBackup, join, heartbeat, programFor, overview, use, remove, allowBack, empty, arrange, change, addMarp, changeMarp, removeMarp, HEARTBEAT_SECONDS };

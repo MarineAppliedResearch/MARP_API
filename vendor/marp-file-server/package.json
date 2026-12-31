@@ -12,7 +12,7 @@
     "test:large": "node --test \"test/large/*.test.js\"",
     "test:service": "node --test \"test/service/*.test.js\"",
     "speed": "node scripts/speed.js",
-    "copies": "node scripts/copies.js",
+    "backups": "node scripts/backups.js",
     "marps": "node scripts/marps.js",
     "service": "node scripts/service.js"
   },

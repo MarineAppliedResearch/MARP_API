@@ -75,7 +75,7 @@ The server works, and MARP can keep all of the files above on it. The plan and t
 - **Uses MARP's sign-in.** There are no separate accounts and no expiring links. Signing out of MARP reaches this server within 30 seconds.
 - **Checks every upload.** A file that arrives cut short is refused, and so is one that does not match the sha256 sent with it.
 - **Carries on after a broken connection.** A large upload picks up where it stopped, even after either side restarts.
-- **Keeps originals for good.** Files that cannot be made again, such as raw ROV files and models, are never removed to save space, and a size limit on them is refused. They can have a second copy on another disk.
+- **Keeps originals for good.** Files that cannot be made again, such as raw ROV files and models, are never removed to save space, and a size limit on them is refused. They can be backed up to other drives.
 - **Keeps to the limits MARP sets.** Files that can be made again, such as map tiles, may have a size limit, alone or shared between kinds. Past it, the oldest or least viewed go until 90% of it is used, and MARP can ask which ones went. The disk space is given back within minutes. While files pour in without a pause, it can run about a gigabyte behind.
 - **Looks after itself.** If the storage engine stops, it is started again.
 
@@ -117,7 +117,8 @@ What the API covers:
 - **Uploads:** send a large file in as many goes as it takes, and carry on after a broken connection.
 - **Kinds and limits:** what is kept for good, what has a size limit, and which files were removed to stay within one.
 - **MARPs:** the ones this server works for, and which it phones.
-- **The server:** its disk, its storage engine and its second copies.
+- **Backups:** where they go, which files go there, and putting lost files back.
+- **The server:** its disk, its storage engine and its backups.
 
 ## The MARPs it works for
 
@@ -128,21 +129,35 @@ What the API covers:
 | `npm run marps -- phone <id> on` or `off` | Whether it phones that MARP every few seconds |
 | `npm run marps -- moved <id> <address>` | The same MARP, at a new address |
 | `npm run marps -- trust <id>` | That MARP's certificate was changed on purpose |
+| `npm run marps -- manage <id>` | That MARP manages this server from now on, instead of the one that does |
 | `npm run marps -- remove <id>` | Stops working for it, once it has no files here |
 
-The first MARP it joined can do all of this from its admin page too. Each MARP's files, limits and second copies are its own.
+The first MARP it joined can do all of this from its admin page too. Each MARP's files, limits and backups are its own.
 
-## Second copies
+## Backups
 
-Set `MARP_FILES_COPY_DIR` to a folder on another disk, and every file that is kept for good is copied there as soon as it is stored. They are ordinary files in ordinary folders. A file MARP deletes or replaces keeps its old copy for 30 days.
+Backups are set up on MARP's admin page, under **File storage**. Add a drive or a folder on the file server's computer, then tick which files go there. There can be several, and different files can go to each.
+
+- **Any drive this computer has will do:** an external one, one on the network, or Google Drive once Google's own program is installed. This server never talks to Google itself.
+- **Backups are ordinary files in ordinary folders,** in `MARP backup` inside the folder you chose. They can be read without this program.
+- **A new file is copied as soon as it is stored,** and checked as it is written.
+- **A drive that is unplugged holds nothing up.** What it missed is copied when it is back, even under another drive letter.
+- **A file deleted or replaced in MARP stays in the backup for 30 days.**
+- **Restoring puts back files this server has lost,** and never replaces a good one. After this server is rebuilt, choose the same folder: MARP's page offers to carry on with the backup there.
+
+Three things to know:
+
+- **MARP's database is not included.** It is not kept here, and needs a backup of its own.
+- **Google Drive** says no more is free than there is on this computer's own disk, whatever your account has. Files wait on that disk until they are sent, so copying stops for a while when it is nearly full.
+- **As a service,** this server may not see drives that belong to somebody's sign-in, such as Google Drive or a network drive with a letter.
 
 | Command | What it does |
 | --- | --- |
-| `npm run copies -- check` | Reads every copy and checks it is undamaged |
-| `npm run copies -- restore` | Puts back files the server no longer has, such as after a lost disk |
-| `npm run copies -- deleted` | Lists what was deleted or replaced lately |
-| `npm run copies -- restore-deleted <kind> <path>` | Puts one of those back |
-| `npm run copies -- adopt` | Gives the folder to this server, after it has been rebuilt |
+| `npm run backups` | Lists where backups go, and how each is |
+| `npm run backups -- check` | Reads every copy and checks it is undamaged |
+| `npm run backups -- restore` | Puts back files the server no longer has |
+| `npm run backups -- deleted` | Lists what was deleted or replaced lately |
+| `npm run backups -- restore-deleted <kind> <path>` | Puts one of those back |
 
 ## Looking after itself
 
@@ -158,12 +173,6 @@ After that nobody has to sign in to the computer for it:
 - **It tells MARP how it is,** so a problem shows there.
 
 `npm run service -- status` shows the service and `remove` takes it away. No files are touched. `MARP_FILES_UPDATES=no` in `.env` leaves updating to you. In the data folder, `server.log` is what the file server says and `keeper.log` what the part that looks after it says.
-
-## Backups
-
-Files that can be made again need no backup. For the rest, set up second copies.
-
-To back up everything instead, copy the whole data folder with the server stopped. The list of files and their contents are kept separately inside it, and neither is any use without the other.
 
 ## Built on
 

@@ -21,13 +21,14 @@ const WHO = {
   anyone: 'Anyone.',
   signedIn: 'Anybody signed in to MARP, GPU workers, and MARP itself.',
   marp: 'Only a MARP itself, with its key.',
-  manager: 'Only the MARP that manages this file server: the first it worked for.',
+  manager: 'Only the MARP that manages this file server: the first it worked for, unless it was handed over.',
   writer: 'MARP itself, and GPU workers for the kinds that allow it.',
 };
 const TAGS = {
   Files: 'Storing and fetching. Files are grouped into kinds, such as `map-tiles`, that MARP sets up.',
   Uploads: 'Sending a large file in as many goes as it takes.',
   'Kinds and limits': 'What is kept for good, what has a size limit, and what has been removed to stay within one.',
+  Backups: 'Copies of the files on other drives of this computer. Each MARP says which of its files go where.',
   MARPs: 'One file server can work for several MARPs. Each has an area of its own, and none can see another\'s files. It phones each of them to say how it is.',
   'The server': 'How it is doing.',
 };

@@ -10,6 +10,7 @@
 import { statfs } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { PART_BYTES, StoreError } from './engine/store.js';
+import { look, make } from './folders.js';
 import { isKindName, REMOVE_FIRST, TAKE_FROM } from './kinds.js';
 
 const PASSED_BACK = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'];
@@ -72,7 +73,6 @@ const kindFields = {
   keep: flag('Kept for good: never removed to save space, and a limit is refused. A new kind is kept unless it is given a limit, or this is false. It cannot be turned off while the kind holds files.'),
   maxBytes: orNull(count('A limit for this kind alone. Past it, files go until 90% is used. Null is no limit.')),
   removeFirst: text('Which files go first when a limit is reached.', { enum: REMOVE_FIRST }),
-  secondCopy: flag('Copy these files to the second disk, when one is set up. A new kind is copied if it is kept.'),
 };
 const Kind = object({ name: text('Its name.'), ...kindFields, files: count('Files held now.'), bytes: count('Space they use.'), lastRotation: { ...Rotation, description: 'The last time files were removed to stay within the limit.' } });
 const limitFields = {
@@ -90,16 +90,25 @@ const Upload = object({
   state: text('`receiving`, then `storing` once all of it is here, then `stored` or `failed`.', { enum: ['receiving', 'storing', 'stored', 'failed'] }),
   error: object({ code: text('Why it failed.'), message: text('The same in words.') }),
 });
+const Backup = object({
+  id: text('Its id.'), name: text('What it is called.'), folder: text('The folder that was chosen. Only told to the MARP that manages this server.'),
+  path: orNull(text('The folder of your own files in it. Told likewise.')), kind: text('What sort of drive it is on.', { enum: ['disk', 'removable', 'network', 'google drive'] }), sameDisk: flag('True is a warning: it is on the same disk as the files.'),
+  state: text('`off` when none of your files go there. `unavailable` when the drive is not there, and `full` when it has no room: it carries on by itself.', { enum: ['off', 'starting', 'running', 'full', 'unavailable'] }), reason: orNull(text('Why it is not running.')),
+  kinds: list({ type: 'string' }, 'Which of your kinds go there.'), files: count('Your files backed up.'), bytes: count('Space they use.'),
+  totalBytes: orNull(count('The drive.')), freeBytes: orNull(count('Free on it. Google Drive says no more than is free on this computer\'s own disk.')),
+  waiting: count('Files still to copy.'), missing: count('Files in the backup that this server does not have, though MARP never deleted them here. They can be restored.'),
+  damaged: list({ type: 'string' }, 'Files on this server that no longer match their sha256.'),
+  failed: object({ files: count('Files that could not be copied. They are tried again every hour.'), reason: orNull(text('Why, for the last of them.')) }),
+  restoring: orNull(object({ going: flag('It is under way.'), of: count('Files to put back.'), done: count('Put back so far.'), failed: count('Could not be put back.'), reason: orNull(text('Why, for the last of them.')) })),
+  lastBackedUpAt: orNull(text('When a file was last copied, since this server started.', { format: 'date-time' })), deletedKeptDays: count('How long the copy of a deleted or replaced file is kept.'),
+});
+const Folder = object({ folder: text('Its whole path.'), up: orNull(text('The folder it is in.')), folders: list(object({ name: text('Its name.'), folder: text('Its whole path.') }), 'The folders inside it.'), totalBytes: orNull(count('The drive.')), freeBytes: orNull(count('Free on it.')) });
+
 const Status = object({
   id: text('This server\'s own id, made once and kept with its files.'), area: text('Your own id here. Send it as `?marp=` with a person\'s or a worker\'s request.'), manages: flag('You manage this server.'), version: text('The file server\'s version.'), startedAt: text('When it started.', { format: 'date-time' }),
   storage: object({ state: text('The storage engine.', { enum: ['starting', 'running', 'restarting', 'stopped'] }), restarts: count('How often it has had to be started again.') }),
   disk: object({ totalBytes: count('The disk the files are on.'), freeBytes: count('Free on it.'), keepFreeBytes: count('New files are refused below this.') }),
-  secondCopy: object({
-    state: text('`off` when no folder is set, `unavailable` when it cannot be used now.', { enum: ['off', 'starting', 'running', 'unavailable'] }), reason: orNull(text('Why it is unavailable.')),
-    folder: text('Where the copies go.'), sameDisk: flag('True is a warning: the copies are on the same disk as the files.'), files: count('Copies made.'), bytes: count('Space they use.'), freeBytes: orNull(count('Free on that disk.')),
-    waiting: count('Files still to copy.'), missing: count('Copies whose file is no longer on this server, though MARP never deleted it. Anything but 0 needs looking at.'),
-    damaged: list({ type: 'string' }, 'Files on this server that no longer match their sha256.'), lastCopiedAt: orNull(text('When.', { format: 'date-time' })), deletedKeptDays: count('How long the copy of a deleted or replaced file is kept.'),
-  }),
+  backups: list(Backup, 'Where this server backs up to.'),
 });
 
 const Marp = object({
@@ -126,14 +135,15 @@ const about = {
  * @param {import('./usage.js').Usage} parts.usage
  * @param {import('./uploads.js').Uploads} parts.uploads
  * @param {import('./removals.js').Removals} parts.removals
- * @param {import('./copies.js').Copies} parts.copies
+ * @param {import('./backups.js').Backups} parts.backups
+ * @param {import('./backups.js').Locations} parts.locations
  * @param {import('./areas.js').Areas} parts.areas every MARP this server works for.
  * @param {object} parts.area the one these entries are for.
  * @param {string} parts.id
  * @param {string} parts.dataDir
  * @param {number} parts.minFreeBytes
  */
-export function api({ store, files, kinds, usage, uploads, removals, copies, engine, id, dataDir, minFreeBytes, version, startedAt, areas, area, say = console.error }) {
+export function api({ store, files, kinds, usage, uploads, removals, backups, locations, engine, id, dataDir, minFreeBytes, version, startedAt, areas, area, say = console.error }) {
   const disk = async () => {
     const s = await statfs(dataDir);
     return { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize };
@@ -289,18 +299,15 @@ export function api({ store, files, kinds, usage, uploads, removals, copies, eng
       replies: { 200: { description: 'The kind, and what a lowered limit removed.', schema: { allOf: [Kind, object({ removed: Removed })] } }, 409: { description: 'A limit on a kind that is kept, or un-keeping one that holds files.' } },
       async run({ req, kind }) {
         if (!isKindName(kind)) throw refuse(400, 'BAD_KIND', 'A kind is 2 to 40 lower-case letters, digits and hyphens.');
-        const { workersMayWrite, keep, maxBytes = null, removeFirst, secondCopy } = await readJson(req);
+        const { workersMayWrite, keep, maxBytes = null, removeFirst } = await readJson(req);
         if (typeof workersMayWrite !== 'boolean') throw refuse(400, 'BAD_KIND', 'Say whether workersMayWrite is true or false.');
         if (maxBytes !== null && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) throw refuse(400, 'BAD_KIND', 'maxBytes is a whole number of bytes, or null for no limit.');
         if (keep !== undefined && typeof keep !== 'boolean') throw refuse(400, 'BAD_KIND', 'keep is true for files that cannot be made again, or false.');
         if (removeFirst !== undefined && !REMOVE_FIRST.includes(removeFirst)) throw refuse(400, 'BAD_KIND', `removeFirst is ${REMOVE_FIRST.join(' or ')}.`);
-        if (secondCopy !== undefined && typeof secondCopy !== 'boolean') throw refuse(400, 'BAD_KIND', 'secondCopy is true or false.');
-        const settled = kinds.settle(kind, { workersMayWrite, keep, maxBytes, removeFirst, secondCopy }, usage.of(kind).files);
+        const settled = kinds.settle(kind, { workersMayWrite, keep, maxBytes, removeFirst }, usage.of(kind).files);
         if (settled.refused) throw refuse(409, 'KEPT_FOR_GOOD', settled.refused);
-        const copying = settled.secondCopy && !kinds.get(kind)?.secondCopy;
         await store.ensureKind(kind);
         kinds.set(kind, settled);
-        if (copying) copies.catchUp(kind).catch((error) => say(`Could not look for files to copy: ${error.message}`));
         const removed = await usage.rotateFor(kind, ANSWER_WITHIN_MS);
         return { ...describe(kind), removed };
       },
@@ -345,6 +352,77 @@ export function api({ store, files, kinds, usage, uploads, removals, copies, eng
       },
     },
 
+    // ---- Backups
+    {
+      method: 'GET', path: '/v1/backups', who: 'marp', tag: 'Backups',
+      summary: 'List where backups go', description: 'With how your own files there are.',
+      replies: { 200: { description: 'The locations.', schema: object({ backups: list(Backup) }) } },
+      async run({ who }) { return { backups: await backups.status(Boolean(who.manages)) }; },
+    },
+    {
+      method: 'POST', path: '/v1/backups', who: 'manager', tag: 'Backups',
+      summary: 'Back up to a folder', description: 'A folder of its own is made inside it. The copies are ordinary files. A file that MARP deletes or replaces stays there for 30 days.\n\nA folder that holds a backup already is refused with `BACKUP_FOUND`, and `error.found` says whose. Ask again with `carryOn`: the `dir` of one to take over, as after this server was rebuilt, or null to begin a new one beside it.',
+      body: { schema: object({ folder: text('The whole path of a folder that is there.'), kinds: list({ type: 'string' }, 'Which of your kinds go there. One that is not set up yet may be named.'), name: text('What to call it.'), carryOn: orNull(text('A backup to take over.')) }, ['folder', 'kinds']) },
+      replies: { 201: { description: 'It is backing up.', schema: object({ backups: list(Backup) }) }, 403: { description: 'This server may not write there.' }, 409: { description: 'There is a backup there already, or backups go there already, or it is where the files are.' } },
+      async run({ req }) {
+        const { folder, kinds: names, name, carryOn } = await readJson(req);
+        if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 100)) throw refuse(400, 'BAD_NAME', 'name is up to 100 characters.');
+        if (carryOn !== undefined && carryOn !== null && typeof carryOn !== 'string') throw refuse(400, 'BAD_FOLDER', 'carryOn is the dir of a backup, or null.');
+        const location = await locations.settle({ folder, name: name?.trim() });
+        await backups.set(location, names, carryOn, () => locations.add(location));
+        return { status: 201, body: { backups: await backups.status(true) } };
+      },
+    },
+    {
+      method: 'PUT', path: '/v1/backups/{id}', who: 'marp', tag: 'Backups',
+      summary: 'Say which of your files go to a location', description: 'What is already there of a kind taken off stays, but is not kept up. Only the MARP that manages this server may change the name.',
+      params: [{ ...about.id, description: 'The location\'s id.' }], body: { schema: object({ kinds: list({ type: 'string' }, 'Which of your kinds go there.'), name: text('What to call it.') }) },
+      replies: { 200: { description: 'As it is now.', schema: object({ backups: list(Backup) }) }, 404: { description: 'There is no such location.' } },
+      async run({ req, who, id: location }) {
+        const found = locations.get(location);
+        if (!found) throw refuse(404, 'NOT_FOUND', 'There is no such backup location.');
+        const { kinds: names, name } = await readJson(req);
+        if (name !== undefined) {
+          if (!who.manages) throw refuse(403, 'NOT_ALLOWED', 'Only the MARP that manages this file server may do that.');
+          if (typeof name !== 'string' || !name.trim() || name.length > 100) throw refuse(400, 'BAD_NAME', 'name is up to 100 characters.');
+          locations.rename(location, name.trim());
+        }
+        if (names !== undefined) await backups.set(found, names, null);
+        return { backups: await backups.status(Boolean(who.manages)) };
+      },
+    },
+    {
+      method: 'DELETE', path: '/v1/backups/{id}', who: 'manager', tag: 'Backups',
+      summary: 'Stop backing up to a location', description: 'For every MARP. What is there stays there.', params: [{ ...about.id, description: 'The location\'s id.' }],
+      replies: { 204: { description: 'It is no longer used.' }, 404: { description: 'There is no such location.' } },
+      async run({ id: location }) {
+        if (!locations.get(location)) throw refuse(404, 'NOT_FOUND', 'There is no such backup location.');
+        await areas.forgetLocation(location);
+      },
+    },
+    {
+      method: 'POST', path: '/v1/backups/{id}/restore', who: 'marp', tag: 'Backups',
+      summary: 'Put back files this server has lost', description: 'And those it holds that are damaged. A good file is never replaced. It carries on by itself: `restoring` says how far it is.', params: [{ ...about.id, description: 'The location\'s id.' }],
+      replies: { 200: { description: 'It has begun.', schema: object({ backups: list(Backup) }) }, 409: { description: 'The drive is not there.' } },
+      async run({ who, id: location }) {
+        await backups.restore(location);
+        return { backups: await backups.status(Boolean(who.manages)) };
+      },
+    },
+    {
+      method: 'GET', path: '/v1/folders', who: 'manager', tag: 'Backups',
+      summary: 'Look through this computer\'s drives and folders', description: 'For choosing where backups go. Without `in`, the drives. Only the names of folders are given, never of files.',
+      params: [{ in: 'query', name: 'in', schema: { type: 'string' }, description: 'The whole path of a folder.' }],
+      replies: { 200: { description: 'The drives, or a folder.', schema: { oneOf: [object({ drives: list(object({ path: text('Where it is.'), name: orNull(text('What it is called.')), kind: text('What sort it is.', { enum: ['disk', 'removable', 'network', 'google drive'] }), totalBytes: orNull(count('Its size. Null when it is not answering.')), freeBytes: orNull(count('Free on it.')) })) }), Folder] } }, 403: { description: 'This server may not open it.' }, 404: { description: 'It is not there.' } },
+      async run({ query }) { return query.get('in') ? look(query.get('in')) : { drives: await locations.drives() }; },
+    },
+    {
+      method: 'POST', path: '/v1/folders', who: 'manager', tag: 'Backups',
+      summary: 'Make a folder', description: 'Inside one that is there.', body: { schema: object({ in: text('The whole path of the folder to make it in.'), name: text('Its name.') }, ['in', 'name']) },
+      replies: { 201: { description: 'The new folder.', schema: Folder }, 409: { description: 'It is there already.' } },
+      async run({ req }) { const asked = await readJson(req); return { status: 201, body: await make(asked.in, asked.name) }; },
+    },
+
     // ---- The MARPs it works for
     {
       method: 'GET', path: '/v1/marps', who: 'marp', tag: 'MARPs',
@@ -365,14 +443,16 @@ export function api({ store, files, kinds, usage, uploads, removals, copies, eng
     },
     {
       method: 'PUT', path: '/v1/marps/{id}', who: 'marp', tag: 'MARPs',
-      summary: 'Change how a MARP is phoned', description: 'Anything left out stays as it is. The MARP that manages this server may change any of them, and another only whether it is phoned itself.', params: [{ ...about.id, description: 'The MARP\'s id here.' }],
-      body: { schema: object({ phoneHome: flag('Phone it every few seconds.'), url: text('Where it has moved to. It keeps its files.'), trustAgain: flag('Its certificate was changed on purpose: remember the new one.') }) },
+      summary: 'Change how a MARP is phoned', description: 'Anything left out stays as it is. The MARP that manages this server may change any of them, and another only whether it is phoned itself. `manages` hands this server over to that MARP.', params: [{ ...about.id, description: 'The MARP\'s id here.' }],
+      body: { schema: object({ phoneHome: flag('Phone it every few seconds.'), url: text('Where it has moved to. It keeps its files.'), trustAgain: flag('Its certificate was changed on purpose: remember the new one.'), manages: flag('Only true: it manages this server from now on.') }) },
       replies: { 200: { description: 'As it is now.', schema: Marp }, 404: { description: 'This server does not work for it.' } },
       async run({ id: marp, req, who }) {
         const wanted = await readJson(req);
-        if (!who.manages && (marp !== area.record.id || wanted.url !== undefined || wanted.trustAgain !== undefined)) throw refuse(403, 'NOT_ALLOWED', 'Only the MARP that manages this file server may do that.');
+        if (!who.manages && (marp !== area.record.id || wanted.url !== undefined || wanted.trustAgain !== undefined || wanted.manages !== undefined)) throw refuse(403, 'NOT_ALLOWED', 'Only the MARP that manages this file server may do that.');
         for (const name of ['phoneHome', 'trustAgain']) if (wanted[name] !== undefined && typeof wanted[name] !== 'boolean') throw refuse(400, 'BAD_MARP', `${name} is true or false.`);
-        return areas.change(marp, wanted);
+        if (wanted.manages !== undefined && wanted.manages !== true) throw refuse(400, 'BAD_MARP', 'manages is only ever true: hand it to another MARP instead.');
+        const changed = areas.change(marp, wanted);
+        return wanted.manages ? areas.handOver(marp) : changed;
       },
     },
     {
@@ -385,9 +465,9 @@ export function api({ store, files, kinds, usage, uploads, removals, copies, eng
     // ---- The server
     {
       method: 'GET', path: '/v1/status', who: 'marp', tag: 'The server',
-      summary: 'How the file server is', description: 'Its disk, its storage engine, and its second copies.',
+      summary: 'How the file server is', description: 'Its disk, its storage engine, and its backups.',
       replies: { 200: { description: 'How it is.', schema: Status } },
-      async run({ who }) { return { id, area: area.record.id, manages: Boolean(who.manages), version, startedAt, storage: { state: engine.state, restarts: engine.restarts }, disk: { ...await disk(), keepFreeBytes: minFreeBytes }, secondCopy: await copies.status() }; },
+      async run({ who }) { return { id, area: area.record.id, manages: Boolean(who.manages), version, startedAt, storage: { state: engine.state, restarts: engine.restarts }, disk: { ...await disk(), keepFreeBytes: minFreeBytes }, backups: await backups.status(Boolean(who.manages)) }; },
     },
     {
       method: 'GET', path: '/healthz', who: 'anyone', tag: 'The server',

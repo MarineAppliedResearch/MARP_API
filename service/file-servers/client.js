@@ -19,7 +19,7 @@ const UPLOAD_TRIES = 5;
 
 /** The file server cannot be reached, or could not do what it was asked. */
 class FileServerError extends Error {
-    constructor(message, { status = null, code = null } = {}) { super(message); this.name = 'FileServerError'; this.status = status; this.code = code; }
+    constructor(message, { status = null, code = null, said = null } = {}) { super(message); this.name = 'FileServerError'; this.status = status; this.code = code; this.said = said; }
 }
 
 const failure = (error) => new FileServerError(`The file server is not answering (${error.code || error.message}).`);
@@ -90,7 +90,7 @@ class Client {
                     if (res.statusCode < 300 || accept.includes(res.statusCode)) return resolve(answer);
                     let said = {};
                     try { said = JSON.parse(answer.body.toString()).error || {}; } catch (e) { /* not ours */ }
-                    return reject(new FileServerError(said.message || `The file server answered ${res.statusCode}.`, { status: res.statusCode, code: said.code }));
+                    return reject(new FileServerError(said.message || `The file server answered ${res.statusCode}.`, { status: res.statusCode, code: said.code, said }));
                 });
             });
             req.on('timeout', () => req.destroy(new Error('no answer in time')));
@@ -264,6 +264,9 @@ class Client {
         if (now) this.downUntil = 0;
         return this.askJson('GET', '/v1/status');
     }
+
+    /** The drives of its computer, or the folders in one. A network drive that is gone takes a while to say so. */
+    folders(folder = null) { return this.askJson('GET', `/v1/folders${folder ? `?in=${encodeURIComponent(folder)}` : ''}`, undefined, { timeout: 35000 }); }
 
     /** The MARPs it works for: all of them when this MARP manages it, or only this one. */
     async marps() { return (await this.askJson('GET', '/v1/marps')).marps; }

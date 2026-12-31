@@ -15,7 +15,7 @@ const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 /** @param {string} [name] - For when there are several, each with its own key. */
 async function fakeFileServer(name = 'server-1') {
     const KEY = name.padEnd(40, 'k');
-    const held = { kinds: new Map(), files: new Map(), limits: new Map(), uploads: new Map(), removed: [], id: name, area: `area-of-${name}`, down: false, full: false, marps: [], cut: null, complete: true, keys: new Set(), asked: [] };
+    const held = { kinds: new Map(), files: new Map(), limits: new Map(), uploads: new Map(), removed: [], id: name, area: `area-of-${name}`, down: false, full: false, marps: [], cut: null, manages: true, backups: [], earlier: null, complete: true, keys: new Set(), asked: [] };
     const of = (kind) => { if (!held.files.has(kind)) held.files.set(kind, new Map()); return held.files.get(kind); };
 
     const server = http.createServer(async (req, res) => {
@@ -48,7 +48,17 @@ async function fakeFileServer(name = 'server-1') {
         const body = Buffer.concat(chunks);
         const json = () => JSON.parse(body);
 
-        if (area === 'status') return answer(200, { id: held.id, version: '1', startedAt: 'x', storage: { state: 'running' }, area: held.area, manages: true, disk: held.disk ?? { totalBytes: 1000e9, freeBytes: 500e9, keepFreeBytes: 0 }, secondCopy: held.secondCopy ?? { state: 'off' } });
+        if (area === 'status') return answer(200, { id: held.id, version: '1', startedAt: 'x', storage: { state: 'running' }, area: held.area, manages: held.manages, disk: held.disk ?? { totalBytes: 1000e9, freeBytes: 500e9, keepFreeBytes: 0 }, backups: held.backups });
+        if (area === 'folders') return req.method === 'POST' ? answer(201, { folder: `${json().in}/${json().name}`, up: json().in, folders: [] }) : answer(200, url.searchParams.get('in') ? { folder: url.searchParams.get('in'), up: null, folders: [] } : { drives: [{ path: '/', name: null, kind: 'disk', totalBytes: 9, freeBytes: 5 }] });
+        if (area === 'backups') {
+            if (req.method === 'POST' && path === 'restore') held.restored = kind;
+            else if (req.method === 'POST') {
+                if (held.earlier && json().carryOn === undefined) return answer(409, { error: { code: 'BACKUP_FOUND', message: 'There is one.', found: [{ dir: held.earlier }] } });
+                held.backups.push({ id: String(held.backups.length + 1), name: json().name || 'Drive', folder: json().folder, state: 'running', kinds: json().kinds, carryOn: json().carryOn });
+            } else if (req.method === 'PUT') Object.assign(held.backups.find((b) => b.id === kind), json());
+            else if (req.method === 'DELETE') held.backups = held.backups.filter((b) => b.id !== kind);
+            return answer(200, { backups: held.backups });
+        }
         if (area === 'marps') return answer(200, { marps: [{ id: held.area, address: 'x', manages: true, phoneHome: true, files: 0, bytes: 0, home: {} }] });
         if (area === 'kinds' && req.method === 'GET') return answer(200, { kinds: [...held.kinds].map(([k, about]) => ({ name: k, ...about, files: of(k).size, bytes: [...of(k).values()].reduce((n, f) => n + f.bytes.length, 0), lastRotation: null })) });
         if (area === 'kinds' && req.method === 'PUT') { held.kinds.set(kind, json()); return answer(200, { removed: { files: 0, bytes: 0 } }); }
