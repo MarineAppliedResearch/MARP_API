@@ -1,6 +1,6 @@
 {
-  "commit": "8474b005b62bb5e6987063d7c1dd1c671fd07874",
-  "release": 1798674948,
+  "commit": "427446c653e0d531ca5196206f14d722dd2d3996",
+  "release": 1798677179,
   "files": {
     ".env.example": "3bc456f1feec201b5b509b4ee36e29930ceb75726abb25fed71c41d3737fb426",
     "LICENSE": "9947399950c056214eb702e218783a26976bf0dbd5795b0d17629245bee03f8c",
@@ -30,7 +30,7 @@
     "src/backups.js": "5462d808abbefdcdc500078f1047fd287de43317dc783acd8848ae0bc6c257b6",
     "src/certificate.js": "6996a74857a898d1a6d29554650b97ee3cf41d30e84a661729d154998dbb27ed",
     "src/config.js": "a1762c73747fbe17c603173b3f27b17f458dd0bddedcedda4f0f215ad6a60e5a",
-    "src/copies.js": "f0f78d1a8e6e845103481aeb509eaddf9509771be22082fcb1c58f3fa2034880",
+    "src/copies.js": "9ff096b2d4e24d3e2dfe8e0bb8a4c8160c0e849c56f7dc56a9b883d40261da2e",
     "src/docs.js": "d0cdf58784f67f3eeda59b4151190a98deb119d872551ce713595d064a62dc78",
     "src/engine/process.js": "6878cf21a97d5edfeee88d61d20eaa87624e822bddc01cc238e71815f1ba8759",
     "src/engine/release.js": "ea96a31aadd37b21c1f5fe441e94434686a5e184bbbac1c79cccd115e5a89a03",
