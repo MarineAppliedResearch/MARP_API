@@ -83,6 +83,10 @@
     .raw .src { color: var(--muted); }
     .raw .fixed { color: var(--amber-300); }
     .raw.hit { background: color-mix(in srgb, var(--cyan-300) 8%, transparent); }
+    #compareCard .pickers { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }
+    #compareCard .pickers .sel { min-width: 0; }
+    #compareCard label.show { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 2px 0; cursor: pointer; }
+    #compareCard .bar { width: 22px; height: 5px; border-radius: 3px; }
     .status-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
     .seg-label { background: var(--navy-900) !important; color: var(--white) !important; border: 1px solid var(--border-strong) !important; font-size: 11px !important; padding: 1px 5px !important; box-shadow: none !important; }
     .seg-label:before { display: none; }
@@ -135,6 +139,7 @@
         <div class="msg err" id="error" hidden></div>
         <div class="tut-guide" id="guide" hidden></div>
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
+        <div class="card" id="compareCard"></div>
         <div class="card" id="placesCard" hidden></div>
         <div class="card" id="videoCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
@@ -183,6 +188,8 @@
     C.boat = token('--navy-800');
     // Places to look are warnings, so the family's warning amber.
     C.place = token('--amber-300');
+    // The compared dive: one colour no line of a dive has, whichever dive is open.
+    C.compare = '#d6249f';
   }
 
   // ------------------------------------------------------------------ the map
@@ -231,6 +238,7 @@
   const depthLayer = L.featureGroup();
   const videoLayer = L.featureGroup().addTo(map);
   const placesLayer = L.featureGroup().addTo(map);
+  const compareLayer = L.featureGroup().addTo(map);
   // California MPAs: CDFW's boundaries, served by MARP (frontend/shared/data/README.md), coloured as
   // the Dive map colours them. Drawn under the track, each named on the map; they take no clicks.
   const MPA_KEY = 'marp.cleaning.mpa';
@@ -263,7 +271,7 @@
   // The key starts closed, and stays as it was last left.
   try { $('keyCard').open = localStorage.getItem('marp.cleaning.key') === 'on'; } catch (e) { /* closed */ }
   $('keyCard').addEventListener('toggle', () => remember('marp.cleaning.key', $('keyCard').open));
-  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'Between lines': betweenLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
+  L.control.layers(BASEMAPS, { 'Processed track': trackLayer, 'Compared dive': compareLayer, 'Places to look': placesLayer, 'Stops, pulls and offs': segLayer, 'Between lines': betweenLayer, 'ROV depth': depthLayer, 'Boat position': shipLayer,
     'MPA zones': mpaLayer, 'Raw tracking fixes': rawLayer, 'Where the video is': videoLayer, 'Preview of the fill': previewLayer }, { position: 'topright' }).addTo(map);
   map.on('overlayadd', (e) => {
     if (e.layer === shipLayer) { remember(SHIP_KEY, true); loadShip(); }
@@ -276,7 +284,7 @@
   // Turning off stops, pulls and offs hides their seconds as well: track, raw fixes and all.
   map.on('overlayadd overlayremove', (e) => {
     if (e.layer === betweenLayer) remember(BETWEEN_KEY, e.type === 'overlayadd');
-    if ((e.layer === segLayer || e.layer === betweenLayer) && state.view) { drawTrack(); drawRaw(); drawShip(); }
+    if ((e.layer === segLayer || e.layer === betweenLayer) && state.view) { drawTrack(); drawRaw(); drawShip(); drawCompare(); }
   });
   const onALine = (s) => state.view.lines.some((l) => s >= l.start && s <= l.end);
   const hiddenSecond = (s) => (!map.hasLayer(segLayer) && !!segmentAt(s)) || (!map.hasLayer(betweenLayer) && !onALine(s));
@@ -1038,6 +1046,128 @@
   map.on('click', () => { if (pinned) { pinned = null; pairWith(null); } });
   map.on('overlayremove', (e) => { if (e.layer === shipLayer) { pinned = null; pairWith(null); } });
 
+  // ------------------------------------------------------------------ a second dive, to compare
+  /*
+   * Another dive's track over this one (Isaac, 2026-12-31): the same dive processed twice, or one
+   * already finished. Only looked at, never cleaned here. The two are matched second by second on
+   * their UTC times, so the distances are between where each says the ROV was at the same moment.
+   * Choosing one, or switching either track off, never moves the map.
+   */
+  const COMPARE_KEY = 'marp.cleaning.compareProject';
+  const compare = { projects: null, projectId: null, dives: [], diveId: null, pts: [], bySecond: new Map(), stats: null };
+  const positionApi = async (path) => {
+    const r = await fetch(`/api/v2/position/${path}`, { credentials: 'same-origin' });
+    if (!r.ok) throw new Error(`The server answered ${r.status}.`);
+    return r.json();
+  };
+
+  async function setupCompare() {
+    compare.projects = (await positionApi('projects')).filter((p) => p.dives > 0);
+    let last = null; try { last = Number(localStorage.getItem(COMPARE_KEY)) || null; } catch (e) { /* none */ }
+    if (last && compare.projects.some((p) => p.projectId === last) && last !== state.view.projectId) await pickCompareProject(last);
+    renderCompare();
+  }
+
+  /** The project's dives; the one with this dive's number is shown straight away when its times overlap this dive's. */
+  async function pickCompareProject(id) {
+    compare.projectId = id || null; compare.dives = []; await pickCompareDive(null);
+    try { if (id) localStorage.setItem(COMPARE_KEY, String(id)); else localStorage.removeItem(COMPARE_KEY); } catch (e) { /* not kept */ }
+    if (!id) return;
+    compare.dives = (await positionApi(`projects/${id}/dives`)).filter((d) => d.id !== diveId);
+    const from = state.view.track[0]?.second; const to = state.view.track.at(-1)?.second;
+    const second = (v) => Math.floor(new Date(v).getTime() / 1000) - 946684800;
+    const same = compare.dives.find((d) => String(d.diveNumber) === String(state.view.dive) && d.startUtc && d.endUtc && second(d.startUtc) <= to && second(d.endUtc) >= from);
+    if (same) await pickCompareDive(same.id);
+  }
+
+  async function pickCompareDive(id) {
+    compare.diveId = id || null; compare.pts = []; compare.bySecond = new Map(); compare.stats = null;
+    if (id) {
+      const fc = await positionApi(`dives/${id}/track?step=1`);
+      if (compare.diveId !== id) return;   // another was chosen while this one loaded
+      const f = fc.features.find((x) => x.properties.kind === 'dive');
+      if (f) {
+        compare.pts = f.geometry.coordinates.map(([lon, lat], i) => ({ lat, lon, second: Math.floor(new Date(f.properties.times[i]).getTime() / 1000) - 946684800 }));
+        compare.bySecond = new Map(compare.pts.map((p) => [p.second, p]));
+      }
+    }
+    measureCompare(); drawCompare();
+  }
+
+  /** How far apart the two put the ROV at the same second, over this dive's lines. */
+  function measureCompare() {
+    const apart = [];
+    for (const row of state.view.track) {
+      const o = row.lat === null || !row.line ? null : compare.bySecond.get(row.second);
+      if (o) apart.push({ second: row.second, line: row.line, m: metres(row, o) });
+    }
+    apart.sort((a, b) => a.m - b.m);
+    const at = (q) => apart[Math.min(apart.length - 1, Math.floor(apart.length * q))].m;
+    compare.stats = apart.length ? { n: apart.length, median: at(0.5), p90: at(0.9), far: apart.at(-1) } : null;
+  }
+
+  const compareName = () => { const d = compare.dives.find((x) => x.id === compare.diveId); const p = compare.projects.find((x) => x.projectId === compare.projectId); return d ? `${p?.name || ''} · dive ${d.diveNumber}` : ''; };
+  // Where this dive has the ROV at the compared dive's second, joined while the pointer is on it.
+  const compareJoin = L.featureGroup().addTo(map);
+  function joinCompare(p) {
+    compareJoin.clearLayers();
+    const r = p && state.bySecond.get(p.second);
+    if (!r || r.lat === null || !map.hasLayer(trackLayer)) return;
+    L.polyline([[p.lat, p.lon], [r.lat, r.lon]], { color: C.ground, weight: 2, dashArray: '2 4', interactive: false }).addTo(compareJoin);
+    L.circleMarker([r.lat, r.lon], { radius: 9, color: C.compare, weight: 2.5, fill: false, interactive: false }).addTo(compareJoin);
+  }
+
+  function drawCompare() {
+    compareLayer.clearLayers(); compareJoin.clearLayers();
+    const pts = compare.pts.filter((p) => !hiddenSecond(p.second));
+    if (!pts.length) return;
+    const runs = [];
+    pts.forEach((p, i) => { if (!i || p.second - pts[i - 1].second > 5) runs.push([]); runs.at(-1).push([p.lat, p.lon]); });
+    L.polyline(runs, { color: C.compare, weight: 2, opacity: 0.7, interactive: false }).addTo(compareLayer);
+    const name = compareName();
+    for (const p of pts) {
+      L.circleMarker([p.lat, p.lon], { radius: 3, stroke: false, fillColor: C.compare, fillOpacity: 0.9 })
+        .bindTooltip(() => { const r = state.bySecond.get(p.second);
+          return `<b>${esc(name)}</b><br>${clock(p.second)} UTC${r && r.lat !== null ? ` · ${metres(p, r).toFixed(1)} m from dive ${esc(state.view.dive)} at this second` : ''}`; }, { direction: 'top', offset: [0, -4] })
+        .on('mouseover', () => joinCompare(p)).on('mouseout', () => joinCompare(null))
+        .addTo(compareLayer);
+    }
+    // Under this dive's arrows, which are the ones to be clicked and cleaned.
+    compareLayer.bringToBack();
+  }
+
+  function renderCompare() {
+    const card = $('compareCard'); const s = compare.stats;
+    const here = compare.projects.filter((p) => p.projectId !== state.view.projectId);
+    const shown = (l) => (map.hasLayer(l) ? 'checked' : '');
+    card.innerHTML = `<h5 title="Another dive's track over this one, matched second by second">Compare with</h5>
+      <div class="pickers"><select class="sel" id="cmpProject" aria-label="Project to compare with"><option value="">nothing</option>
+          ${[...here, ...compare.projects.filter((p) => p.projectId === state.view.projectId)].map((p) => `<option value="${p.projectId}" ${p.projectId === compare.projectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+        <select class="sel" id="cmpDive" aria-label="Dive to compare with" ${compare.dives.length ? '' : 'disabled'}><option value="">dive…</option>
+          ${compare.dives.map((d) => `<option value="${d.id}" ${d.id === compare.diveId ? 'selected' : ''}>${esc(d.diveNumber)}</option>`).join('')}</select></div>
+      ${compare.diveId ? `<label class="show"><input type="checkbox" id="cmpMine" ${shown(trackLayer)}><span class="bar" style="background:${C.lines[0]}"></span>This dive</label>
+        <label class="show"><input type="checkbox" id="cmpTheirs" ${shown(compareLayer)}><span class="bar" style="background:${C.compare}"></span>${esc(compareName())}</label>
+        ${s ? `<dl class="kv" style="margin:8px 0 0" title="On this dive's lines, ${s.n.toLocaleString()} seconds in both">
+          <dt>Typical distance</dt><dd>${s.median.toFixed(2)} m</dd><dt>9 in 10 under</dt><dd>${s.p90.toFixed(2)} m</dd>
+          <dt>Furthest</dt><dd>${s.far.m.toFixed(1)} m · line ${esc(s.far.line)} · <a href="#" id="cmpFar">${clock(s.far.second)}</a></dd></dl>`
+          : `<span class="needs">${compare.pts.length ? 'No second is on a line in both' : 'That dive has no track'}</span>`}` : ''}`;
+    $('cmpProject').addEventListener('change', act(async (e) => { await pickCompareProject(Number(e.target.value)); renderCompare(); }));
+    $('cmpDive').addEventListener('change', act(async (e) => { await pickCompareDive(Number(e.target.value)); renderCompare(); }));
+    const flip = (id, layer) => $(id)?.addEventListener('change', (e) => { if (e.target.checked) layer.addTo(map); else layer.remove(); if (layer === compareLayer && e.target.checked) layer.bringToBack(); });
+    flip('cmpMine', trackLayer); flip('cmpTheirs', compareLayer);
+    $('cmpFar')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      const a = state.bySecond.get(s.far.second); const b = compare.bySecond.get(s.far.second);
+      map.fitBounds(L.latLngBounds([[a.lat, a.lon], [b.lat, b.lon]]), { padding: [120, 120], maxZoom: 21 });
+      joinCompare(b);
+    });
+  }
+  // The layer list's own switches and the card's agree.
+  map.on('overlayadd overlayremove', (e) => {
+    if (e.layer === trackLayer && $('cmpMine')) $('cmpMine').checked = map.hasLayer(trackLayer);
+    if (e.layer === compareLayer && $('cmpTheirs')) $('cmpTheirs').checked = map.hasLayer(compareLayer);
+  });
+
   // ------------------------------------------------------------------ where the video is, live
   let videoMarker = null; let boatMarker = null;
   function showVideoAt(second) {
@@ -1137,6 +1267,8 @@
     $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
     if (videoDone === null) loadVideoLines().catch(() => {});
     drawTrack(); drawSegments(); drawPlaces(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
+    // Cleaned or processed again: measured against the new track.
+    if (compare.projects) { measureCompare(); drawCompare(); renderCompare(); }
     if (map.hasLayer(depthLayer)) drawDepth();
     state.shipLoaded = false; if (map.hasLayer(shipLayer)) loadShip();
     if (!keepView) {
@@ -1153,6 +1285,7 @@
     load().then(() => {
       if (rawWanted) { rawLayer.addTo(map); loadRaw(); }
       if (wanted(SHIP_KEY, true)) shipLayer.addTo(map);
+      setupCompare().catch(showError);
       if (wanted(DEPTH_KEY, false)) depthLayer.addTo(map);
       // Opened at a second (from the Process page): that second selected, in the middle of the map.
       const at = Number(params.get('second'));

@@ -17,8 +17,8 @@
 
 const db = require('../model');
 const storage = require('./positional-storage.service');
-const { readFile, readLog } = require('./positional-read.service');
-const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf, powerRecords } = require('./positional-read');
+const { readFile, readLog, fillCtd } = require('./positional-read.service');
+const { numberedFields, layoutFromHeaderConfig, DEFAULT_HEADER_CONFIG, layoutProblems, readLine: readRawLine, fieldsOf, READINGS, summarise: summariseProblems, zoneFromHypackHeader, kindOf, powerRecords, linesOf: fileLinesOf, smShape, separatorOf, smHeaderFor, TEXT_READINGS } = require('./positional-read');
 const { parseTable } = require('./positional-tables');
 const { processDive: runDive, applyCleaning, compassToTrack, movePoints, withLatLon, secondOf, momentOf, DEFAULTS } = require('./positional-process');
 const fixes = require('./positional-fixes');
@@ -315,7 +315,7 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     const sha256 = require('crypto').createHash('sha256').update(buffer).digest('hex');
     // What is in the file says what it is; anything that is none of the three is left out, by name.
     const k = kind || kindOf(name, buffer.subarray(0, 65536).toString('latin1'));
-    if (!['osd', 'sm', 'hypack'].includes(k)) throw new StepError(`${name} is not an SM, OSD or Hypack raw file, so it was left out.`);
+    if (!['osd', 'sm', 'hypack', 'ctd'].includes(k)) throw new StepError(`${name} is not an SM, OSD, Hypack raw or CTD file, so it was left out.`);
     const [dupe] = await q('SELECT id, file_name, storage_key FROM raw_files WHERE project_id = :projectId AND sha256 = :sha256', { projectId, sha256 });
     // MARP once removed older cruises' files, and asks for one again when it is needed: put it back.
     if (dupe && !(await storage.has(dupe.storage_key))) {
@@ -330,9 +330,17 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     // A file with nothing in it has nothing to read: it is read as it arrives, so it never waits on the Read step.
     const empty = !buffer.toString('latin1').trim();
     await run(`UPDATE raw_files SET storage_key = :key${empty ? ', read_at = NOW()' : ''} WHERE id = :id`, { key: kept.storageKey, id: row.id });
-    // A power or error log's format is fixed: it is read now, with nothing to map.
-    const read = ['power', 'errors'].includes(k) ? await readLog(row.id, buffer.toString('latin1'), k, name) : null;
+    // A power or error log's format is fixed, and a CTD file names its own columns: read now, with nothing to map.
+    const read = ['power', 'errors', 'ctd'].includes(k) ? await readLog(row.id, buffer.toString('latin1'), k, name) : null;
+    if (k === 'ctd' && read.stored) await ctdForFile(row.id);
     return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, ...(empty ? { empty: true } : {}), ...(read ? { read } : {}) };
+}
+
+/** A CTD file's readings on the dives it covers. A dive entered or processed later gets them when it is processed. */
+async function ctdForFile(fileId) {
+    const dives = await q(`SELECT d.id FROM dives d JOIN raw_files f ON f.project_id = d.project_id
+                            WHERE f.id = :fileId AND EXISTS (SELECT 1 FROM raw_readings r WHERE r.raw_file_id = f.id AND r.stamped_at BETWEEN d.start_utc AND d.end_utc)`, { fileId });
+    return fillCtd(dives.map((d) => d.id));
 }
 
 async function fileText(fileId) {
@@ -346,14 +354,14 @@ async function fileText(fileId) {
 /** The first data lines of a file, with fields numbered, for the mapping screen. */
 async function sample(fileId) {
     const { file, text } = await fileText(fileId);
-    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    const lines = fileLinesOf(text).filter((l) => l.trim());
     if (file.kind === 'hypack') {
         const pos = lines.filter((l) => /^POS \d+ /.test(l)).slice(0, 4);
         const msg = lines.filter((l) => /^MSG \d+ \S+ \$PDOEC/.test(l)).slice(0, 2);
         return { kind: file.kind, lines: [...pos, ...msg], devices: lines.filter((l) => l.startsWith('DEV ')),
             osdFields: msg[0] ? numberedFields(msg[0].replace(/^MSG \d+ \S+ /, ''), 'comma') : [] };
     }
-    const separator = file.kind === 'osd' ? 'comma' : 'spaces';
+    const separator = separatorOf(file.kind, text);
     const data = file.kind === 'osd' ? lines.filter((l) => l.startsWith('$PDOEC')) : lines;
     return { kind: file.kind, separator, lines: data.slice(0, 5), fields: data[0] ? numberedFields(data[0], separator) : [] };
 }
@@ -366,7 +374,7 @@ async function sample(fileId) {
 async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
     const { file, text } = await fileText(fileId);
     // A power log has no line breaks: its records are its lines, numbered as its readings are.
-    const all = file.kind === 'power' ? powerRecords(text).map((m) => m[0].trim()) : text.split(/\r\n|\r|\n/);
+    const all = file.kind === 'power' ? powerRecords(text).map((m) => m[0].trim()) : fileLinesOf(text);
     if (all.length && all[all.length - 1] === '') all.pop();
     let start = Math.max(1, Math.floor(Number(from) || 1));
     const n = Math.min(1000, Math.max(1, Math.floor(Number(count) || 200)));
@@ -378,7 +386,7 @@ async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
         if (found) start = found;
     }
     const slice = all.slice(start - 1, start - 1 + n);
-    const separator = file.kind === 'osd' ? 'comma' : file.kind === 'hypack' ? null : 'spaces';
+    const separator = file.kind === 'hypack' ? null : separatorOf(file.kind, text);
     const read = await q(`SELECT * FROM raw_readings WHERE raw_file_id = :fileId AND line_number BETWEEN :a AND :b ORDER BY line_number`,
         { fileId, a: start, b: start + slice.length - 1 });
     const byLine = new Map(read.map((r) => [r.line_number, r]));
@@ -456,29 +464,35 @@ async function zoneHints(projectId) {
 // ---------------------------------------------------------------------------------- the Read step: shapes and a dry run
 
 /** A file's data lines: an OSD file's are its `$PDOEC` sentences, an SM file's every non-blank line. */
-const dataLines = (kind, text) => text.split(/\r?\n/).filter((l) => l.trim() && (kind !== 'osd' || l.startsWith('$PDOEC')));
-const SEPARATOR = { sm: 'spaces', osd: 'comma' };
+const dataLines = (kind, text) => fileLinesOf(text).filter((l) => l.trim() && (kind !== 'osd' || l.startsWith('$PDOEC')));
 // A file never changes once uploaded, so its shape is worked out once per server.
 const shapeCache = new Map();
 
-/** How many fields most of a file's data lines have (its first 500 are enough to say). */
-async function fieldCountOf(file) {
+/**
+ * How many fields most of a file's data lines have (its first 500 are enough to say), what separates
+ * them, and which field an SM file's date is.
+ */
+async function shapeOf(file) {
     if (shapeCache.has(file.id)) return shapeCache.get(file.id);
-    let count = null;
+    let count = null; let separator = null; let dateField = null; let startHeader = null;
     try {
         const { text } = await fileText(file.id);
         const tally = new Map();
-        for (const l of dataLines(file.kind, text).slice(0, 500)) { const n = fieldsOf(l, SEPARATOR[file.kind]).length; tally.set(n, (tally.get(n) || 0) + 1); }
+        separator = separatorOf(file.kind, text);
+        dateField = file.kind === 'sm' ? smShape(text)?.dateField ?? null : null;
+        for (const l of dataLines(file.kind, text).slice(0, 500)) { const n = fieldsOf(l, separator).length; tally.set(n, (tally.get(n) || 0) + 1); }
         // A file with no data lines at all is empty: 0, so it is grouped and named as that.
         count = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+        startHeader = file.kind === 'sm' ? smHeaderFor(text, count) : null;
     } catch (error) { if (!(error instanceof StepError)) throw error; }
-    shapeCache.set(file.id, count);
-    return count;
+    const shape = { fieldCount: count, separator, dateField, startHeader };
+    shapeCache.set(file.id, shape);
+    return shape;
 }
 
 /**
- * A cruise's files grouped by the shape of their lines: one group per kind and number of fields,
- * each read with its own mapping. Hypack raw files are one group. A file no longer on the server
+ * A cruise's files grouped by the shape of their lines: one group per kind, number of fields and
+ * way of writing an SM line, each read with its own mapping. Hypack raw files are one group. A file no longer on the server
  * has no shape to find and is grouped as "not on this server".
  */
 async function shapesOf(projectId) {
@@ -487,12 +501,15 @@ async function shapesOf(projectId) {
                              FROM raw_files f LEFT JOIN column_layouts l ON l.id = f.column_layout_id WHERE f.project_id = :projectId ORDER BY f.file_name`, { projectId });
     const groups = new Map();
     for (const f of files) {
-        const fieldCount = ['hypack', 'power', 'errors'].includes(f.kind) || !f.stored ? null : await fieldCountOf(f);
-        const key = `${f.kind}|${fieldCount ?? (f.stored ? '' : 'gone')}`;
-        if (!groups.has(key)) groups.set(key, { key, kind: f.kind, fieldCount, stored: f.stored, files: [] });
+        const { fieldCount, separator, dateField, startHeader } = ['hypack', 'power', 'errors', 'ctd'].includes(f.kind) || !f.stored
+            ? { fieldCount: null, separator: null, dateField: null, startHeader: null } : await shapeOf(f);
+        const lineFirst = dateField === 2;
+        const key = `${f.kind}|${fieldCount ?? (f.stored ? '' : 'gone')}${f.kind === 'sm' && separator === 'comma' ? '|comma' : ''}${lineFirst ? '|line first' : ''}`;
+        // startHeader: the header a new mapping starts from, when more is known of these lines than 5.8's own says.
+        if (!groups.has(key)) groups.set(key, { key, kind: f.kind, fieldCount, separator, dateField, startHeader, stored: f.stored, files: [] });
         groups.get(key).files.push({ id: f.id, name: f.name, readAt: f.readAt, layoutId: f.layoutId, layoutName: f.layoutName });
     }
-    const order = { sm: 0, osd: 1, hypack: 2, power: 3, errors: 4 };
+    const order = { sm: 0, osd: 1, hypack: 2, ctd: 3, power: 4, errors: 5 };
     return [...groups.values()].map((g) => ({ ...g, read: g.files.filter((f) => f.readAt).length,
         layouts: [...new Set(g.files.map((f) => f.layoutName).filter(Boolean))] }))
         .sort((a, b) => order[a.kind] - order[b.kind] || b.files.length - a.files.length);
@@ -508,18 +525,19 @@ async function previewRead({ fileIds, kind, fields }, projectId = null) {
     const ids = (fileIds || []).map(Number).filter(Number.isInteger);
     if (!ids.length) throw new StepError('Say which files.');
     const layoutKind = kind === 'sm' ? 'position' : 'sensors';
-    const mapping = { separator: SEPARATOR[kind], ...(kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}), ...fields };
+    const separator = fields?.separator ?? (kind === 'osd' ? 'comma' : separatorOf(kind, (await fileText(ids[0])).text));
+    const mapping = { separator, ...(kind === 'osd' ? { lineStartsWith: '$PDOEC' } : {}), ...fields };
     const bad = layoutProblems(mapping, layoutKind);
     const out = { files: 0, lines: 0, read: 0, skipped: 0, problems: bad, backwards: 0, stepS: null, from: null, to: null, readings: [], utm: null, shipM: null, sample: [] };
     if (bad.length) return out;
-    const names = Object.keys(mapping.fields).filter((n) => n !== 'date' && n !== 'time' && n !== 'dive');
+    const names = Object.keys(mapping.fields).filter((n) => n !== 'date' && n !== 'time' && !TEXT_READINGS.includes(n));
     const stats = Object.fromEntries(names.map((n) => [n, { min: Infinity, max: -Infinity, missing: 0, zeros: 0 }]));
     const steps = []; const ship = []; let utmOk = 0; let utmOut = 0; const problems = [];
     for (const id of ids) {
         const { file, text } = await fileText(id);
         if (projectId && file.project_id !== projectId) throw new StepError('That file is not in this cruise.', 404);
         out.files += 1;
-        const all = text.split(/\r?\n/);
+        const all = fileLinesOf(text);
         let prev = null;
         all.forEach((line, i) => {
             const r = readRawLine(line, mapping, layoutKind);
@@ -712,7 +730,7 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     const margin = Math.max(3600, shifts.reduce((a, b) => a + b, 0)) * 1000;
     const stored = await q(
         `SELECT r.*, f.kind AS file_kind FROM raw_readings r JOIN raw_files f ON f.id = r.raw_file_id
-          WHERE f.project_id = :p AND r.stamped_at BETWEEN :from AND :to`,
+          WHERE f.project_id = :p AND r.reading_kind <> 'ctd' AND r.stamped_at BETWEEN :from AND :to`,
         { p: d.projectId, from: new Date(d.start.getTime() - margin), to: new Date(d.end.getTime() + margin) });
     // The fix steps in force, in order, on copies of the stored readings (R8).
     const { readings: shifted, report: fixReport } = fixes.applySteps(stored, steps, did);
@@ -826,6 +844,8 @@ async function processDiveSteps(did, { source = 'sm_osd', reason = null } = {}, 
                                    SELECT * FROM unnest(${cols.map(([, ty], k) => `$${k + 1}::${ty}[]`).join(', ')})`,
             { bind: cols.map(([c]) => part.map((r) => r[c] ?? null)), transaction: t });
         }
+        await stepOf(did, 'CTD readings');
+        await fillCtd([did], { transaction: t });
         await run(`UPDATE positional_runs SET status = 'succeeded', finished_at = NOW() WHERE id = :id`, { id: runRow.id }, t);
         return { runId: runRow.id, seconds: rows.length, filled: rows.filter((r) => r.origin === 'filled').length, cleaned: rows.filter((r) => r.origin === 'cleaned').length, fixes: g.fixReport.map((f) => ({ ...f, words: g.steps.find((x) => x.id === f.stepId)?.words })), warnings };
     });
@@ -945,7 +965,7 @@ async function errorsOfDive(did) {
 
 const READING_COLUMNS = ['x', 'y', 'depth_m', 'heading', 'pitch', 'roll', 'camera_tilt', 'forward_range_m', 'altitude_m', 'temperature',
     'conductivity', 'total_dissolved_solids', 'salinity', 'specific_gravity', 'dissolved_oxygen', 'o2_saturation',
-    'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode', 'power_v', 'message'];
+    'ship_x', 'ship_y', 'ship_heading', 'ship_satellites', 'ship_gps_mode', 'power_v', 'message', 'hypack_line', 'speed'];
 
 /**
  * Everything MARP holds for one second of a dive: the processed row, the line and any stop, pull or

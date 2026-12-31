@@ -115,3 +115,25 @@ test('an empty file is read as it is uploaded: it never waits on the Read step',
     expect(full.empty).toBeUndefined();
     expect(sqls.some((s) => /read_at/.test(s))).toBe(false);
 });
+
+test("one cruise's SM files written two ways are two groups, and each is tried with its own separator", async () => {
+    const line = (sep, first = []) => [...first, '01/02/2030', 'x.ini', '7', '16:00:00.000', '_', '100', '400000.00', '4000000.00', '90', '40', '1', '0.5', '3600.0', '12000.0', '400010.00', '4000020.00', '12', '9', '1', '0', '0'].join(sep);
+    files([
+        { id: 31, kind: 'sm', name: '1.out', text: `${line(',')}\r\n` },
+        { id: 32, kind: 'sm', name: '2.out', text: `${line(' ')}\r\n` },
+        { id: 33, kind: 'sm', name: '3.out', text: `${['1390', '01/02/2030', 'x.ini', '7', '16:00:00.000', '_', ...line(' ').split(' ').slice(6)].join(' ')}\r` },
+    ]);
+    const shapes = await service.shapesOf(7);
+    expect(shapes.map((g) => [g.key, g.separator, g.dateField, Boolean(g.startHeader)])).toEqual([
+        ['sm|21|comma', 'comma', 1, true], ['sm|21', 'spaces', 1, true], ['sm|21|line first', 'spaces', 2, true],
+    ]);
+
+    const fields = { fieldCount: 21, fields: { date: 1, dive: 3, time: 4, x: 7, y: 8, ship_x: 15, ship_y: 16 } };
+    for (const id of [31, 32]) {
+        const p = await service.previewRead({ fileIds: [id], kind: 'sm', fields }, 7);
+        expect(p).toMatchObject({ lines: 1, read: 1, problems: [], utm: { ok: 1, outside: 0 } });
+    }
+    const lineFirst = service.defaultLayout('sm', shapes[2].startHeader).layout;
+    expect(await service.previewRead({ fileIds: [33], kind: 'sm', fields: lineFirst }, 7)).toMatchObject({ lines: 1, read: 1, problems: [], utm: { ok: 1, outside: 0 } });
+    expect((await service.sample(31)).fields).toHaveLength(21);
+});

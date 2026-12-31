@@ -8,8 +8,9 @@
  *
  * Three Beagle files:
  * - **OSD**: comma-separated `$PDOEC` lines, one a second, one file a day.
- * - **SM**: Hypack's shared-memory log, space-separated, one file a dive. Its layout changes
- *   between cruises and even between dives (an empty field makes a line one field shorter).
+ * - **SM**: Hypack's shared-memory log, one file a dive. Its layout changes between cruises and
+ *   even between dives (an empty field makes a line one field shorter). Older cruises separate
+ *   the fields with commas, or put the line number before the date (smShape says which).
  * - **Hypack raw**: only used when SM or OSD was not recorded. The ROV's fixes are `POS <n>`
  *   lines (n is the ROV's device number in that cruise's Hypack setup) timed in seconds since
  *   the midnight of the file's `TND` date; the OSD sentences ride along as `MSG` lines.
@@ -50,7 +51,13 @@ const READINGS = {
     ship_heading: 'Ship heading',
     ship_satellites: 'Ship GPS satellites',
     ship_gps_mode: 'Ship GPS mode',
+    // Hypack's own: which line it was set to, and the ROV's speed as it worked it out.
+    hypack_line: 'Hypack line',
+    speed: 'Speed (Hypack)',
 };
+
+/** The readings that are words, not numbers: a line can be "S1". */
+const TEXT_READINGS = ['dive', 'hypack_line'];
 
 /** What each kind of line has to carry to be any use. */
 const REQUIRED = {
@@ -83,6 +90,9 @@ function stamp(date, time) {
     // Reject 2/30 and 25:00 rather than letting Date roll them over.
     return at.getUTCMonth() === m - 1 && at.getUTCDate() === d && +t[1] < 24 && +t[2] < 60 && +t[3] < 60 ? at : null;
 }
+
+/** A file's lines, whatever ends them: PGE 2012's SM files have old Mac-style \r alone. */
+const linesOf = (text) => String(text ?? '').split(/\r\n|\r|\n/);
 
 /** A line's fields, by the mapping's separator. */
 function fieldsOf(line, separator) {
@@ -143,7 +153,7 @@ function readLine(line, layout, kind) {
     for (const name of Object.keys(READINGS)) {
         if (!layout.fields[name]) continue;
         const raw = at(name);
-        if (name === 'dive') { reading.dive = raw === undefined || raw === '' ? null : raw; continue; }
+        if (TEXT_READINGS.includes(name)) { reading[name] = raw === undefined || raw === '' ? null : raw; continue; }
         if (raw === undefined || raw === '') { reading[name] = null; continue; }
         const n = Number(raw);
         if (!Number.isFinite(n)) return { problem: `has "${raw}" where ${READINGS[name]} should be a number` };
@@ -187,7 +197,7 @@ function readText(fileKind, text, layout) {
     const readings = [];
     const problems = [];
     let skipped = 0;
-    String(text).split(/\r?\n/).forEach((line, i) => {
+    linesOf(text).forEach((line, i) => {
         const r = readLine(line, layout, kind);
         if (r === null) skipped += 1;
         else if (r.problem) problems.push({ line: i + 1, problem: r.problem });
@@ -278,13 +288,27 @@ const DEFAULT_HEADER_CONFIG = {
     sm: 'Date NA1 Dive Time NA2 NA3 X Y NA4 NA5 NA6 NA7 NA8 NA9 NA10 NA11 NA12 NA13 NA14 NA15 NA16',
 };
 
+/**
+ * The starting mappings for Hypack's 21-column SM log, every column whose meaning is known (checked
+ * against CIAP 2014B's OSD, 2026-12-31). Not used: the project and raw file names, the position again
+ * as degrees and minutes, and the last two, which are 0. Space-separated logs differ after the
+ * satellites (CIAP 2015D has one more column before the GPS mode), so that is left to choose.
+ */
+const SM_HEADERS = {
+    comma: 'Date NA1 Dive Time NA2 Hypack_Line X Y Heading Depth Forward_Range Speed NA3 NA4 Ship_X Ship_Y Ship_Heading Ship_Satellites Ship_GPS_Mode NA5 NA6',
+    spaces: 'Date NA1 Dive Time NA2 Hypack_Line X Y Heading Depth Forward_Range Speed NA3 NA4 Ship_X Ship_Y Ship_Heading Ship_Satellites NA5 NA6 NA7',
+    // The line number before the date (2009, 2011 and 2012): the GPS mode comes before the satellites.
+    lineFirst: 'Hypack_Line Date NA1 Dive Time NA2 X Y Heading Depth Forward_Range Speed NA3 NA4 Ship_X Ship_Y Ship_Heading Ship_GPS_Mode Ship_Satellites NA5 NA6',
+};
+
 /** Header-config names (case ignored) and the reading each one is. */
 const HEADER_NAMES = {
     date: 'date', tc: 'time', time: 'time', dive: 'dive', x: 'x', y: 'y', depth: 'depth_m', heading: 'heading',
     temperature: 'temperature', forward_range: 'forward_range_m', pitch: 'pitch', roll: 'roll', tilt: 'camera_tilt',
     down_range: 'altitude_m', conductivity: 'conductivity', tds: 'total_dissolved_solids', salinity: 'salinity',
     specificgravity: 'specific_gravity', specific_gravity: 'specific_gravity', do: 'dissolved_oxygen',
-    o2saturation: 'o2_saturation', o2_saturation: 'o2_saturation',
+    o2saturation: 'o2_saturation', o2_saturation: 'o2_saturation', hypack_line: 'hypack_line', speed: 'speed',
+    ship_x: 'ship_x', ship_y: 'ship_y', ship_heading: 'ship_heading', ship_satellites: 'ship_satellites', ship_gps_mode: 'ship_gps_mode',
 };
 
 /**
@@ -344,14 +368,15 @@ function zoneFromHypackHeader(text) {
  *
  * - Hypack raw: its header starts `FTP`, with `VER`, `DEV` or `POS` records.
  * - OSD: lines starting `$PDOEC,`.
- * - SM: lines starting with a date (M/D/YYYY or YYYY/M/D), then a time and many fields, space-separated.
+ * - SM: lines with a date (M/D/YYYY or YYYY/M/D), then a time and many fields: see smShape.
  * - Power log: lines of `YYYY/MM/DD hh:mm:ss : volts`.
+ * - CTD: a file Sea-Bird's software has converted to units: see readCtdText.
  * - Error log: lines of `hh:mm:ss message`, in a file named Error_M_D_YYYY. An empty error log
  *   (no errors that day) is kept; so is an empty power log or `.out` file. Any other empty file is nothing.
  *
  * @param {string} name - The file name.
  * @param {string} head - The start of the file (a few tens of kilobytes is plenty).
- * @returns {'sm'|'osd'|'hypack'|'power'|'errors'|null} null for a file that is none of them.
+ * @returns {'sm'|'osd'|'hypack'|'power'|'errors'|'ctd'|null} null for a file that is none of them.
  */
 // One power record: `YYYY/MM/DD hh:mm:ss : volts`. The ROV writes them with no line breaks at all, each
 // running into the next date, so a record is found by where the next date starts, not by lines.
@@ -359,21 +384,62 @@ const POWER_RECORD = /(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2}(?
 const powerRecords = (text) => [...String(text ?? '').matchAll(POWER_RECORD)];
 const ERROR_LINE = /^\s*(\d{1,2}):(\d{2}):(\d{2})\s+(\S.*?)\s*$/;
 
+const DATE = String.raw`(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})`;
+/**
+ * The ways Hypack's shared-memory log has been written, told apart by what a line starts with. The
+ * page has the same table (SM_SHAPES). The two older ones ask for more fields, because a line of
+ * a table or of notes can start much like them.
+ */
+const SM_SHAPES = [
+    { separator: 'spaces', dateField: 1, starts: new RegExp(String.raw`^\s*\.?${DATE}\s`), least: 8 },
+    // CIMPA 2005, 2008, 2014 and 2015, CCMPA 2008, CIAP 2014, NCMPA 2014.
+    { separator: 'comma', dateField: 1, starts: new RegExp(String.raw`^\s*${DATE}\s*,`), least: 18 },
+    // CIMPA and CCMPA 2009, NCCMPA 2011, PGE 2012: the line number, then the date.
+    { separator: 'spaces', dateField: 2, starts: new RegExp(String.raw`^\s*[^\s,]+\s+${DATE}\s`), least: 18 },
+];
+
+/**
+ * How an SM file's lines are written, from its first lines that are not blank: the separator, and
+ * which field the date is. Worked out for each file, because one cruise can hold two (CIMPA 2015).
+ *
+ * @param {string} text - The file, or its first part.
+ * @returns {{separator: 'comma'|'spaces', dateField: number}|null} null when it is not an SM file.
+ */
+function smShape(text) {
+    const lines = linesOf(text).filter((l) => l.trim()).slice(0, 20);
+    for (const { separator, dateField, starts, least } of SM_SHAPES) {
+        const fits = (l) => { const n = fieldsOf(l, separator).length; return starts.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l) && n >= least && n <= 60; };
+        // A raw comma file has no heading line; a spreadsheet's CSV of positions does.
+        if (lines.length && lines.filter(fits).length >= Math.ceil(lines.length / 2) && (separator !== 'comma' || fits(lines[0]))) return { separator, dateField };
+    }
+    return null;
+}
+
+/** The starting mapping's header for an SM file's own shape, or null when only 5.8's own is known to fit. */
+function smHeaderFor(text, fieldCount) {
+    const s = smShape(text);
+    if (!s || fieldCount < 20 || fieldCount > 21) return null;
+    const first = fieldsOf(linesOf(text).find((l) => l.trim()), s.separator);
+    if (!/^\d{1,2}:\d{2}:\d{2}/.test(first[s.dateField === 2 ? 4 : 3] ?? '')) return null;
+    return s.dateField === 2 ? SM_HEADERS.lineFirst : SM_HEADERS[s.separator];
+}
+
+/** How a file's fields are separated: always commas in an OSD file, whatever the file uses in an SM one. */
+const separatorOf = (kind, text) => (kind === 'osd' ? 'comma' : smShape(text)?.separator ?? 'spaces');
+
 function kindOf(name, head) {
     const text = String(head ?? '');
     if (/^FTP\s/.test(text) && /^(VER|DEV|POS|INF)\s/m.test(text)) return 'hypack';
     if (/^\$PDOEC,/m.test(text)) return 'osd';
+    if (CTD_HEADER.test(text) || CTD_TABLE.test(text)) return 'ctd';
     const n = String(name ?? '');
-    const first = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
+    // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
+    const first = linesOf(text).filter((l) => l.trim()).slice(0, 20);
     if (first.length && powerRecords(text.slice(0, 2000)).some((m) => m.index === text.search(/\S/))) return 'power';
     if (/^error/i.test(n) && first.every((l) => ERROR_LINE.test(l))) return 'errors';
     if (!first.length && /^power/i.test(n)) return 'power';
-    // Any line ending, old Mac-style \r too: a log with those is otherwise one enormous "line".
-    const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
-    const sm = lines.filter((l) => /^\s*\.?(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}\/\d{1,2}\/\d{1,2})\s/.test(l) && /\d{1,2}:\d{2}:\d{2}/.test(l)
-        && l.trim().split(/\s+/).length >= 8 && l.trim().split(/\s+/).length <= 60);
-    if (lines.length && sm.length >= Math.ceil(lines.length / 2)) return 'sm';
-    if (!lines.length && /\.out$/i.test(String(name ?? ''))) return 'sm';
+    if (smShape(text)) return 'sm';
+    if (!first.length && /\.out$/i.test(String(name ?? ''))) return 'sm';
     return null;
 }
 
@@ -413,10 +479,81 @@ function readErrorText(text, name) {
     return { readings, problems: summarise(problems), skipped };
 }
 
+// A converted file with Sea-Bird's own header, and the tables some cruises saved instead, which carry the
+// computer's clock. A table without the clock cannot be placed in time, and a .hex file is not in units.
+const CTD_HEADER = /^\* Sea-Bird[\s\S]*^# name 0 = [\s\S]*^# start_time = /m;
+const CTD_TABLE = /^\s*Time, System \[seconds\]\t.*Temperature \[/;
+
+/** Sea-Bird's names for what MARP keeps, units included: a column in other units is left out. */
+const CTD_COLUMNS = [
+    [/^Temperature \[ITS-90, deg C\]/, 'temperature'], [/^Conductivity \[S\/m\]/, 'conductivity'], [/^Pressure, .*\[db\]/, 'pressure'],
+    [/^Depth \[salt water, m\]/, 'depth_m'], [/^Oxygen, SBE 43 \[ml\/l\]/, 'dissolved_oxygen'], [/^Oxygen, SBE 43 \[% saturation\]/, 'o2_saturation'],
+    [/^Oxygen Saturation, Weiss \[ml\/l\]/, 'oxygen_saturation'], [/^Salinity, Practical \[PSU\]/, 'salinity'],
+    [/^Time, Elapsed \[seconds\]/, 'elapsed'], [/^Time, System \[seconds\]/, 'clock'],
+];
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * A CTD file Sea-Bird's software has converted: it names its own columns, so nothing is mapped. Each
+ * scan's time is the file's start time (UTC) and the seconds since, or the computer's clock.
+ *
+ * @returns {{readings: object[], problems: string[], skipped: number}}
+ */
+function readCtdText(text) {
+    const lines = linesOf(text);
+    const none = (problem) => ({ readings: [], problems: [problem], skipped: 0 });
+    const table = CTD_TABLE.test(text);
+    const names = [];
+    let start = null; let interval = null; let bad = null; let from = 0;
+    if (table) names.push(...lines.find((l) => l.trim()).split('\t').map((x) => x.trim()));
+    else {
+        for (let i = 0; i < lines.length; i++) {
+            const l = lines[i]; let m;
+            if (/^\*END\*/.test(l)) { from = i + 1; break; }
+            if ((m = /^# name (\d+) = [^:]*:\s*(.*)$/.exec(l))) names[+m[1]] = m[2].trim();
+            else if ((m = /^# interval = seconds:\s*([\d.]+)/.exec(l))) interval = Number(m[1]);
+            else if ((m = /^# bad_flag = (\S+)/.exec(l))) bad = Number(m[1]);
+            else if ((m = /^# start_time = (\w{3}) (\d{1,2}) (\d{4}) (\d{1,2}):(\d{2}):(\d{2})(.*)$/.exec(l))) {
+                if (!/UTC/.test(m[7])) return none(`The start time does not say it is UTC (${l.replace(/^# /, '').trim()}).`);
+                start = Date.UTC(+m[3], MONTHS.indexOf(m[1].toLowerCase()), +m[2], +m[4], +m[5], +m[6]);
+            }
+        }
+        if (!from) return none('The header has no *END* line.');
+        if (start === null) return none('The header has no start time.');
+    }
+    const at = {};
+    names.forEach((n, i) => { const c = CTD_COLUMNS.find(([re]) => re.test(n ?? '')); if (c && at[c[1]] === undefined) at[c[1]] = i; });
+    const kept = Object.keys(at).filter((n) => n !== 'elapsed' && n !== 'clock');
+    if (!kept.length) return none('None of its columns is a CTD reading MARP keeps.');
+    const readings = []; const problems = []; let skipped = 0; let scan = 0;
+    lines.forEach((line, i) => {
+        // Another file's header pasted in (CIAP 2014B's Heading23.txt is nothing else) is not data.
+        if (i < from || !line.trim() || /^[*#]/.test(line) || (table && !readings.length && CTD_TABLE.test(line))) { skipped += 1; return; }
+        const f = table ? line.split('\t') : line.trim().split(/\s+/);
+        if (f.length < names.filter(Boolean).length) { problems.push({ line: i + 1, problem: `has ${f.length} fields; the header names ${names.length}` }); return; }
+        const n = f.map(Number);
+        const ms = start !== null && at.elapsed !== undefined ? start + n[at.elapsed] * 1000
+            : at.clock !== undefined ? n[at.clock] * 1000 : interval ? start + scan * interval * 1000 : NaN;
+        scan += 1;
+        if (!Number.isFinite(ms)) { problems.push({ line: i + 1, problem: 'has no time' }); return; }
+        const reading = { reading_kind: 'ctd', stamped_at: new Date(Math.round(ms)), line_number: i + 1 };
+        for (const k of kept) reading[k] = Number.isFinite(n[at[k]]) && n[at[k]] !== bad ? n[at[k]] : null;
+        readings.push(reading);
+    });
+    if (!readings.length && !problems.length) return none('It has a header but no readings.');
+    return { readings, problems: summarise(problems), skipped };
+}
+
 module.exports = {
+    readCtdText,
+    TEXT_READINGS,
+    smHeaderFor,
     powerRecords,
     readPowerText,
     readErrorText,
     kindOf,
+    linesOf,
+    smShape,
+    separatorOf,
     zoneFromHypackHeader,
     READINGS, DEFAULT_HEADER_CONFIG, layoutFromHeaderConfig, stamp, fieldsOf, layoutProblems, readLine, readText, readHypackText, numberedFields, summarise };

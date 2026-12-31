@@ -178,8 +178,8 @@ describe("a 5.8 header config file as the starting mapping", () => {
         expect(readText('osd', osdLine('16:47:14'), layout).readings[0].temperature).toBe(11.25);
     });
     test('a name MARP does not keep is left out and said so, not guessed at', () => {
-        const { layout, notes } = layoutFromHeaderConfig('Date Dive Time X Y Speed', 'sm');
+        const { layout, notes } = layoutFromHeaderConfig('Date Dive Time X Y Project', 'sm');
         expect(layout.fields).toEqual({ date: 1, dive: 2, time: 3, x: 4, y: 5 });
-        expect(notes).toEqual(['"Speed" (field 6) is not a reading MARP keeps, so it is left out.']);
+        expect(notes).toEqual(['"Project" (field 6) is not a reading MARP keeps, so it is left out.']);
     });
 });

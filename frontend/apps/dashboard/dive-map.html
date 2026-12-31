@@ -33,6 +33,10 @@
     .dive { border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; cursor: pointer; }
     .dive:hover { border-color: var(--accent); }
     .dive.active { border-color: var(--accent); background: rgba(34,211,238,.08); }
+    /* A box beside each dive: tick as many as you like, each in its own colour. */
+    .dive .dive-toggle { width: 1.15em; height: 1.15em; margin: 1px 6px 0 0; vertical-align: text-top; cursor: pointer; }
+    .dive .open-swatch { display: none; }
+    #diveList.several-open .dive.active .open-swatch { display: inline-block; width: 22px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
     .transect { font-size: .85rem; padding: 3px 0 3px 16px; cursor: pointer; }
     .transect:hover { color: var(--accent); }
@@ -463,8 +467,12 @@
     });
     /** The boat during a dive; nothing when its files were read without the ship's columns. */
     async function drawBoat(diveId) {
+      const asked = openAsked;
       const pts = await getJson(`/api/v2/positional/dives/${diveId}/ship`).catch(() => []);
-      if (activeDiveId !== diveId || !pts.length) return;
+      // Every open dive has its boat, so one opened after this must not lose it or draw it twice.
+      if (asked !== openAsked || !shownOpen().includes(diveId) || !pts.length) return;
+      const d = dives.find((x) => x.id === diveId);
+      const whose = `${esc(d.projectName)} · dive ${esc(d.diveNumber)}`;
       // A gap of more than a minute is a break in the line, not a straight jump across it.
       const runs = [[]];
       pts.forEach((p, i) => {
@@ -472,11 +480,12 @@
         runs[runs.length - 1].push([p.lat, p.lon]);
       });
       L.polyline(runs, { color: '#f8fafc', weight: 1.5, opacity: 0.9, dashArray: '5 5' })
-        .bindTooltip('Boat (ship GPS)', { sticky: true })
+        .bindTooltip(`Boat (ship GPS)<br>${whose}`, { sticky: true })
         .on('click', (e) => {
           let best = pts[0], d = Infinity;
           for (const p of pts) { const x = map.distance(e.latlng, [p.lat, p.lon]); if (x < d) { d = x; best = p; } }
           L.popup().setLatLng([best.lat, best.lon]).setContent('<strong>Boat</strong> <span class="muted">ship GPS</span>'
+            + `<div class="muted">${whose}</div>`
             + `<div class="muted">${utc(new Date(Date.UTC(2000, 0, 1) + best.second * 1000).toISOString())}</div>`
             + (best.heading !== null ? `<div>heading ${Math.round(best.heading)}°</div>` : '')).openOn(map);
         })
@@ -1294,11 +1303,15 @@
         </label>`).join('');
       const fromUrl = (new URLSearchParams(location.search).get('project') || '').split(',').filter(Boolean);
       $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = fromUrl.includes(cb.value); });
-      await applySelection();
+      await applySelection({ fit: true });
     }
 
-    /** Fetch whatever newly ticked projects are missing, then draw everything ticked. */
-    async function applySelection() {
+    /**
+     * Fetch whatever newly ticked projects are missing, then draw everything ticked. The map moves only
+     * as the page opens: ticking a project on and off is how two tracks are compared in one place, so
+     * it never moves the view (Isaac, 2026-12-31).
+     */
+    async function applySelection({ fit = false } = {}) {
       const ids = checkedProjects();
       describeQueryWhere();
       // Only the projects change in the address: the dive and the session's lists stay, so a
@@ -1320,7 +1333,27 @@
         }));
       }
       render(ids);
+      if (fit) zoomToProjects(ids);
+      // The open dives of the projects still ticked stay open; the others come back with their project.
+      const still = openDives.filter((id) => dives.some((d) => d.id === id));
+      if (still.length) await openDive(still[still.length - 1], { add: true, fit: false }); else markOpenDives();
       live.follow();
+    }
+
+    /** Move the map to the whole of these projects' tracks. */
+    function zoomToProjects(ids) {
+      const theirs = new Set(ids.flatMap((id) => projectData.get(id)?.dives.map((d) => d.id) || []));
+      const bounds = L.latLngBounds([]);
+      diveLayer.eachLayer((l) => { if (theirs.has(l.diveId)) bounds.extend(l.getBounds()); });
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
+    }
+
+    /** Move the map to one dive's track, at once: the track is drawn already, whether or not the dive is open. */
+    function zoomToDive(id) {
+      sheetShowsMap();
+      const bounds = L.latLngBounds([]);
+      diveLayer.eachLayer((l) => { if (l.diveId === id) bounds.extend(l.getBounds()); });
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.15));
     }
 
     function render(ids) {
@@ -1347,14 +1380,14 @@
             const title = `<strong>${esc(projectName)} · dive ${esc(p.diveNumber)}</strong> ${d?.vehicle ? '· ' + esc(d.vehicle) : ''}`
               + (d && diveVideo(d) ? ` ${videoBadge(diveVideo(d), d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0))}` : '');
             // Built when opened: which cruises are set up for positional processing may arrive after the tracks.
-            const open = () => `<div class="mt-1"><a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a>${positionalLink(id)}</div>`;
+            const open = () => `<div class="mt-1">${openDives.includes(p.diveId) ? 'Its transects are shown' : `<a href="#" data-open-dive="${p.diveId}">Show this dive's transects</a>`}${positionalLink(id)}</div>`;
             const video = d ? diveVideo(d) : null;
             L.geoJSON(f, { style: { color: colour.get(p.diveId), weight: 2, opacity: 0.85, dashArray: VIDEO_DASH[video] || null, lineCap: 'round' } })
               .on('click', (e) => L.popup().setLatLng(e.latlng).setContent(
-                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}`).openOn(map))
+                `${title}<div class="muted">${utc(d?.startUtc)} → ${utc(d?.endUtc)}</div>${readingAt(f, e.latlng)}${open()}${otherDivesAt(e.latlng, p.diveId)}`).openOn(map))
               .addTo(diveLayer).diveId = p.diveId;
             addDepthLine(f, depthLayer, 3, (e) => L.popup().setLatLng(e.latlng)
-              .setContent(`${title}${readingAt(f, e.latlng)}${open()}`).openOn(map));
+              .setContent(`${title}${readingAt(f, e.latlng)}${open()}${otherDivesAt(e.latlng, p.diveId)}`).openOn(map));
           } else if (p.kind === 'site') {
             const [lon, lat] = f.geometry.coordinates;
             const head = `<strong>${esc(p.code)}</strong>${p.name ? ' · ' + esc(p.name) : ''}`;
@@ -1371,8 +1404,6 @@
           }
         }
       }
-      const bounds = diveLayer.getBounds();
-      if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
       placeByBoundary(undesignated);
       refreshDepthRange();
 
@@ -1384,12 +1415,13 @@
       $('diveList').innerHTML = ids.map((id, pi) => {
         const name = projects.find((p) => p.projectId === id)?.name || '';
         return `<div class="mt-2 mb-1">${many ? `<span class="swatch" style="background:${colourOf(pi)}"></span>` : ''}<strong>${esc(name)}</strong>`
-          + ` <a href="#" class="small ms-1" data-open-project="${id}" data-name="${esc(name)}">all transects</a></div>`
+          + ` <a href="#" class="small ms-1" data-open-project="${id}" data-name="${esc(name)}">all transects</a>`
+          + ` <a href="#" class="small ms-1" data-zoom-project="${id}" title="Zoom the map to this project"><i class="bi bi-zoom-in"></i></a></div>`
           + projectData.get(id).dives.map((d) => `
           <div class="dive" data-dive="${d.id}">
-            <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
+            <div><input type="checkbox" class="form-check-input dive-toggle" data-dive-toggle="${d.id}" title="Show this dive's transects" aria-label="Show dive ${esc(d.diveNumber)}'s transects"><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
               ${videoBadge(diveVideo(d), d.transects.reduce((n, t) => n + (t.videoMissing || 0), 0))}
-              <span class="muted">${d.vehicle ? esc(d.vehicle) : ''} · ${d.startUtc ? utc(d.startUtc).slice(0, 10) : 'no time'} · ${d.transects.length} transect(s)</span></div>
+              <span class="open-swatch"></span><span class="muted">${d.vehicle ? esc(d.vehicle) : ''} · ${d.startUtc ? utc(d.startUtc).slice(0, 10) : 'no time'} · ${d.transects.length} transect(s)</span></div>
             <div class="transects" hidden></div>
           </div>`).join('');
       }).join('');
@@ -1422,14 +1454,14 @@
      *
      * @returns {Map<number, Object>} transect id -> its layer.
      */
-    function drawTransectFeatures(features, named = false, context = {}) {
+    function drawTransectFeatures(features, named = false, context = {}, openColour = null) {
       const byId = new Map();
       for (const f of features) {
         const p = f.properties;
         const isDive = p.kind === 'dive';
         // A line is the longer pass a set of transects sits inside (NOAA Express, OCNMS): a wide, faint band under them.
         const isLine = p.transectKind === 'line';
-        const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : '#fde047');
+        const colour = isDive ? '#e2e8f0' : isLine ? '#c084fc' : (p.doNotProcess ? '#94a3b8' : openColour || '#fde047');
         const video = isDive ? null : lineVideo(p);
         const layer = L.geoJSON(f, { style: {
           color: colour, weight: isDive ? 2 : isLine ? 14 : 5, opacity: isDive ? 0.7 : isLine ? 0.3 : 0.95,
@@ -1443,7 +1475,8 @@
               + `<div class="muted">${utc(p.startUtc)} → ${utc(p.endUtc)} (${mins(p.startUtc, p.endUtc)})</div>`
               + (video ? `<div>${videoBadge(video, p.videoMissing)}</div>` : '');
           L.popup().setLatLng(e.latlng).setContent(head + readingAt(f, e.latlng)
-            + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)).openOn(map);
+            + (isDive ? `<div class="mt-1">${positionalLink(p.projectId).replace(/^ · /, '')}</div>` : `<div class="mt-1"><a href="#" data-mosaic-transect="${p.transectId}"><i class="bi bi-grid-3x3-gap"></i> Open in the Mosaic</a>${positionalLink(p.projectId)}</div>`)
+            + otherDivesAt(e.latlng)).openOn(map);
         });
         if (!isDive) {
           byId.set(p.transectId, layer); lineLayers.set(p.transectId, layer);
@@ -1500,6 +1533,7 @@
       const q = `project=${projectIds.join(',')}${siteCode ? `&site=${encodeURIComponent(siteCode)}` : ''}${filters ? '&' + filters : ''}`;
       // Asked for before anything is cleared, so a query that matches nothing leaves the map as it was.
       const fc = await getJson(`/api/v2/position/transects/track?${q}&step=5`);
+      openDives.length = 0; openAsked++; markOpenDives();
       closeOpen();
       sheetShowsMap();
       setSheetSummary(title);
@@ -1844,15 +1878,73 @@
     $('queryRun').addEventListener('click', () => runQuery());
     $('queryClear').addEventListener('click', clearQuery);
 
-    /** Draw one dive's track at a finer step, with each transect over it. */
-    async function openDive(diveId) {
-      diveId = Number(diveId);
-      activeDiveId = diveId;
-      document.querySelectorAll('.dive').forEach((el) => {
-        const on = Number(el.dataset.dive) === diveId;
+    /**
+     * Links that open the dives whose tracks pass where the map was clicked and are not open yet. Two
+     * tracks of one dive lie on top of each other, and the open one's transects take the click, so
+     * every popup offers the others (Isaac, 2026-12-31).
+     */
+    function otherDivesAt(latlng, except = null) {
+      const near = new Set();
+      const click = map.latLngToLayerPoint(latlng);
+      diveLayer.eachLayer((g) => {
+        if (g.diveId === except || near.has(g.diveId) || openDives.includes(g.diveId)) return;
+        g.eachLayer((l) => { const p = l._parts?.length ? l.closestLayerPoint(click) : null; if (p && p.distance <= 25) near.add(g.diveId); });
+      });
+      return [...near].slice(0, 6).map((id) => { const d = dives.find((x) => x.id === id); return d
+        ? `<div><a href="#" data-open-dive="${id}">Show ${esc(d.projectName)} · dive ${esc(d.diveNumber)}'s transects</a></div>` : ''; }).join('');
+    }
+
+    /*
+     * The dives whose transects are open, the newest last (Isaac, 2026-12-31: two at a time, to compare
+     * a dive processed twice). The newest is the open dive to everything else here -- its observations,
+     * its stops; the others keep their transects and their boats. One whose project is unticked is kept in
+     * the list, so ticking the project again brings it back. Each keeps its colour while it is open.
+     */
+    const openDives = [];
+    const openColours = new Map();
+    const OPEN_COLOURS = ['#fde047', '#ff4fd8', '#4ade80', '#fb923c'];
+    let openAsked = 0;   // the newest answer wins when projects are ticked quickly
+    const shownOpen = () => openDives.filter((id) => dives.some((d) => d.id === id));
+    function markOpenDives() {
+      for (const id of [...openColours.keys()]) if (!openDives.includes(id)) openColours.delete(id);
+      for (const id of openDives) {
+        if (!openColours.has(id)) openColours.set(id, OPEN_COLOURS.find((c) => ![...openColours.values()].includes(c)) || OPEN_COLOURS[openColours.size % OPEN_COLOURS.length]);
+      }
+      const shown = shownOpen();
+      $('diveList').classList.toggle('several-open', shown.length > 1);
+      $('diveList').querySelectorAll('.dive[data-dive]').forEach((el) => {
+        const id = Number(el.dataset.dive), on = shown.includes(id);
         el.classList.toggle('active', on);
         el.querySelector('.transects').hidden = !on;
+        el.querySelector('.dive-toggle').checked = on;
+        el.querySelector('.open-swatch').style.background = on ? openColours.get(id) : '';
       });
+    }
+    /** Close one open dive; the others stay as they are. The map does not move. */
+    async function closeDive(diveId) {
+      const i = openDives.indexOf(Number(diveId));
+      if (i >= 0) openDives.splice(i, 1);
+      const left = shownOpen();
+      if (left.length) { await openDive(left[left.length - 1], { add: true, fit: false }); return; }
+      openAsked++;
+      activeDiveId = null; activeSegments = [];
+      markOpenDives();
+      closeScope();   // clears whatever is open and shows the tracks again
+    }
+
+    /**
+     * Draw one dive's track at a finer step, with each transect over it.
+     *
+     * @param {{add?: boolean, fit?: boolean}} [options] - add: keep the dives already open; fit: zoom to it.
+     */
+    async function openDive(diveId, { add = false, fit = true } = {}) {
+      diveId = Number(diveId);
+      const asked = ++openAsked;
+      if (!add) openDives.length = 0;
+      if (openDives.includes(diveId)) openDives.splice(openDives.indexOf(diveId), 1);
+      openDives.push(diveId);
+      activeDiveId = diveId;
+      markOpenDives();
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.25 }));
       transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear();
 
@@ -1864,9 +1956,12 @@
         getJson(`/api/v2/position/dives/${diveId}/track?step=5`),
         getJson(`/api/v2/position/dives/${diveId}/observations`).catch(() => []),
       ]);
+      const others = await Promise.all(shownOpen().filter((id) => id !== diveId).map(async (id) => ({ id,
+        fc: await getJson(`/api/v2/position/dives/${id}/track?step=5`) })));
+      if (asked !== openAsked) return;
       diveObservations = workOnly(observations);
       activeSegments = fc.segments || [];
-      drawBoat(diveId);
+      for (const id of shownOpen()) drawBoat(id);
       obsDrawn = false;
       closeOpen();
       setSheetSummary(`Dive ${d.diveNumber} · ${d.projectName}`);
@@ -1877,11 +1972,29 @@
       if (diveFeature) addDepthLine(diveFeature, activeDiveDepth, 4, (e) => L.popup().setLatLng(e.latlng)
         .setContent(`<strong>Dive ${esc(d.diveNumber)}</strong>${readingAt(diveFeature, e.latlng)}`).openOn(map));
       refreshDepthRange();
-      const byId = drawTransectFeatures(fc.features, false, { projectName: d.projectName, diveNumber: d.diveNumber });
+      const several = others.length > 0;
+      // With several open, a line's popup says whose it is.
+      const drawOpen = (x, features) => {
+        for (const f of features) { f.properties.projectName ??= x.projectName; f.properties.diveNumber ??= x.diveNumber; }
+        return drawTransectFeatures(features, several, { projectName: x.projectName, diveNumber: x.diveNumber }, openColours.get(x.id));
+      };
+      for (const o of others) {
+        const x = dives.find((y) => y.id === o.id);
+        const theirs = drawOpen(x, o.fc.features);
+        fillOpenDive(x, theirs);
+      }
+      const byId = drawOpen(d, fc.features);
       activeTransects = new Map(fc.features.filter((f) => f.properties.kind !== 'dive').map((f) => [f.properties.transectId, f]));
       const b = transectLayer.getBounds();
-      if (b.isValid()) map.fitBounds(b.pad(0.15));
+      if (fit && b.isValid()) map.fitBounds(b.pad(0.15));
+      document.getElementById('obsHint')?.remove();
+      fillOpenDive(d, byId, true);
+      renderObservations();
+    }
 
+    /** An open dive's panel: its video, its data table and its transects, a click on each going to it. */
+    function fillOpenDive(d, byId, newest = false) {
+      const diveId = d.id;
       const box = document.querySelector(`.dive[data-dive="${diveId}"] .transects`);
       box.innerHTML = d.transects.length
         ? d.transects.map((t) => `<div class="transect" data-transect="${t.id}">
@@ -1892,7 +2005,7 @@
             ${videoBadge(lineVideo(t), t.videoMissing)}
             <span class="muted">${mins(t.startUtc, t.endUtc)} · ${t.sessions} session(s)</span></div>`).join('')
         : `<div class="muted ps-3">No transects. ${d.siteCode ? 'Site ' + esc(d.siteCode) + '.' : ''} ${esc(d.notes || '')}</div>`;
-      box.insertAdjacentHTML('beforeend', '<div class="muted ps-3 mt-1" id="obsHint"></div>');
+      if (newest) box.insertAdjacentHTML('beforeend', '<div class="muted ps-3 mt-1" id="obsHint"></div>');
       // The video and the data table, each in its own window, in step with this map.
       const firstSecond = [d.transects.find((t) => t.startUtc)?.startUtc, d.startUtc].filter(Boolean).map(secondOfUtc)[0];
       box.insertAdjacentHTML('afterbegin', `<div class="ps-3 small mb-1">
@@ -1900,7 +2013,6 @@
           <a href="${diveTableUrl(diveId)}" target="marp-dive-table" data-dive-table title="Every second of this dive, in its own window"><i class="bi bi-table"></i> Data table</a></div>`);
       box.querySelector('[data-dive-video]')?.addEventListener('click', (e) => { e.stopPropagation(); if (!plainClick(e)) return; e.preventDefault(); openDiveVideo(diveId, firstSecond); });
       box.querySelector('[data-dive-table]').addEventListener('click', (e) => { e.stopPropagation(); if (!plainClick(e)) return; e.preventDefault(); openDiveTable(diveId); });
-      renderObservations();
       box.querySelectorAll('.transect').forEach((el) => el.addEventListener('click', (e) => {
         e.stopPropagation();
         showTransect(byId.get(Number(el.dataset.transect)));
@@ -1911,11 +2023,21 @@
     $('selectAll').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = true; }); applySelection().catch(showError); });
     $('selectNone').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = false; }); applySelection().catch(showError); });
     $('diveList').addEventListener('click', (e) => {
+      const z = e.target.closest('[data-zoom-project]');
+      if (z) { e.preventDefault(); zoomToProjects([Number(z.dataset.zoomProject)]); return; }
       const p = e.target.closest('[data-open-project]');
       if (p) { e.preventDefault(); openScope([Number(p.dataset.openProject)], null, `${p.dataset.name}: all transects`).catch(showError); return; }
       if (e.target.closest('#scopeBox')) return;
+      // A dive's box shows or hides that dive alone, and never moves the map.
+      const box = e.target.closest('[data-dive-toggle]');
+      if (box) { (box.checked ? openDive(box.dataset.diveToggle, { add: true, fit: false }) : closeDive(box.dataset.diveToggle)).catch(showError); return; }
       const el = e.target.closest('.dive');
-      if (el && Number(el.dataset.dive) !== activeDiveId) openDive(el.dataset.dive).catch(showError);
+      if (!el || e.target.closest('.transects')) return;
+      // A dive's row always goes to it, ticked or not. A dive not open yet is opened alone; one already
+      // open becomes the newest and the others stay.
+      const id = Number(el.dataset.dive);
+      zoomToDive(id);
+      if (id !== activeDiveId) openDive(id, { add: openDives.includes(id), fit: false }).catch(showError);
     });
     // "Show this dive's transects" inside a dive popup.
     map.on('popupopen', (e) => {
@@ -1926,8 +2048,9 @@
           ? mosaicNarrowedUrl({ transect: a.dataset.mosaicTransect })
           : mosaicNarrowedUrl({ project: a.dataset.mosaicProject, site: a.dataset.mosaicSite });
       }
-      const a = e.popup.getElement().querySelector('[data-open-dive]');
-      if (a) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup(); openDive(a.dataset.openDive).catch(showError); });
+      for (const a of e.popup.getElement().querySelectorAll('[data-open-dive]')) a.addEventListener('click', (ev) => { ev.preventDefault(); map.closePopup();
+        // Clicked on the map, so it is already in view: it joins the open dives and the map stays put.
+        openDive(a.dataset.openDive, { add: true, fit: false }).catch(showError); });
       // A query's circle: close enough in to draw the matching observations.
       const z = e.popup.getElement().querySelector('[data-zoom-hits]');
       if (z) z.addEventListener('click', (ev) => {
