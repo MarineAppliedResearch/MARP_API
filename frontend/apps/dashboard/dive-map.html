@@ -1294,11 +1294,15 @@
         </label>`).join('');
       const fromUrl = (new URLSearchParams(location.search).get('project') || '').split(',').filter(Boolean);
       $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = fromUrl.includes(cb.value); });
-      await applySelection();
+      await applySelection({ fit: true });
     }
 
-    /** Fetch whatever newly ticked projects are missing, then draw everything ticked. */
-    async function applySelection() {
+    /**
+     * Fetch whatever newly ticked projects are missing, then draw everything ticked. The map moves only
+     * as the page opens: ticking a project on and off is how two tracks are compared in one place, so
+     * it never moves the view (Isaac, 2026-12-31).
+     */
+    async function applySelection({ fit = false } = {}) {
       const ids = checkedProjects();
       describeQueryWhere();
       // Only the projects change in the address: the dive and the session's lists stay, so a
@@ -1320,7 +1324,16 @@
         }));
       }
       render(ids);
+      if (fit) zoomToProjects(ids);
       live.follow();
+    }
+
+    /** Move the map to the whole of these projects' tracks. */
+    function zoomToProjects(ids) {
+      const theirs = new Set(ids.flatMap((id) => projectData.get(id)?.dives.map((d) => d.id) || []));
+      const bounds = L.latLngBounds([]);
+      diveLayer.eachLayer((l) => { if (theirs.has(l.diveId)) bounds.extend(l.getBounds()); });
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
     }
 
     function render(ids) {
@@ -1371,8 +1384,6 @@
           }
         }
       }
-      const bounds = diveLayer.getBounds();
-      if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
       placeByBoundary(undesignated);
       refreshDepthRange();
 
@@ -1384,7 +1395,8 @@
       $('diveList').innerHTML = ids.map((id, pi) => {
         const name = projects.find((p) => p.projectId === id)?.name || '';
         return `<div class="mt-2 mb-1">${many ? `<span class="swatch" style="background:${colourOf(pi)}"></span>` : ''}<strong>${esc(name)}</strong>`
-          + ` <a href="#" class="small ms-1" data-open-project="${id}" data-name="${esc(name)}">all transects</a></div>`
+          + ` <a href="#" class="small ms-1" data-open-project="${id}" data-name="${esc(name)}">all transects</a>`
+          + ` <a href="#" class="small ms-1" data-zoom-project="${id}" title="Zoom the map to this project"><i class="bi bi-zoom-in"></i></a></div>`
           + projectData.get(id).dives.map((d) => `
           <div class="dive" data-dive="${d.id}">
             <div><span class="swatch" style="background:${colour.get(d.id)}"></span><strong>Dive ${esc(d.diveNumber)}</strong>
@@ -1911,6 +1923,8 @@
     $('selectAll').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = true; }); applySelection().catch(showError); });
     $('selectNone').addEventListener('click', () => { $('projectList').querySelectorAll('input').forEach((cb) => { cb.checked = false; }); applySelection().catch(showError); });
     $('diveList').addEventListener('click', (e) => {
+      const z = e.target.closest('[data-zoom-project]');
+      if (z) { e.preventDefault(); zoomToProjects([Number(z.dataset.zoomProject)]); return; }
       const p = e.target.closest('[data-open-project]');
       if (p) { e.preventDefault(); openScope([Number(p.dataset.openProject)], null, `${p.dataset.name}: all transects`).catch(showError); return; }
       if (e.target.closest('#scopeBox')) return;
