@@ -93,3 +93,21 @@ describe('Session types retired (#418 walkthrough)', () => {
         expect(retired.sort()).toEqual(['InvertGULF', 'Rugosity']);
     });
 });
+
+describe('Windows come back the same size (#418 walkthrough)', () => {
+    it('keeps the whole window size beside the inside one', () => {
+        expect(W.placeOf({ left: 0, top: 0, width: 1000, height: 700, outerWidth: 1016, outerHeight: 778 }))
+            .toEqual({ left: 0, top: 0, width: 1000, height: 700, outerWidth: 1016, outerHeight: 778 });
+        // A whole size smaller than the inside is not one.
+        expect(W.placeOf({ left: 0, top: 0, width: 1000, height: 700, outerWidth: 900, outerHeight: 778 }).outerWidth).toBeUndefined();
+    });
+
+    it('resizes to the whole size, not the inside one, so the window does not shrink each session', () => {
+        const calls = [];
+        const win = { innerWidth: 1000, innerHeight: 700, outerWidth: 1016, outerHeight: 778, moveTo: (x, y) => calls.push(['move', x, y]), resizeTo: (w, h) => calls.push(['size', w, h]) };
+        W.putAt(win, { left: 10, top: 20, width: 1000, height: 700, outerWidth: 1016, outerHeight: 778 });
+        // A place saved before the whole size was kept: the window's own frame is added to it.
+        W.putAt(win, { left: 10, top: 20, width: 1000, height: 700 });
+        expect(calls).toEqual([['move', 10, 20], ['size', 1016, 778], ['move', 10, 20], ['size', 1016, 778]]);
+    });
+});

@@ -19,11 +19,35 @@
     });
 
     /* A saved place, if it is one: whole numbers, and a size a window can have. */
+    /*
+     * A saved place, if it is one. `width` and `height` are inside the window, as window.open
+     * takes them; `outerWidth` and `outerHeight` are the whole window with its title bar and
+     * edges, as resizeTo takes them. Only the inside was kept at first, and resizing to it made
+     * every window a title bar smaller each session (walkthrough, 2026-12-30).
+     */
     function placeOf(value) {
         if (!value || typeof value !== 'object') return null;
-        const { left, top, width, height } = value;
+        const { left, top, width, height, outerWidth, outerHeight } = value;
         if (![left, top, width, height].every(Number.isFinite) || width < 200 || height < 150) return null;
-        return { left: Math.round(left), top: Math.round(top), width: Math.round(width), height: Math.round(height) };
+        const place = { left: Math.round(left), top: Math.round(top), width: Math.round(width), height: Math.round(height) };
+        if (Number.isFinite(outerWidth) && Number.isFinite(outerHeight) && outerWidth >= width && outerHeight >= height) {
+            Object.assign(place, { outerWidth: Math.round(outerWidth), outerHeight: Math.round(outerHeight) });
+        }
+        return place;
+    }
+    /* Where a window is now, to save: inside and whole. */
+    const placeNow = () => ({ left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight, outerWidth: window.outerWidth, outerHeight: window.outerHeight });
+    /*
+     * Put an open window at a place: moved, and sized whole when the whole size is known, else
+     * the inside plus the window's own title bar and edges as it has them now.
+     */
+    function putAt(win, place) {
+        try {
+            win.moveTo(place.left, place.top);
+            const w = place.outerWidth ?? place.width + Math.max(0, (win.outerWidth || 0) - (win.innerWidth || 0));
+            const h = place.outerHeight ?? place.height + Math.max(0, (win.outerHeight || 0) - (win.innerHeight || 0));
+            win.resizeTo(w, h);
+        } catch { /* Left where it is. */ }
     }
 
     /* The window.open features for one window: its saved place, or its usual size. */
@@ -45,7 +69,8 @@
         const [col, row] = QUARTER[which] || [0, 0];
         const width = Math.floor(screen.width / 2);
         const height = Math.floor(screen.height / 2);
-        return { left: screen.left + col * width, top: screen.top + row * height, width, height };
+        // The whole window fills its quarter, title bar and all.
+        return { left: screen.left + col * width, top: screen.top + row * height, width, height, outerWidth: width, outerHeight: height };
     }
 
     /* A saved place works when most of it lies on one of the screens there are now. */
@@ -86,7 +111,7 @@
         let seen = '';
         let saved = '';
         return setInterval(() => {
-            const place = { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
+            const place = placeNow();
             const key = JSON.stringify(place);
             if (key === seen && key !== saved) { saved = key; save(w.key, place); tellPlace(which, place); }
             seen = key;
@@ -253,7 +278,7 @@
 
     const typing = (target) => Boolean(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
 
-    const api = { WINDOWS, placeOf, features, defaultPlace, fits, placeFor, closeTogether, remember, tellPlace, askToPlace, savePreference, isVideoKey, typing, RECORD_KEYS, VIDEO_KEY_LIST, recordKey, showKeys, relayShuttle };
+    const api = { WINDOWS, placeOf, placeNow, putAt, features, defaultPlace, fits, placeFor, closeTogether, remember, tellPlace, askToPlace, savePreference, isVideoKey, typing, RECORD_KEYS, VIDEO_KEY_LIST, recordKey, showKeys, relayShuttle };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AnnotateWindows = api;
 }(typeof self !== 'undefined' ? self : this));

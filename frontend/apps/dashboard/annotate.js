@@ -1005,7 +1005,9 @@
             if (!win) { blocked.push(WINDOW_NAMES[which]); return; }
             opened.push(win);
             // A window already open from last time is moved there too.
-            try { win.moveTo(place.left, place.top); win.resizeTo(place.width, place.height + (win.outerHeight - win.innerHeight || 0)); } catch { /* Left where it is. */ }
+            W.putAt(win, place);
+            // Again once it has loaded: a window still opening can be resized back by the browser.
+            setTimeout(() => { if (!win.closed) W.putAt(win, place); }, 1500);
         };
         open('video', A.videoAddress(state.opened));
         const sessions = encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }));

@@ -481,7 +481,7 @@ let placeSeen = '';
 let placeSaved = '';
 setInterval(() => {
   if (!showing || !showing.sessionIds) return;
-  const place = { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
+  const place = window.AnnotateWindows ? window.AnnotateWindows.placeNow() : { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
   const key = JSON.stringify(place);
   if (key === placeSeen && key !== placeSaved) { placeSaved = key; MarpApi.savePreference('annotate.window.video', place).catch(() => {}); window.AnnotateWindows?.tellPlace('video', place); }
   placeSeen = key;
