@@ -299,7 +299,8 @@ export class Copies {
       if (!this.lines.length) return;
       const lines = this.lines;
       this.lines = [];
-      try { await appendFile(join(this.dir, LIST), lines.join('')); } catch (error) { this.lines = [...lines, ...this.lines]; throw error; }
+      this.adding = true;
+      try { await appendFile(join(this.dir, LIST), lines.join('')); } catch (error) { this.lines = [...lines, ...this.lines]; throw error; } finally { this.adding = false; }
     });
     return this.writing;
   }
@@ -467,7 +468,8 @@ export class Copies {
     const { done, of, failed, going, reason } = this.restoring || {};
     return {
       state: this.state === 'stopped' ? 'unavailable' : this.state, reason: this.reason, kinds: [...this.wanted], files: this.list.size, bytes: this.bytes,
-      waiting: this.queue.size + this.busy.size, missing: this.missing.size, damaged: [...this.damaged.keys()].slice(0, 100),
+      // Not done until the list says so: a copy that is not in it cannot be restored.
+      waiting: this.queue.size + this.busy.size || (this.lines.length || this.adding ? 1 : 0), missing: this.missing.size, damaged: [...this.damaged.keys()].slice(0, 100),
       failed: { files: this.failed.size, reason: this.failed.size ? [...this.failed].at(-1).join(': ') : null },
       restoring: this.restoring ? { going, of, done, failed, reason } : null, lastBackedUpAt: this.lastCopiedAt, deletedKeptDays: this.keepDeletedDays,
     };
