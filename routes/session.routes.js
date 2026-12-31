@@ -15,6 +15,8 @@ const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-con
 const { registerOpenApiRoute } = require('../docs/openapi-route-registry');
 const { registerVersionedRoute } = require('./lib/register-versioned-route');
 const sessionLines = require('../service/session-lines.service');
+const screenshots = require('../service/observation-screenshots.service');
+const express = require('express');
 
 /**
  * Register every `/api/session(s)` route and its OpenAPI operation on `app`.
@@ -356,6 +358,73 @@ function registerSessionRoutes(app) {
         handler: asyncHandler(async (req, res) => {
             const data = await sessionController.deleteSession(req.params.id);
             res.json(data);
+        }),
+    });
+
+    /* ------------------------------------------------ screenshots of 60 second records (#418) */
+
+    const idParameter = { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'observation_id of the record.' };
+
+    registerVersionedRoute(app, {
+        method: 'put',
+        permission: 'observations:write',
+        path: '/api/observations/:id/screenshot',
+        summary: "Keep a record's screenshot of the video",
+        description: 'The video as it was when a 60 second substrate record was made, sent by the video window as a JPEG in the request body: '
+            + 'the picture alone, at the video\'s own size. Kept in MARP\'s stored files (the file server, where there is one), one per record; '
+            + 'a second one replaces the first. `?at=` is where in the video it was taken, in seconds. Nothing is queued for the picture worker.',
+        tags: ['V1 · Sessions'],
+        parameters: [idParameter, { in: 'query', name: 'at', required: false, schema: { type: 'number' }, description: 'Seconds into the video.' }],
+        requestBody: { required: true, content: { 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } },
+        responses: {
+            200: { description: 'The screenshot kept: `{ id, observation_id, width, height, byte_size, video_position_s, created_at }`.' },
+            400: { $ref: '#/components/responses/BadRequestError' },
+            404: { $ref: '#/components/responses/NotFoundError' },
+        },
+        handler: [
+            express.raw({ type: 'image/jpeg', limit: '25mb' }),
+            asyncHandler(async (req, res) => {
+                res.json(await screenshots.save(Number(req.params.id), req.body, { videoPositionS: req.query.at == null ? null : Number(req.query.at), userId: req.user ? req.user.user_id : null }));
+            }),
+        ],
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'observations:read',
+        path: '/api/observations/:id/screenshot',
+        summary: "A record's screenshot of the video",
+        description: 'The JPEG kept with a 60 second substrate record. 404 when it has none.',
+        tags: ['V1 · Sessions'],
+        parameters: [idParameter],
+        responses: {
+            200: { description: 'The screenshot.', content: { 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } },
+            304: { description: 'Not modified.' },
+            404: { $ref: '#/components/responses/NotFoundError' },
+        },
+        handler: asyncHandler(async (req, res) => { await screenshots.send(req, res, Number(req.params.id)); }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'sessions:read',
+        path: '/api/screenshots',
+        summary: 'The screenshots of a project, dive, line or session',
+        description: 'Every 60 second record\'s screenshot matching the filters, in order along each line. At least one filter is needed.',
+        tags: ['V1 · Sessions'],
+        parameters: [
+            { in: 'query', name: 'project', schema: { type: 'integer' }, description: 'project_id' },
+            { in: 'query', name: 'dive', schema: { type: 'string' }, description: 'The dive, as sessions name it.' },
+            { in: 'query', name: 'line', schema: { type: 'string' }, description: 'The line, as sessions name it.' },
+            { in: 'query', name: 'session', schema: { type: 'integer' }, description: 'session_id' },
+        ],
+        responses: {
+            200: { description: 'The screenshots, with their record, session, project, dive and line.' },
+            400: { $ref: '#/components/responses/BadRequestError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            const q = req.query;
+            res.json(await screenshots.list({ projectId: q.project ?? null, dive: q.dive ?? null, line: q.line ?? null, sessionId: q.session ?? null }));
         }),
     });
 }

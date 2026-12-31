@@ -39,8 +39,13 @@
   <button id="setClock" class="inspect-clock-button" type="button" hidden>Set clock</button>
   <form id="clockForm" class="inspect-clock-form" hidden>
     <span id="clockAt"></span>
+    <!-- As the clock is burned in (walkthrough, 2026-12-30): the date, a 24-hour time, and the frame. -->
     <label>the clock in the picture reads
-      <input id="clockReading" name="reading" type="datetime-local" step="0.001" required></label>
+      <input id="clockDate" name="date" type="date" required title="The date the clock in the picture shows"></label>
+    <input id="clockTime" name="time" type="text" inputmode="numeric" size="8" placeholder="HH:MM:SS" required
+      pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]" title="The time the clock in the picture shows, 24-hour: hours, minutes and seconds">
+    <label>frame <input id="clockFrame" name="frame" type="number" min="0" step="1" required style="width:4.5em"
+      title="The frame number the clock shows after the seconds, counted from 0"></label>
     <span>UTC</span>
     <button type="submit">Set</button>
     <button id="clockCancel" type="button">Cancel</button>

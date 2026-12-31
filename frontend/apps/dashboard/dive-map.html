@@ -60,6 +60,7 @@
     .leaflet-popup-content { font-size: .85rem; }
     .obs-thumb { display: block; width: 220px; max-width: 100%; margin-top: 6px; border-radius: 4px; }
     .obs-thumb[hidden] { display: none; }
+    .obs-shot { width: 300px; }
     /* The live view: a button lit while watching, the ROV where each piece has got to, and a ring
        where each new observation lands. */
     #liveButton[aria-pressed="true"] { background: #ef4444 !important; border-color: #ef4444 !important; }
@@ -577,6 +578,10 @@
     };
     const habitatColour = (name) => HABITAT_COLOUR[(name || '').trim()] || '#4ade80';
     const isHabitat = (o) => /habitat/i.test(o.sessionType || '');
+    // Records with a TC and an ETC that are not habitat: drawn as stretches too (2026-12-30).
+    const isPatch = (o) => /patch/i.test(o.sessionType || '');
+    const isQuality = (o) => /videoquality/i.test(o.sessionType || '');
+    const spans = (o) => !isHabitat(o) && o.endUtc && Date.parse(o.endUtc) > Date.parse(o.observedUtc);
 
     /** The track from a range's start to its end: its two ends, and every track point between. */
     /*
@@ -738,6 +743,23 @@
     // Opened beside a session's windows (#418): the first place the video reports is zoomed in to,
     // close enough to see each observation (Isaac, 2026-12-30), not the whole dive.
     let zoomToFirstVideo = new URLSearchParams(location.search).has('sessions');
+    /* The zoom it opens at beside a session: the one the person last left it at, kept on their
+       account, else closer in than before (biologists' walkthrough, 2026-12-30). */
+    const WORK_ZOOM_KEY = 'annotate.map.zoom';
+    let workZoom = OBS_ZOOM + 3;
+    if (zoomToFirstVideo) {
+      fetch(`/api/v2/me/preferences/${WORK_ZOOM_KEY}`, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null))
+        .then((a) => { const z = a && Number(a.value); if (Number.isFinite(z) && z >= 3 && z <= MAX_ZOOM) workZoom = z; }).catch(() => {});
+      let zoomTimer = null;
+      let handAt = -Infinity;
+      for (const ev of ['wheel', 'pointerdown', 'keydown', 'touchstart']) map.getContainer().addEventListener(ev, () => { handAt = performance.now(); }, { passive: true });
+      map.on('zoomend', () => {
+        // Only a zoom the person made: the map zooms itself to fit a dive too.
+        if (zoomToFirstVideo || performance.now() - handAt > 3000) return;
+        clearTimeout(zoomTimer);
+        zoomTimer = setTimeout(() => window.AnnotateWindows?.savePreference(WORK_ZOOM_KEY, map.getZoom()), 1500);
+      });
+    }
     // Opened or refreshed beside a session: ask the video where it is, so the arrow is there at once.
     if (zoomToFirstVideo) setTimeout(() => SYNC?.postMessage({ type: 'where', from: 'dive-map' }), 1500);
     let videoShownAt = null;
@@ -749,7 +771,8 @@
       const at = track && placeOn(track, second);
       if (!at) return;
       videoShownAt = `${diveId}:${second}`;
-      if (zoomToFirstVideo) { zoomToFirstVideo = false; centre = true; }
+      let firstZoom = null;
+      if (zoomToFirstVideo) { zoomToFirstVideo = false; centre = true; firstZoom = workZoom; }
       const heading = headingAt(track, second) || lastHeading;
       lastHeading = heading;
       const place = labelPlace(heading);
@@ -761,7 +784,7 @@
       } else videoMarker.setTooltipContent(label);
       // Keep it in view while the video plays; a row viewed or a moment sent from the video is centred.
       // Sent to it ("Show on map", a row's View): close enough in to see the records there.
-      if (centre) { while (map._animatingZoom) await new Promise((r) => map.once('zoomend', r)); map.setView(at, Math.max(map.getZoom(), OBS_ZOOM + 1), { animate: true }); }
+      if (centre) { while (map._animatingZoom) await new Promise((r) => map.once('zoomend', r)); map.setView(at, firstZoom ?? Math.max(map.getZoom(), OBS_ZOOM + 1), { animate: firstZoom == null }); }
       else if (!map.getBounds().pad(-0.1).contains(at)) map.panTo(at, { animate: true });
     }
     SYNC?.addEventListener('message', (e) => {
@@ -788,6 +811,8 @@
     const SHOWN = new Set((new URLSearchParams(location.search).get('show') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0));
     // One of a session's windows: closing it closes the others, and theirs closes this (#418).
     if (WORK_SESSIONS.size) window.AnnotateWindows.closeTogether([...WORK_SESSIONS], 'map');
+    // The ShuttleXpress keeps driving the video while the map has the focus (#418).
+    if (WORK_SESSIONS.size) window.AnnotateWindows.relayShuttle('map');
     const workOnly = (rows) => (WORK_SESSIONS.size ? rows.filter((o) => WORK_SESSIONS.has(o.sessionId) || SHOWN.has(o.sessionId)) : rows);
     const WORK = WORK_SESSIONS.size && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('marp-work') : null;
     /* A ring that opens out and fades where a record has just landed: a 4-pixel spot alone is easy to miss. */
@@ -809,9 +834,21 @@
       diveObservations = workOnly(rows);
       renderObservations(true);
     }
+    /* A tap on its way to MARP: a spot where the video is now, at once, and a ring, until the
+       record is made and drawn in its place (walkthrough, 2026-12-30: taps showed late). */
+    const pendingSpots = new Map();
+    function dropPendingSpot(id) { const spot = pendingSpots.get(id); if (spot) { spot.remove(); pendingSpots.delete(id); } }
     WORK?.addEventListener('message', async (e) => {
       const m = e.data;
       if (!m) return;
+      if (m.type === 'recording' && WORK_SESSIONS.has(m.sessionId) && videoMarker) {
+        const at = videoMarker.getLatLng();
+        pendingSpots.set(m.id, L.circleMarker(at, { radius: 5, color: '#ffffff', weight: 2, fillColor: '#ffffff', fillOpacity: 0.6, interactive: false }).addTo(map));
+        pulseAt({ lat: at.lat, lon: at.lng, sessionId: m.sessionId, comname: m.comname });
+        return;
+      }
+      if (m.type === 'failed' && m.id) dropPendingSpot(m.id);
+      if (m.type === 'recorded' && m.id) setTimeout(() => dropPendingSpot(m.id), 400);
       // A new record: just that one, placed, and ringed as it lands.
       if (m.type === 'recorded' && m.observation && WORK_SESSIONS.has(m.observation.session_id)) {
         const o = await getJson(`/api/v2/position/observations/${m.observation.observation_id}`).catch(() => null);
@@ -853,7 +890,7 @@
         + (placed.length < diveObservations.length ? ` (${diveObservations.length - placed.length} with no position at their second)` : '') + '.';
       // Habitat ranges first, so the point observations sit on top of them.
       // A dive whose track is not read yet: read it, and draw again along it.
-      for (const id of new Set(placed.filter(isHabitat).map((o) => o.diveId))) {
+      for (const id of new Set(placed.filter((o) => isHabitat(o) || spans(o)).map((o) => o.diveId))) {
         if (!diveTracks.has(id)) trackOf(id).then((t) => { if (t && !diveTracks.has(id)) { diveTracks.set(id, t); renderObservations(true); } });
       }
       const ranged = placed.filter((o) => isHabitat(o) && o.endUtc && (o.endLat !== null || diveTracks.has(o.diveId)));
@@ -861,7 +898,37 @@
       obsMarkers.clear();
       spreadInvertHues(placed);
       for (const o of [...ranged, ...points]) { const m = drawObservation(o, obsLayer); if (m) obsMarkers.set(String(o.observationId), m); }
+      drawQualityGaps(diveObservations.filter(isQuality));
       stackObservations();
+    }
+    /*
+     * A video quality session must cover its whole line (biologists' walkthrough, 2026-12-30):
+     * each stretch of the line no record spans, drawn along the track as a red dotted line.
+     */
+    function drawQualityGaps(rows) {
+      const track = activeDiveId && (diveTracks.get(activeDiveId) || activeDiveTrack);
+      if (!rows.length || !track) return;
+      const iso = (s) => new Date((s + 946684800) * 1000).toISOString();
+      const bySession = new Map();
+      for (const o of rows) { if (!bySession.has(o.sessionId)) bySession.set(o.sessionId, []); bySession.get(o.sessionId).push(o); }
+      for (const list of bySession.values()) {
+        const line = activeTransects.get(list[0].transectId);
+        if (!line) continue;
+        const from = secondOfUtc(line.properties.startUtc), to = secondOfUtc(line.properties.endUtc);
+        const spans = list.filter((o) => o.endUtc).map((o) => [secondOfUtc(o.observedUtc), secondOfUtc(o.endUtc)]).sort((a, b) => a[0] - b[0]);
+        const gaps = [];
+        let reached = from;
+        for (const [a, b] of spans) { if (a >= to) break; if (a - reached >= 1) gaps.push([reached, Math.min(a, to)]); reached = Math.max(reached, b); }
+        if (to - reached >= 1) gaps.push([reached, to]);
+        for (const [a, b] of gaps) {
+          const pieces = rangeLine({ diveId: activeDiveId, transectId: list[0].transectId, observedUtc: iso(a), endUtc: iso(b), lat: null, lon: null, endLat: null, endLon: null })
+            .filter((p) => p.every((ll) => ll[0] != null));
+          if (!pieces.length) continue;
+          L.polyline(pieces, { color: '#ff3b3b', weight: 7, opacity: 0.95, dashArray: '2 7', lineCap: 'round', interactive: true })
+            .bindTooltip(`No video quality from ${utc(iso(a)).slice(11)} to ${utc(iso(b)).slice(11)} (${Math.round(b - a)} s)`, { sticky: true })
+            .addTo(obsLayer);
+        }
+      }
     }
     /**
      * Observations above the transects, and spot observations above habitat ranges: on the one
@@ -909,6 +976,23 @@
         && new Date(h.observedUtc).getTime() <= moment && new Date(h.endUtc).getTime() >= moment);
       return { moment, all: [clicked, ...here.filter((h) => h !== clicked)] };
     }
+    /*
+     * Any other record with a TC and an ETC is a stretch too (biologists' walkthrough,
+     * 2026-12-30): a line along the track from one to the other, under its spot -- thin in the
+     * spot's colour for a fish or an invert, a broad dashed band for patch cover so it is never
+     * read as habitat, and video quality as a narrower band in its type's colour.
+     */
+    function stretchUnder(o, layer, spot) {
+      if (!spans(o) || (o.endLat === null && !diveTracks.has(o.diveId))) return;
+      const pieces = rangeLine(o);
+      if (!pieces.length) return;
+      const style = isQuality(o) ? { color: habitatColour(o.comname), weight: 9, opacity: 0.85, lineCap: 'butt' }
+        : isPatch(o) ? { color: SPOT_COLOUR(o), weight: 11, opacity: 0.9, dashArray: '7 5', lineCap: 'butt' }
+          : { color: SPOT_COLOUR(o), weight: 4, opacity: 0.85 };
+      const line = L.polyline(pieces, style).addTo(layer);
+      line.on('click', (e) => { L.DomEvent.stopPropagation(e); tellRecord(o); spot?.openPopup?.(); });
+      line.bringToBack();
+    }
     function drawObservation(o, layer) {
       if (isHabitat(o) && o.endUtc && (o.endLat !== null || diveTracks.has(o.diveId))) {
         const pieces = rangeLine(o);
@@ -925,7 +1009,9 @@
             + all.map(habitatHtml).join('<hr style="margin:8px 0;opacity:.3">') + '</div>';
         }).addTo(layer);
       }
-      return drawSpot(o, layer);
+      const spot = drawSpot(o, layer);
+      stretchUnder(o, layer, spot);
+      return spot;
     }
     /** One habitat range's details. */
     function habitatHtml(o) {
@@ -1026,6 +1112,13 @@
        observations have none, and a 404 should leave no gap or broken-image icon. */
     function thumbnail(o) {
       const id = Number(o.observationId);
+      // A 60 second record shows the screenshot kept with it, whole, opening full size on a click
+      // (biologists' walkthrough, 2026-12-30); it has no thumbnail and none is asked for.
+      if (/substrate60second/i.test(o.sessionType || '')) {
+        return `<a href="/api/v2/observations/${id}/screenshot" target="marp-screenshot" title="The screenshot at full size"><img class="obs-thumb obs-shot"${thumbnailsLoaded.has(id) ? '' : ' hidden'} src="/api/v2/observations/${id}/screenshot"`
+          + ` alt="Screenshot with observation ${id}" onload="thumbnailShown(this, ${id})" onerror="this.parentNode.remove()"></a>`
+          + `<div class="mt-1"><a href="/apps/dashboard/screenshots.html?session=${o.sessionId}" target="marp-screenshots"><i class="bi bi-images"></i> Every screenshot of this session</a></div>`;
+      }
       return `<img class="obs-thumb"${thumbnailsLoaded.has(id) ? '' : ' hidden'} src="/api/v2/observations/${id}/thumbnail"`
         + ` alt="Thumbnail of observation ${id}" onload="thumbnailShown(this, ${id})" onerror="this.remove()">`;
     }

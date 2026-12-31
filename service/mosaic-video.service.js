@@ -192,7 +192,10 @@ async function recordingObservations(body, filters) {
         throw error;
     }
     answer.truncated = rows.length > MAX_VIDEO_OBSERVATIONS;
-    answer.habitat = await habitatStretches(await habitatSessionOf({ videoSource: source, moment }), source, null, nominal);
+    // A habitat session being worked in is the timeline's, empty or not (biologists' walkthrough,
+    // 2026-12-30): a new one has no stretch yet, and the nearest stretch found somebody else's.
+    const working = await workingHabitatSession(body.session_ids);
+    answer.habitat = await habitatStretches(working ?? await habitatSessionOf({ videoSource: source, moment }), source, null, nominal);
     // As opened on an observation: the timeline's habitat session is the one drawn (2026-11-23).
     const kept = rows.slice(0, MAX_VIDEO_OBSERVATIONS).filter((row) => !answer.habitat
         || row.session_type !== HABITAT_SESSION_TYPE || row.session_id === answer.habitat.session_id);
@@ -283,10 +286,52 @@ async function unboxedIn(filters, videoSource) {
                 recorded_by: row.recorded_by || null,
                 ml_model_id: row.ml_model_id ?? null,
                 start_s: ms / 1000,
+                // With an ETC it is a stretch, drawn as one (biologists' walkthrough, 2026-12-30).
+                end_s: endFromTimes(ms / 1000, row.tc, row.etc),
                 boxed: false,
             }];
         }),
     };
+}
+
+/**
+ * Where a record with a TC and an ETC ends in the video: its start plus the time between the two,
+ * past midnight when the ETC is earlier in the day. Null without an ETC, or one not after the TC.
+ *
+ * @param {number} startS - Its start, in seconds into the video.
+ * @param {string|null} tc - `HH:MM:SS`.
+ * @param {string|null} etc - `HH:MM:SS`, or `d.HH:MM:SS` past midnight as the old program wrote it.
+ * @returns {number|null}
+ */
+function endFromTimes(startS, tc, etc) {
+    const secs = (text) => {
+        const m = /^(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?$/.exec(String(text || '').trim());
+        return m ? Number(m[1] || 0) * 86400 + Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4]) : null;
+    };
+    const a = secs(tc);
+    const b = secs(etc);
+    if (a === null || b === null || !Number.isFinite(startS)) return null;
+    let span = b - a;
+    if (span < 0) span += 86400;
+    return span > 0 && span < 86400 ? startS + span : null;
+}
+
+/**
+ * The habitat session among those handed over by the Session Viewer (#418), or null.
+ *
+ * @async
+ * @param {Array<number>|undefined} ids - `session_ids`.
+ * @returns {Promise<number|null>}
+ */
+async function workingHabitatSession(ids) {
+    const list = Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
+    if (!list.length) return null;
+    const [row] = await db.sequelize.query(
+        // The first handed over, as the Session Viewer lists the ones being worked in.
+        'SELECT session_id FROM sessions WHERE session_id IN (:ids) AND type = :type ORDER BY array_position(ARRAY[:ids]::int[], session_id) LIMIT 1',
+        { replacements: { ids: list, type: HABITAT_SESSION_TYPE }, type: QueryTypes.SELECT }
+    );
+    return row ? row.session_id : null;
 }
 
 /**
@@ -548,6 +593,7 @@ async function sessionsWith(videoSource, ids, transaction) {
 
 module.exports = {
     pageRow,
+    endFromTimes,
     sessionsInVideo,
     sessionsNamed,
     videoObservations,

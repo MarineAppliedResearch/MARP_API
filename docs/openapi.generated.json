@@ -14184,6 +14184,163 @@
         }
       }
     },
+    "/v2/observations/{id}/screenshot": {
+      "put": {
+        "summary": "Keep a record's screenshot of the video",
+        "description": "The video as it was when a 60 second substrate record was made, sent by the video window as a JPEG in the request body: the picture alone, at the video's own size. Kept in MARP's stored files (the file server, where there is one), one per record; a second one replaces the first. `?at=` is where in the video it was taken, in seconds. Nothing is queued for the picture worker. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "observation_id of the record."
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "Seconds into the video."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The screenshot kept: `{ id, observation_id, width, height, byte_size, video_position_s, created_at }`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      },
+      "get": {
+        "summary": "A record's screenshot of the video",
+        "description": "The JPEG kept with a 60 second substrate record. 404 when it has none. Requires the `observations:read` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "observation_id of the record."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The screenshot.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/v2/screenshots": {
+      "get": {
+        "summary": "The screenshots of a project, dive, line or session",
+        "description": "Every 60 second record's screenshot matching the filters, in order along each line. At least one filter is needed. Requires the `sessions:read` permission.",
+        "tags": [
+          "V2 · Sessions"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "project_id"
+          },
+          {
+            "in": "query",
+            "name": "dive",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The dive, as sessions name it."
+          },
+          {
+            "in": "query",
+            "name": "line",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The line, as sessions name it."
+          },
+          {
+            "in": "query",
+            "name": "session",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "session_id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The screenshots, with their record, session, project, dive and line."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/species": {
       "get": {
         "summary": "Fetch all species",

@@ -551,7 +551,7 @@ function buildUnboxedVideoObservationsQuery({ filters = {}, videoSource, limit }
     const sql = `
 SELECT o.observation_id, o.species_id, coalesce(sp.comname, o.comname) AS comname,
        o."obsID" AS obs_id, o.version, o.count, o.session_id, (o.gpu_job_id IS NOT NULL) AS machine,
-       o."mediaPosition" AS media_position, s.type AS session_type,
+       o."mediaPosition" AS media_position, s.type AS session_type, o.tc, o.etc,
        rc.decision AS review_decision, rc.reason AS flag_reason,
        o.confidence, o.ml_model_id, mm.name AS model_name,
        COALESCE(NULLIF(ru.name, ''), ru.username) AS recorded_by

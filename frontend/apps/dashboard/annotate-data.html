@@ -45,6 +45,11 @@
     .wrap { min-height: 0; padding: 10px 18px 14px; }
     #table { height: 100%; }
     .tabulator { margin: 0; height: 100%; }
+    /* A record on its way to MARP: shown at once, faint until it is made. */
+    .tabulator-row.pending { opacity: .55; font-style: italic; }
+    /* Where a video quality session leaves its line uncovered. */
+    .gap-note { color: var(--amber-400, #f0b429); cursor: help; }
+    .gap-note[hidden] { display: none; }
     /* The video is inside these rows (the old cyan), and last passed the start of this one. */
     .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.inside,
     .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.inside .tabulator-cell { background: color-mix(in srgb, var(--cyan-400) 16%, var(--navy-950)); }
@@ -110,6 +115,7 @@
         <button class="btn sm" type="button" id="clear" hidden><i class="bi bi-x-circle"></i> Clear filters</button>
         <span class="spacer"></span>
         <span class="tally" id="count"></span>
+        <span class="tally gap-note" id="qualityGaps" hidden></span>
         <div class="seg outs" role="group" aria-label="Outputs">
           <button type="button" id="csv" title="Save the rows shown as a CSV file, the columns as they are"><i class="bi bi-filetype-csv"></i> CSV</button>
           <button type="button" id="compare" title="Compare this line with the other processors who worked it"><i class="bi bi-people"></i> Compare</button>

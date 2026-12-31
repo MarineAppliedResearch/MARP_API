@@ -213,7 +213,8 @@ describe('GET /api/v2/sessions/:sessionId/highlights/video', () => {
 
         expect(res.status).toBe(200);
         expect(res.headers['content-type']).toMatch(/video\/mp4/);
-        expect(res.headers['content-disposition']).toMatch(/Jest_HL_two_L\d+_highlights\.mp4/);
+        // projectname_dive_line_TC_HIGHLIGHTVID (Isaac, 2026-12-30); this session has no project.
+        expect(res.headers['content-disposition']).toMatch(/project_Jest-HL-two_L\d+_00-00-02_HIGHLIGHTVID\.mp4/);
         expect(res.headers['x-highlight-count']).toBe('2');
 
         // Two cuts, earlier first, then one join -- the join's output is what was sent.
@@ -276,5 +277,22 @@ describe('GET /api/v2/sessions/:sessionId/highlights/video', () => {
         expect(res.status).toBe(502);
         expect(res.body.error.message).toMatch(/api_key=<elided>/);
         expect(JSON.stringify(res.body)).not.toMatch(/secret/);
+    });
+});
+
+describe('the exported video\'s name (Isaac, 2026-12-30)', () => {
+    const { exportName } = highlightExport;
+    it('is projectname_dive_line_TC_HIGHLIGHTVID, with a hyphen for anything a file name cannot carry', () => {
+        expect(exportName('CAMPA 2021', { dive: '126', line: '2' }, { tc: '23:35:28' })).toBe('CAMPA-2021_126_2_23-35-28_HIGHLIGHTVID.mp4');
+        expect(exportName(' Bodega Head/East ', { dive: ' 7 ', line: 'A' }, { tc: '1.02:03:04' })).toBe('Bodega-Head-East_7_A_1.02-03-04_HIGHLIGHTVID.mp4');
+    });
+    it('says what is missing rather than leaving a field out, so the fields stay in their places', () => {
+        expect(exportName(null, { dive: '126', line: null }, null)).toBe('project_126_line_TC_HIGHLIGHTVID.mp4');
+    });
+});
+
+describe('the exported video\'s name, from the old program\'s time codes', () => {
+    it('stops at whole seconds', () => {
+        expect(highlightExport.exportName('P', { dive: '1', line: '2' }, { tc: '00:00:02.0000000' })).toBe('P_1_2_00-00-02_HIGHLIGHTVID.mp4');
     });
 });

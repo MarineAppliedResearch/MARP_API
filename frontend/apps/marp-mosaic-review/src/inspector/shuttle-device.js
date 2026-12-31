@@ -115,8 +115,30 @@ export function createShuttle({ button, dialog }, host) {
 
   /* ------------------------------------------------------------ the device */
 
+  /* Another of the session's windows with the focus passes the device's reports here and acts on
+     none itself (walkthrough, 2026-12-30); this window's own are then left alone, or each turn
+     would act twice. With no MARP window focused, this one acts, as it always did. */
+  let otherFocused = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    new BroadcastChannel('marp-work').addEventListener('message', (e) => {
+      const m = e.data;
+      if (!m) return;
+      if (m.type === 'workFocus') otherFocused = m.focused ? m.who : (otherFocused === m.who ? null : otherFocused);
+      if (m.type === 'shuttleReport' && Array.isArray(m.bytes) && !document.hasFocus()) {
+        otherFocused = m.who;
+        lastReportAt = performance.now();
+        handle(m.bytes);
+      }
+    });
+  }
+  window.addEventListener('focus', () => { otherFocused = null; });
+
   function onReport(event) {
-    const report = readReport(event.data);
+    if (!document.hasFocus() && otherFocused) { lastReportAt = performance.now(); return; }
+    handle(event.data);
+  }
+  function handle(data) {
+    const report = readReport(data);
     if (!report) return;
     lastReportAt = performance.now();
     const clicks = jogClicks(last.jog, report.jog);

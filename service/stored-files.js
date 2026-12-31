@@ -39,6 +39,8 @@ const KINDS = {
     thumbnails: { dir: () => STORAGE_DIR, about: { workersMayWrite: false, keep: false, removeFirst: 'least-viewed' } },
     'full-frames': { dir: () => FULL_FRAME_STORAGE_DIR, about: { workersMayWrite: false, keep: false, removeFirst: 'least-viewed' } },
     'species-pictures': { dir: () => path.join(REPO_ROOT, 'storage', 'species-pictures'), about: { workersMayWrite: false, keep: true } },
+    // The video as it was when a 60 second substrate record was made (#418): kept for good.
+    screenshots: { dir: () => path.join(REPO_ROOT, 'storage', 'screenshots'), about: { workersMayWrite: false, keep: true } },
     'raw-files': { dir: () => require('./positional-storage.service').storageDir(), about: { workersMayWrite: false, keep: true } },
     // Named by their `storage_path`, beneath the model store.
     models: { dir: () => require('./model-artifact.service').storageRoot(), about: { workersMayWrite: false, keep: true } },

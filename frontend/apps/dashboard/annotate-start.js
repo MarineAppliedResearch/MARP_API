@@ -19,11 +19,13 @@
         { type: 'Substrate60Second', label: '60s Substrate', group: 'Habitat detail', list: 'Substrate_60Seconds', icon: 'substrate', tone: 'habitat' },
         { type: 'PatchCover', label: 'Patch Cover', group: 'Habitat detail', list: 'Habitat', part: true, icon: 'patchcover', tone: 'habitat' },
         { type: 'VideoQuality', label: 'Video Quality', group: 'Habitat detail', list: 'Habitat', part: true, icon: 'videoquality', tone: 'habitat' },
-        { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity', icon: 'substrate', tone: 'habitat' },
-                { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish', icon: 'dolphin', tone: 'gulf' },
+        // Retired (biologists' walkthrough, 2026-12-30): old sessions still open, new ones are not offered.
+        { type: 'Rugosity', label: 'Rugosity', group: 'Habitat detail', list: 'Rugosity', icon: 'substrate', tone: 'habitat', retired: true },
+        { type: 'GULF_Fish', label: 'Fish', group: 'Gulf', list: 'GULF_Fish', icon: 'dolphin', tone: 'gulf' },
         { type: 'GULF_Inverts', label: 'Inverts', group: 'Gulf', list: 'GULF_Inverts', icon: 'invert', tone: 'gulf' },
         // The old name for GULF_Inverts (VIDEO_PROCESSING_GUI 2ca5a7b, 2023); db/species-lists.js maps it.
-        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: 'GULF_Inverts', icon: 'invert', tone: 'gulf' },
+        // Retired as a choice (2026-12-30): it was Gulf Inverts renamed, so it is not offered twice.
+        { type: 'InvertGULF', label: 'InvertGULF', group: 'Gulf', list: 'GULF_Inverts', icon: 'invert', tone: 'gulf', retired: true },
         { type: 'HAWAII_Fish', label: 'Fish', group: 'Hawaii', list: 'HAWAII_Fish', icon: 'fish', tone: 'fish' },
         { type: 'HAWAII_Inverts', label: 'Inverts', group: 'Hawaii', list: 'HAWAII_Inverts', icon: 'invert', tone: 'invert' },
         { type: 'HAWAII_Habitat', label: 'Habitat', group: 'Hawaii', list: 'HAWAII_Habitat', icon: 'tree', tone: 'habitat' },

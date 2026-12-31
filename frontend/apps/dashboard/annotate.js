@@ -842,9 +842,11 @@
        a line was replaced under the pointer by the redraw the typing caused, and the press lost. */
     function drawTypes() {
         $('typeCount').textContent = state.types.size ? `(${state.types.size})` : '';
-        const rest = A.SESSION_TYPES.filter((t) => t.group !== 'Survey');
+        // Retired types are not offered for new sessions; their old sessions still open.
+        const offered = A.SESSION_TYPES.filter((t) => !t.retired);
+        const rest = offered.filter((t) => t.group !== 'Survey');
         if (!$('survey').children.length) {
-            $('survey').append(...A.SESSION_TYPES.filter((t) => t.group === 'Survey').map((t) => {
+            $('survey').append(...offered.filter((t) => t.group === 'Survey').map((t) => {
                 const tile = el('button', 'type-tile', [typeIco(t.type, 'big'), el('b', null, t.label), listNote(t)]);
                 tile.type = 'button';
                 tile.dataset.type = t.type;
@@ -852,7 +854,7 @@
                 tile.addEventListener('click', () => toggleType(t.type));
                 return tile;
             }));
-            $('moreGrid').append(...A.TYPE_GROUPS.filter((g) => g !== 'Survey').flatMap((g) => [el('h3', null, g), ...rest.filter((t) => t.group === g).map((t) => {
+            $('moreGrid').append(...A.TYPE_GROUPS.filter((g) => g !== 'Survey' && rest.some((t) => t.group === g)).flatMap((g) => [el('h3', null, g), ...rest.filter((t) => t.group === g).map((t) => {
                 const row = el('label', 'check');
                 const box = document.createElement('input');
                 box.type = 'checkbox';
@@ -936,6 +938,15 @@
             places[which] = answer ? answer.value : null;
         }));
     }
+    // A window moved says where it went, so the next session opens there; and on coming back to
+    // this page, read again, for a window moved on another computer.
+    if (typeof BroadcastChannel !== 'undefined') {
+        new BroadcastChannel('marp-work-places').addEventListener('message', (e) => {
+            const m = e.data;
+            if (m && m.type === 'place' && W.WINDOWS[m.which] && W.placeOf(m.place)) places[m.which] = m.place;
+        });
+    }
+    window.addEventListener('focus', () => { if (state.me) readPlaces(); });
 
     /*
      * The screens there are, for checking a saved place still lands on one. Every screen once MARP
@@ -989,12 +1000,14 @@
         const blocked = [];
         const opened = [];
         const open = (which, url) => {
-            const place = W.placeFor(which, places[which], all, home);
+            const place = W.placeFor(which, places[which], all, home, { screensKnown: Boolean(screenDetails) });
             const win = window.open(url, W.WINDOWS[which].name, W.features(which, place));
             if (!win) { blocked.push(WINDOW_NAMES[which]); return; }
             opened.push(win);
             // A window already open from last time is moved there too.
-            try { win.moveTo(place.left, place.top); win.resizeTo(place.width, place.height + (win.outerHeight - win.innerHeight || 0)); } catch { /* Left where it is. */ }
+            W.putAt(win, place);
+            // Again once it has loaded: a window still opening can be resized back by the browser.
+            setTimeout(() => { if (!win.closed) W.putAt(win, place); }, 1500);
         };
         open('video', A.videoAddress(state.opened));
         const sessions = encodeURIComponent(JSON.stringify({ sessionIds: state.opened.sessionIds }));

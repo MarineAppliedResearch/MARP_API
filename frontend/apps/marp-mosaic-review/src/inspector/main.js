@@ -30,7 +30,7 @@ import { toScreen, trackKey, withEdit, withObservation, keyframeShown, placePane
 import { openSpeciesPopup, renderPanel } from './annotate-ui.js';
 import { labelScale, sharedTabShifts, labelColumns, TAB_ALPHA } from '../model/box-style.js';
 import { drawBox, tabWidths, tabRects } from './draw-boxes.js';
-import { clockAt, clockLine, positionText, readingOffered, readingBody, timeText } from '../model/video-clock.js';
+import { clockAt, clockLine, positionText, timeText, frameClock, readingParts, partsBody } from '../model/video-clock.js';
 import { createHabitatStrip } from './habitat-strip.js';
 import { colourOf, cutChoice, cutterAfter, stripLayout, mergesInto, HABITAT_BOX } from '../model/habitat-timeline.js';
 import { createSidePanel } from './side-panel.js';
@@ -337,8 +337,10 @@ function redraw() {
 function sayFrameClock(t) {
   const now = clockAt(clock, t);
   // The time in the controls, the day on hover: the readout is beside the play time now (#367).
-  $('clockNow').textContent = now ? now.slice(11) : '';
-  $('clockNow').title = now ? `This frame: ${now}` : '';
+  // To the second and then the frame, as the clock burned into the picture reads (walkthrough, 2026-12-30).
+  const at = now ? frameClock(clock, t, videoRate()) : null;
+  $('clockNow').textContent = now ? `${at ? at.time : now.slice(11, 19)} UTC` : '';
+  $('clockNow').title = now ? `This frame: ${at ? `${at.day} ${at.time}, frame ${at.frame}` : now}` : '';
   const frame = frameAt(t);
   frameNow.textContent = frame == null ? '' : `frame ${frame}`;
   sayDiveSecond(t);
@@ -376,12 +378,11 @@ $('toMap').addEventListener('click', () => {
 /* Which frame of its second this one is (Isaac, 2026-12-30): 0 up to the frame rate, as a
    timecode's last field counts -- of the clock's second when the video has a clock, else of the
    video's own. */
+// To the nearest frame, as the burned-in clock counts them from 0 (walkthrough, 2026-12-30).
+const videoRate = () => (showing && showing.video ? Number(showing.video.frame_rate) : NaN);
 function frameAt(t) {
-  const rate = showing && showing.video && Number(showing.video.frame_rate);
-  if (!(rate > 0) || !Number.isFinite(t)) return null;
-  const ms = clock && clock.recorded_start ? Date.parse(clock.recorded_start) + t * 1000 : t * 1000;
-  const into = ((ms % 1000) + 1000) % 1000 / 1000;
-  return Math.min(Math.ceil(rate) - 1, Math.floor(into * rate + 1e-6));
+  const at = frameClock(clock, t, videoRate());
+  return at ? at.frame : null;
 }
 function sayDiveSecond(t) {
   $('toMap').hidden = !diveSync;
@@ -442,8 +443,13 @@ function runVideoKey(key) {
   return true;
 }
 /* Here: the keys the player does not already own, whatever has the focus, unless typing. */
+let typedThere = '';
 window.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || typingIn(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+  // The record keys go to the species picker, for the last record made (walkthrough, 2026-12-30).
+  const k = showing && showing.sessionIds && window.AnnotateWindows ? window.AnnotateWindows.recordKey(event, typedThere) : null;
+  if (k === '?') { event.preventDefault(); window.AnnotateWindows.showKeys(); return; }
+  if (k) { event.preventDefault(); workChannel?.postMessage({ type: 'recordKey', key: k }); return; }
   if (PLAYER_KEYS.includes(event.key.length === 1 ? event.key.toLowerCase() : event.key)) return;
   if (runVideoKey(event.key)) event.preventDefault();
 });
@@ -475,15 +481,16 @@ let placeSeen = '';
 let placeSaved = '';
 setInterval(() => {
   if (!showing || !showing.sessionIds) return;
-  const place = { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
+  const place = window.AnnotateWindows ? window.AnnotateWindows.placeNow() : { left: window.screenX, top: window.screenY, width: window.innerWidth, height: window.innerHeight };
   const key = JSON.stringify(place);
-  if (key === placeSeen && key !== placeSaved) { placeSaved = key; MarpApi.savePreference('annotate.window.video', place).catch(() => {}); }
+  if (key === placeSeen && key !== placeSaved) { placeSaved = key; MarpApi.savePreference('annotate.window.video', place).catch(() => {}); window.AnnotateWindows?.tellPlace('video', place); }
   placeSeen = key;
 }, 1500);
 workChannel?.addEventListener('message', async (event) => {
   const m = event.data;
   if (!m || !showing) return;
   if (m.type === 'hello') { sayWhere(); return; }
+  if (m.type === 'typed') { typedThere = m.typed || ''; return; }
   if (m.type === 'key' && showing.sessionIds) { runVideoKey(m.key); return; }
   if (m.type === 'changed') { rereadRows(); return; }
   // The data screen's TC and ETC buttons (#418): to a moment, in this recording or another one
@@ -497,14 +504,29 @@ workChannel?.addEventListener('message', async (event) => {
     }
     return;
   }
+  // The 60 second substrate's Next minute (#418): exactly a minute on, paused, as the old one did.
+  if (m.type === 'jump' && Number.isFinite(m.by) && showing.sessionIds && player.engine) {
+    player.engine.pause();
+    const end = Number.isFinite(player.engine.duration) ? player.engine.duration : Infinity;
+    player.engine.currentTime = Math.max(0, Math.min(end, workMoment() + m.by));
+    return;
+  }
   const reply = (fields) => workChannel.postMessage({ id: m.id, ...fields });
   // An explicit moment is the stops-and-pulls import's: rows placed by their time, not the screen's.
   const given = Number.isFinite(m.t) && m.t >= 0 ? m.t : null;
   if (m.type === 'record' && workListed(m.sessionId)) {
     const t = given ?? workMoment();
     if (t == null) { reply({ type: 'failed', message: 'The video has not started yet.' }); return; }
+    // Said before MARP is asked (biologists' walkthrough, 2026-12-30: a tap showed late): the data
+    // screen and the map show it at once, and swap in the record when MARP has made it.
+    if (!m.quiet) workChannel.postMessage({ type: 'recording', id: m.id, sessionId: m.sessionId, speciesId: m.speciesId, comname: m.comname || null, t, clock: clockAt(clock, t), videoSource: showing.video.video_source });
+    // A 60 second record keeps a picture of the video as it is now (walkthrough, 2026-12-30),
+    // taken before anything can move it and kept once the record is made.
+    const sixty = showing.sessions.find((x) => x.session_id === m.sessionId)?.type === 'Substrate60Second';
+    const shot = sixty && given == null ? screenshot() : null;
     try {
       const answer = await MarpApi.createObservation({ videoSource: showing.video.video_source, sessionId: m.sessionId, speciesId: m.speciesId, t, box: null });
+      if (shot) keepScreenshot(answer.observation.observation_id, shot, t);
       reply({ type: 'recorded', observation: answer.observation, t, clock: clockAt(clock, t) });
       status(`Recorded ${answer.observation.comname || 'an observation'}, obs ID ${answer.observation.obs_id}.`);
       if (!m.quiet) await rereadRows();
@@ -523,6 +545,25 @@ workChannel?.addEventListener('message', async (event) => {
     }
   }
 });
+
+/* The video alone, at its own size, as a JPEG: none of the player, the boxes or the guide. */
+function screenshot() {
+  const canvas = playerRoot.querySelector('.marp-canvas');
+  if (!canvas || !canvas.width) return Promise.resolve(null);
+  return new Promise((resolve) => { try { canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92); } catch { resolve(null); } });
+}
+/* Kept with its record in MARP's stored files; said if it could not be. */
+async function keepScreenshot(observationId, shot, t) {
+  const blob = await shot;
+  if (!blob) { status('The screenshot could not be taken from the video.'); return; }
+  try {
+    const r = await fetch(`/api/v2/observations/${observationId}/screenshot?at=${encodeURIComponent(t)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error?.message || `the server answered ${r.status}`);
+    workChannel?.postMessage({ type: 'screenshot', observationId });
+  } catch (error) {
+    status(`The screenshot was not kept: ${error.message}`);
+  }
+}
 
 /* The held windows' keyframes, gathered per observation. A keyframe held by two windows
    -- a neighbour either side of one is inside the next -- is drawn once. */
@@ -1552,10 +1593,15 @@ $('setClock').addEventListener('click', () => {
   if (player.engine) player.engine.pause();
   const at = pictureAt();
   $('clockAt').textContent = `At ${positionText(at)} in the video,`;
-  $('clockReading').value = readingOffered(clock, at);
+  const offered = readingParts(clock, at, videoRate());
+  $('clockDate').value = offered.date;
+  $('clockTime').value = offered.time;
+  $('clockFrame').value = offered.frame;
+  $('clockFrame').max = String(Math.max(0, Math.ceil(videoRate() || 25) - 1));
   $('clockForm').dataset.at = String(at);
   $('clockForm').hidden = false;
-  $('clockReading').focus();
+  $('clockTime').focus();
+  $('clockTime').select();
 });
 
 $('clockCancel').addEventListener('click', () => {
@@ -1565,9 +1611,11 @@ $('clockCancel').addEventListener('click', () => {
 
 $('clockForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const body = readingBody($('clockReading').value, Number($('clockForm').dataset.at), clock);
+  const rate = videoRate();
+  if (!(rate > 0)) { status('This video\'s frame rate is not known, so a frame cannot be turned into a time.'); return; }
+  const body = partsBody({ date: $('clockDate').value, time: $('clockTime').value, frame: $('clockFrame').value }, rate, Number($('clockForm').dataset.at), clock);
   if (!body || !clockVideo) {
-    status('Type the date and time the clock in the picture shows.');
+    status(`Type the date, the 24-hour time and the frame (0 to ${Math.ceil(rate) - 1}) the clock in the picture shows.`);
     return;
   }
   status('Setting the clock…', { stay: true });
@@ -1829,6 +1877,8 @@ function refreshList() {
     strip.marks(listed.map((o) => ({
       id: o.observation_id,
       t: o.start_s,
+      end: Number.isFinite(o.end_s) && !o.open_ended ? o.end_s : null,
+      patch: /patch/i.test(String(o.session_type || '')),
       colour: boxColour(o.observation_id, o.comname),
       name: `${name(o)} · ${timeText(clock, o.start_s)}${o.boxed === false ? ' · no box' : ''}`,
       boxed: o.boxed !== false
@@ -2113,3 +2163,173 @@ createShuttle({ button: $('shuttleButton'), dialog: $('shuttleDialog') }, {
 });
 
 setPanelOpen(panelOpen, { remember: false });
+
+/* ------------------------------------------------------- the biologists' walkthrough (#418) */
+
+/*
+ * The perspective guide (walkthrough, 2026-12-30): the old program's trapezoid laid over the
+ * picture, showing processors where on the screen to count (grid.png, at the same 60 %
+ * strength, stretched to the picture). On or off from the player's settings, kept on the
+ * person's account.
+ */
+const guide = document.createElement('img');
+guide.className = 'inspect-guide';
+guide.src = '/apps/marp-mosaic-review/styles/images/perspective-guide.png';
+guide.alt = '';
+guide.hidden = true;
+$('boxes').insertAdjacentElement('beforebegin', guide);
+function placeGuide() {
+  if (guide.hidden) return;
+  const canvas = playerRoot.querySelector('.marp-canvas');
+  const area = canvas && canvas.closest('.marp-viewport');
+  if (!canvas || !area || !canvas.width || !canvas.height) return;
+  const host = guide.offsetParent || playerRoot;
+  const frame = host.getBoundingClientRect();
+  const r = area.getBoundingClientRect();
+  // The picture inside its area, as it is fitted there: the guide covers the picture, not the bars.
+  const scale = Math.min(r.width / canvas.width, r.height / canvas.height);
+  const w = canvas.width * scale;
+  const h = canvas.height * scale;
+  Object.assign(guide.style, { left: `${r.left - frame.left + (r.width - w) / 2}px`, top: `${r.top - frame.top + (r.height - h) / 2}px`, width: `${w}px`, height: `${h}px` });
+}
+const guideOption = document.createElement('label');
+guideOption.className = 'marp-guide-option';
+guideOption.title = 'The trapezoid showing where on the screen to look, as the old program drew it';
+const guideBox = document.createElement('input');
+guideBox.type = 'checkbox';
+guideOption.append(guideBox, document.createTextNode(' Perspective guide'));
+videoAbout.insertAdjacentElement('afterend', guideOption);
+function showGuide(on, { save = false } = {}) {
+  guide.hidden = !on;
+  guideBox.checked = Boolean(on);
+  placeGuide();
+  if (save) MarpApi.savePreference('video.guide', Boolean(on)).catch(() => {});
+}
+guideBox.addEventListener('change', () => showGuide(guideBox.checked, { save: true }));
+MarpApi.preference('video.guide').then((on) => showGuide(Boolean(on))).catch(() => {});
+window.addEventListener('resize', placeGuide);
+$('player').addEventListener('marpzoom', placeGuide);
+document.addEventListener('fullscreenchange', () => requestAnimationFrame(placeGuide));
+// The picture's size is known once a frame is drawn: place it then, and whenever it changes.
+setInterval(placeGuide, 1000);
+
+/*
+ * Hide the controls (walkthrough, 2026-12-30): the timelines, the scrub bar and every button
+ * at the foot go out of sight, leaving only the menu button, so the bottom of the picture can be
+ * seen. From the menu's tools, kept on the person's account.
+ */
+const hideButton = document.createElement('button');
+hideButton.type = 'button';
+hideButton.className = 'inspect-hide-controls';
+function hideControls(on, { save = false } = {}) {
+  playerRoot.classList.toggle('controls-hidden', Boolean(on));
+  hideButton.setAttribute('aria-pressed', String(Boolean(on)));
+  hideButton.textContent = on ? 'Show the controls' : 'Hide the controls';
+  hideButton.title = on ? 'Bring back the timelines, scrub bar and buttons under the video' : 'Hide the timelines, scrub bar and buttons under the video, leaving only the menu button';
+  if (save) MarpApi.savePreference('video.controlsHidden', Boolean(on)).catch(() => {});
+}
+hideButton.addEventListener('click', () => hideControls(!playerRoot.classList.contains('controls-hidden'), { save: true }));
+side.toolsSlot.append(hideButton);
+hideControls(false);
+MarpApi.preference('video.controlsHidden').then((on) => hideControls(Boolean(on))).catch(() => {});
+
+/*
+ * Trickplay (walkthrough, 2026-12-30): Jellyfin's thumbnail sheets, shown over the scrub bar
+ * while the pointer is on it or dragging it, as the old program showed them. The sheets are
+ * listed in tiles.m3u8 (#EXT-X-TILES: each thumbnail's size, the sheet's columns and rows, and
+ * the seconds each thumbnail stands for); fetched through MARP's address for the video server.
+ */
+const TRICK_WIDTH = 320;
+const trick = { itemId: null, info: null, asked: null };
+const trickBox = document.createElement('div');
+trickBox.className = 'inspect-trick';
+trickBox.hidden = true;
+const trickPicture = document.createElement('div');
+trickPicture.className = 'inspect-trick-picture';
+const trickTime = document.createElement('div');
+trickTime.className = 'inspect-trick-time';
+trickBox.append(trickPicture, trickTime);
+playerRoot.appendChild(trickBox);
+async function trickplayOf(itemId) {
+  const client = player.jellyfinClient;
+  if (!itemId || !client || !client.serverUrl || !client.accessToken) return null;
+  const base = new URL(String(client.serverUrl).replace(/\/?$/, '/'), window.location.origin);
+  const list = new URL(`Videos/${encodeURIComponent(itemId)}/Trickplay/${TRICK_WIDTH}/tiles.m3u8?MediaSourceId=${encodeURIComponent(itemId)}&api_key=${encodeURIComponent(client.accessToken)}`, base);
+  const r = await fetch(list, { credentials: 'same-origin' });
+  if (!r.ok) return null;
+  const text = await r.text();
+  const tiles = /#EXT-X-TILES:([^\r\n]+)/.exec(text);
+  if (!tiles) return null;
+  const field = (name) => (new RegExp(`${name}=([^,\\s]+)`).exec(tiles[1]) || [])[1];
+  const [w, h] = String(field('RESOLUTION') || '').split('x').map(Number);
+  const [cols, rows] = String(field('LAYOUT') || '').split('x').map(Number);
+  const every = Number(field('DURATION'));
+  const sheets = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+    const u = new URL(l, list);
+    if (!u.searchParams.has('api_key') && !/apikey/i.test(u.search)) u.searchParams.set('api_key', client.accessToken);
+    return u.href;
+  });
+  if (![w, h, cols, rows, every].every((x) => x > 0) || !sheets.length) return null;
+  return { w, h, cols, rows, every, sheets };
+}
+/* Sheet `n`: as listed, or named as the first one is -- Jellyfin lists only the first sheet of
+   some videos, and the old program worked out the rest by name the same way. */
+function sheetUrl(info, n) {
+  if (n < info.sheets.length) return info.sheets[n];
+  return info.sheets[0].replace(/\/0\.jpg(?=\?|$)/, `/${n}.jpg`);
+}
+function trickAt(clientX) {
+  const track = playerRoot.querySelector('.marp-scrub-track');
+  const length = player.engine && player.engine.duration;
+  if (!track || !showing || !Number.isFinite(length) || length <= 0) { trickBox.hidden = true; return; }
+  const itemId = showing.video.jellyfin_item_id;
+  if (trick.itemId !== itemId) {
+    trick.itemId = itemId;
+    trick.info = null;
+    trick.asked = trickplayOf(itemId).then((info) => {
+      if (trick.itemId !== itemId) return;
+      trick.info = info;
+      // Every sheet fetched now, so the first look at each is not blank while it loads.
+      const length = player.engine && player.engine.duration;
+      const count = info && Number.isFinite(length) ? Math.ceil(length / (info.cols * info.rows * info.every)) : (info ? info.sheets.length : 0);
+      for (let i = 0; i < count; i += 1) { const img = new Image(); img.src = sheetUrl(info, i); }
+    }).catch(() => {});
+  }
+  const r = track.getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+  const t = f * length;
+  const info = trick.info;
+  trickPicture.hidden = !info;
+  if (info) {
+    const index = Math.floor(t / info.every);
+    const perSheet = info.cols * info.rows;
+    const sheet = Math.floor(index / perSheet);
+    const local = index - sheet * perSheet;
+    const scale = 200 / info.w;
+    Object.assign(trickPicture.style, {
+      width: `${info.w * scale}px`, height: `${info.h * scale}px`,
+      backgroundImage: `url("${sheetUrl(info, sheet)}")`,
+      backgroundSize: `${info.cols * info.w * scale}px ${info.rows * info.h * scale}px`,
+      backgroundPosition: `${-(local % info.cols) * info.w * scale}px ${-Math.floor(local / info.cols) * info.h * scale}px`
+    });
+  }
+  const at = clockAt(clock, t);
+  trickTime.textContent = at ? at.slice(11, 19) : positionText(t).slice(0, 8);
+  trickBox.hidden = false;
+  const host = trickBox.offsetParent || playerRoot;
+  const frame = host.getBoundingClientRect();
+  const width = trickBox.offsetWidth || 200;
+  trickBox.style.left = `${Math.min(frame.width - width - 4, Math.max(4, clientX - frame.left - width / 2))}px`;
+  trickBox.style.top = `${r.top - frame.top - trickBox.offsetHeight - 8}px`;
+}
+{
+  const track = playerRoot.querySelector('.marp-scrub-track');
+  let dragging = false;
+  if (track) {
+    track.addEventListener('pointermove', (e) => trickAt(e.clientX));
+    track.addEventListener('pointerdown', (e) => { dragging = true; trickAt(e.clientX); });
+    track.addEventListener('pointerleave', () => { if (!dragging) trickBox.hidden = true; });
+    window.addEventListener('pointermove', (e) => { if (dragging) trickAt(e.clientX); });
+    window.addEventListener('pointerup', () => { dragging = false; trickBox.hidden = true; });
+  }
+}

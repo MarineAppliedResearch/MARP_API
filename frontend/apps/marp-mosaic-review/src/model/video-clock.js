@@ -111,3 +111,84 @@ export function timeText(clock, seconds) {
   const at = clockAt(clock, seconds);
   return at ? at.slice(11) : positionText(seconds);
 }
+
+/*
+ * The clock read off the picture as it is burned in (biologists' walkthrough, 2026-12-30): a
+ * date, a 24-hour time to the second, and the frame of that second -- the old program's Sync Time
+ * fields. The video shows no fraction of a second, so the moment is worked out from the frame and
+ * the video's frame rate: frame f of second S is S + f / rate.
+ */
+
+/* Frame `f`'s place within its second, as a number of milliseconds. */
+const frameMs = (frame, rate) => (Number(frame) * 1000) / rate;
+
+/**
+ * The frame of its second the clock puts a moment in, and that second, as the burned-in clock
+ * counts them: 0 up to the frame rate. Rounded to the nearest frame, so a clock a millisecond
+ * out either way still names the frame on screen (frames are 40 ms apart at 25 fps).
+ *
+ * @param {Object|null} clock
+ * @param {number} seconds - Where the picture is in the video.
+ * @param {number} rate - Frames per second.
+ * @returns {{time: string, frame: number, day: string}|null} `time` is `HH:MM:SS`.
+ */
+export function frameClock(clock, seconds, rate) {
+  if (!(rate > 0) || !Number.isFinite(seconds)) return null;
+  const base = clock && clock.recorded_start ? Date.parse(clock.recorded_start) : 0;
+  const ms = base + seconds * 1000;
+  const perSecond = Math.round(rate);
+  // Half a frame on, then down to the frame: the nearest frame, counted within its own second.
+  const near = ms + 500 / rate;
+  const second = Math.floor(near / 1000);
+  let frame = Math.floor(((near - second * 1000) * rate) / 1000);
+  if (frame >= perSecond) frame = perSecond - 1;
+  const iso = new Date(second * 1000).toISOString();
+  return { day: iso.slice(0, 10), time: iso.slice(11, 19), frame };
+}
+
+/**
+ * What the Set clock fields offer at a position: the clock there by the clock already set, or
+ * by the file name's, as a date, a time and a frame; blanks when there is nothing to offer.
+ *
+ * @param {Object|null} clock
+ * @param {number} seconds
+ * @param {number} rate
+ * @returns {{date: string, time: string, frame: string}}
+ */
+export function readingParts(clock, seconds, rate) {
+  const start = clock && (clock.recorded_start || clock.suggested_start);
+  if (!start || !(rate > 0)) return { date: '', time: '', frame: '' };
+  const at = frameClock({ recorded_start: start }, seconds, rate);
+  return at ? { date: at.day, time: at.time, frame: String(at.frame) } : { date: '', time: '', frame: '' };
+}
+
+/**
+ * The fields read off the picture as the request body, or null when they do not make a time.
+ *
+ * @param {{date: string, time: string, frame: string|number}} parts - `YYYY-MM-DD`, `H:MM:SS`
+ *   (24-hour), and the frame shown after the seconds.
+ * @param {number} rate - Frames per second.
+ * @param {number} seconds - The position the picture is at.
+ * @param {Object|null} clock
+ * @returns {{clock: string, at_media_position: string, source: string}|null}
+ */
+export function partsBody(parts, rate, seconds, clock) {
+  const date = String(parts && parts.date || '').trim();
+  const m = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(String(parts && parts.time || '').trim());
+  const frame = Number(String((parts && parts.frame) ?? '').trim() || 0);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !m || !(rate > 0)) return null;
+  const [h, mi, s] = m.slice(1).map(Number);
+  if (h > 23 || mi > 59 || s > 59 || !Number.isInteger(frame) || frame < 0 || frame >= Math.ceil(rate)) return null;
+  const second = Date.parse(`${date}T${pad(h)}:${pad(mi)}:${pad(s)}Z`);
+  if (!Number.isFinite(second)) return null;
+  const at = Math.round(second + frameMs(frame, rate));
+  const offered = clock && !clock.recorded_start && clock.suggested_start
+    ? readingParts(clock, seconds, rate)
+    : null;
+  const same = offered && offered.date === date && offered.time === `${pad(h)}:${pad(mi)}:${pad(s)}` && Number(offered.frame) === frame;
+  return {
+    clock: new Date(at).toISOString(),
+    at_media_position: positionText(seconds),
+    source: same ? 'file-name' : 'synced'
+  };
+}
