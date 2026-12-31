@@ -1343,6 +1343,14 @@
       if (bounds.isValid()) map.fitBounds(bounds.pad(0.1));
     }
 
+    /** Move the map to one dive's track, at once: the track is drawn already, whether or not the dive is open. */
+    function zoomToDive(id) {
+      sheetShowsMap();
+      const bounds = L.latLngBounds([]);
+      diveLayer.eachLayer((l) => { if (l.diveId === id) bounds.extend(l.getBounds()); });
+      if (bounds.isValid()) map.fitBounds(bounds.pad(0.15));
+    }
+
     function render(ids) {
       diveLayer.clearLayers(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); siteLayer.clearLayers(); depthLayer.clearLayers(); diveObservations = []; obsLayer.clearLayers();
       $('diveList').innerHTML = ''; $('projectInfo').textContent = ''; activeDiveId = null; activeDiveDepth = null; activeDiveTrack = null; activeTransects = new Map();
@@ -2019,11 +2027,12 @@
       const box = e.target.closest('[data-dive-toggle]');
       if (box) { (box.checked ? openDive(box.dataset.diveToggle, { add: true, fit: false }) : closeDive(box.dataset.diveToggle)).catch(showError); return; }
       const el = e.target.closest('.dive');
-      // An open dive's row makes it the newest, the others staying open; any other row opens it alone.
-      if (el && Number(el.dataset.dive) !== activeDiveId) {
-        const open = openDives.includes(Number(el.dataset.dive));
-        openDive(el.dataset.dive, { add: open, fit: !open }).catch(showError);
-      }
+      if (!el || e.target.closest('.transects')) return;
+      // A dive's row always goes to it, ticked or not. A dive not open yet is opened alone; one already
+      // open becomes the newest and the others stay.
+      const id = Number(el.dataset.dive);
+      zoomToDive(id);
+      if (id !== activeDiveId) openDive(id, { add: openDives.includes(id), fit: false }).catch(showError);
     });
     // "Show this dive's transects" inside a dive popup.
     map.on('popupopen', (e) => {
