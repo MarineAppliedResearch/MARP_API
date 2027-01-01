@@ -118,6 +118,55 @@ test('a worker offers the controls its state allows, and asks MARP', async (t) =
   assert.deepEqual(asked, ['1:drain']);
 });
 
+test('a worker stopped at its own computer says so, and can be resumed alone or with the rest', async (t) => {
+  const asked = [];
+  let pool = [
+    worker(1, 'online'),
+    { ...worker(2, 'online', 'paused'), stopped_at_computer: 'stop' },
+    worker(3, 'paused'),
+    { ...worker(4, 'online', 'busy'), stopped_at_computer: 'finish' },
+    worker(5, 'retired'),
+  ];
+  const resumed = (ids) => {
+    pool = pool.map((one) => (ids.includes(one.worker_id) ? { ...one, state: 'online', resume_requested_at: new Date().toISOString() } : one));
+  };
+  const screen = await drawScreen('workers.html', {
+    listWorkers: async () => pool,
+    listJobs: async () => ({ jobs: [], total: 0, limit: 500, offset: 0 }),
+    whoAmI: async () => ADMIN,
+    controlWorker: async (id, action) => { asked.push(`${id}:${action}`); resumed([id]); return { worker_id: id, state: 'online' }; },
+    resumeAllWorkers: async () => { asked.push('all'); resumed([2, 3, 4]); return { resumed: [] }; },
+  });
+  t.after(screen.close);
+  await settle();
+  const questions = [];
+  screen.window.confirm = (text) => { questions.push(text); return true; };
+
+  const status = (id) => screen.document.querySelector(`#workers tr[data-worker="${id}"] .jstatus .st`);
+  const offers = (id) => [...screen.document.querySelectorAll(`[data-worker-control][data-worker-id="${id}"]`)].map((b) => b.dataset.workerControl);
+  const all = screen.document.querySelector('[data-resume-all]');
+
+  assert.equal(status(1).textContent, 'Idle');
+  assert.equal(status(2).textContent, 'Stopped');
+  assert.match(status(2).title, /chose Stop at the computer/);
+  assert.equal(status(3).textContent, 'Paused');
+  assert.equal(status(4).textContent, 'Busy', 'it finishes what it holds');
+  assert.deepEqual(offers(2), ['resume', 'pause', 'drain', 'retire']);
+  assert.equal(all.hidden, false);
+  assert.match(all.title, /w2, w3, w4$/);
+
+  screen.document.querySelector('[data-worker-control="resume"][data-worker-id="2"]').click();
+  await settle();
+  assert.equal(status(2).textContent, 'Resuming');
+  assert.deepEqual(offers(2), ['pause', 'drain', 'retire']);
+
+  all.click();
+  await settle();
+  assert.match(questions.at(-1), /^Resume 2 workers\?/);
+  assert.deepEqual(asked, ['2:resume', 'all']);
+  assert.equal(all.hidden, true, 'nothing is left to resume');
+});
+
 test('a retired worker leaves the list unless asked for', async (t) => {
   const screen = await drawScreen('workers.html', {
     listWorkers: async () => [worker(1, 'online'), worker(2, 'retired')],

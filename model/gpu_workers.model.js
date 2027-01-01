@@ -142,6 +142,16 @@ module.exports = (sequelize, DataTypes) => {
             update_state: { type: DataTypes.STRING(32), allowNull: false, defaultValue: 'current' },
             update_message: { type: DataTypes.TEXT, allowNull: true },
             update_reported_at: { type: DataTypes.DATE, allowNull: true },
+            operator_action: {
+                type: DataTypes.STRING(16),
+                allowNull: true,
+                comment: 'What was chosen at the computer itself: running, pause, finish or stop. Null from a worker too old to say.',
+            },
+            resume_requested_at: {
+                type: DataTypes.DATE,
+                allowNull: true,
+                comment: 'When MARP asked it to take work again, until it answers.',
+            },
         },
         {
             sequelize,

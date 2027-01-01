@@ -289,7 +289,7 @@ class WorkerProvisioningRepository {
         return this.getWorkerUpdate(worker.id);
     }
 
-    async checkIn({ workerId, tokenId, version, platform, architecture, computeRuntime, updateState, updateMessage }) {
+    async checkIn({ workerId, tokenId, version, platform, architecture, computeRuntime, updateState, updateMessage, operatorAction, answeredResume }) {
         const worker = await db.gpu_workers.findByPk(workerId);
         if (!worker || Number(worker.service_token_id) !== Number(tokenId)) return null;
 
@@ -308,6 +308,11 @@ class WorkerProvisioningRepository {
             else state = 'current';
         }
         const terminalUpdate = ['succeeded', 'failed', 'rolled_back'].includes(state);
+
+        /* A resume is sent until the worker says it answered that one. Obeying it is not enough
+           to go by: somebody at the computer may have chosen Stop again since. */
+        const asked = worker.resume_requested_at;
+        const answered = !asked || !operatorAction || operatorAction === 'running' || answeredResume === asked.toISOString();
         await worker.update({
             worker_version: version,
             platform,
@@ -317,6 +322,10 @@ class WorkerProvisioningRepository {
             update_message: updateMessage || (state === worker.update_state ? worker.update_message : null),
             update_reported_at: new Date(),
             last_seen_at: new Date(),
+            /* One that is stopped asks for no work, so this is all MARP hears from it. */
+            state: worker.state === 'offline' ? 'online' : worker.state,
+            operator_action: operatorAction || null,
+            resume_requested_at: answered ? null : asked,
             desired_release_id: terminalUpdate ? null : worker.desired_release_id,
         });
         return {
@@ -325,6 +334,7 @@ class WorkerProvisioningRepository {
             update_state: state,
             latest_release: latest ? latest.get({ plain: true }) : null,
             desired_release: !terminalUpdate && desired ? desired.get({ plain: true }) : null,
+            resume_request: answered ? null : asked.toISOString(),
         };
     }
 

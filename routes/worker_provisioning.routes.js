@@ -352,10 +352,12 @@ module.exports = function registerWorkerProvisioningRoutes(app) {
                     compute_runtime: { type: 'string', maxLength: 32 },
                     update_state: { type: 'string', enum: ['current', 'update_available', 'update_requested', 'updating', 'succeeded', 'failed', 'rolled_back'] },
                     update_message: { type: 'string', maxLength: 2000 },
+                    operator_action: { type: 'string', enum: ['running', 'pause', 'finish', 'stop'], description: 'What was last chosen at the computer itself.' },
+                    answered_resume: { type: 'string', description: 'The last `resume_request` it answered, as it was given.' },
                 },
             } } },
         },
-        responses: { 200: { description: 'Worker state and update instructions.' } },
+        responses: { 200: { description: 'Worker state and update instructions. `resume_request` is set while MARP wants a worker stopped at its own computer to take work again; it is answered once, and quoted back as `answered_resume`.' } },
         handler: [requirePermission('jobs:execute'), asyncHandler(async (req, res) => {
             res.json(await controller.checkIn(req.params.id, req.principal.tokenId, req.body || {}, `${req.protocol}://${req.get('host')}`));
         })],

@@ -76,6 +76,9 @@ const habitatRules = require('../db/habitat-rules');
 const { systemReading } = require('../db/worker-telemetry');
 const { updatesItself } = require('../config/worker-releases');
 
+/** What was chosen at a worker's own computer, when that stops it taking work, or null. */
+const stoppedAtComputer = ({ operator_action: chosen }) => (chosen && chosen !== 'running' ? chosen : null);
+
 /**
  * Which job states can be cleared wholesale.
  *
@@ -2045,7 +2048,10 @@ class GpuService {
                     worker_id: row.id,
                     name: row.name,
                     state: row.state,
-                    activity: row.state === 'online' ? 'idle' : row.state,
+                    /* Stopped at its own computer it takes no work, which is not idle. */
+                    activity: row.state === 'online' ? (stoppedAtComputer(row) ? 'paused' : 'idle') : row.state,
+                    stopped_at_computer: stoppedAtComputer(row),
+                    resume_requested_at: row.resume_requested_at || null,
                     slot_count: row.slot_count,
                     worker_version: row.worker_version,
                     /* Whether it can take a new version by itself, and how the last one went (#424). */
@@ -2167,7 +2173,7 @@ class GpuService {
      * - **pause**: take no work, and hand any running job back now (`yield` at its next
      *   heartbeat: the resume point is kept and no attempt is used).
      * - **drain**: take no work, and let the running job finish.
-     * - **resume**: take work again.
+     * - **resume**: take work again, also when it was stopped at the computer itself.
      * - **retire**: as pause, and leave the pool list; history and token are kept, so
      *   resume brings it back (Isaac, 2026-11-03).
      *
@@ -2190,6 +2196,16 @@ class GpuService {
         if (!row) throw new ApiError(404, ERROR_CODES.RESOURCE_NOT_FOUND, `Worker ${id} is not enrolled.`);
 
         return { worker_id: row.id, state: row.state };
+    }
+
+    /**
+     * Resume every worker that is not taking work, wherever that was chosen. Not a retired one.
+     *
+     * @async
+     * @returns {Promise<{resumed: Array<{id: number, name: string}>}>} Those it resumed.
+     */
+    async resumeAllWorkers() {
+        return { resumed: await gpuRepository.resumeAllWorkers() };
     }
 
     /**

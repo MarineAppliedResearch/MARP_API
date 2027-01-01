@@ -154,6 +154,11 @@ class GpuController {
     }
 
     /** Pause now, drain, resume or retire a worker (#319). */
+    async resumeAllWorkers() {
+        logger.info('Controller: resumeAllWorkers');
+        return gpuService.resumeAllWorkers();
+    }
+
     async controlWorker(workerId, body) {
         logger.info('Controller: controlWorker');
         return gpuService.controlWorker(workerId, body);

@@ -2427,6 +2427,8 @@ const buildOpenApiSpec = () => {
                             updates_itself: { type: 'boolean', description: 'Whether it can take a new version by itself. One from before 0.1.40 needs the installer run once.' },
                             update_state: { type: 'string', example: 'current', description: 'How its last update went: `current`, `update_available`, `update_requested`, `updating`, `succeeded`, `failed` or `rolled_back`.' },
                             update_message: { type: 'string', nullable: true, description: 'Why it failed.' },
+                            stopped_at_computer: { type: 'string', nullable: true, enum: ['pause', 'finish', 'stop', null], description: 'What was chosen at the computer itself, when that stops it taking work. Its `activity` is then `paused` unless it is still busy.' },
+                            resume_requested_at: { type: 'string', format: 'date-time', nullable: true, description: 'When MARP asked it to take work again, until it answers.' },
                             capabilities: {
                                 type: 'object',
                                 nullable: true,

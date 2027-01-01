@@ -9396,9 +9396,16 @@ function patchWorkerRows(pool) {
     const status = $('.jstatus', row);
     const rank = String(WORKERS_SORT_KEYS.wstate(view));
 
-    if (status && status.dataset.sort !== rank) {
-      status.innerHTML = `<span class="st" data-state="${view.state}"><span class="dot"></span>${view.label}</span>`;
+    if (status && (status.dataset.sort !== rank || status.textContent !== view.label)) {
+      status.innerHTML = workerStatus(view);
       status.dataset.sort = rank;
+    }
+
+    /* Its controls follow its state, which somebody at the computer can change as well. */
+    const controls = row.nextElementSibling && $('.wdacts', row.nextElementSibling);
+    if (controls && controls.dataset.offers !== workerOffers(worker).join()) {
+      controls.innerHTML = workerControls(worker);
+      controls.dataset.offers = workerOffers(worker).join();
     }
 
     const heartbeat = $('.whb', row);
@@ -9711,7 +9718,16 @@ function powerLine(worker) {
 
 function workerView(worker) {
   const caps = worker.capabilities || {};
-  const [state, label] = WORKER_ACTIVITY[worker.activity] || WORKER_ACTIVITY.idle;
+  let [state, label] = WORKER_ACTIVITY[worker.activity] || WORKER_ACTIVITY.idle;
+  let why = '';
+
+  /* Stopped by somebody at the computer, which reads differently from paused here. */
+  if (worker.stopped_at_computer) {
+    const chose = { pause: 'Pause', finish: 'Finish', stop: 'Stop' }[worker.stopped_at_computer];
+    why = `Somebody chose ${chose} at the computer.`;
+    if (worker.resume_requested_at) why += ' It resumes when it next checks in, within a minute or two.';
+    if (worker.activity === 'paused' && worker.state === 'online') label = worker.resume_requested_at ? 'Resuming' : 'Stopped';
+  }
 
   /* **`cuda_devices`, not `gpu`.** The GPU name and its VRAM were read from `caps.gpu`
      and `caps.vram_mb`, keys no worker has ever sent -- not 0.1.1, not 0.1.9. So the
@@ -9748,7 +9764,7 @@ function workerView(worker) {
     ? Math.max(0, window.MarpApi.now() - upSince) : null;
 
   return {
-    worker, caps, state, label, upMs,
+    worker, caps, state, label, why, upMs,
     activity: worker.activity,
     /* **The model number is the part that tells two machines apart**, and it is the part
        a 10% column was cutting off: *"NVIDIA GeForce RTX 4…"*. Every card in this pool is
@@ -9783,6 +9799,37 @@ function workerView(worker) {
     used: (worker.attempts || []).length,
     haystack: `${worker.name} ${worker.worker_id} ${caps.gpu || ''} ${worker.worker_version || ''}`.toLowerCase(),
   };
+}
+
+/**
+ * A worker's state, as its dot and word, with why in the hover.
+ *
+ * @param {Object} view - From `workerView`.
+ * @returns {string} HTML.
+ */
+function workerStatus(view) {
+  return `<span class="st" data-state="${view.state}"${view.why ? ` title="${view.why}"` : ''}><span class="dot"></span>${view.label}</span>`;
+}
+
+/**
+ * Whether Resume would do something for a worker: it is paused or draining in MARP, or was
+ * stopped at its own computer and has not been asked yet.
+ *
+ * @param {Object} worker - From `GET /gpu/workers`.
+ * @returns {boolean} True when it would.
+ */
+function canResume(worker) {
+  return worker.state === 'paused' || worker.state === 'draining'
+    || (worker.state !== 'retired' && Boolean(worker.stopped_at_computer) && !worker.resume_requested_at);
+}
+
+/** Shows Resume all while there is a worker to resume, and names them in its hover. */
+function drawResumeAll() {
+  const button = $('[data-resume-all]');
+  if (!button) return;
+  const names = (workersPool || []).filter(canResume).map((worker) => worker.name);
+  button.hidden = !names.length;
+  button.title = `Take work again: ${names.join(', ')}`;
 }
 
 /**
@@ -9849,7 +9896,7 @@ function workerRows(view) {
   const head = `<tr class="runrow-head" data-worker="${worker.worker_id}" aria-expanded="false">`
     + `<td class="ex"><button class="exbtn" type="button" aria-label="Show ${worker.name} details"><svg class="ico sm"><use href="#i-right"/></svg></button></td>`
     + `<td class="jname"><span class="name"><svg class="ico"><use href="#i-workers"/></svg><span class="t">${worker.name}</span></span></td>`
-    + `<td class="jstatus" data-sort="${WORKERS_SORT_KEYS.wstate(view)}"><span class="st" data-state="${view.state}"><span class="dot"></span>${view.label}</span></td>`
+    + `<td class="jstatus" data-sort="${WORKERS_SORT_KEYS.wstate(view)}">${workerStatus(view)}</td>`
     + `<td class="wver">${worker.worker_version || NOT_REPORTED}</td>`
     + `<td class="wgpu"${view.gpuFull ? ` title="${escapeHtml(view.gpuFull)}"` : ''}>`
     + `<span class="two"><span class="a">${view.gpu}</span><span class="b">${view.vram}</span></span></td>`
@@ -9891,9 +9938,9 @@ function workerRows(view) {
      models table; this one had it too, from the same line copied. */
   const body = '<tr class="runrow-body" hidden><td colspan="11"><div class="rundetail">'
     + `<div class="wdhead"><span class="name"><svg class="ico"><use href="#i-workers"/></svg><span class="t">${worker.name}</span></span>`
-    + `<span class="st" data-state="${view.state}"><span class="dot"></span>${view.label}</span>`
+    + workerStatus(view)
     + `<span class="wid mono" title="Worker id as the pool reports it">wk_${worker.worker_id}</span>`
-    + `<span class="wdacts">${workerControls(worker)}</span></div>`
+    + `<span class="wdacts" data-offers="${workerOffers(worker).join()}">${workerControls(worker)}</span></div>`
     + '<div class="grid" data-cols="2">'
     + '<div class="sect"><h3>Reported at enrolment</h3><dl class="kv">'
     /* Same mistake the row had: `caps.gpu`, `caps.driver` and `caps.cuda` are keys no
@@ -10673,6 +10720,7 @@ async function renderWorkersTable() {
     workersPool = pool;
     renderWorkersSummary(pool, jobs.jobs);
     applyWorkersQuery();
+    drawResumeAll();
     fillPoolPower(pool);
     renderWorkerRelease();
     renderWorkerInstall();
@@ -10696,6 +10744,7 @@ async function renderWorkersTable() {
         patch: (next) => {
           workersPool = next;
           patchWorkerRows(next);
+          drawResumeAll();
           fillPoolPower(next);
           redrawWorkerRelease();
         },
@@ -17986,6 +18035,24 @@ async function grantControls() {
 }
 
 /**
+ * Which controls a worker is offered (#319). One stopped at its own computer can be resumed too.
+ *
+ * @param {Object} worker - From `GET /gpu/workers`.
+ * @returns {string[]} Their actions, in the order they are drawn.
+ */
+function workerOffers(worker) {
+  const offered = {
+    online: ['pause', 'drain', 'retire'],
+    offline: ['retire'],
+    paused: ['resume', 'retire'],
+    draining: ['resume', 'pause', 'retire'],
+    retired: ['resume'],
+  }[worker.state] || [];
+
+  return canResume(worker) && !offered.includes('resume') ? ['resume', ...offered] : offered;
+}
+
+/**
  * A worker's controls, for the state it is in (#319).
  *
  * Pause now hands its job back at once; Drain lets the job finish and takes no more;
@@ -17996,19 +18063,13 @@ async function grantControls() {
  * @returns {string} HTML.
  */
 function workerControls(worker) {
+  const offered = workerOffers(worker);
   const button = (action, label, title) => `<button class="btn sm" type="button" data-control data-worker-control="${action}"`
     + ` data-worker-id="${worker.worker_id}" title="${title}">${label}</button>`;
-  const offered = {
-    online: ['pause', 'drain', 'retire'],
-    offline: ['retire'],
-    paused: ['resume', 'retire'],
-    draining: ['resume', 'pause', 'retire'],
-    retired: ['resume'],
-  }[worker.state] || [];
   const words = {
     pause: ['Pause now', 'Stop taking work and hand any running job back now; it keeps its progress and uses no attempt'],
     drain: ['Drain', 'Finish the running job, then take no more'],
-    resume: ['Resume', 'Take work again'],
+    resume: ['Resume', 'Take work again, also when it was stopped at the computer'],
     retire: ['Retire', 'Take no work and leave the pool list; its history is kept and Resume brings it back'],
   };
 
@@ -18024,6 +18085,22 @@ function workerControls(worker) {
 function wireWorkerControls() {
   const table = $('table#workers');
   if (!table || !window.MarpApi) return;
+
+  const all = $('[data-resume-all]');
+  if (all) {
+    all.addEventListener('click', async () => {
+      const names = (workersPool || []).filter(canResume).map((worker) => worker.name);
+      if (!window.confirm(`Resume ${countOf(names.length, 'worker')}?\n\n${names.join(', ')}`)) return;
+      all.disabled = true;
+      try {
+        await window.MarpApi.resumeAllWorkers();
+        await renderWorkersTable();
+      } catch (error) {
+        window.alert(`Could not resume them: ${error.message || error}`);
+      }
+      all.disabled = false;
+    });
+  }
 
   table.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-worker-control]');

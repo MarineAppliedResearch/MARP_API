@@ -566,6 +566,13 @@ function leaseRefusalReason(attempt, workerId, leaseEpoch) {
  * @class GpuRepository
  */
 /**
+ * What resuming a worker writes. The time is cut to milliseconds because the worker quotes it
+ * back, and that is all a JavaScript date holds.
+ */
+const RESUMED = `state = CASE WHEN state = 'offline' THEN state ELSE 'online' END,
+    resume_requested_at = CASE WHEN operator_action <> 'running' THEN date_trunc('milliseconds', NOW()) END`;
+
+/**
  * What every check-in writes into `gpu_workers.up_since` (#277).
  *
  * Kept, unless the machine had gone silent for longer than `WORKER_OFFLINE_SECONDS` --
@@ -851,6 +858,10 @@ class GpuRepository {
     /**
      * Set a worker's state from the dashboard (#319).
      *
+     * **`online` also undoes a Stop, Pause or Finish chosen at the computer itself.** MARP cannot
+     * call a worker, so that is kept as a request its next check-in is given. Anything else
+     * withdraws one still waiting. An `offline` worker stays so: being silent is not a choice.
+     *
      * @async
      * @param {number} workerId - Worker identifier.
      * @param {string} state - One of `WORKER_STATES`.
@@ -858,11 +869,31 @@ class GpuRepository {
      */
     async setWorkerState(workerId, state) {
         const [rows] = await this.db.sequelize.query(
-            'UPDATE gpu_workers SET state = :state WHERE id = :workerId RETURNING id, state',
+            state === 'online'
+                ? `UPDATE gpu_workers SET ${RESUMED} WHERE id = :workerId RETURNING id, state`
+                : `UPDATE gpu_workers SET state = :state, resume_requested_at = NULL
+                    WHERE id = :workerId RETURNING id, state`,
             { replacements: { workerId, state } }
         );
 
         return rows[0] || null;
+    }
+
+    /**
+     * Resume every worker that is paused, draining or stopped at its own computer. Not a retired
+     * one, which was taken out of the pool on purpose.
+     *
+     * @async
+     * @returns {Promise<Array<{id: number, name: string}>>} Those it resumed.
+     */
+    async resumeAllWorkers() {
+        const [rows] = await this.db.sequelize.query(
+            `UPDATE gpu_workers SET ${RESUMED}
+              WHERE state IN ('paused', 'draining') OR (state <> 'retired' AND operator_action <> 'running')
+              RETURNING id, name`
+        );
+
+        return rows;
     }
 
     /**
@@ -1681,6 +1712,8 @@ class GpuRepository {
                         w.platform,
                         w.update_state,
                         w.update_message,
+                        w.operator_action,
+                        w.resume_requested_at,
                         w.capabilities,
                         w.enrolled_at,
                         w.last_seen_at,
