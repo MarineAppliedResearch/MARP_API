@@ -171,6 +171,31 @@ describe('observations as they are written', () => {
         expect(await positionRepository.observationsAmong(fresh, { projectIds: [project], siteCode: null }, { models: [modelId + 1000000] }))
             .toEqual([]);
     });
+    // The map drew an observation twice, and listed it twice when clicked: its rows are saved
+    // before the live report reaches the map, with the worker's tiles stored in between (#443),
+    // so the timer sent it first and the live report sent it again.
+    test('an observation the timer has already sent is not sent again by its live report', async () => {
+        liveMap.marks = [];
+        liveMap.sent.clear();
+        await liveMap.freshObservationIds();
+        const raced = await observation(sessionId, project, '18:00:30', `${TAG} raced`);
+        const unsent = await observation(sessionId, project, '18:00:31', `${TAG} unsent`);
+        expect(await liveMap.freshObservationIds()).toEqual(expect.arrayContaining([raced, unsent]));
+        liveMap.sent.delete(unsent);   // as if the timer had read only the first
+
+        const sent = [];
+        const client = { view: { projectIds: [project], siteCode: null, filters: {} } };
+        const send = jest.spyOn(liveMap, 'send').mockImplementation((to, event, data) => sent.push({ event, data }));
+        liveMap.clients.add(client);
+        try {
+            await liveMap.publish(-1, { frame: 0, tracks: [], growing: [], observationIds: [raced, unsent] });
+        } finally {
+            liveMap.clients.delete(client);
+            send.mockRestore();
+        }
+        const ids = sent.filter((s) => s.event === 'observations').flatMap((s) => s.data.map((o) => o.observationId));
+        expect(ids).toEqual([unsent]);
+    });
 });
 
 describe('the stream', () => {

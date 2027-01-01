@@ -100,8 +100,12 @@ class LiveMapService {
      * @param {{frame: number, tracks: Array, growing: Array, observationIds: Array<number>}} report
      */
     async publish(attemptId, report) {
-        // Sent here, so the timer does not send them again.
-        for (const id of report.observationIds) this.sent.set(id, this.tickCount);
+        // Sent here, so the timer does not send them again -- and only those the timer has not
+        // sent already. The rows are saved before this runs, and the worker's tiles are stored
+        // in between (#443), so the timer often reaches them first; sending them again drew
+        // each one twice, and the map listed the same observation twice when it was clicked.
+        const observationIds = report.observationIds.filter((id) => !this.sent.has(id));
+        for (const id of observationIds) this.sent.set(id, this.tickCount);
         if (!this.clients.size) return;
 
         const piece = await this.pieceFor(attemptId);
@@ -141,8 +145,8 @@ class LiveMapService {
         }
         for (const client of [...this.clients]) {
             if (message && this.shows(client.view, message.piece)) this.send(client, 'live', message);
-            if (report.observationIds.length) {
-                const found = await positionRepository.observationsAmong(report.observationIds, client.view, client.view.filters);
+            if (observationIds.length) {
+                const found = await positionRepository.observationsAmong(observationIds, client.view, client.view.filters);
                 if (found.length) this.send(client, 'observations', found);
             }
         }
