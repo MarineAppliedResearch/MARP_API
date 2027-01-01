@@ -7,6 +7,9 @@ const workerFiles = require('./worker-files.service');
 const { WORKER_LOG } = require('../config/gpu-orchestration');
 
 const STATES = new Set(['current', 'update_available', 'update_requested', 'updating', 'succeeded', 'failed', 'rolled_back']);
+
+/** What somebody at the computer can have chosen for it. */
+const OPERATOR_ACTIONS = new Set(['running', 'pause', 'finish', 'stop']);
 const SHA256 = /^[0-9a-f]{64}$/i;
 
 function requiredString(value, name, max = 255) {
@@ -245,6 +248,7 @@ class WorkerProvisioningService {
     async checkIn(workerId, tokenId, body, reachedAt = '') {
         if (!tokenId) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'A worker service credential is required.');
         if (body.update_state && !STATES.has(body.update_state)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'update_state is invalid.');
+        if (body.operator_action && !OPERATOR_ACTIONS.has(body.operator_action)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'operator_action is invalid.');
         const result = await repository.checkIn({
             workerId: Number(workerId),
             tokenId,
@@ -254,6 +258,8 @@ class WorkerProvisioningService {
             computeRuntime: requiredString(body.compute_runtime, 'compute_runtime', 32),
             updateState: body.update_state,
             updateMessage: body.update_message ? String(body.update_message).slice(0, 2000) : null,
+            operatorAction: body.operator_action || null,
+            answeredResume: body.answered_resume ? String(body.answered_resume) : null,
         });
         if (!result) throw new ApiError(403, ERROR_CODES.FORBIDDEN, 'This credential does not belong to that worker.');
         for (const release of [result.latest_release, result.desired_release]) {

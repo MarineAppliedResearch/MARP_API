@@ -1336,6 +1336,16 @@
   }
 
   /**
+   * `POST /api/v2/gpu/workers/resume` -- every worker that is not taking work, wherever that was
+   * chosen. Not a retired one.
+   *
+   * @returns {Promise<{resumed: Object[]}>} Those it resumed.
+   */
+  function resumeAllWorkers() {
+    return request('/gpu/workers/resume', { method: 'POST', body: {} });
+  }
+
+  /**
    * `POST /api/v2/gpu/jobs/retry` -- failed and expired jobs back in the queue (#319).
    *
    * @param {Object} which - `{ids}` or `{batch_id}`.
@@ -2277,6 +2287,7 @@
     deleteJobsInState,
     renameWorker,
     controlWorker,
+    resumeAllWorkers,
     retryJobs,
     moveJob,
     updateModel,

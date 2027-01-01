@@ -759,7 +759,7 @@ function registerGpuRoutes(app) {
         permission: 'jobs:write',
         path: '/api/gpu/workers/:id/control',
         summary: 'Pause now, drain, resume or retire a GPU machine',
-        description: '`{action}` is one of: **pause**, which takes no work and hands any running job back now, keeping its resume point and using no attempt; **drain**, which takes no work and lets the running job finish; **resume**, which takes work again; **retire**, which is pause and also leaves the pool list, keeping the machine\'s history and token so resume brings it back (#319). A running job learns at its next heartbeat, as `yield` (pause, retire) or `continue` (drain). Each survives the machine restarting: re-enrolment no longer resets them. Workers before 0.1.22 do not know `yield` and carry on, as they would with any unknown answer.',
+        description: '`{action}` is one of: **pause**, which takes no work and hands any running job back now, keeping its resume point and using no attempt; **drain**, which takes no work and lets the running job finish; **resume**, which takes work again, also undoing a Stop, Pause or Finish chosen at the computer itself, which it learns at its next check-in; **retire**, which is pause and also leaves the pool list, keeping the machine\'s history and token so resume brings it back (#319). A running job learns at its next heartbeat, as `yield` (pause, retire) or `continue` (drain). Each survives the machine restarting: re-enrolment no longer resets them. Workers before 0.1.22 do not know `yield` and carry on, as they would with any unknown answer.',
         tags: [GPU_TAG],
         parameters: [
             { in: 'path', name: 'id', required: true, schema: { type: 'integer' }, description: 'The worker.' },
@@ -778,6 +778,22 @@ function registerGpuRoutes(app) {
         },
         handler: asyncHandler(async (req, res) => {
             res.json(await gpuController.controlWorker(req.params.id, req.body || {}));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'post',
+        permission: 'jobs:write',
+        path: '/api/gpu/workers/resume',
+        summary: 'Resume every GPU machine that is not taking work',
+        description: 'The same as **resume** on each machine that is paused, draining, or stopped at the computer itself. A retired machine is left alone.',
+        tags: [GPU_TAG],
+        responses: {
+            200: { description: '`{resumed: [{id, name}]}`, the machines it resumed.' },
+            500: { $ref: '#/components/responses/InternalServerError' },
+        },
+        handler: asyncHandler(async (req, res) => {
+            res.json(await gpuController.resumeAllWorkers());
         }),
     });
 

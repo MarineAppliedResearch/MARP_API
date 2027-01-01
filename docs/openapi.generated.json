@@ -2857,6 +2857,23 @@
             "nullable": true,
             "description": "Why it failed."
           },
+          "stopped_at_computer": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "pause",
+              "finish",
+              "stop",
+              null
+            ],
+            "description": "What was chosen at the computer itself, when that stops it taking work. Its `activity` is then `paused` unless it is still busy."
+          },
+          "resume_requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When MARP asked it to take work again, until it answers."
+          },
           "capabilities": {
             "type": "object",
             "nullable": true,
@@ -22532,7 +22549,7 @@
     "/v2/gpu/attempts/{id}/live": {
       "post": {
         "summary": "Report what a running attempt has found so far",
-        "description": "Sent about once a second while a piece runs (#393). `rows` are finished results, exactly as the results file gets them -- a species track once it has ended, a habitat stretch once later frames can no longer change it -- and each is written as an observation at once, keyed on its attempt and its track or stretch, so a resent report and the results file at the end write nothing twice. `through_frame` is the first frame whose results are not all in: an attempt that fails keeps what it wrote, and its job resumes from there. `frame` is the frame the engine has reached, `tracks` the animals it is tracking now, and `growing` the habitat stretches not yet settled; those are passed to the open Dive maps and never stored. A report for an attempt that is not live is answered `abandon` and writes nothing. Rows the end-of-piece ingest would also refuse are answered 200 with `not_written`, so the worker does not resend them. Requires the `jobs:write` permission.",
+        "description": "Sent about once a second while a piece runs (#393). `rows` are finished results, exactly as the results file gets them -- a species track once it has ended, a habitat stretch once later frames can no longer change it -- and each is written as an observation at once, keyed on its attempt and its track or stretch, so a resent report and the results file at the end write nothing twice. `through_frame` is the first frame whose results are not all in: an attempt that fails keeps what it wrote, and its job resumes from there. `frame` is the frame the engine has reached, `tracks` the animals it is tracking now, and `growing` the habitat stretches not yet settled; those are passed to the open Dive maps and never stored. A report for an attempt that is not live is answered `abandon` and writes nothing. Rows the end-of-piece ingest would also refuse are answered 200 with `not_written`, so the worker does not resend them. A species row may carry `thumbnail`, `{jpeg_base64, framenum, source_width, source_height}`: the 320 x 320 tile the worker cut at that frame, kept as the observation's picture so MARP does not cut it again (#443). A tile that fails its checks is left to MARP's own queue. Requires the `jobs:write` permission.",
         "tags": [
           "V2 · GpuCompute"
         ],
@@ -23073,7 +23090,7 @@
     "/v2/gpu/workers/{id}/control": {
       "post": {
         "summary": "Pause now, drain, resume or retire a GPU machine",
-        "description": "`{action}` is one of: **pause**, which takes no work and hands any running job back now, keeping its resume point and using no attempt; **drain**, which takes no work and lets the running job finish; **resume**, which takes work again; **retire**, which is pause and also leaves the pool list, keeping the machine's history and token so resume brings it back (#319). A running job learns at its next heartbeat, as `yield` (pause, retire) or `continue` (drain). Each survives the machine restarting: re-enrolment no longer resets them. Workers before 0.1.22 do not know `yield` and carry on, as they would with any unknown answer. Requires the `jobs:write` permission.",
+        "description": "`{action}` is one of: **pause**, which takes no work and hands any running job back now, keeping its resume point and using no attempt; **drain**, which takes no work and lets the running job finish; **resume**, which takes work again, also undoing a Stop, Pause or Finish chosen at the computer itself, which it learns at its next check-in; **retire**, which is pause and also leaves the pool list, keeping the machine's history and token so resume brings it back (#319). A running job learns at its next heartbeat, as `yield` (pause, retire) or `continue` (drain). Each survives the machine restarting: re-enrolment no longer resets them. Workers before 0.1.22 do not know `yield` and carry on, as they would with any unknown answer. Requires the `jobs:write` permission.",
         "tags": [
           "V2 · GpuCompute"
         ],
@@ -23127,6 +23144,29 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/v2/gpu/workers/resume": {
+      "post": {
+        "summary": "Resume every GPU machine that is not taking work",
+        "description": "The same as **resume** on each machine that is paused, draining, or stopped at the computer itself. A retired machine is left alone. Requires the `jobs:write` permission.",
+        "tags": [
+          "V2 · GpuCompute"
+        ],
+        "responses": {
+          "200": {
+            "description": "`{resumed: [{id, name}]}`, the machines it resumed."
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
@@ -26140,6 +26180,20 @@
                   "update_message": {
                     "type": "string",
                     "maxLength": 2000
+                  },
+                  "operator_action": {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "pause",
+                      "finish",
+                      "stop"
+                    ],
+                    "description": "What was last chosen at the computer itself."
+                  },
+                  "answered_resume": {
+                    "type": "string",
+                    "description": "The last `resume_request` it answered, as it was given."
                   }
                 }
               }
@@ -26148,7 +26202,7 @@
         },
         "responses": {
           "200": {
-            "description": "Worker state and update instructions."
+            "description": "Worker state and update instructions. `resume_request` is set while MARP wants a worker stopped at its own computer to take work again; it is answered once, and quoted back as `answered_resume`."
           }
         }
       }

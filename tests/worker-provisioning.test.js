@@ -231,6 +231,82 @@ describe('worker activation and operator-selected updates', () => {
         }
     });
 
+    it('sees a worker stopped at its own computer, and resumes it, alone or with the rest', async () => {
+        const stopped = `stopped-${runId}`;
+        const joined = (await request(app).post('/api/v2/gpu/workers/activate').send({
+            local_id: stopped, name: stopped, platform: 'windows', architecture: 'x86_64', compute_runtime: 'cuda12.8', worker_version: '0.1.43',
+        })).body;
+        const id = Number(joined.worker_id);
+        // Resuming them all reaches every worker in this database, so the others are put back after.
+        const others = (await db.gpu_workers.findAll()).filter((one) => one.id !== id)
+            .map((one) => ({ id: one.id, state: one.state, resume_requested_at: one.resume_requested_at }));
+        const checkIn = async (operatorAction, answeredResume) => {
+            const response = await request(app).post(`/api/v2/gpu/workers/${id}/check-in`).set('Authorization', `Bearer ${joined.credential}`).send({
+                installed_version: '0.1.43', platform: 'windows', architecture: 'x86_64', compute_runtime: 'cuda12.8',
+                operator_action: operatorAction, answered_resume: answeredResume,
+            });
+            return response.status === 200 ? response.body.resume_request : response.status;
+        };
+        const seen = async () => {
+            const pool = (await global.api.get('/api/v2/gpu/workers')).body;
+            const { activity, stopped_at_computer: chosen, resume_requested_at: asked } = pool.find((one) => one.worker_id === id);
+            return { activity, chosen, asked: Boolean(asked) };
+        };
+        const control = (action) => global.api.post(`/api/v2/gpu/workers/${id}/control`).send({ action });
+        try {
+            expect(await checkIn('running')).toBeNull();
+            expect(await seen()).toEqual({ activity: 'idle', chosen: null, asked: false });
+            expect(await checkIn('explode')).toBe(400);
+
+            // Told of a stop, MARP shows it and asks nothing of it.
+            expect(await checkIn('stop')).toBeNull();
+            expect(await seen()).toEqual({ activity: 'paused', chosen: 'stop', asked: false });
+
+            // Resumed by itself: asked for until it is answered, and the same one each time.
+            await control('resume');
+            expect(await seen()).toEqual({ activity: 'paused', chosen: 'stop', asked: true });
+            const first = await checkIn('stop');
+            expect(first).toMatch(/^\d{4}-.*Z$/);
+            expect(await checkIn('stop')).toBe(first);
+
+            // Answered, and stopped again there since: that later choice is left alone.
+            expect(await checkIn('stop', first)).toBeNull();
+            expect(await seen()).toEqual({ activity: 'paused', chosen: 'stop', asked: false });
+
+            // Resumed with the rest. One silent too long is brought back by checking in.
+            await db.gpu_workers.update({ state: 'offline' }, { where: { id } });
+            const all = await global.api.post('/api/v2/gpu/workers/resume');
+            expect(all.status).toBe(200);
+            expect(all.body.resumed).toContainEqual({ id, name: stopped });
+            expect((await seen()).activity).toBe('offline');
+            const second = await checkIn('stop', first);
+            expect(second).not.toBe(first);
+            expect(await checkIn('running', second)).toBeNull();
+            expect(await seen()).toEqual({ activity: 'idle', chosen: null, asked: false });
+
+            // Paused in MARP withdraws a resume it has not heard yet, and resuming all undoes that too.
+            await checkIn('pause', second);
+            await control('resume');
+            await control('pause');
+            expect(await checkIn('pause', second)).toBeNull();
+            expect((await global.api.post('/api/v2/gpu/workers/resume')).body.resumed).toContainEqual({ id, name: stopped });
+            expect((await db.gpu_workers.findByPk(id)).state).toBe('online');
+
+            // A retired one stays out, and one too old to say what was chosen there is not asked.
+            await control('retire');
+            expect((await global.api.post('/api/v2/gpu/workers/resume')).body.resumed.map((one) => one.id)).not.toContain(id);
+            await control('resume');
+            expect(await checkIn()).toBeNull();
+            expect(await seen()).toEqual({ activity: 'idle', chosen: null, asked: false });
+        } finally {
+            for (const { id: other, ...was } of others) await db.gpu_workers.update(was, { where: { id: other } });
+            await db.gpu_workers.destroy({ where: { id } });
+            const token = await db.service_tokens.findOne({ where: { token_prefix: joined.token_prefix } });
+            await db.service_token_permissions.destroy({ where: { service_token_id: token.service_token_id } });
+            await token.destroy();
+        }
+    });
+
     it('binds a revocable credential to one worker and keeps failed updates terminal', async () => {
         const code = await global.api
             .post('/api/v2/gpu/worker-activation-codes')
