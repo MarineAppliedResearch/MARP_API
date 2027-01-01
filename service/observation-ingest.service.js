@@ -382,7 +382,42 @@ class ObservationIngestService {
             observations: built,
             live,
         });
+        if (!habitat) await this.storeWorkerTiles(job, rows);
         return { observation_ids: written.observation_ids, already_held: written.already_held || 0, refused: written.refused };
+    }
+
+    /**
+     * Keep the tiles a worker cut for its live rows, as their pictures (#443).
+     *
+     * The worker had the video decoded, so MARP does not open it again. A row whose
+     * picture is already made -- a resent report -- is left alone, and a tile that fails
+     * its checks is logged and left to MARP's own queue, which still has the row queued.
+     *
+     * @async
+     * @param {Object} job - The `gpu_jobs` row, with `attempt_id`.
+     * @param {Array<Object>} rows - The live rows, some carrying `thumbnail`.
+     * @returns {Promise<number>} How many tiles were kept.
+     */
+    async storeWorkerTiles(job, rows) {
+        const tiled = new Map();
+        for (const row of rows) {
+            const key = rowKey(row, false);
+            if (key && row.thumbnail) tiled.set(key, row.thumbnail);
+        }
+        if (!tiled.size) return 0;
+        // Required here rather than at the top: the picture service is heavy, and most
+        // callers of this module never reach a live row.
+        const { recordWorkerTile } = require('./thumbnail-extraction.service');
+        let kept = 0;
+        for (const found of await ingestRepository.liveRowPictures(job.attempt_id, [...tiled.keys()])) {
+            if (found.status === 'ready') continue;
+            try {
+                if (await recordWorkerTile(found.id, tiled.get(found.key), found.subset)) kept += 1;
+            } catch (error) {
+                logger.info(`job ${job.id}: observation ${found.id}'s tile from the worker was not kept (${error.message}); MARP will cut it.`);
+            }
+        }
+        return kept;
     }
 
     /**

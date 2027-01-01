@@ -994,6 +994,55 @@ function resolutionIsPermanent(error) {
             || error.code === ERROR_CODES.VALIDATION_ERROR);
 }
 
+/** The most a worker's tile may weigh: a 320 x 320 JPEG at quality 88 is about 15 KB. */
+const WORKER_TILE_MAX_BYTES = 256 * 1024;
+
+/**
+ * Stores a tile a GPU worker cut itself, as the observation's picture (#443).
+ *
+ * The worker had the video decoded when it found the animal, so it cuts the tile there
+ * and MARP does not open the video again. Checked before it is kept: a JPEG, the size
+ * MARP's own tiles are, and not oversized. Named and stored the way MARP's own are, so
+ * serving, eviction and the file server treat it no differently.
+ *
+ * @async
+ * @param {number} observationId - The observation the live row became.
+ * @param {Object} tile - `{ jpeg_base64, framenum, source_width, source_height }` from the row.
+ * @param {?string} subset - Its keyframes' subset, which marks the tile as a crop.
+ * @returns {Promise<Object|null>} The picture row, or null when the observation has none to fill.
+ * @throws {Error} When the tile is not one MARP would have made.
+ */
+async function recordWorkerTile(observationId, tile, subset) {
+    const framenum = Number(tile && tile.framenum);
+    const sourceWidth = Number(tile && tile.source_width);
+    const sourceHeight = Number(tile && tile.source_height);
+    if (!Number.isInteger(framenum) || framenum < 0) throw new Error('The tile names no frame.');
+    if (!(sourceWidth > 0 && sourceHeight > 0)) throw new Error('The tile gives no source frame size.');
+    if (typeof tile.jpeg_base64 !== 'string' || tile.jpeg_base64.length > WORKER_TILE_MAX_BYTES * 1.4) {
+        throw new Error('The tile is missing or too large.');
+    }
+
+    const buffer = Buffer.from(tile.jpeg_base64, 'base64');
+    const metadata = await sharp(buffer).metadata();
+    if (metadata.format !== 'jpeg' || metadata.width !== THUMBNAIL_SIZE || metadata.height !== THUMBNAIL_SIZE) {
+        throw new Error(`The tile is not a ${THUMBNAIL_SIZE} x ${THUMBNAIL_SIZE} JPEG.`);
+    }
+
+    const filename = thumbnailFilename(buffer);
+    await reviewImageryStorage.store('thumbnail', filename, buffer);
+    return thumbnailRepository.recordReady(observationId, {
+        filename,
+        contentType: THUMBNAIL_CONTENT_TYPE,
+        byteSize: buffer.length,
+        width: THUMBNAIL_SIZE,
+        height: THUMBNAIL_SIZE,
+        sourceWidth,
+        sourceHeight,
+        framenum,
+        subset: subset == null ? null : String(subset),
+    });
+}
+
 /**
  * Cuts one observation's Mosaic picture from a frame and box a reviewer chose (#181 R6).
  *
@@ -1474,6 +1523,7 @@ module.exports = {
     extractFrames,
     jpegQuality,
     cutChosenPicture,
+    recordWorkerTile,
     drainOnce,
     elideToken,
     extractVideoGroup,
