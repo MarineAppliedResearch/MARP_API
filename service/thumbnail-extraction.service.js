@@ -23,11 +23,8 @@
  *    detection rather than as a bug (A8).
  * 2. **Probe** the stream for its real pixel dimensions and its real frame rate.
  *    Frame numbers are playback time times the nominal rate, so that is the rate
- *    a frame is cut at (#231). A GPU observation is numbered at the video's own
- *    nominal rate; any other row at the 25 `db/timecode.js` assumes, and a video
- *    whose nominal rate disagrees is **recorded as a failure carrying both
- *    rates**, not warned about and continued (R21): the seek would land somewhere
- *    else and produce a confident picture of the wrong thing.
+ *    a frame is cut at (#231), for every row and every video: 25 is never assumed.
+ *    Only a rate that cannot be read is a failure.
  * 3. **Cut every wanted frame of one video from one ffmpeg pass** (R17). The
  *    first real run's six observations were six frames inside eleven seconds of
  *    one video; six connections would be a fifth of Jellyfin's whole ceiling.
@@ -79,7 +76,6 @@ const {
     FFMPEG_PATH,
     FFMPEG_TIMEOUT_MS,
     FFPROBE_PATH,
-    FPS_TOLERANCE,
     IDLE_POLL_INTERVAL_MS,
     SWEEP_INTERVAL_MS,
     SWEEP_BATCH_SIZE,
@@ -406,53 +402,35 @@ async function extractFrames(streamUrl, frames, fps, destination, output = null)
 }
 
 /**
- * Why the source's frame rate makes it unsafe to seek, or null (R21).
+ * Why the source's frame rate makes it unsafe to seek, or null.
  *
- * **The rate is read, never assumed, and a disagreement is a failure carrying
- * both rates rather than a warning.** `observation_frame` is derived at
- * `db/timecode.js`'s assumed 25, so on any other rate the seek lands on a
- * different moment and produces a *confident picture of the wrong thing* -- which
- * looks like a bad detection, not like a bug. Added at the human's direction:
- * *"we don't want to assume it's gonna be 25 FPS all the time."*
- *
- * The footage MARP holds today is 25.000 exactly, so this cannot fire on it. That
- * is the reason it is a separate, directly testable function rather than a
- * condition buried in the extraction path: the only evidence it works will be a
- * test until some other footage arrives.
+ * Only a rate ffprobe could not read: a frame is playback time times the rate, so
+ * without one there is no frame to cut. Any readable rate is used as it is --
+ * Isaac, 2026-12-31: "we are always supposed to use the video's own frame rate";
+ * the 2014 CIAP footage is 29.97 and was refused here while it was 25 or nothing.
  *
  * @param {number|null} fps - What ffprobe reported.
- * @returns {string|null} The refusal, in words, or null when the rates agree.
+ * @returns {string|null} The refusal, in words, or null when the rate is usable.
  */
 function frameRateRefusal(fps) {
-    if (Number.isFinite(fps) && Math.abs(fps - ASSUMED_FPS) <= FPS_TOLERANCE) {
+    if (Number.isFinite(fps) && fps > 0) {
         return null;
     }
 
-    return `Source frame rate is ${Number.isFinite(fps) ? fps : 'unreadable'} but the observation frame was derived at `
-        + `${ASSUMED_FPS} fps by db/timecode.js. Refusing to seek: the two rates disagree, and seeking at the wrong rate `
-        + 'lands on a different moment and produces a confident picture of the wrong thing.';
+    return `Source frame rate is unreadable (${fps}), so there is no frame to cut: a frame is playback time times the rate.`;
 }
 
 /**
- * The frame rate one observation's frame numbers were written at, or a refusal.
+ * The frame rate to cut one observation's picture at: its video's own, or a refusal.
  *
- * **A GPU row is numbered at the video's own nominal rate**, the playback time of
- * each frame times it (#231), so the probed nominal rate is the right one. Every
- * other row is the annotation GUI's, whose frames assume 25
- * (VIDEO_PROCESSING_GUI#221), and R21 still refuses it on any other rate.
- *
- * @param {Object} claim - A row from `claimBatch`, carrying `gpu_job_id`.
+ * @param {Object} claim - A row from `claimBatch`. Who wrote it no longer matters.
  * @param {number|null} fps - The nominal rate ffprobe reported.
  * @returns {Object} `{ fps }` to plan at, or `{ refusal }`.
  */
 function frameRateFor(claim, fps) {
-    if (claim.gpu_job_id != null && Number.isFinite(fps) && fps > 0) {
-        return { fps };
-    }
-
     const refusal = frameRateRefusal(fps);
 
-    return refusal ? { refusal } : { fps: ASSUMED_FPS };
+    return refusal ? { refusal } : { fps };
 }
 
 /**
@@ -785,9 +763,8 @@ async function extractVideoGroup(videoSource, claims) {
     const wanted = [];
 
     for (const claim of claims) {
-        // R21, per row now: a GPU row is cut at the video's own rate, and any
-        // other row on a non-25 video is refused. Permanent, because the same
-        // video reports the same rate on every retry.
+        // Every row is cut at the video's own rate; only an unreadable one is
+        // refused. Permanent, because the same video reports the same on a retry.
         const rate = frameRateFor(claim, probe.fps);
 
         if (rate.refusal) {
@@ -857,25 +834,24 @@ async function extractVideoGroup(videoSource, claims) {
     async function extractRun(run, runDir) {
       fs.mkdirSync(runDir, { recursive: true });
       try {
-        const extraction = await extractFrames(
-            streamUrl,
-            run.map((entry) => entry.plan.frame),
-            probe.fps,
-            runDir
-        );
+        // Each frame asked for once: ffmpeg returns a frame once however often it is named, so
+        // two observations on one frame (records timed to the second) shifted every picture
+        // after them onto the next frame, and failed the last. They share the one file now.
+        const frames = [...new Set(run.map((entry) => entry.plan.frame))];
+        const extraction = await extractFrames(streamUrl, frames, probe.fps, runDir);
 
         outcome.seconds += extraction.seconds;
 
         for (let index = 0; index < run.length; index += 1) {
             const { claim, plan } = run[index];
-            const framePath = extraction.files[index];
+            const framePath = extraction.files[frames.indexOf(plan.frame)];
 
             if (!framePath) {
                 // Asked for more frames than came back. Another candidate keeps
                 // this retryable; the final candidate makes exhaustion explicit.
                 await recordClaimFailure(
                     claim,
-                    `ffmpeg returned ${extraction.files.length} frames for ${run.length} asked for, `
+                    `ffmpeg returned ${extraction.files.length} frames for ${frames.length} asked for, `
                     + `so frame ${plan.frame} did not arrive.`,
                     !plan.hasNext,
                     plan

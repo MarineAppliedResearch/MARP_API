@@ -71,6 +71,27 @@ describe('finding a dive\'s recordings on the video server', () => {
         expect(result.added).toEqual([inside]);
     });
 
+    test('an older cruise\'s recording, survey, dive and line ahead of the stamp, is added the same way', async () => {
+        const older = 'SURVEY2030B_Dive9_Line1730_20300102_163000_Fwd.mp4';
+        aDive();
+        onTheServer([item(older, 30)]);
+        const set = clockSet();
+
+        const result = await service.findRecordings(1, 7);
+
+        expect(set.mock.calls[0][0]).toEqual({ videoSource: older, start: '2030-01-02T16:30:00.000Z', source: 'file-name', userId: 7 });
+        expect(result.added).toEqual([older]);
+    });
+
+    test('which names are recordings: the recorder\'s, the older cruises\', never a clip or highlight', () => {
+        for (const name of ['20300102_163000_Fwd.mp4', 'SURVEY2030B_Dive9_Line1730_20300102_163000_Fwd.mp4', 'SURVEY-2030_Dive9_Line12_20300102_163000_Aft.MP4']) {
+            expect(videoClock.isRecordingName(name)).toBe(true);
+        }
+        for (const name of ['Fishy clip 1_OSD off_20300102_170000 Fwd.mp4', 'SURVEY-2030_126_2_23-35-28_HIGHLIGHTVID.mp4', 'SURVEY2030B_Dive9_20300102_163000_Fwd.mp4', '']) {
+            expect(videoClock.isRecordingName(name)).toBe(false);
+        }
+    });
+
     test('a recording that ended before the dive started is not added', async () => {
         aDive();
         onTheServer(everything);

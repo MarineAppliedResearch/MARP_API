@@ -1683,11 +1683,6 @@ async function videoAt(did, second) {
 
 // ---------------------------------------------------------------------------------- finding a dive's recordings
 
-/**
- * A camera recording's file name: its start, then its camera (`20300102_160000_Fwd.mp4`). Clips
- * cut from a recording carry more words around the same stamp and are not recordings.
- */
-const RECORDING_NAME = /^\d{8}_\d{6}_[A-Za-z]+\.[A-Za-z0-9]+$/;
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const FIND_IDENTITY = { name: 'MARP positional video' };
@@ -1727,7 +1722,7 @@ async function findRecordings(did, userId = null) {
         catch (error) { throw new StepError(`The video server could not be searched: ${error.message}`, 502); }
         for (const item of items) {
             const name = fileOf(item);
-            const start = RECORDING_NAME.test(name) ? videoClock.startFromName(name) : null;
+            const start = videoClock.isRecordingName(name) ? videoClock.startFromName(name) : null;
             if (!start) continue;
             const s = start.getTime();
             const lengthMs = item.runtimeTicks ? Number(item.runtimeTicks) / 1e4 : null;
@@ -1834,7 +1829,7 @@ async function searchRecordings(text) {
         const name = fileOf(item);
         const suggested = videoClock.startFromName(name);
         // `recording`: named as a camera recording is; a clip's time is not its recording's start.
-        return { name, recording: RECORDING_NAME.test(name), lengthS: item.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null,
+        return { name, recording: videoClock.isRecordingName(name), lengthS: item.runtimeTicks ? Number(item.runtimeTicks) / 1e7 : null,
             suggestedStart: suggested ? suggested.toISOString() : null, start: held.get(name)?.start ?? null, clockFrom: held.get(name)?.clockFrom ?? null };
     }).filter((r) => r.name);
 }
