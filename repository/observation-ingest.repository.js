@@ -763,6 +763,27 @@ class ObservationIngestRepository {
 
         return keyframes.length;
     }
+
+    /**
+     * The observations an attempt's live rows became, by row key, with what a worker's
+     * tile needs (#443): the keyframes' subset, and whether the picture is already made.
+     *
+     * @async
+     * @param {number} attemptId - The attempt that sent the rows.
+     * @param {Array<string>} keys - Their `gpu_row_key`s.
+     * @returns {Promise<Array<{id: number, key: string, subset: ?string, status: ?string}>>}
+     */
+    async liveRowPictures(attemptId, keys) {
+        if (!keys.length) return [];
+        return db.sequelize.query(
+            `SELECT o.observation_id AS id, o.gpu_row_key AS key, t.status,
+                    (SELECT min(k.subset) FROM keyframes k WHERE k.observation_id = o.observation_id) AS subset
+               FROM observations o
+               LEFT JOIN observation_thumbnails t ON t.observation_id = o.observation_id
+              WHERE o.gpu_attempt_id = :attemptId AND o.gpu_row_key IN (:keys)`,
+            { replacements: { attemptId, keys }, type: QueryTypes.SELECT }
+        );
+    }
 }
 
 module.exports = new ObservationIngestRepository();

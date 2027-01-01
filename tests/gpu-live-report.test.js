@@ -181,3 +181,43 @@ describe('an attempt that fails after writing live', () => {
         expect(after.state).toBe('succeeded');
     });
 });
+
+describe('a live row carrying the tile its worker cut (#443)', () => {
+    const sharp = require('sharp');
+    const tile = async (size, framenum) => ({
+        jpeg_base64: (await sharp({ create: { width: size, height: size, channels: 3, background: '#236' } }).jpeg().toBuffer()).toString('base64'),
+        framenum,
+        source_width: 1920,
+        source_height: 1080,
+    });
+    const pictures = (attemptId) => query(
+        'SELECT o.gpu_row_key AS key, t.status, t.framenum, t.filename, t.source_width FROM observations o '
+        + 'JOIN observation_thumbnails t ON t.observation_id = o.observation_id WHERE o.gpu_attempt_id = :attemptId ORDER BY o.gpu_row_key',
+        { attemptId });
+
+    test("is kept as the picture, ready, at the tile's own frame; a bad tile is left for MARP to cut", async () => {
+        const { attemptId } = await running();
+        const rows = [
+            { ...RESULT[0], thumbnail: await tile(320, 18042) },
+            { ...RESULT[1], thumbnail: await tile(200, 18043) },
+        ];
+        const res = await report(attemptId, { through_frame: 18100, rows });
+        expect(res.body.written).toBe(2);
+
+        const [good, bad] = await pictures(attemptId);
+        expect(good).toMatchObject({ key: 'track:1', status: 'ready', framenum: 18042, source_width: 1920 });
+        expect(good.filename).toBeTruthy();
+        // Still queued, so MARP's own picture maker cuts it as before.
+        expect(bad.key).toBe('track:2');
+        expect(bad.status).not.toBe('ready');
+    });
+
+    test('resent, leaves the picture it already has', async () => {
+        const { attemptId } = await running();
+        await report(attemptId, { through_frame: 18100, rows: [{ ...RESULT[0], thumbnail: await tile(320, 18042) }] });
+        const [before] = await pictures(attemptId);
+        await report(attemptId, { through_frame: 18100, rows: [{ ...RESULT[0], thumbnail: await tile(320, 18050) }] });
+        const [after] = await pictures(attemptId);
+        expect(after).toMatchObject({ status: 'ready', framenum: 18042, filename: before.filename });
+    });
+});
