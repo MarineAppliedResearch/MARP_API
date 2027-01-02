@@ -57,7 +57,7 @@
           </article>
 
           <article class="panel inference-flow dataset-activity" data-dataset-activity>
-            <header class="panel-hd inference-flow-hd"><div><h2>Build activity</h2><p>All dataset work &middot; frames extracted, builds waiting and builds completed</p></div><div class="seg" aria-label="Dataset build activity range"><button type="button" class="on" data-dataset-range="24h" aria-pressed="true">24h</button><button type="button" data-dataset-range="7d">7d</button><button type="button" data-dataset-range="30d">30d</button><button type="button" data-dataset-range="1y">1y</button></div></header>
+            <header class="panel-hd inference-flow-hd"><div><h2>Build activity</h2><p>Frames extracted, builds waiting and completed</p></div><div class="seg" aria-label="Dataset build activity range"><button type="button" class="on" data-dataset-range="24h" aria-pressed="true">24h</button><button type="button" data-dataset-range="7d">7d</button><button type="button" data-dataset-range="30d">30d</button><button type="button" data-dataset-range="1y">1y</button></div></header>
             <div class="panel-bd inference-flow-bd">
               <div class="inference-chart dataset-chart" data-result-graph role="img" data-rendered aria-label>
                 <!-- Drawn by ECharts (#275). -->
@@ -225,7 +225,7 @@
                      title="Open the Mosaic Reviewer on this exact query, in a new tab">More samples
                     <svg class="ico sm"><use href="#i-arrow"/></svg></a></label>
                 <div class="thumbs" data-rendered></div>
-                <span class="hint" data-query-sample-note data-rendered>Duplicates are ignored when adding.</span>
+                <span class="hint" data-query-sample-note data-rendered></span>
               </div>
 
               <div class="field dataset-destination">
@@ -256,7 +256,7 @@
               <button class="btn primary big block" id="addQuery"
                       title="Add every matching observation to the dataset; duplicates are ignored">
                 <svg class="ico"><use href="#i-plus"/></svg><span data-add-query-label>Add all matching to Train</span></button>
-              <p class="query-add-status" data-query-add-status aria-live="polite">Change the filters to assemble another subset, then add its matches.</p>
+              <p class="query-add-status" data-query-add-status aria-live="polite"></p>
 
             </div>
           </section>
@@ -305,10 +305,7 @@
               <div class="field" style="margin-top:14px">
                 <label class="check" title="A habitat dataset trains a habitat model: frames of the seabed labelled with the substrates over them, rather than boxes around animals">
                   <input type="checkbox" id="dshabitat"><span>Habitat substrates</span></label>
-                <p class="hint" data-habitat-hint hidden>A frame every 10 s inside the promoted habitat
-                  stretches of the sessions these queries match, labelled with every substrate over it.
-                  Whole dives go to train, validation and test, 70 / 15 / 15. Blank and card screens, and
-                  sessions whose times drift within a video, are left out and listed in the archive.</p>
+                <span class="hint" data-habitat-hint hidden title="A frame every 10 s inside the promoted habitat stretches of the sessions these queries match, labelled with every substrate over it. Whole dives go to each split. Blank and card screens, and sessions whose times drift within a video, are left out and listed in the archive.">Every 10 s &middot; whole dives, 70 / 15 / 15</span>
               </div>
 
               <div class="field build-sampling" style="margin-top:14px">
@@ -357,7 +354,7 @@
             </div>
             <div class="splitkey">
               <span class="tr">Train</span><span class="va">Validation</span><span class="te">Test</span>
-              <span class="faint" id="splitNote">An observation matched twice stays in the split that took it first, and overlapping frames go with it</span>
+              <span class="faint" id="splitNote" title="An observation matched twice stays in the split that took it first, and overlapping frames go with it">First split keeps repeats</span>
             </div>
           </div>
         </section>

@@ -56,7 +56,7 @@ test('a failed training job heads with why, and lists every attempt with its own
   assert.equal(rows.length, 2, 'every attempt');
   assert.match(rows[0].textContent, /MARP could not save them \(integer out of range\)/, 'each with its own reason');
   assert.match(rows[0].textContent, /71,303,168 \/ 20,126,426,112 bytes/, 'and how far it got');
-  assert.match(detail.textContent, /ended before training began/, 'and no claim that a run is on its way');
+  assert.match(detail.textContent, /Ended before training began/, 'and no claim that a run is on its way');
 
   /* The date and the time on one clock: an evening attempt must not read as tomorrow. */
   const local = new Date(at);

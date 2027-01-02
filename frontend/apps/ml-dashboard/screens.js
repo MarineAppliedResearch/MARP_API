@@ -4307,7 +4307,7 @@ function trainingRunDetail(run, epochs, task, spec, evidence) {
       ? plan.charts.map((chart) => epochChart(chart, epochs)).join('')
         /* Each species' line beside the overall ones, when the worker sent them. */
         + speciesEpochCharts(evidence && evidence.classEpochs, epochs)
-      : '<p class="hint">No epoch has been reported yet. This fills in as the run reports them.</p>');
+      : '<p class="hint">No epochs yet</p>');
 
   /* **No range control on these.** Their x-axis is the epoch number, not a clock, so
      "the last hour" names nothing -- a run is however many epochs long and all of them
@@ -4536,9 +4536,8 @@ function trainingJobDetail(view, run, epochs, pace, evidence) {
        the gate used to be `data-run`, so the one job anybody wanted to watch -- the one
        still going -- had no expander at all. */
     return `<div class="rundetail jobdetail">${live}${ended}`
-      + (ended ? '<p class="hint">It ended before training began, so no run was recorded.</p></div>'
-        : '<p class="hint">No training run has been recorded for this job yet. Its epochs, losses '
-          + 'and mAP appear here as soon as one is.</p></div>');
+      + (ended ? '<p class="hint">Ended before training began</p></div>'
+        : '<p class="hint">No training run yet</p></div>');
   }
 
   return `<div class="rundetail jobdetail">${live}${ended}`
@@ -8226,8 +8225,7 @@ function habitatRulesSection(view) {
       + `${(groups[0] || []).includes(name) ? ' checked' : ''}> ${escapeHtml(name)}</label>`).join(' ')
     + ` <button class="btn sm" type="button" data-never-together-save="${view.model.id}">Save</button></div>`;
 
-  return '<div class="sect" data-habitat-rules><h3>Decision rules</h3>'
-    + '<p class="hint">A substrate counts as present on a frame when its score is at or above its cut-off.</p>'
+  return '<div class="sect" data-habitat-rules><h3 title="A substrate counts as present on a frame when its score is at or above its cut-off">Decision rules</h3>'
     + `<dl class="kv">${cutOffs}`
     + `<dt>Looks at</dt><dd>${escapeHtml(String(rules.samples_per_second))} frames a second, scores averaged over ${escapeHtml(String(rules.average_s))} s</dd>`
     + `<dt>Never together</dt><dd>${exclusive ? `${exclusive}: the surer one stays` : 'None'}${editor}</dd>`
@@ -15315,8 +15313,8 @@ async function wireDatasetPage() {
               ? `<button class="btn sm danger" type="button" data-cancel-build="${build.job_id}">`
                 + '<svg class="ico"><use href="#i-stop"/></svg>Cancel build</button>'
                 + `<span class="hint">${build.state === 'leased'
-                  ? 'Stops at the end of the pass it is cutting, usually within about 20 seconds.'
-                  : 'Stops before it starts; nothing has been cut yet.'}</span>`
+                  ? 'Takes about 20 s'
+                  : 'Nothing cut yet'}</span>`
               : deleteButton(set))
             + '</footer>'
           : '';
@@ -16678,8 +16676,9 @@ function wireDatasetBuilder() {
 
     if (note) {
       note.textContent = usable.length
-        ? `${usable.length} of ${total.toLocaleString('en-US')} matches. The build cuts the full frame behind each one. Duplicates are ignored when adding.`
-        : 'Duplicates are ignored when adding.';
+        ? `${usable.length} of ${total.toLocaleString('en-US')} matches`
+        : '';
+      note.title = 'The build cuts the full frame behind each one. Duplicates are ignored when adding.';
     }
   };
   const setStatus = (message, kind = '') => {
@@ -17557,7 +17556,7 @@ function wireSplit() {
     if (note) {
       note.textContent = estimated
         ? ''
-        : 'An observation matched twice stays in the split that took it first, and overlapping frames go with it';
+        : 'First split keeps repeats';
     }
   };
 

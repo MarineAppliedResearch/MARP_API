@@ -347,7 +347,7 @@ test('a job with no run yet still expands, and says what it is waiting for', asy
   /* The live half comes off the attempt, so it needs no training run at all. */
   assert.match(running.textContent, /3 of 10 epochs/, 'progress comes from the attempt');
   assert.match(running.textContent, /[Tt]raining/, 'and the phase the worker reports');
-  assert.match(running.textContent, /No training run has been recorded/,
+  assert.match(running.textContent, /No training run yet/,
     'with the run half honestly absent rather than invented');
 });
 
