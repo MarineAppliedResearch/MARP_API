@@ -9,7 +9,9 @@
  * - a piece that cannot be placed is still listed, saying why; a finished one is not listed;
  * - a map is sent only what is new since it started watching, each observation once, and only
  *   those on the transects it shows that match its query;
- * - the route is an event stream that says what is being processed.
+ * - the route is an event stream that says what is being processed;
+ * - where a model has run is the stretches of track its finished jobs cover, and its running
+ *   ones up to the frame reached, pieces that meet drawn as one; failed jobs cover nothing.
  */
 
 'use strict';
@@ -21,7 +23,7 @@ const q = (sql, replacements) => db.sequelize.query(sql, { replacements, type: d
 const TAG = `pos-live-${Date.now()}`;
 const ids = { projects: [], sites: [], workers: [], jobs: [], videos: [], models: [] };
 
-let project, otherProject, transectId, sessionId, otherSessionId, modelId;
+let project, otherProject, transectId, sessionId, otherSessionId, modelId, hereDive;
 
 /** A track northwards from (lat, lon), one point a second, 0.0001 degree apart. */
 async function track(diveId, startIso, seconds, lat, lon) {
@@ -77,7 +79,7 @@ beforeAll(async () => {
     // A transect from 18:00:00 to 18:01:59, the ROV moving north from 34.0 N a point a second.
     const here = await onTransect(`${TAG} A`, `${TAG}-HERE`, '2020-06-01T18:00:00Z', '2020-06-01T18:01:59Z');
     await track(here.diveId, '2020-06-01T18:00:00Z', 120, 34.0, -120.0);
-    ({ projectId: project, transectId, sessionId } = here);
+    ({ projectId: project, transectId, sessionId, diveId: hereDive } = here);
     // Another project, which a map showing only the first must not be sent.
     const there = await onTransect(`${TAG} B`, `${TAG}-THERE`, '2020-06-02T18:00:00Z', '2020-06-02T18:01:59Z');
     otherProject = there.projectId;
@@ -195,6 +197,53 @@ describe('observations as they are written', () => {
         }
         const ids = sent.filter((s) => s.event === 'observations').flatMap((s) => s.data.map((o) => o.observationId));
         expect(ids).toEqual([unsent]);
+    });
+});
+
+describe('where a model has run', () => {
+    /** A job with no attempt running, in `state`, over frames `start` to `end` of the clocked video. */
+    async function job(state, start, end, model = modelId) {
+        const spec = { video: { source_name: `${TAG}-a.mp4` }, range: { start_frame: start, end_frame: end },
+            session: { session_id: sessionId }, model: { ml_model_id: model } };
+        const [j] = await q(`INSERT INTO gpu_jobs (kind, spec, state, name) VALUES ('inference', CAST(:spec AS jsonb), :state, :name) RETURNING id`,
+            { spec: JSON.stringify(spec), state, name: `${TAG} job` });
+        ids.jobs.push(j.id);
+    }
+
+    let answer;
+    beforeAll(async () => {
+        // Frames 3000 to 3750: 18:01:50 to 18:02:20, of which the track holds 18:01:50 to 18:01:59.
+        await job('succeeded', 3000, 3750);
+        // A failed job, and another model's finished one, cover nothing here.
+        await job('failed', 2000, 2750);
+        const [other] = await q(`INSERT INTO ml_models (name, model_type, created_at, updated_at) VALUES (:name, 'detection', NOW(), NOW()) RETURNING id`, { name: `${TAG} other model` });
+        ids.models.push(other.id);
+        await job('succeeded', 0, 750, other.id);
+        answer = await liveMap.coverage({ modelIds: [modelId], diveIds: [hereDive], projectIds: null });
+    });
+
+    test('a running job covers up to the frame reached, and a finished one its whole range', () => {
+        expect(answer.lines).toHaveLength(1);
+        const [line] = answer.lines;
+        expect(line).toMatchObject({ modelId, transectId, running: true, jobs: 2 });
+        // The running piece: frames 500 to 1500, 18:00:10 to 18:00:50, a reading a second.
+        const [first, second] = line.stretches;
+        expect(first).toHaveLength(41);
+        expect(first[0][0]).toBeCloseTo(34.001, 6);
+        expect(first[40][0]).toBeCloseTo(34.005, 6);
+        // The finished job, as far as the track goes.
+        expect(second).toHaveLength(10);
+        expect(second[0][0]).toBeCloseTo(34.011, 6);
+    });
+
+    test('a job whose video has no clock is counted, not drawn', () => {
+        expect(answer.unplaced).toEqual([expect.objectContaining({ modelId, jobs: 1 })]);
+    });
+
+    test('pieces that meet are one stretch', async () => {
+        await job('succeeded', 1500, 2000);   // 18:00:50 to 18:01:10, straight on from the running piece
+        const joined = await liveMap.coverage({ modelIds: [modelId], diveIds: [hereDive], projectIds: null });
+        expect(joined.lines[0].stretches.map((s) => s.length)).toEqual([61, 10]);
     });
 });
 

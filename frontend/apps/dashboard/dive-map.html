@@ -235,6 +235,11 @@
         <div id="modelList" class="small"></div>
       </div>
 
+      <div id="ranSection" hidden>
+        <span class="form-label small d-block">Where a model has run</span>
+        <div id="ranList" class="small"></div>
+      </div>
+
       <label class="form-label small" for="queryPerson">Recorded by</label>
       <select class="form-select form-select-sm" id="queryPerson"><option value="">Anyone</option></select>
 
@@ -1790,6 +1795,7 @@
     }
 
     function closeScope() {
+      drawCoverage(coverQuery, { lines: [] });
       closeOpen(); live.follow(); transectLayer.clearLayers(); boatLayer.clearLayers(); lineLayers.clear(); labelLayer.clearLayers(); lineLabels.clear(); diveObservations = []; clearObsLayers();
       showOnlyDives(null);
       diveLayer.eachLayer((l) => l.setStyle?.({ opacity: 0.85 }));
@@ -1873,6 +1879,12 @@
       $('modelList').innerHTML = queryOptions.models.map((m) => `<label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
           <input class="form-check-input mt-0" type="checkbox" value="${m.id}" data-name="${esc(m.name)}">
           <span class="text-break">${esc(m.name)} <span class="muted">#${m.id} · ${m.observations.toLocaleString()}</span></span></label>`).join('');
+      // Every model that has run on a transect, finished or running, with a band of its colour.
+      $('ranSection').hidden = !queryOptions.processed?.length;
+      $('ranList').innerHTML = (queryOptions.processed || []).map((m) => `<label class="d-flex gap-2 align-items-center py-1" style="cursor:pointer">
+          <input class="form-check-input mt-0" type="checkbox" value="${m.id}" data-name="${esc(m.name || '')}">
+          <span class="swatch" style="background:${bandColour(m.id)};width:14px;height:5px"></span>
+          <span class="text-break">${esc(m.name || 'model #' + m.id)} <span class="muted">#${m.id} · ${m.transects.toLocaleString()} lines</span></span></label>`).join('');
       $('queryPerson').innerHTML = '<option value="">Anyone</option>' + queryOptions.people.map((p) =>
         `<option value="${p.id}">${esc(p.name || `user ${p.id}`)} · ${p.observations.toLocaleString()}</option>`).join('');
       $('siteOptions').innerHTML = queryOptions.sites.map((s) => `<option value="${esc(s.code)}">`
@@ -1923,6 +1935,7 @@
         names: [...chosenSpecies.keys()],
         types: [...$('typeList').querySelectorAll('input:checked')].map((cb) => cb.value),
         models: [...$('modelList').querySelectorAll('input:checked')].map((cb) => ({ id: Number(cb.value), name: cb.dataset.name })),
+        ran: [...$('ranList').querySelectorAll('input:checked')].map((cb) => Number(cb.value)),
         person: $('queryPerson').value ? { id: Number($('queryPerson').value), name: $('queryPerson').selectedOptions[0].textContent.replace(/ · [\d,]+$/, '') } : null,
         site: $('querySite').value.trim() || null,
         designation: $('queryDesignation').value || null,
@@ -1953,6 +1966,7 @@
       if (f.names.length) parts.push(f.names.length > 2 ? `${f.names.slice(0, 2).join(', ')} +${f.names.length - 2}` : f.names.join(', '));
       if (f.types.length) parts.push(f.types.length > 2 ? `${f.types.length} types` : f.types.join(', '));
       if (f.models.length) parts.push(f.models.length > 1 ? `${f.models.length} models` : `model #${f.models[0].id}`);
+      if (f.ran.length) parts.push(f.ran.length > 1 ? `where ${f.ran.length} models ran` : `where model #${f.ran[0]} ran`);
       if (f.person) parts.push(`by ${f.person.name}`);
       if (f.site) parts.push(`site ${f.site}`);
       if (f.designation) parts.push(f.designation === 'none' ? 'no designation' : f.designation);
@@ -1981,7 +1995,9 @@
         // Every filter but the site travels as a parameter; the site is the scope's own.
         await openScope(ids, f.site, parts.length ? `Query: ${parts.join(' · ')}` : 'Query: every transect', filterParams(f));
         queryMessage('');
-        openQuery(false);
+        await showWhereModelsRan(f.ran, ticked);
+        // Left open when it has something to say about the models, or the message went unseen.
+        if ($('queryMessage').hidden) openQuery(false);
       } catch (e) {
         queryMessage(e.message, true);
       } finally {
@@ -1989,8 +2005,27 @@
       }
     }
 
+    /** The bands for where the chosen models have run, over the ticked projects (all of them when none is). */
+    async function showWhereModelsRan(modelIds, ticked) {
+      drawCoverage(coverQuery, { lines: [] });
+      if (!modelIds.length) return;
+      queryMessage('Finding where the models have run…');
+      const p = new URLSearchParams({ model: modelIds.join(',') });
+      if (ticked.length && ticked.length <= 200) p.set('project', ticked.join(','));
+      const answer = await getJson(`/api/v2/position/coverage?${p}`);
+      const drawn = drawCoverage(coverQuery, answer).map((m) => m.id);
+      // Say which chosen models have no band, rather than leave them out without a word.
+      const names = new Map((queryOptions.processed || []).map((m) => [m.id, m.name || `model #${m.id}`]));
+      const none = modelIds.filter((id) => !drawn.includes(id)).map((id) => names.get(id) || `model #${id}`);
+      const missing = answer.unplaced.reduce((n, u) => n + u.jobs, 0);
+      queryMessage([none.length ? `Not run in ${ticked.length ? 'the ticked projects' : 'any project'}: ${none.join(', ')}.` : '',
+        missing ? `${missing} piece(s) have no video clock, so are not drawn.` : ''].filter(Boolean).join(' '));
+    }
+
     function clearQuery() {
       chosenSpecies.clear(); renderChosenSpecies(); renderSpeciesMatches();
+      $('ranList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
+      drawCoverage(coverQuery, { lines: [] });
       $('typeList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
       $('modelList').querySelectorAll('input').forEach((cb) => { cb.checked = false; });
       for (const id of ['queryPerson', 'querySite', 'queryDesignation', 'queryFrom', 'queryTo', 'queryMinDepth', 'queryMaxDepth', 'speciesSearch']) $(id).value = '';
@@ -2213,6 +2248,64 @@
     });
 
     /*
+     * Where each model has run: a band along the ROV's track for each stretch a model has processed,
+     * in the model's colour, the models side by side, so a stretch three models have done shows three
+     * bands (Isaac, 2027-01-02). Live draws the models running now; the query panel draws any model.
+     */
+    // Over the habitat ranges, which hid them, and beside the line rather than on it, so the
+    // observations on the line and the ranges along it still show.
+    map.createPane('coverage').style.zIndex = 420;
+    const BAND_WIDTH = 5;        // pixels a band is wide
+    const BAND_STEP = 6;         // pixels from one model's band to the next
+    const BAND_FIRST = 15;       // pixels from the line to the first band: just clear of a habitat range
+    const bands = [];            // every band drawn: { line, latlngs, px }, moved out again on zoom
+    const bandColour = (id) => colourOf(Number(id) || 0);
+
+    /** A line moved `px` pixels to its side at this zoom, each point along the track's direction there. */
+    function besideTrack(latlngs, px) {
+      if (!px) return latlngs;
+      // Readings a few pixels apart at this zoom, and the direction over several of them, so the
+      // wobble of a reading a second neither knots the band nor twists it.
+      const pts = [];
+      for (const ll of latlngs) {
+        const p = map.latLngToLayerPoint(ll);
+        if (!pts.length || p.distanceTo(pts[pts.length - 1]) >= 6) pts.push(p);
+      }
+      const last = map.latLngToLayerPoint(latlngs[latlngs.length - 1]);
+      if (pts.length < 2 || !last.equals(pts[pts.length - 1])) pts.push(last);
+      return pts.map((p, i) => {
+        const a = pts[Math.max(0, i - 3)], b = pts[Math.min(pts.length - 1, i + 3)];
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        return map.layerPointToLatLng(L.point(p.x - (b.y - a.y) / len * px, p.y + (b.x - a.x) / len * px));
+      });
+    }
+    map.on('zoomend', () => { for (const b of bands) b.line.setLatLngs(besideTrack(b.latlngs, b.px)); });
+
+    /** Draw an answer from /position/coverage on a layer, replacing what was on it. Returns the models drawn. */
+    function drawCoverage(layer, answer) {
+      for (let i = bands.length - 1; i >= 0; i--) if (layer.hasLayer(bands[i].line)) bands.splice(i, 1);
+      layer.clearLayers();
+      const models = [...new Map(answer.lines.map((l) => [l.modelId, { id: l.modelId, name: l.modelName, lines: 0 }])).values()]
+        .sort((a, b) => a.id - b.id);
+      for (const l of answer.lines) {
+        const i = models.findIndex((m) => m.id === l.modelId);
+        models[i].lines += 1;
+        const px = BAND_FIRST + i * BAND_STEP;
+        for (const stretch of l.stretches) {
+          const latlngs = stretch.map((p) => L.latLng(p[0], p[1]));
+          const line = L.polyline(besideTrack(latlngs, px), { color: bandColour(l.modelId), weight: BAND_WIDTH, opacity: 0.9,
+            lineCap: 'butt', pane: 'coverage' })
+            .bindTooltip(`${esc(l.modelName || 'model #' + l.modelId)}<br>dive ${esc(l.diveNumber)} · transect ${esc(l.transect)}`
+              + ` · ${l.jobs} piece${l.jobs === 1 ? '' : 's'}${l.running ? ', one still running' : ''}`, { sticky: true })
+            .addTo(layer);
+          bands.push({ line, latlngs, px });
+        }
+      }
+      return models;
+    }
+    const coverQuery = L.layerGroup().addTo(map);
+
+    /*
      * The live view (#393). While it is on, MARP sends, every 3 seconds, where each piece a GPU
      * worker is processing has got to and every observation as soon as it is written -- for what
      * the map is showing: the open site, project or query, or else the ticked projects, or else
@@ -2248,6 +2341,10 @@
       // so the map shows its whole track and every transect rather than only the ROV.
       let runningKey = '', opening = null;
       const lines = new Map();   // transectId -> the highlighted line
+      // What the models running now have processed on the dives they are on, asked for again every
+      // 30 seconds and whenever which models or dives are running changes.
+      const coverLive = L.layerGroup().addTo(map);
+      let showCover = true, coverKey = '', coverAt = 0, coverBusy = false, coverModels = [];
 
       const panel = L.control({ position: 'bottomleft' });
       panel.onAdd = () => {
@@ -2260,11 +2357,34 @@
           const r = p && rovs.get(Number(p.dataset.livePiece));
           if (r) { setFollow(false); map.setView(r.marker.getLatLng(), Math.max(map.getZoom(), 17)); }
         });
-        d.addEventListener('change', (e) => { if (e.target.id === 'liveFollow') setFollow(e.target.checked); });
+        d.addEventListener('change', (e) => {
+          if (e.target.id === 'liveFollow') setFollow(e.target.checked);
+          if (e.target.id === 'liveCover') { showCover = e.target.checked; refreshCoverage(true); }
+        });
         return d;
       };
       const modelColour = (id) => colourOf(Number(id) || 0);
       const isLive = (r) => r.liveAt && performance.now() - r.liveAt < 15000;
+
+      /** Ask again for what the running models have processed, when it may have changed. */
+      async function refreshCoverage(force) {
+        const pieces = [...rovs.values()].map((r) => r.piece);
+        const models = [...new Set(pieces.map((p) => p.modelId).filter(Boolean))].sort((a, b) => a - b);
+        const divesOn = [...new Set(pieces.map((p) => p.diveId).filter(Boolean))].sort((a, b) => a - b);
+        const key = `${models}|${divesOn}`;
+        if (!showCover || !models.length) { drawCoverage(coverLive, { lines: [] }); coverModels = []; coverKey = ''; draw(); return; }
+        if (coverBusy || (!force && key === coverKey && Date.now() - coverAt < 30000)) return;
+        coverBusy = true;
+        try {
+          const answer = await getJson(`/api/v2/position/coverage?model=${models.join(',')}&dive=${divesOn.join(',')}`);
+          if (on && showCover) { coverModels = drawCoverage(coverLive, answer); coverKey = key; coverAt = Date.now(); }
+        } catch (e) {
+          coverAt = Date.now();   // tried; the next look is in 30 seconds rather than every tick
+        } finally {
+          coverBusy = false;
+          draw();
+        }
+      }
 
       /** What the map shows, as the stream's parameters. */
       function wanted() {
@@ -2308,6 +2428,7 @@
         $('liveButton').setAttribute('aria-pressed', 'false');
         panel.remove();
         rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); lineLayer.clearLayers(); liveDrawn.clear();
+        drawCoverage(coverLive, { lines: [] }); coverModels = []; coverKey = '';
         rovs.clear(); tracked.clear(); growing.clear(); lines.clear();
       }
 
@@ -2442,6 +2563,7 @@
         showRunningDive();
         draw();
         afterPlacing();
+        refreshCoverage(false);
       }
 
       /**
@@ -2623,6 +2745,10 @@
         d.innerHTML = head
           + `<div class="muted">${scope ? esc(scope.title) : query ? 'the ticked projects' : 'every project'}</div>`
           + `<label class="d-flex gap-2 align-items-center my-1"><input type="checkbox" class="form-check-input mt-0" id="liveFollow"${following ? ' checked' : ''}> Follow the ROV</label>`
+          + `<label class="d-flex gap-2 align-items-center my-1" title="A band in each model's colour along every stretch it has processed on these dives">`
+          + `<input type="checkbox" class="form-check-input mt-0" id="liveCover"${showCover ? ' checked' : ''}> Processed by each model</label>`
+          + (showCover ? coverModels.map((m) => `<div class="muted ps-3"><span class="swatch" style="background:${bandColour(m.id)};width:14px;height:5px"></span>`
+            + `${esc(m.name || 'model #' + m.id)} · ${m.lines} line${m.lines === 1 ? '' : 's'}</div>`).join('') : '')
           + (list.length || unplaced.length ? '' : '<div class="muted">Nothing is being processed here right now.</div>')
           + list.map((p) => `<div class="live-piece" data-live-piece="${p.attemptId}">`
             + `<span class="swatch" style="background:${modelColour(p.modelId)};border-radius:50%"></span>`

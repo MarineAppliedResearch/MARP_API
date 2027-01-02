@@ -313,6 +313,33 @@ function registerPositionRoutes(app) {
     registerVersionedRoute(app, {
         method: 'get',
         permission: 'observations:read',
+        path: '/api/position/coverage',
+        summary: 'Where each model has run',
+        description: "For each model asked for and each transect it has run on, the stretches of the ROV's track its finished inference and tracking jobs cover, and its running ones up to the frame reached, thinned to `step` seconds (1, raised for a large answer). A job's frames are placed by its video's clock; `unplaced` counts the jobs whose video has none. Failed and cancelled jobs cover nothing. The Dive map draws these side by side in each model's colour, live for the models running now and from the query panel for any model.",
+        tags: TAGS,
+        parameters: [
+            { in: 'query', name: 'model', required: true, schema: { type: 'string', example: '244,251' }, description: 'Model ids, comma separated, at most 50.' },
+            { in: 'query', name: 'dive', required: false, schema: { type: 'string', example: '812' }, description: 'Only these dives, comma separated, at most 200.' },
+            { in: 'query', name: 'project', required: false, schema: { type: 'string', example: '419' }, description: 'Only these projects, comma separated, at most 200.' },
+        ],
+        responses: { 200: { description: 'The stretches, by model and transect.', content: { 'application/json': { schema: { type: 'object' } } } } },
+        handler: asyncHandler(async (req, res) => {
+            const ids = (name, max) => {
+                const parts = String(req.query[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+                if (parts.length > max) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, `${name} must list at most ${max} ids.`);
+                return parts.map((p) => wholeNumber(p, name));
+            };
+            const modelIds = ids('model', 50);
+            if (!modelIds.length) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'model must list at least one model id.');
+            const diveIds = ids('dive', 200);
+            const projectIds = ids('project', 200);
+            res.json(await liveMap.coverage({ modelIds, diveIds: diveIds.length ? diveIds : null, projectIds: projectIds.length ? projectIds : null }));
+        }),
+    });
+
+    registerVersionedRoute(app, {
+        method: 'get',
+        permission: 'observations:read',
         path: '/api/position/query/options',
         summary: "What the Dive map's query panel can filter by",
         description: 'The session types, species, models and people of the observations on transects, with how many of each; the sites transects ran at, with their designation; and the first and last transect start.',
