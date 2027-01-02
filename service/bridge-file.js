@@ -81,6 +81,12 @@ function settingsOf(version) {
     try { return JSON.parse(version?.config_json ?? 'null'); } catch { return null; }
 }
 
+/** An ROV version's screen-width constants: how many metres wide the picture is for each metre of forward range. */
+function widthsOf(version) {
+    const [mid, bottom] = [Number(version?.width_midscreen), Number(version?.width_bottomscreen)];
+    return mid > 0 && bottom > 0 ? { widthMid: mid, widthBottom: bottom } : { widthMid: null, widthBottom: null };
+}
+
 /** The UTM zone a longitude is in. */
 const zoneOf = (longitude) => Math.floor((longitude + 180) / 6) + 1;
 
@@ -241,7 +247,7 @@ function contentsOf(db) {
             lines, events, gaps, videos: videos.filter((v) => v.diveId === d.id).map((v) => ({ ...v, camera: camera.get(v.camera) ?? v.camera })), readings,
             crew: crew.filter((c) => c.dive_id === d.id && String(c.name ?? '').trim()).map((c) => ({ name: String(c.name).trim(), role: String(c.role ?? '').trim() })),
             counts: counts.filter((c) => c.dive_id === d.id).map((c) => ({ key: keyOf.get(c.channel_id) ?? String(c.channel_id), received: c.received, longestGapS: c.longest_gap_s ?? null })),
-            rov: { version: rovs.get(d.vehicle_version_id)?.name ?? d.vehicle_version_id, settings: settingsOf(rovs.get(d.vehicle_version_id)) },
+            rov: { version: rovs.get(d.vehicle_version_id)?.name ?? d.vehicle_version_id, ...widthsOf(rovs.get(d.vehicle_version_id)), settings: settingsOf(rovs.get(d.vehicle_version_id)) },
             cameras: cameras.filter((c) => !c.vehicle_version_id || c.vehicle_version_id === d.vehicle_version_id).map(({ vehicle_version_id: v, key, ...c }) => ({ ...c, id: key ?? String(c.id) })),
             logs: logs.filter((l) => l.dive_id === d.id || !l.dive_id).map((l) => ({ name: String(l.path).replace(/\\/g, '/').split('/').pop(), bytes: l.bytes ?? null, sha256: l.sha256 ?? null })) };
     });

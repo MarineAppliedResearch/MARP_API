@@ -241,6 +241,23 @@ test('a sensor MARP has never seen is processed, searchable and checked by its o
     expect(detail.sensors.some((r) => r.quality?.motor_1 === 'suspect')).toBe(true);
 });
 
+test('screen width constants come from the file, give widths and areas, and never replace MARP\'s own', async () => {
+    const widths = (mid, bottom) => (d) => d.exec(`ALTER TABLE vehicle_versions ADD COLUMN width_midscreen REAL; ALTER TABLE vehicle_versions ADD COLUMN width_bottomscreen REAL;
+        UPDATE vehicle_versions SET width_midscreen = ${mid}, width_bottomscreen = ${bottom}`);
+    // None given: said, and nothing made up.
+    const without = await upload(bridgeFile(uid));
+    expect(without.imported.notes.join(' ')).toMatch(/no screen width constants, so widths and areas stay blank/);
+    await upload(bridgeFile(uid, { change: widths(1.1, 0.7) }), 'later.mare');
+    const held = () => q('SELECT vv.name, vv.width_midscreen AS mid, vv.width_bottomscreen AS bottom FROM vehicle_versions vv JOIN vehicles v ON v.id = vv.vehicle_id WHERE v.name = :n', { n: `Test ROV ${uid}` });
+    expect(await held()).toEqual([{ name: 'rov-1', mid: 1.1, bottom: 0.7 }]);
+    const [{ id }] = await q('SELECT id FROM dives WHERE project_id = :projectId', { projectId });
+    await service.processDive(id);
+    expect((await service.qa(id)).findings.some((f) => f.check === 'screen widths')).toBe(false);
+    const r = await upload(bridgeFile(uid, { change: widths(1.3, 0.8) }), 'third.mare');
+    expect(await held()).toEqual([{ name: 'rov-1', mid: 1.1, bottom: 0.7 }]);
+    expect(r.imported.notes.join(' ')).toMatch(/the file says 1\.3 and 0\.8; MARP keeps its own, 1\.1 and 0\.7/);
+});
+
 test('how the dive was recorded is kept, and a full-rate log it lists is kept with it', async () => {
     const log = Buffer.from('{"made":"up"}\n');
     const sha = crypto.createHash('sha256').update(log).digest('hex');

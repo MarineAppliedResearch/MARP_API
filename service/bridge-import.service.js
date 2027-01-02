@@ -70,6 +70,8 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
             { projectId, vehicle: vehicle.id, zone, userId });
     }
 
+    await saveWidths(vehicle, file, notes, q, run);
+
     // The cruise's own details, where MARP has none.
     await run('UPDATE projects SET vessel = COALESCE(vessel, :vessel), cruise_id = COALESCE(cruise_id, :cruiseId) WHERE project_id = :projectId', { projectId, vessel: file.project.vessel, cruiseId: file.project.cruiseId });
     await saveSensors(projectId, file.sensors, run);
@@ -162,6 +164,30 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
         details: JSON.stringify({ project: file.project, simulated: file.simulated, format: file.format, files: file.files }) });
     if (kept.length) notes.push(`Changed in MARP since the last import, so left as they are here: ${kept.join('; ')}.`);
     return { ...counts, notes };
+}
+
+/**
+ * The screen-width constants each ROV set-up was given in Bridge, as a version of the ROV from its first
+ * dive. MARP's own numbers for an ROV are never changed from a file: a difference is said instead. A
+ * simulated file never adds numbers to an ROV that has real ones.
+ */
+async function saveWidths(vehicle, file, notes, q, run) {
+    const first = new Map();
+    for (const d of file.dives) if (!first.has(d.rov.version)) first.set(d.rov.version, d);
+    for (const [name, d] of first) {
+        const { widthMid: mid, widthBottom: bottom } = d.rov;
+        const day = d.start.toISOString().slice(0, 10);
+        const held = await q('SELECT name, width_midscreen AS mid, width_bottomscreen AS bottom, effective_from AS "from" FROM vehicle_versions WHERE vehicle_id = :v ORDER BY effective_from NULLS FIRST', { v: vehicle.id });
+        const now = held.find((x) => x.name === name) || held.filter((x) => !x.from || String(x.from) <= day).pop();
+        if (!mid) { if (!now) notes.push(`${vehicle.name} (${name}) has no screen width constants, so widths and areas stay blank until they are set in Bridge or in MARP.`); continue; }
+        if (now && now.mid === mid && now.bottom === bottom) continue;
+        if (now && (now.name === name || file.simulated || String(now.from) === day)) {
+            notes.push(`Screen width constants for ${vehicle.name} (${name}): the file says ${mid} and ${bottom}; MARP keeps its own, ${now.mid} and ${now.bottom}.`);
+            continue;
+        }
+        await run('INSERT INTO vehicle_versions (vehicle_id, name, effective_from, width_midscreen, width_bottomscreen, notes) VALUES (:v, :name, :day, :mid, :bottom, :notes)',
+            { v: vehicle.id, name, day, mid, bottom, notes: `From the Bridge project "${file.project.name}"` });
+    }
 }
 
 /** What each sensor says it is, replaced by what the newer copy says. */
