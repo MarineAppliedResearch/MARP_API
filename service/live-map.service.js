@@ -53,6 +53,13 @@ const identity = (row) => ({
     startFrame: row.startFrame, endFrame: row.endFrame, heartbeatAt: row.heartbeatAt,
 });
 
+/** Two pieces of a model's work on a line this close in time are drawn as one stretch. */
+const JOIN_GAP_MS = 2000;
+/** Most readings a where-each-model-ran answer carries before it is thinned further. */
+const COVERAGE_POINTS = 100000;
+/** Videos whose clocks are looked up at once for a where-each-model-ran answer. */
+const CLOCK_LOOKUPS = 8;
+
 /** How long a live report's piece is kept: its transect and clock, looked up once. */
 const PIECE_TTL_MS = 60 * 1000;
 /** How far ahead of the ROV its track is sent, so the map can keep moving between reports. */
@@ -309,6 +316,92 @@ class LiveMapService {
             }
         }
         return out;
+    }
+
+    /**
+     * Where each model has run: for each model and transect, the stretches of the ROV's track its
+     * finished jobs cover, and its running ones up to the frame reached. The Dive map draws them
+     * side by side, so what has been processed by what shows at a glance.
+     *
+     * A job's frames are put on the dive clock as a running piece's are, by its video's clock
+     * and frame rate; a job whose video has no clock cannot be placed, and is counted instead.
+     *
+     * @async
+     * @param {{modelIds: Array<number>, diveIds: (Array<number>|null), projectIds: (Array<number>|null)}} where
+     * @returns {Promise<{step: number, lines: Array<Object>, unplaced: Array<Object>}>}
+     */
+    async coverage(where) {
+        if (!where.modelIds.length) return { step: 1, lines: [], unplaced: [] };
+        const rows = await positionRepository.coveredJobs(where);
+        const groups = new Map();     // 'model:transect' -> the line, with its spans in ms
+        const unplaced = new Map();   // model -> { modelId, modelName, jobs }
+        // Each video's clock once, several at a time: a model over a survey is hundreds of videos,
+        // and each is a Jellyfin lookup the first time it is seen.
+        const videoOf = (row) => row.sourceName || row.itemId || '';
+        const clocks = new Map();
+        const videos = [...new Map(rows.map((row) => [videoOf(row), row])).values()];
+        let next = 0;
+        await Promise.all(Array.from({ length: Math.min(CLOCK_LOOKUPS, videos.length) }, async () => {
+            while (next < videos.length) {
+                const row = videos[next++];
+                let clock = { start: null };
+                try { clock = await this.clockForPiece(row); } catch (error) { /* counted as unplaced below */ }
+                clocks.set(videoOf(row), clock);
+            }
+        }));
+        for (const row of rows) {
+            const end = row.running ? Math.min(Number(row.reached), row.endFrame ?? Infinity) : row.endFrame;
+            if (end === null || !(end > row.startFrame)) continue;
+            const clock = clocks.get(videoOf(row));
+            if (!clock.start) {
+                const u = unplaced.get(row.modelId) || { modelId: row.modelId, modelName: row.modelName, jobs: 0 };
+                u.jobs += 1;
+                unplaced.set(row.modelId, u);
+                continue;
+            }
+            const key = `${row.modelId}:${row.transectId}`;
+            if (!groups.has(key)) {
+                groups.set(key, { modelId: row.modelId, modelName: row.modelName, transectId: row.transectId,
+                    transect: row.transect, diveId: row.diveId, diveNumber: row.diveNumber, projectId: row.projectId,
+                    running: false, jobs: 0, spans: [] });
+            }
+            const g = groups.get(key);
+            g.jobs += 1;
+            g.running = g.running || row.running;
+            g.spans.push([this.utcAt(row, clock, row.startFrame).getTime(), this.utcAt(row, clock, end).getTime()]);
+        }
+        // Pieces that meet, or nearly, are one stretch: a line done in ten pieces is one band.
+        const flat = [];
+        for (const g of groups.values()) {
+            g.spans.sort((a, b) => a[0] - b[0]);
+            const merged = [];
+            for (const s of g.spans) {
+                const last = merged[merged.length - 1];
+                if (last && s[0] - last[1] <= JOIN_GAP_MS) last[1] = Math.max(last[1], s[1]);
+                else merged.push([...s]);
+            }
+            g.stretches = merged.map((s) => { flat.push({ diveId: g.diveId, from: new Date(s[0]), to: new Date(s[1]) }); return []; });
+            g.first = flat.length - merged.length;
+        }
+        // Thinned so a question over a whole survey still draws; a dive's worth keeps a reading a second.
+        const seconds = flat.reduce((n, s) => n + (s.to - s.from) / 1000, 0);
+        const step = Math.min(60, Math.max(1, Math.ceil(seconds / COVERAGE_POINTS)));
+        const byK = new Map();
+        for (const p of await positionRepository.positionsInSpans(flat, step)) {
+            if (!byK.has(p.k)) byK.set(p.k, []);
+            byK.get(p.k).push([p.lat, p.lon]);
+        }
+        // What each model has found on each line, for the map's key.
+        const found = new Map((await positionRepository.observationsByModelLine(where.modelIds,
+            [...new Set([...groups.values()].map((g) => g.transectId))])).map((r) => [`${r.modelId}:${r.transectId}`, r.observations]));
+        const lines = [];
+        for (const [key, g] of groups) {
+            const stretches = g.stretches.map((_, i) => byK.get(g.first + i) || []).filter((s) => s.length >= 2);
+            if (!stretches.length) continue;
+            const { spans, first, ...line } = g;
+            lines.push({ ...line, observations: found.get(key) || 0, stretches });
+        }
+        return { step, lines, unplaced: [...unplaced.values()] };
     }
 
     /** The file name of a Jellyfin video, as its observations record it. */

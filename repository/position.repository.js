@@ -657,6 +657,87 @@ async function runningPieces(attemptId = null) {
 }
 
 /**
+ * The inference and tracking jobs on transects that a model has finished, or is part-way through:
+ * what the Dive map draws as where each model has run. A finished job covers its whole range; a
+ * running one covers up to the frame its worker has reached, `reached`. Failed and cancelled jobs
+ * cover nothing -- their rows may be incomplete.
+ *
+ * @param {{modelIds: Array<number>, diveIds: (Array<number>|null), projectIds: (Array<number>|null)}} where
+ * @returns {Promise<Array<Object>>} One row a job, `running` true for one still being processed.
+ */
+async function coveredJobs({ modelIds, diveIds = null, projectIds = null }) {
+    const id = (path) => `CASE WHEN j.spec#>>'{${path}}' ~ '^\\d+$' THEN (j.spec#>>'{${path}}')::int END`;
+    return select(`
+        SELECT j.id AS "jobId", j.state = 'leased' AS running,
+               ${id('range,start_frame')} AS "startFrame", ${id('range,end_frame')} AS "endFrame",
+               -- A resumed job's worker counts from where the job was resumed.
+               COALESCE(j.resume_from_frame, ${id('range,start_frame')})
+                 + CASE WHEN a.progress_unit = 'frames' THEN GREATEST(a.progress_done, 0) ELSE 0 END AS reached,
+               j.spec#>>'{video,jellyfin_item_id}' AS "itemId", j.spec#>>'{video,source_name}' AS "sourceName",
+               ${id('model,ml_model_id')} AS "modelId", COALESCE(m.name, j.spec#>>'{model,name}') AS "modelName",
+               x.id AS "transectId", x.label AS transect, x.start_utc AS "transectStart",
+               x.dive_id AS "diveId", d.dive_number AS "diveNumber", d.project_id AS "projectId"
+          FROM gpu_jobs j
+          JOIN sessions se ON se.session_id = ${id('session,session_id')}
+          JOIN transects x ON x.id = se.transect_id
+          JOIN dives d ON d.id = x.dive_id
+          LEFT JOIN ml_models m ON m.id = ${id('model,ml_model_id')}
+          LEFT JOIN LATERAL (
+                SELECT progress_done, progress_unit FROM gpu_job_attempts
+                 WHERE job_id = j.id AND state IN ('preparing', 'running', 'uploading') ORDER BY id DESC LIMIT 1) a ON true
+         WHERE j.kind IN ('inference', 'tracking') AND ${id('model,ml_model_id')} IN (:modelIds)
+           AND (j.state = 'succeeded' OR (j.state = 'leased' AND a.progress_unit IS NOT NULL))
+           AND ${id('range,start_frame')} IS NOT NULL AND x.start_utc IS NOT NULL
+           ${diveIds ? 'AND x.dive_id IN (:diveIds)' : ''} ${projectIds ? 'AND d.project_id IN (:projectIds)' : ''}
+         ORDER BY x.id, ${id('range,start_frame')}`, { modelIds, diveIds, projectIds });
+}
+
+/**
+ * How many observations each model has written on each transect.
+ *
+ * @param {Array<number>} modelIds
+ * @param {Array<number>} transectIds
+ * @returns {Promise<Array<{modelId: number, transectId: number, observations: number}>>}
+ */
+async function observationsByModelLine(modelIds, transectIds) {
+    if (!modelIds.length || !transectIds.length) return [];
+    return select(`
+        SELECT o.ml_model_id AS "modelId", se.transect_id AS "transectId", COUNT(*)::int AS observations
+          FROM sessions se JOIN observations o ON o.session_id = se.session_id
+         WHERE se.transect_id IN (:transectIds) AND o.ml_model_id IN (:modelIds)
+         GROUP BY 1, 2`, { modelIds, transectIds });
+}
+
+/**
+ * Where the ROV went in each of several stretches of time, thinned to one reading every `step`
+ * seconds: a stretch's first and last readings are kept whatever the step, so a short one still
+ * draws.
+ *
+ * @param {Array<{diveId: number, from: Date, to: Date}>} spans
+ * @param {number} step
+ * @returns {Promise<Array<{k: number, lat: number, lon: number}>>} `k` is the span's index, from 0; oldest first.
+ */
+async function positionsInSpans(spans, step) {
+    if (!spans.length) return [];
+    return select(`
+        WITH s AS (
+            SELECT (k - 1)::int AS k, dive, f, t
+              FROM unnest(ARRAY[:dives]::int[], ARRAY[:froms]::timestamptz[], ARRAY[:tos]::timestamptz[])
+                   WITH ORDINALITY AS u(dive, f, t, k))
+        SELECT s.k, p.latitude AS lat, p.longitude AS lon
+          FROM s JOIN position_samples p ON p.dive_id = s.dive AND p.recorded_at BETWEEN s.f AND s.t
+         WHERE p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+           AND (MOD(EXTRACT(EPOCH FROM p.recorded_at)::bigint, :step) = 0
+                OR p.recorded_at < s.f + interval '1 second' OR p.recorded_at > s.t - interval '1 second')
+         ORDER BY s.k, p.recorded_at`, {
+        dives: spans.map((s) => s.diveId),
+        froms: spans.map((s) => s.from.toISOString()),
+        tos: spans.map((s) => s.to.toISOString()),
+        step,
+    });
+}
+
+/**
  * Where the ROV went between two moments of a dive, a reading a second, oldest first.
  *
  * @param {number} diveId
@@ -709,7 +790,8 @@ async function observationIdsAfter(after, limit) {
  */
 async function queryOptions() {
     const onTransects = 'FROM sessions se JOIN observations o ON o.session_id = se.session_id WHERE se.transect_id IS NOT NULL';
-    const [types, species, sites, models, people, [span]] = await Promise.all([
+    const jobId = (path) => `CASE WHEN j.spec#>>'{${path}}' ~ '^\\d+$' THEN (j.spec#>>'{${path}}')::int END`;
+    const [types, species, sites, models, people, [span], processed] = await Promise.all([
         select(`SELECT se.type, COUNT(*)::int AS observations ${onTransects} AND se.type IS NOT NULL GROUP BY se.type ORDER BY 2 DESC`),
         select(`SELECT sp.id, sp.comname, sp.species AS scientific, sp.species_list AS list, COUNT(*)::int AS observations
                   ${onTransects.replace('WHERE', 'JOIN species sp ON sp.id = o.species_id WHERE')}
@@ -724,12 +806,21 @@ async function queryOptions() {
                           ${onTransects} GROUP BY 1) p
                   JOIN users u ON u.user_id = p.id ORDER BY 2`),
         select('SELECT MIN(start_utc) AS first, MAX(start_utc) AS last FROM transects'),
+        // The models that have run on transects, finished or running, for where each has run.
+        select(`SELECT ${jobId('model,ml_model_id')} AS id, MAX(COALESCE(m.name, j.spec#>>'{model,name}')) AS name,
+                       COUNT(DISTINCT se.transect_id)::int AS transects
+                  FROM gpu_jobs j
+                  JOIN sessions se ON se.session_id = ${jobId('session,session_id')} AND se.transect_id IS NOT NULL
+                  LEFT JOIN ml_models m ON m.id = ${jobId('model,ml_model_id')}
+                 WHERE j.kind IN ('inference', 'tracking') AND j.state IN ('succeeded', 'leased')
+                   AND ${jobId('model,ml_model_id')} IS NOT NULL
+                 GROUP BY 1 ORDER BY 2`),
     ]);
-    return { types, species, sites, models, people, first: span.first, last: span.last };
+    return { types, species, sites, models, people, first: span.first, last: span.last, processed };
 }
 
 module.exports = {
     listProjects, listDives, diveTrack, projectTracks, diveObservations, diveSeconds, scopeTransects, scopeTrack, scopeObservations, queryOptions,
-    observationsAmong, runningPieces, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
+    observationsAmong, runningPieces, coveredJobs, observationsByModelLine, positionsInSpans, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
     placedObservation, mapQuerySql,
 };
