@@ -53,7 +53,7 @@ const m1 = (v) => Math.round(v * 10) / 10;
  * @param {{distance_m: ?number}[]} input.derived - positional-derived's result for the same rows.
  * @param {{label: string, start: number, end: number, site?: ?string}[]} input.lines - The dive's lines, in seconds, with
  *   their site code (null for none; leave it out to skip the site check).
- * @param {{width_midscreen: number, width_bottomscreen: number}} input.version
+ * @param {{width_midscreen: number, width_bottomscreen: number}|null} input.version
  * @param {object} [input.settings]
  * @returns {{scope: string, check: string, status: 'ok'|'warning'|'info', message: string, line?: string, data?: object}[]}
  *   `line` names the line a finding is about; `data` carries its figures for a summary table.
@@ -65,7 +65,9 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
     const at = new Map(rows.map((r, i) => [r.second, i]));
 
     // The vehicle version's constants: bottom of the screen is narrower than mid-screen.
-    if (!(version.width_bottomscreen < version.width_midscreen)) {
+    if (!version) {
+        add('dive', 'screen widths', 'warning', 'This ROV has no screen-width constants for the dive\'s date, so widths and areas are blank.');
+    } else if (!(version.width_bottomscreen < version.width_midscreen)) {
         add('dive', 'screen widths', 'warning', `The bottom-screen constant (${version.width_bottomscreen}) is not smaller than the mid-screen constant (${version.width_midscreen}).`);
     }
 
@@ -195,4 +197,30 @@ function checkDive({ rows, derived, lines, version, settings = {} }) {
     return out;
 }
 
-module.exports = { QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES, checkDive };
+/**
+ * The main camera's video gaps on survey lines, as MARE Bridge logged them. A gap the crew
+ * confirmed is off transect, and should be recorded so. One they did not is still counted as
+ * surveyed, so somebody has to look at it. Gaps in the other cameras do not bear on effort.
+ *
+ * @param {{main: boolean, confirmed: boolean, start: number, end: ?number}[]} gaps - In seconds.
+ * @param {{label: string, start: number, end: number}[]} lines
+ * @param {{type: string, start: number, end: number}[]} segments - Stops, pulls and offs.
+ */
+function gapFindings(gaps, lines, segments) {
+    const main = gaps.filter((g) => g.main);
+    if (!gaps.length) return [];
+    return lines.map((l) => {
+        const on = main.filter((g) => g.start <= l.end && (g.end ?? Infinity) >= l.start);
+        const open = on.filter((g) => !g.confirmed);
+        const unrecorded = on.filter((g) => g.confirmed && !segments.some((s) => s.start <= g.start && s.end >= (g.end ?? Infinity)));
+        const at = (gs) => gs.map((g) => clock(g.start)).join(', ');
+        const bits = [];
+        if (open.length) bits.push(`the main camera lost video ${plural(open.length, 'time')} and the crew did not confirm it (${at(open)} UTC), so it still counts as surveyed`);
+        if (unrecorded.length) bits.push(`${plural(unrecorded.length, 'confirmed gap')} not marked off transect (${at(unrecorded)} UTC)`);
+        const said = bits.join('; ');
+        return { scope: `line ${l.label}`, line: l.label, check: 'video gaps', status: bits.length ? 'warning' : 'ok', data: { unconfirmed: open.length, confirmed: on.length - open.length },
+            message: said ? `${said[0].toUpperCase()}${said.slice(1)}.` : on.length ? `${plural(on.length, 'gap')} in the main camera's video, confirmed and off transect.` : 'No gaps in the main camera\'s video.' };
+    });
+}
+
+module.exports = { gapFindings, QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES, checkDive };

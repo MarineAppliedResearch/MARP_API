@@ -105,7 +105,7 @@ const round = (v) => Math.round(v * 100) / 100;
 function whatChanged(then, now) {
     if (!then || !now || then.id === now.id) return [];
     const ids = (v) => JSON.stringify([...(v || [])].sort((a, b) => a - b));
-    const SOURCE = { sm_osd: 'SM and OSD', hypack: 'Hypack raw' };
+    const SOURCE = { sm_osd: 'SM and OSD', hypack: 'Hypack raw', bridge: 'Bridge' };
     const out = [];
     if (then.source !== now.source) out.push(`the positions now come from ${SOURCE[now.source]}, not ${SOURCE[then.source]}`);
     // Fix steps by version: an edited, added or withdrawn step is a change (R8). Runs from before fix

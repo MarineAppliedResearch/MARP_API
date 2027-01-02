@@ -31,9 +31,11 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { FFMPEG_PATH } = require('../config/thumbnails');
 const { derive } = require('./positional-derived');
-const { checkDive, QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
+const { checkDive, gapFindings, QA_DEFAULTS, SENSOR_RANGES, RANGE_DEFAULTS, RANGE_NAMES } = require('./positional-qa');
 const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt } = require('./positional-clean');
 const { utmToLatLon } = require('../scripts/load-position-data');
+const { readBridgeFile } = require('./bridge-file');
+const { importBridge, setVideoClocks } = require('./bridge-import.service');
 const jellyfinRepository = require('../repository/jellyfin.repository');
 // Videos are found on Jellyfin by name, never by a stored item id: ids change, names do not.
 const { resolveVideo } = require('./mosaic-video-context.service');
@@ -315,7 +317,7 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     const sha256 = require('crypto').createHash('sha256').update(buffer).digest('hex');
     // What is in the file says what it is; anything that is none of the three is left out, by name.
     const k = kind || kindOf(name, buffer.subarray(0, 65536).toString('latin1'));
-    if (!['osd', 'sm', 'hypack', 'ctd'].includes(k)) throw new StepError(`${name} is not an SM, OSD, Hypack raw or CTD file, so it was left out.`);
+    if (!['osd', 'sm', 'hypack', 'ctd', 'bridge'].includes(k)) throw new StepError(`${name} is not an SM, OSD, Hypack raw, CTD or Bridge project file, so it was left out.`);
     const [dupe] = await q('SELECT id, file_name, storage_key FROM raw_files WHERE project_id = :projectId AND sha256 = :sha256', { projectId, sha256 });
     // MARP once removed older cruises' files, and asks for one again when it is needed: put it back.
     if (dupe && !(await storage.has(dupe.storage_key))) {
@@ -324,6 +326,7 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
         return { id: dupe.id, kind: k, restored: true, backedUp: back.backedUp, backupProblem: back.backupProblem, message: `${dupe.file_name} was missing from this server and is back.` };
     }
     if (dupe) return { id: dupe.id, duplicate: true, message: `${name} is the same file as ${dupe.file_name}, already uploaded.` };
+    if (k === 'bridge') return addBridgeFile(projectId, { name, buffer, sha256 }, userId);
     const [row] = await q(`INSERT INTO raw_files (project_id, kind, file_name, sha256, size_bytes, uploaded_by_user_id)
                            VALUES (:projectId, :k, :name, :sha256, :size, :userId) RETURNING id`, { projectId, k, name, sha256, size: buffer.length, userId });
     const kept = await storage.keep(projectId, row.id, name, buffer);
@@ -334,6 +337,41 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     const read = ['power', 'errors', 'ctd'].includes(k) ? await readLog(row.id, buffer.toString('latin1'), k, name) : null;
     if (k === 'ctd' && read.stored) await ctdForFile(row.id);
     return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, ...(empty ? { empty: true } : {}), ...(read ? { read } : {}) };
+}
+
+/**
+ * A MARE Bridge project file, kept and imported in one go: it names its own columns and carries the
+ * dives and lines, so there is nothing to map and no table to type. All of it is saved, or none.
+ */
+async function addBridgeFile(projectId, { name, buffer, sha256 }, userId) {
+    let file;
+    try { file = readBridgeFile(buffer); } catch (error) { throw new StepError(`${name}: ${error.message}`); }
+    const { id, kept, imported } = await sequelize.transaction(async (t) => {
+        const [row] = await q(`INSERT INTO raw_files (project_id, kind, file_name, sha256, size_bytes, uploaded_by_user_id)
+                               VALUES (:projectId, 'bridge', :name, :sha256, :size, :userId) RETURNING id`, { projectId, name, sha256, size: buffer.length, userId }, t);
+        const done = await importBridge(projectId, row, file, userId, { StepError, siteIdOf, latLonToUtm }, t);
+        // Last, so a file that could not be imported is not kept either.
+        const stored = await storage.keep(projectId, row.id, name, buffer);
+        await run('UPDATE raw_files SET storage_key = :key WHERE id = :id', { key: stored.storageKey, id: row.id }, t);
+        return { id: row.id, kept: stored, imported: done };
+    });
+    await linkSessions(projectId);
+    const clocks = await setVideoClocks(file, userId);
+    return { id, kind: 'bridge', backedUp: kept.backedUp, backupProblem: kept.backupProblem,
+        imported: { ...imported, project: file.project.name, simulated: file.simulated, clocks: clocks.set.length, notes: [...imported.notes, ...clocks.notes] } };
+}
+
+/** What the crew and Bridge logged on a dive, in order, cancelled entries included. */
+async function eventsOfDive(did) {
+    return (await q(`SELECT e.recorded_at AS at, e.kind, e.note, e.camera, e.cancelled_by_uid IS NOT NULL AS cancelled, x.label AS line
+                       FROM dive_events e LEFT JOIN transects x ON x.id = e.transect_id WHERE e.dive_id = :did ORDER BY e.recorded_at, e.id`, { did }))
+        .map((e) => ({ ...e, second: secondOf(e.at) }));
+}
+
+/** When a dive's cameras lost their video, in seconds. A gap is half open: it ends at the first frame back. */
+async function gapsOfDive(did) {
+    return (await q('SELECT camera, main_camera AS main, start_utc, end_utc, confirmed FROM video_gaps WHERE dive_id = :did ORDER BY start_utc', { did }))
+        .map((g) => ({ camera: g.camera, main: g.main, confirmed: g.confirmed, start: secondOf(g.start_utc), end: g.end_utc ? Math.ceil((g.end_utc.getTime() - 946684800000) / 1000) - 1 : null }));
 }
 
 /** A CTD file's readings on the dives it covers. A dive entered or processed later gets them when it is processed. */
@@ -373,6 +411,7 @@ async function sample(fileId) {
  */
 async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
     const { file, text } = await fileText(fileId);
+    if (file.kind === 'bridge') throw new StepError(`${file.file_name} is a database, not lines of text. What MARP read from it is on the Tables and Process steps.`);
     // A power log has no line breaks: its records are its lines, numbered as its readings are.
     const all = file.kind === 'power' ? powerRecords(text).map((m) => m[0].trim()) : fileLinesOf(text);
     if (all.length && all[all.length - 1] === '') all.pop();
@@ -501,7 +540,7 @@ async function shapesOf(projectId) {
                              FROM raw_files f LEFT JOIN column_layouts l ON l.id = f.column_layout_id WHERE f.project_id = :projectId ORDER BY f.file_name`, { projectId });
     const groups = new Map();
     for (const f of files) {
-        const { fieldCount, separator, dateField, startHeader } = ['hypack', 'power', 'errors', 'ctd'].includes(f.kind) || !f.stored
+        const { fieldCount, separator, dateField, startHeader } = ['hypack', 'power', 'errors', 'ctd', 'bridge'].includes(f.kind) || !f.stored
             ? { fieldCount: null, separator: null, dateField: null, startHeader: null } : await shapeOf(f);
         const lineFirst = dateField === 2;
         const key = `${f.kind}|${fieldCount ?? (f.stored ? '' : 'gone')}${f.kind === 'sm' && separator === 'comma' ? '|comma' : ''}${lineFirst ? '|line first' : ''}`;
@@ -509,7 +548,7 @@ async function shapesOf(projectId) {
         if (!groups.has(key)) groups.set(key, { key, kind: f.kind, fieldCount, separator, dateField, startHeader, stored: f.stored, files: [] });
         groups.get(key).files.push({ id: f.id, name: f.name, readAt: f.readAt, layoutId: f.layoutId, layoutName: f.layoutName });
     }
-    const order = { sm: 0, osd: 1, hypack: 2, ctd: 3, power: 4, errors: 5 };
+    const order = { sm: 0, osd: 1, hypack: 2, ctd: 3, power: 4, errors: 5, bridge: 6 };
     return [...groups.values()].map((g) => ({ ...g, read: g.files.filter((f) => f.readAt).length,
         layouts: [...new Set(g.files.map((f) => f.layoutName).filter(Boolean))] }))
         .sort((a, b) => order[a.kind] - order[b.kind] || b.files.length - a.files.length);
@@ -719,7 +758,7 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
     if (!d.vehicleId) throw new StepError('Set the project up first: choose the ROV and the UTM zone.');
     if (!d.start || !d.end) throw new StepError(`Dive ${d.dive} has no start or end time in the dive table.`);
     if (await hasImportedPositions(did)) throw new StepError(`Dive ${d.dive} already has positions from an import; MARP does not process it again.`);
-    if (!['sm_osd', 'hypack'].includes(source)) throw new StepError('The source is SM and OSD, or Hypack raw.');
+    if (!SOURCE_FILES[source]) throw new StepError('The source is SM and OSD, Hypack raw, or Bridge.');
 
     const [version] = await q(`SELECT id, width_midscreen, width_bottomscreen FROM vehicle_versions
                                 WHERE vehicle_id = :v AND (effective_from IS NULL OR effective_from <= :day)
@@ -734,12 +773,11 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
         { p: d.projectId, from: new Date(d.start.getTime() - margin), to: new Date(d.end.getTime() + margin) });
     // The fix steps in force, in order, on copies of the stored readings (R8).
     const { readings: shifted, report: fixReport } = fixes.applySteps(stored, steps, did);
-    const positionKinds = source === 'hypack' ? ['hypack'] : ['sm'];
-    const positions = shifted.filter((r) => r.reading_kind === 'position' && positionKinds.includes(r.file_kind));
+    const positions = shifted.filter((r) => r.reading_kind === 'position' && r.file_kind === SOURCE_FILES[source].kind);
     const sensors = sensorsFor(source, shifted);
     const powers = shifted.filter((r) => r.reading_kind === 'power');
     const errors = shifted.filter((r) => r.reading_kind === 'error');
-    if (!positions.length) throw new StepError(`There are no ${source === 'hypack' ? 'Hypack raw' : 'SM'} positions inside dive ${d.dive}'s times. Check the files are read and any clock correction.`);
+    if (!positions.length) throw new StepError(`There are no ${SOURCE_FILES[source].name} positions inside dive ${d.dive}'s times. Check the files are read and any clock correction.`);
 
     const cleaning = await q(`SELECT c.id, c.kind, s.start_utc, s.end_utc, s.via FROM cleaning_decisions c JOIN cleaning_stretches s ON s.decision_id = c.id
                                WHERE c.dive_id = :did AND c.withdrawn_at IS NULL`, { did });
@@ -752,13 +790,17 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
         moves: cleaning.filter((c) => c.kind === 'move_point').map((c) => ({ second: secondOf(c.start_utc), to: c.via?.[0] || null })) };
 }
 
+/** Each source: the kind of file its positions are in, and what that is called. */
+const SOURCE_FILES = { sm_osd: { kind: 'sm', name: 'SM' }, hypack: { kind: 'hypack', name: 'Hypack raw' }, bridge: { kind: 'bridge', name: 'Bridge' } };
+
 /**
- * The sensor readings a dive is processed with. From Hypack: Hypack's and the OSD files'. From SM:
+ * The sensor readings a dive is processed with. From Bridge: its own file's. From Hypack: Hypack's and the OSD files'. From SM:
  * the OSD files', and Hypack's only for seconds no OSD file has -- a day whose OSD file was not
  * recorded, as Hypack logs the same sentences (CAMPA 2024, 2026-12-23).
  */
 function sensorsFor(source, readings) {
     const sensors = readings.filter((r) => r.reading_kind === 'sensors');
+    if (source === 'bridge') return sensors.filter((r) => r.file_kind === 'bridge');
     if (source === 'hypack') return sensors.filter((r) => ['hypack', 'osd'].includes(r.file_kind));
     const osd = sensors.filter((r) => r.file_kind === 'osd');
     const covered = new Set(osd.map((r) => Math.floor(r.stamped_at.getTime() / 1000)));
@@ -783,7 +825,8 @@ function trackOf(g, removals, report = null, compass = g.compass || []) {
  * and the run is recorded with everything it used.
  *
  * @param {number} did - The dive.
- * @param {{source?: 'sm_osd'|'hypack', reason?: string}} options
+ * @param {{source?: 'sm_osd'|'hypack'|'bridge', reason?: string}} options - With no source: Bridge when
+ *   the dive came from a Bridge project file, otherwise SM and OSD.
  */
 /**
  * The step each dive being processed is on, for the page to show while it waits. Kept in memory:
@@ -794,7 +837,11 @@ const nextTick = () => new Promise((ok) => setImmediate(ok));
 async function stepOf(did, text) { runSteps.set(did, { step: text, at: new Date() }); await nextTick(); }
 function runProgress(did) { return runSteps.get(did) || null; }
 
-async function processDive(did, { source = 'sm_osd', reason = null } = {}, userId = null) {
+async function processDive(did, { source = null, reason = null } = {}, userId = null) {
+    if (!source) {
+        const [b] = await q("SELECT 1 AS yes FROM bridge_records WHERE kind = 'dive' AND record_id = :did", { did });
+        source = b ? 'bridge' : 'sm_osd';
+    }
     try { return await processDiveSteps(did, { source, reason }, userId); } finally { runSteps.delete(did); }
 }
 
@@ -924,7 +971,7 @@ async function cleaningView(did) {
         return { second, time: p.recorded_at, lat: p.lat, lon: p.lon, heading: p.heading, depth: p.depth, origin: p.origin, moved, line: lineOf(second, lines),
             power: p.power, error: errorAt.get(second) || null };
     });
-    return { ...d, runId: now.id, source: now.source, lines, segments, track, decisions: await decisionsOf(did, now), cleaned: (await cleanedMarks([did])).get(did) || null,
+    return { ...d, runId: now.id, source: now.source, lines, segments, track, events: await eventsOfDive(did), decisions: await decisionsOf(did, now), cleaned: (await cleanedMarks([did])).get(did) || null,
         places: await marksOfDive(did).catch(() => ({ list: [], counts: {} })), video: await videoReadOf(did).catch(() => null) };
 }
 
@@ -995,7 +1042,7 @@ async function secondDetail(did, second) {
         return sorted.map((r) => {
             const was = stored.get(`${r.raw_file_id}:${r.line_number}`);
             const fixed = was ? [...READING_COLUMNS, 'stamped_at'].filter((c) => String(was[c]) !== String(r[c])) : [];
-            const values = Object.fromEntries(READING_COLUMNS.filter((c) => r[c] !== null && r[c] !== undefined).map((c) => [c, r[c]]));
+            const values = { ...Object.fromEntries(READING_COLUMNS.filter((c) => r[c] !== null && r[c] !== undefined).map((c) => [c, r[c]])), ...(r.other || {}) };
             return { file: names.get(r.raw_file_id) || `file ${r.raw_file_id}`, fileId: r.raw_file_id, line: r.line_number, kind: r.reading_kind,
                 time: r.stamped_at, offsetS: Math.round((r.stamped_at.getTime() - t)) / 1000, values, fixed };
         });
@@ -1176,7 +1223,20 @@ async function marksOfDive(did) {
     const rows = samples.map((p) => ({ second: secondOf(p.recorded_at), x: p.x, y: p.y, heading: p.heading, altitude: p.altitude }));
     const g = await gatheredFor(did, now);
     const marks = marksLib.marksOf({ rows, lines: await linesOf(did), segments: await segmentsOf(did), lostBottom: lostBottomOf(g.sensors, g.window), video: await videoMotionOf(did) });
+    marks.push(...gapMarks(await gapsOfDive(did), await linesOf(did), rows[rows.length - 1]?.second));
+    marks.sort((a, b) => a.start - b.start);
     return { list: marks, counts: countMarks(marks) };
+}
+
+/**
+ * The main camera's gaps on a line that the crew never confirmed: a person decides whether that time
+ * counts as surveyed, so MARP leaves it on transect and points at it.
+ */
+function gapMarks(gaps, lines, last) {
+    const clock = (s) => momentOf(s).toISOString().slice(11, 19);
+    return gaps.filter((g) => g.main && !g.confirmed).map((g) => ({ ...g, end: g.end ?? last }))
+        .map((g) => ({ g, line: lines.find((l) => g.start <= l.end && g.end >= l.start)?.label ?? null })).filter((x) => x.line !== null)
+        .map(({ g, line }) => ({ kind: 'gap', start: g.start, end: g.end, seconds: g.end - g.start + 1, line, words: 'no video, not confirmed', from: clock(g.start), to: clock(g.end) }));
 }
 
 // ---------------------------------------------------------------------------------- saved queries (R8a)
@@ -1876,7 +1936,7 @@ async function addRecording(did, { videoSource, start } = {}, userId = null) {
  * one dive at a time (only the lines: the places to look are on them). Bump `version` when the
  * reading changes, so lines are read again on their dive's next processing.
  */
-const VIDEO_READ = { fps: 10, camera: /fwd/i, size: { maxWidth: 640, maxHeight: 360, maxStreamingBitrate: 1_500_000 }, identity: { name: 'MARP positional video' }, version: 'video-motion 3' };
+const VIDEO_READ = { fps: 10, camera: /fwd|forward/i, size: { maxWidth: 640, maxHeight: 360, maxStreamingBitrate: 1_500_000 }, identity: { name: 'MARP positional video' }, version: 'video-motion 3' };
 // The queue is the table itself: a line waiting to be read is a 'queued' row, so a restart loses
 // nothing but the line being read, which starts again (resumeVideoReads).
 let pumping = false;
@@ -2179,8 +2239,8 @@ async function qa(did) {
     if (!samples.length) return { findings: [], message: 'This dive has no positions yet.' };
     const [version] = d.vehicleId ? await q(`SELECT width_midscreen, width_bottomscreen FROM vehicle_versions WHERE vehicle_id = :v AND (effective_from IS NULL OR effective_from <= :day)
                                               ORDER BY effective_from DESC NULLS LAST LIMIT 1`, { v: d.vehicleId, day: d.start || samples[0].recorded_at }) : [];
-    if (!version) throw new StepError('The project has no ROV with screen-width constants for this dive\'s date. Set the project up first.');
-    const constants = version;
+    if (!d.vehicleId) throw new StepError('Set the project up first: choose the ROV and the UTM zone.');
+    const constants = version || null;
     const rows = samples.map((s) => ({ second: secondOf(s.recorded_at), x: s.x, y: s.y, depth_m: s.depth_m, forward_range_m: s.forward_range_m,
         ...Object.fromEntries(sensors.map((c) => [c, s[c]])) }));
     const lines = (await q(`SELECT t.label, t.start_utc, t.end_utc, s.code AS site FROM transects t LEFT JOIN sites s ON s.id = t.site_id
@@ -2201,6 +2261,7 @@ async function qa(did) {
     } catch (error) {
         findings.push({ scope: 'dive', check: 'video over the line', status: 'info', message: `The video server could not be asked which lines have video: ${error.message}` });
     }
+    findings.push(...gapFindings(await gapsOfDive(did), lines, await segmentsOf(did)));
     // The cruise's own saved checks (R8a): each expects no rows on the dive.
     findings.push(...await savedChecksOn(pd.project_id, did));
     // The ROV's own logs (2026-12-23): errors it logged during the dive, and seconds its power read 0.
@@ -2261,5 +2322,6 @@ module.exports = {
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
     queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints, fixesChanged,
+    gapMarks, gapsOfDive, eventsOfDive,
     findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare, linkSessions,
 };

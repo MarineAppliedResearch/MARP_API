@@ -371,12 +371,13 @@ function zoneFromHypackHeader(text) {
  * - SM: lines with a date (M/D/YYYY or YYYY/M/D), then a time and many fields: see smShape.
  * - Power log: lines of `YYYY/MM/DD hh:mm:ss : volts`.
  * - CTD: a file Sea-Bird's software has converted to units: see readCtdText.
+ * - Bridge: a SQLite file, which MARE Bridge's project files are: see bridge-file.js.
  * - Error log: lines of `hh:mm:ss message`, in a file named Error_M_D_YYYY. An empty error log
  *   (no errors that day) is kept; so is an empty power log or `.out` file. Any other empty file is nothing.
  *
  * @param {string} name - The file name.
  * @param {string} head - The start of the file (a few tens of kilobytes is plenty).
- * @returns {'sm'|'osd'|'hypack'|'power'|'errors'|'ctd'|null} null for a file that is none of them.
+ * @returns {'sm'|'osd'|'hypack'|'power'|'errors'|'ctd'|'bridge'|null} null for a file that is none of them.
  */
 // One power record: `YYYY/MM/DD hh:mm:ss : volts`. The ROV writes them with no line breaks at all, each
 // running into the next date, so a record is found by where the next date starts, not by lines.
@@ -429,6 +430,7 @@ const separatorOf = (kind, text) => (kind === 'osd' ? 'comma' : smShape(text)?.s
 
 function kindOf(name, head) {
     const text = String(head ?? '');
+    if (text.startsWith('SQLite format 3\0')) return 'bridge';
     if (/^FTP\s/.test(text) && /^(VER|DEV|POS|INF)\s/m.test(text)) return 'hypack';
     if (/^\$PDOEC,/m.test(text)) return 'osd';
     if (CTD_HEADER.test(text) || CTD_TABLE.test(text)) return 'ctd';

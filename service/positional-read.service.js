@@ -29,11 +29,23 @@ const COLUMNS = [
     ['dissolved_oxygen', 'float8'], ['o2_saturation', 'float8'],
     ['ship_x', 'float8'], ['ship_y', 'float8'], ['ship_heading', 'float8'], ['ship_satellites', 'float8'], ['ship_gps_mode', 'float8'],
     ['power_v', 'float8'], ['message', 'text'],
-    ['hypack_line', 'text'], ['speed', 'float8'], ['pressure', 'float8'], ['oxygen_saturation', 'float8'],
+    ['hypack_line', 'text'], ['speed', 'float8'], ['pressure', 'float8'], ['oxygen_saturation', 'float8'], ['other', 'jsonb'],
 ];
 
 /** Rows per insert: large enough to be quick, small enough to keep one statement modest. */
 const BATCH = 5000;
+
+/** A file's readings, replacing any it had. */
+async function storeReadings(rawFileId, readings, t) {
+    await sequelize.query('DELETE FROM raw_readings WHERE raw_file_id = :file', { replacements: { file: rawFileId }, transaction: t });
+    for (let i = 0; i < readings.length; i += BATCH) {
+        const rows = readings.slice(i, i + BATCH).map((r) => ({ ...r, raw_file_id: rawFileId, other: r.other ? JSON.stringify(r.other) : null }));
+        await sequelize.query(
+            `INSERT INTO raw_readings (${COLUMNS.map(([c]) => c).join(', ')})
+             SELECT * FROM unnest(${COLUMNS.map(([, type], k) => `$${k + 1}::${type}[]`).join(', ')})`,
+            { bind: COLUMNS.map(([c]) => rows.map((r) => r[c] ?? null)), transaction: t });
+    }
+}
 
 /**
  * Read a file's text with a column layout and store the readings, replacing any earlier ones.
@@ -68,15 +80,7 @@ async function readFile(rawFileId, text, columnLayoutId, { transaction } = {}) {
     if (!result.readings.length && result.problems.length) return { stored: 0, problems: result.problems, skipped: result.skipped };
 
     const work = async (t) => {
-        await sequelize.query('DELETE FROM raw_readings WHERE raw_file_id = :file', { replacements: { file: rawFileId }, transaction: t });
-        for (let i = 0; i < result.readings.length; i += BATCH) {
-            const rows = result.readings.slice(i, i + BATCH).map((r) => ({ ...r, raw_file_id: rawFileId }));
-            const bind = COLUMNS.map(([c]) => rows.map((r) => r[c] ?? null));
-            await sequelize.query(
-                `INSERT INTO raw_readings (${COLUMNS.map(([c]) => c).join(', ')})
-                 SELECT * FROM unnest(${COLUMNS.map(([, type], k) => `$${k + 1}::${type}[]`).join(', ')})`,
-                { bind, transaction: t });
-        }
+        await storeReadings(rawFileId, result.readings, t);
         await sequelize.query('UPDATE raw_files SET read_at = NOW(), column_layout_id = :layout WHERE id = :file',
             { replacements: { file: rawFileId, layout: columnLayoutId }, transaction: t });
     };
@@ -127,14 +131,7 @@ async function readLog(rawFileId, text, kind, name, { transaction } = {}) {
     // A CTD file that cannot be placed in time is left not read, so it is seen.
     if (kind === 'ctd' && !result.readings.length) return { stored: 0, problems: result.problems, skipped: result.skipped };
     const work = async (t) => {
-        await sequelize.query('DELETE FROM raw_readings WHERE raw_file_id = :file', { replacements: { file: rawFileId }, transaction: t });
-        for (let i = 0; i < result.readings.length; i += BATCH) {
-            const rows = result.readings.slice(i, i + BATCH).map((r) => ({ ...r, raw_file_id: rawFileId }));
-            await sequelize.query(
-                `INSERT INTO raw_readings (${COLUMNS.map(([c]) => c).join(', ')})
-                 SELECT * FROM unnest(${COLUMNS.map(([, type], k) => `$${k + 1}::${type}[]`).join(', ')})`,
-                { bind: COLUMNS.map(([c]) => rows.map((r) => r[c] ?? null)), transaction: t });
-        }
+        await storeReadings(rawFileId, result.readings, t);
         await sequelize.query('UPDATE raw_files SET read_at = NOW() WHERE id = :file', { replacements: { file: rawFileId }, transaction: t });
     };
     if (transaction) await work(transaction); else await sequelize.transaction(work);
@@ -176,4 +173,4 @@ async function fillCtd(diveIds, { transaction } = {}) {
     return seconds;
 }
 
-module.exports = { readFile, readLog, fillCtd };
+module.exports = { readFile, readLog, fillCtd, storeReadings };

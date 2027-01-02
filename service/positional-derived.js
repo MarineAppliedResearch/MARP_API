@@ -30,7 +30,8 @@ const BACKSIDE_DEFAULTS = { minM: 0.5, maxM: 4, moreThanSeconds: 6 };
  *
  * @param {{second: number, x: ?number, y: ?number, forward_range_m: ?number}[]} rows - The dive's
  *   seconds in order.
- * @param {{width_midscreen: number, width_bottomscreen: number}} version - The vehicle version's constants.
+ * @param {{width_midscreen: number, width_bottomscreen: number}|null} version - The vehicle version's constants;
+ *   null for an ROV that has none yet, whose widths and areas are then null.
  * @param {object} [backside] - {minM, maxM, moreThanSeconds}.
  * @returns {object[]} One per row: {second, distance_m, width_midscreen_m, width_bottomscreen_m,
  *   area_midscreen_m2, area_bottomscreen_m2, backside_m}. backside_m is the distance moved for a
@@ -46,7 +47,7 @@ function derive(rows, version, backside = {}) {
                 ? Math.hypot(r.x - prev.x, r.y - prev.y) : null;
         }
         const fr = r.forward_range_m;
-        const has = fr !== null && fr !== undefined;
+        const has = version && fr !== null && fr !== undefined;
         const mid = has ? fr * version.width_midscreen : null;
         const bottom = has ? fr * version.width_bottomscreen : null;
         return {

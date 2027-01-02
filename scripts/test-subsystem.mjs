@@ -336,6 +336,8 @@ const SUBSYSTEMS = {
             // mapping, and storing the readings.
             'positional-read',
             'positional-read-store',
+            // MARP#39: a MARE Bridge project file imported into a cruise.
+            'bridge-import',
             // #405: raw ROV files are never removed, and a missing one is put back.
             'positional-raw-files-kept',
             // #405: one dive's processing -- 5.8's steps, and the three its author decided to fix.

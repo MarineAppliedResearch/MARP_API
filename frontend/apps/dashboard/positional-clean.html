@@ -141,6 +141,7 @@
         <div class="card" id="selectionCard"><p class="muted">Loading the dive…</p></div>
         <div class="card" id="compareCard"></div>
         <div class="card" id="placesCard" hidden></div>
+        <div class="card" id="logCard" hidden></div>
         <div class="card" id="videoCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
         <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
@@ -761,6 +762,7 @@
   const PLACE_TIPS = { 'track off the compass': 'The track heads well away from the compass for 10 s or more: often a tracking error',
     'track barely moving': 'The track barely moves for 10 s or more on a line: often tracking stuck or wandering',
     'video and track disagree': 'Where the video says the ROV went and the track differ by more than 6 m over 10 s',
+    'no video, not confirmed': 'The main camera lost its video and the crew did not confirm it, so this time still counts as surveyed. Mark it off transect if it should not',
     'altimeter lost the bottom': 'The altimeter read 0: the ROV lost the bottom (for information)' };
   let placeAt = -1;
   function drawPlaces() {
@@ -795,6 +797,26 @@
     if ($('plPrev')) $('plPrev').onclick = () => goPlace(placeAt <= 0 ? look.length - 1 : placeAt - 1);
     if ($('plNext')) $('plNext').onclick = () => goPlace(placeAt >= look.length - 1 ? 0 : placeAt + 1);
   }
+  // ------------------------------------------------------------------ the crew's log (MARP#39)
+  // What MARE Bridge logged for a person to read. Starts, ends and video losses are on the map already.
+  const LOG_SHOWN_ELSEWHERE = ['dive_start', 'dive_end', 'line_start', 'line_end', 'on_transect', 'off_transect', 'submerged', 'surfaced', 'video_lost', 'video_restored', 'confirm_gap', 'cancel'];
+  function drawLog() {
+    const card = $('logCard');
+    const log = (state.view.events || []).filter((e) => !LOG_SHOWN_ELSEWHERE.includes(e.kind));
+    card.hidden = !log.length;
+    if (!log.length) return;
+    const words = (k) => { const s = k.replace(/_/g, ' '); return s[0].toUpperCase() + s.slice(1); };
+    card.innerHTML = `<h5 style="margin:0" title="What the crew logged in MARE Bridge during the dive. Click one to go to its second.">Crew log <span class="muted">(${log.length})</span></h5>
+      <div style="max-height:220px;overflow:auto;margin-top:6px">${log.map((e) => `<div class="place" data-log="${e.second}" title="${esc([words(e.kind), e.camera && `${e.camera} camera`, e.cancelled && 'cancelled by the crew'].filter(Boolean).join(' · '))}"><span>${clock(e.second)}${e.line ? ` · line ${esc(e.line)}` : ''}</span><span class="muted">${e.cancelled ? 'cancelled' : esc(words(e.kind))}</span><span class="muted"${e.cancelled ? ' style="text-decoration:line-through"' : ''}>${esc(e.note || '')}</span></div>`).join('')}</div>`;
+    card.querySelectorAll('[data-log]').forEach((el) => { el.onclick = () => goLog(Number(el.dataset.log)); });
+  }
+  /** Go to one entry's second: the map on it, and every reading at it. */
+  function goLog(second) {
+    const r = state.bySecond.get(second);
+    if (r && r.lat !== null) map.setView([r.lat, r.lon], Math.max(map.getZoom(), 20));
+    showReading(second);
+  }
+
   /** Go to one place: the map on it, a little either side. */
   function goPlace(i) {
     const look = (state.view.places?.list || []).filter((p) => p.kind !== 'bottom');
@@ -1262,11 +1284,11 @@
     document.title = `MARP Cleaning · dive ${v.dive}`;
     $('pageTitle').textContent = `Cleaning dive ${v.dive}`;
     const flagged = v.decisions.filter((d) => d.changed.length).length;
-    $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${v.source === 'hypack' ? 'Hypack raw' : 'SM and OSD'}`
+    $('pageSub').innerHTML = `${esc(v.project)} · ${v.track.length.toLocaleString()} seconds · positions from ${{ hypack: 'Hypack raw', bridge: 'Bridge' }[v.source] || 'SM and OSD'}`
       + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
     $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
     if (videoDone === null) loadVideoLines().catch(() => {});
-    drawTrack(); drawSegments(); drawPlaces(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
+    drawTrack(); drawSegments(); drawPlaces(); drawLog(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
     // Cleaned or processed again: measured against the new track.
     if (compare.projects) { measureCompare(); drawCompare(); renderCompare(); }
     if (map.hasLayer(depthLayer)) drawDepth();

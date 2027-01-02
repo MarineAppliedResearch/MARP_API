@@ -328,6 +328,8 @@
   <script>
   'use strict';
   const API = '/api/v2/positional';
+  /** Where a dive's positions come from unless told otherwise: a Bridge cruise has nothing else. */
+  const usualSource = () => (state.o?.files.some((f) => f.kind === 'bridge') ? 'bridge' : 'sm_osd');
   const state = { projects: [], projectId: null, o: null, vehicles: [], step: 'cruise', mapKind: 'sm', layout: null, qaDive: null };
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -613,7 +615,7 @@
     if (state.qaCount !== warnTotal) { state.qaCount = warnTotal; renderSteps(); }
     const unread = o.files.filter((f) => !f.readAt);
     const fixes = (o.fixSteps || []).filter((f) => !f.supersededAt && !f.withdrawnAt);
-    const kinds = ['sm', 'osd', 'hypack'].map((k) => [k, o.files.filter((f) => f.kind === k).length]).filter(([, n]) => n);
+    const kinds = ['sm', 'osd', 'hypack', 'bridge'].map((k) => [k, o.files.filter((f) => f.kind === k).length]).filter(([, n]) => n);
 
     // ---- the one thing to do now
     const firstOpen = (list) => list.find((d) => d.processed === 'done');
@@ -923,23 +925,25 @@
   }
 
   // ------------------------------------------------------------------ 3. raw files
+  /** A file that can be looked through line by line: a Bridge project file is a database. */
+  const canOpen = (f) => f.stored && f.kind !== 'bridge';
   async function viewFiles(body) {
     const o = state.o;
     body.innerHTML = `
-      <div class="drop mb-3" id="drop" title="SM, OSD and Hypack raw files are recognised by what is in them, in any folder; anything else is left out"><i class="bi bi-cloud-upload fs-3"></i>
+      <div class="drop mb-3" id="drop" title="SM, OSD, Hypack raw, CTD and MARE Bridge project files are recognised by what is in them, in any folder; anything else is left out"><i class="bi bi-cloud-upload fs-3"></i>
         <div>Drop files or folders here, or choose <label class="linkbtn" style="cursor:pointer">files<input type="file" id="pick" multiple hidden></label> · <label class="linkbtn" style="cursor:pointer">a folder<input type="file" id="pickFolder" webkitdirectory multiple hidden></label></div>
         <div class="small" id="uploadStatus">${state.uploadReport || ''}</div></div>
       <div id="filesGrid"></div>
       <div id="fileView"></div>`;
     grid($('filesGrid'), [
       { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
-      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', power: 'Power log', errors: 'Error log' } }, width: 120 },
+      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', bridge: 'Bridge', power: 'Power log', errors: 'Error log' } }, width: 120 },
       { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
       { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
       { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
       { title: 'Copy on this server', field: 'stored', formatter: (c) => (c.getValue() ? 'yes' : '<span class="warn-text">removed (older cruise): upload again to re-read</span>'), widthGrow: 1 },
-      { title: '', field: 'id', headerSort: false, width: 90, formatter: (c) => (c.getRow().getData().stored ? '<button class="btn sm"><i class="bi bi-eye"></i> Open</button>' : ''),
-        cellClick: (e, cell) => { if (cell.getRow().getData().stored) { state.viewFile = { id: cell.getValue(), from: 1 }; showFile(); } } },
+      { title: '', field: 'id', headerSort: false, width: 90, formatter: (c) => (canOpen(c.getRow().getData()) ? '<button class="btn sm"><i class="bi bi-eye"></i> Open</button>' : ''),
+        cellClick: (e, cell) => { if (canOpen(cell.getRow().getData())) { state.viewFile = { id: cell.getValue(), from: 1 }; showFile(); } } },
     ], o.files, { placeholder: 'No files yet.' });
     if (state.viewFile) showFile();
     // Files and folders alike (2026-12-23): every file is looked at before it is sent, and only SM,
@@ -950,24 +954,29 @@
         if (i % 20 === 0) $('uploadStatus').textContent = `Looking at ${i + 1} of ${files.length}…`;
         (rawKind(file.name, await file.slice(0, 65536).text()) ? raw : left).push(file);
       }
-      const got = { sm: 0, osd: 0, hypack: 0, ctd: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; const ctdProblems = []; let backup = null;
+      const got = { sm: 0, osd: 0, hypack: 0, ctd: 0, bridge: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; const refused = []; const bridge = []; const ctdProblems = []; let backup = null;
       for (let i = 0; i < raw.length; i += 10) {
         $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, raw.length)} of ${raw.length}…`;
         const form = new FormData(); raw.slice(i, i + 10).forEach((x) => form.append('files', x));
         for (const x of await api(`projects/${state.projectId}/files`, { method: 'POST', body: form })) {
-          if (x.skipped) skipped.push(x.name); else if (x.duplicate) already.push(x.name); else if (x.kind) got[x.kind] += 1;
+          if (x.skipped) refused.push(x.message); else if (x.duplicate) already.push(x.name); else if (x.kind) got[x.kind] += 1;
           if (x.backupProblem) backup = x.backupProblem;
+          if (x.imported) bridge.push(x.imported);
           if (x.kind === 'ctd' && x.read?.problems?.length) ctdProblems.push(`${x.name || 'CTD file'}: ${x.read.problems.join(' ')}`);
         }
       }
-      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack], ['CTD', got.ctd]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
+      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack], ['CTD', got.ctd], ['Bridge', got.bridge]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
       state.uploadReport = [
         `<span class="finding-ok"><i class="bi bi-check-circle"></i> ${added ? `Added ${added}` : 'Nothing new added'}</span>`,
         already.length ? `<span class="muted" title="${esc(already.join('\n'))}">${already.length} already here</span>` : '',
-        skipped.length ? `<span class="warn-text" title="${esc(skipped.join('\n'))}">${skipped.length} left out: not SM, OSD, Hypack or converted CTD</span>` : '',
+        skipped.length ? `<span class="warn-text" title="${esc(skipped.join('\n'))}">${skipped.length} left out: not SM, OSD, Hypack, converted CTD or Bridge</span>` : '',
         ctdProblems.length ? `<span class="warn-text" title="${esc(ctdProblems.join('\n'))}"><i class="bi bi-exclamation-triangle"></i> ${ctdProblems.length} CTD file${ctdProblems.length === 1 ? '' : 's'} with lines not read</span>` : '',
         backup ? `<span class="warn-text" title="${esc(backup)}"><i class="bi bi-exclamation-triangle"></i> not backed up</span>` : '',
-      ].filter(Boolean).join(' · ');
+      ].filter(Boolean).join(' · ') + [
+        ...bridge.map((b) => `<div class="mt-1">${[[b.dives, 'dive'], [b.lines, 'line'], [b.off, 'off-transect stretch', 'off-transect stretches'], [b.events, 'log entry', 'log entries'], [b.gaps, 'video gap'], [b.readings, 'reading'], [b.clocks, 'video clock']].filter(([n]) => n).map(([n, one, many]) => `${n.toLocaleString()} ${n === 1 ? one : many || `${one}s`}`).join(' · ')}${b.simulated ? ' · <b>simulated</b>' : ''}</div>`),
+        ...bridge.flatMap((b) => b.notes).map((m) => `<div class="muted mt-1"><i class="bi bi-info-circle"></i> ${esc(m)}</div>`),
+        ...refused.map((m) => `<div class="warn-text mt-1"><i class="bi bi-exclamation-triangle"></i> ${esc(m)}</div>`),
+      ].join('');
       await refresh(); await go('files');
     });
     state.upload = send;
@@ -1038,6 +1047,7 @@
 
   /** Which kind of raw file this is, from its first part: the same rules as kindOf in service/positional-read.js. */
   function rawKind(name, head) {
+    if (head.startsWith('SQLite format 3\0')) return 'bridge';
     if (/^FTP\s/.test(head) && /^(VER|DEV|POS|INF)\s/m.test(head)) return 'hypack';
     if (/^\$PDOEC,/m.test(head)) return 'osd';
     // A converted CTD file: the same rules as kindOf on the server.
@@ -1096,9 +1106,9 @@
   // The Read step, as an import wizard does it (mockup 2026-12-22): the files grouped by the shape of
   // their lines, one mapping per shape; the sample as a table whose headings say what each column
   // is; a dry run of the whole shape before anything is stored; then one button.
-  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', power: 'Power log', errors: 'Error log' };
+  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', bridge: 'Bridge', power: 'Power log', errors: 'Error log' };
   // Read as they are uploaded: a fixed format, or one that names its own columns.
-  const NO_MAP = ['power', 'errors', 'ctd'];
+  const NO_MAP = ['power', 'errors', 'ctd', 'bridge'];
   const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : ['dive', 'hypack_line'].includes(n) ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
   const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
   const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
@@ -1659,7 +1669,7 @@
     const rows = dives.map((d) => {
       const pick = `<input type="checkbox" data-sel="${d.id}" ${state.procSel.has(d.id) ? 'checked' : ''} ${d.imported ? 'disabled' : ''}>`;
       const src = d.imported ? '' : `<select class="sel mini" data-source="${d.id}" title="Where this dive's positions come from">
-          ${[['sm_osd', 'SM'], ['hypack', 'Hypack']].map(([k, t]) => `<option value="${k}" ${(state.procSource?.[d.id] || d.run?.source || 'sm_osd') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+          ${(usualSource() === 'bridge' ? [['bridge', 'Bridge']] : [['sm_osd', 'SM'], ['hypack', 'Hypack']]).map(([k, t]) => `<option value="${k}" ${(state.procSource?.[d.id] || d.run?.source || usualSource()) === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
       const left = `<td>${pick}</td><td class="text-nowrap"><b>${esc(d.dive)}</b></td><td>${src}</td>`;
       if (d.imported) return `<tr>${left}<td colspan="${v.stages.length}"><span class="st" data-state="idle"><span class="dot"></span>imported</span></td></tr>`;
       if (d.run?.status === 'failed') return `<tr class="attn">${left}<td colspan="${v.stages.length}"><span class="st" data-state="failed"><span class="dot"></span>failed</span> <span class="needs" title="${esc(d.run.error || '')}">${esc((d.run.error || '').slice(0, 90))}</span></td></tr>`;
@@ -1735,7 +1745,7 @@
         show(d);
         // What the server is doing with this dive, asked every second until it answers.
         const poll = setInterval(() => api(`dives/${id}/progress`).then((p) => { if (p?.step) show(d, p.step); }).catch(() => {}), 1000);
-        try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || 'sm_osd' } }); }
+        try { await api(`dives/${id}/process`, { json: { source: state.procSource?.[id] || d?.run?.source || usualSource() } }); }
         catch (e) { failed += 1; }
         finally { clearInterval(poll); }
       }
@@ -1960,7 +1970,7 @@
     $('looked')?.addEventListener('click', act(async () => { await api(`dives/${d.id}/stages/${s.key}/review`, { json: {} }); await go('process'); }));
     $('runOne')?.addEventListener('click', act(async () => {
       $('runOne').disabled = true; $('runOne').textContent = 'Running…';
-      await api(`dives/${d.id}/process`, { json: { source: state.procSource?.[d.id] || d.run?.source || 'sm_osd' } }); await refresh(); await go('process');
+      await api(`dives/${d.id}/process`, { json: { source: state.procSource?.[d.id] || d.run?.source || usualSource() } }); await refresh(); await go('process');
     }));
     if ($('setScope')) {
       $('setScope').addEventListener('change', () => { $('setStretch').hidden = $('setScope').value !== 'stretch'; });

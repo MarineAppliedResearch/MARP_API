@@ -102,7 +102,7 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.deleteRow(id(req.params.projectId, 'projectId'), kindOf(req.params.kind), id(req.params.rowId, 'rowId'))));
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/files', 'Upload raw files',
-        'Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`).',
+        'Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM, Hypack raw, CTD or a MARE Bridge project) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). A Bridge project file is imported as it arrives: the ROV, dives, lines, off-transect stretches, crew log, video gaps and readings (`imported`, with `notes` in plain words). A later copy of the same project updates them.',
         [(req, res, next) => upload(req, res, (error) => {
             if (!error) return next();
             const message = error.code === 'LIMIT_FILE_SIZE' ? 'A file is larger than 500 MB.' : `The upload failed: ${error.message}`;
@@ -190,8 +190,8 @@ module.exports = function registerPositionalRoutes(app) {
         step((req) => service.stepChanges(id(req.params.diveId, 'diveId'), id(req.params.stepId, 'stepId'), { limit: Math.min(5000, Number(req.query.limit) || 500) })));
 
     route('post', 'projects:write', '/api/positional/dives/:diveId/process', 'Process a dive',
-        "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd (default) or hypack. A dive with imported positions is refused.",
-        step((req) => service.processDive(id(req.params.diveId, 'diveId'), { source: req.body?.source || 'sm_osd', reason: req.body?.reason || null }, userOf(req))));
+        "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd, hypack or bridge; left out, it is bridge for a dive from a Bridge project file and sm_osd for any other. A dive with imported positions is refused.",
+        step((req) => service.processDive(id(req.params.diveId, 'diveId'), { source: req.body?.source || null, reason: req.body?.reason || null }, userOf(req))));
 
     route('get', 'projects:read', '/api/positional/dives/:diveId/progress', 'What a dive being processed is doing',
         "The step a dive's processing is on now (`step`, `at`), or null when it is not being processed.",

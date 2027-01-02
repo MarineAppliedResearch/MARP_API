@@ -46,7 +46,7 @@ describe('uploading a file that is not a raw file', () => {
         });
         const keep = jest.spyOn(storage, 'keep');
         await expect(service.addFile(7, { name: 'notes.docx', buffer: Buffer.from('not a raw file at all') }, 1))
-            .rejects.toThrow('notes.docx is not an SM, OSD, Hypack raw or CTD file, so it was left out.');
+            .rejects.toThrow('notes.docx is not an SM, OSD, Hypack raw, CTD or Bridge project file, so it was left out.');
         expect(keep).not.toHaveBeenCalled();
         expect(sqls.some((s) => /INSERT/.test(s))).toBe(false);
     });

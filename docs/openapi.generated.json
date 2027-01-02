@@ -11275,7 +11275,7 @@
     "/v2/positional/projects/{projectId}/files": {
       "post": {
         "summary": "Upload raw files",
-        "description": "Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM or Hypack raw) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). Requires the `projects:write` permission.",
+        "description": "Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM, Hypack raw, CTD or a MARE Bridge project) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). A Bridge project file is imported as it arrives: the ROV, dives, lines, off-transect stretches, crew log, video gaps and readings (`imported`, with `notes` in plain words). A later copy of the same project updates them. Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
@@ -11613,7 +11613,7 @@
     "/v2/positional/dives/{diveId}/process": {
       "post": {
         "summary": "Process a dive",
-        "description": "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd (default) or hypack. A dive with imported positions is refused. Requires the `projects:write` permission.",
+        "description": "Runs 5.8's steps on the dive's readings with the fix steps and cleaning in force, replaces its positions, and records the run, with `warnings` naming any fix step that caught a different number of readings than last time. `source` is sm_osd, hypack or bridge; left out, it is bridge for a dive from a Bridge project file and sm_osd for any other. A dive with imported positions is refused. Requires the `projects:write` permission.",
         "tags": [
           "V2 · Positional processing"
         ],
