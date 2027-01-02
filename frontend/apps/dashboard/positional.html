@@ -713,6 +713,7 @@
           </select>
         </div>
         <div class="d-flex gap-2 mt-2"><input id="newName" class="inp" placeholder="Or a new cruise: its name"><button class="btn" id="newBtn">Start</button></div>
+        <div class="d-flex gap-2 mt-2 align-items-center"><label class="btn" style="cursor:pointer" title="The file names the cruise and sets up its ROV, dives and lines. A project MARP already has is brought up to date"><i class="bi bi-box-arrow-in-down"></i> From a Bridge project file<input type="file" id="bridgePick" accept=".mare" hidden></label><span class="small muted" id="bridgeStatus"></span></div>
       </div>
       ${state.projectId ? `
       <div class="panel pad narrow">
@@ -733,6 +734,17 @@
       state.projectId = Number(e.target.value) || null; state.o = null; await refresh();
       history.replaceState(null, '', state.projectId ? `?project=${state.projectId}` : location.pathname);
       await go(state.projectId && state.o?.setup ? 'overview' : 'cruise');
+    }));
+    $('bridgePick').addEventListener('change', act(async (e) => {
+      const [file] = e.target.files; if (!file) return;
+      $('bridgeStatus').textContent = `Reading ${file.name}…`;
+      const form = new FormData(); form.append('files', file);
+      try {
+        const r = await api('bridge-projects', { method: 'POST', body: form });
+        state.projectId = r.projectId; state.uploadReport = r.duplicate ? esc(r.message) : bridgeReport(r.imported);
+      } finally { $('bridgeStatus').textContent = ''; }
+      history.replaceState(null, '', `?project=${state.projectId}`);
+      await refresh(); await go('files');
     }));
     $('newBtn').addEventListener('click', act(async () => { const r = await api('projects', { json: { name: $('newName').value } }); state.projectId = r.id; await refresh(); await go('cruise'); }));
     if (state.projectId) {
@@ -865,6 +877,8 @@
       { title: 'End (UTC)', field: 'endText', ...text, sorter: 'string', width: 170 },
       ...(state.table === 'lines' ? [{ title: 'Do not process', field: 'doNotProcess', formatter: 'tickCross', editor: true, cssClass: 'editable', hozAlign: 'center', width: 120 }] : []),
       ...(state.table === 'dives' ? [{ title: 'Seconds with a position', field: 'seconds', width: 170 }] : []),
+      // Only from a Bridge project file, so only when there is one.
+      ...(state.table === 'dives' && state.o.dives.some((d) => d.crew) ? [{ title: 'Crew', field: 'crew', minWidth: 160, tooltip: true }] : []),
       { title: 'Notes', field: 'notes', ...text, minWidth: 160, formatter: 'plaintext', tooltip: true },
       { title: '', field: 'id', headerSort: false, width: 80, hozAlign: 'center',
         formatter: () => '<button class="linkbtn danger">Delete</button>',
@@ -926,7 +940,10 @@
 
   // ------------------------------------------------------------------ 3. raw files
   /** A file that can be looked through line by line: a Bridge project file is a database. */
-  const canOpen = (f) => f.stored && f.kind !== 'bridge';
+  const canOpen = (f) => f.stored && !['bridge', 'bridge_log'].includes(f.kind);
+  /** What a Bridge project file brought in, and anything to know about it. */
+  const bridgeReport = (b) => `<div class="mt-1">${[[b.dives, 'dive'], [b.lines, 'line'], [b.off, 'off-transect stretch', 'off-transect stretches'], [b.events, 'log entry', 'log entries'], [b.gaps, 'video gap'], [b.sensors, 'sensor'], [b.readings, 'reading'], [b.clocks, 'video clock']].filter(([n]) => n).map(([n, one, many]) => `${n.toLocaleString()} ${n === 1 ? one : many || `${one}s`}`).join(' · ')}${b.simulated ? ' · <b>simulated</b>' : ''}</div>`
+    + b.notes.map((m) => `<div class="muted mt-1"><i class="bi bi-info-circle"></i> ${esc(m)}</div>`).join('');
   async function viewFiles(body) {
     const o = state.o;
     body.innerHTML = `
@@ -937,7 +954,7 @@
       <div id="fileView"></div>`;
     grid($('filesGrid'), [
       { title: 'File', field: 'name', sorter: 'alphanum', headerFilter: 'input', headerFilterPlaceholder: 'find…', widthGrow: 2 },
-      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', bridge: 'Bridge', power: 'Power log', errors: 'Error log' } }, width: 120 },
+      { title: 'Kind', field: 'kind', formatter: (c) => KIND_NAME[c.getValue()] || c.getValue(), headerFilter: 'list', headerFilterParams: { values: { '': 'all', sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', bridge: 'Bridge', bridge_log: 'Bridge log', power: 'Power log', errors: 'Error log' } }, width: 120 },
       { title: 'Size', field: 'bytes', sorter: 'number', formatter: (c) => `${(Number(c.getValue()) / 1048576).toFixed(1)} MB`, width: 90 },
       { title: 'Read', field: 'readAt', formatter: (c) => (c.getValue() ? when(c.getValue()) : '<span class="warn-text">not yet</span>'), width: 170 },
       { title: 'Readings', field: 'readings', sorter: 'number', width: 100 },
@@ -952,9 +969,9 @@
       const raw = []; const left = [];
       for (const [i, file] of files.entries()) {
         if (i % 20 === 0) $('uploadStatus').textContent = `Looking at ${i + 1} of ${files.length}…`;
-        (rawKind(file.name, await file.slice(0, 65536).text()) ? raw : left).push(file);
+        (rawKind(file.name, await file.slice(0, 65536).text()) || o.bridgeLogs.includes(file.name) ? raw : left).push(file);
       }
-      const got = { sm: 0, osd: 0, hypack: 0, ctd: 0, bridge: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; const refused = []; const bridge = []; const ctdProblems = []; let backup = null;
+      const got = { sm: 0, osd: 0, hypack: 0, ctd: 0, bridge: 0, bridge_log: 0 }; const already = []; const skipped = [...left.map((x) => x.name)]; const refused = []; const bridge = []; const ctdProblems = []; let backup = null;
       for (let i = 0; i < raw.length; i += 10) {
         $('uploadStatus').textContent = `Uploading ${i + 1}-${Math.min(i + 10, raw.length)} of ${raw.length}…`;
         const form = new FormData(); raw.slice(i, i + 10).forEach((x) => form.append('files', x));
@@ -965,7 +982,7 @@
           if (x.kind === 'ctd' && x.read?.problems?.length) ctdProblems.push(`${x.name || 'CTD file'}: ${x.read.problems.join(' ')}`);
         }
       }
-      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack], ['CTD', got.ctd], ['Bridge', got.bridge]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
+      const added = [['SM', got.sm], ['OSD', got.osd], ['Hypack', got.hypack], ['CTD', got.ctd], ['Bridge', got.bridge], ['Bridge log', got.bridge_log]].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ');
       state.uploadReport = [
         `<span class="finding-ok"><i class="bi bi-check-circle"></i> ${added ? `Added ${added}` : 'Nothing new added'}</span>`,
         already.length ? `<span class="muted" title="${esc(already.join('\n'))}">${already.length} already here</span>` : '',
@@ -973,8 +990,7 @@
         ctdProblems.length ? `<span class="warn-text" title="${esc(ctdProblems.join('\n'))}"><i class="bi bi-exclamation-triangle"></i> ${ctdProblems.length} CTD file${ctdProblems.length === 1 ? '' : 's'} with lines not read</span>` : '',
         backup ? `<span class="warn-text" title="${esc(backup)}"><i class="bi bi-exclamation-triangle"></i> not backed up</span>` : '',
       ].filter(Boolean).join(' · ') + [
-        ...bridge.map((b) => `<div class="mt-1">${[[b.dives, 'dive'], [b.lines, 'line'], [b.off, 'off-transect stretch', 'off-transect stretches'], [b.events, 'log entry', 'log entries'], [b.gaps, 'video gap'], [b.readings, 'reading'], [b.clocks, 'video clock']].filter(([n]) => n).map(([n, one, many]) => `${n.toLocaleString()} ${n === 1 ? one : many || `${one}s`}`).join(' · ')}${b.simulated ? ' · <b>simulated</b>' : ''}</div>`),
-        ...bridge.flatMap((b) => b.notes).map((m) => `<div class="muted mt-1"><i class="bi bi-info-circle"></i> ${esc(m)}</div>`),
+        ...bridge.map(bridgeReport),
         ...refused.map((m) => `<div class="warn-text mt-1"><i class="bi bi-exclamation-triangle"></i> ${esc(m)}</div>`),
       ].join('');
       await refresh(); await go('files');
@@ -1106,9 +1122,9 @@
   // The Read step, as an import wizard does it (mockup 2026-12-22): the files grouped by the shape of
   // their lines, one mapping per shape; the sample as a table whose headings say what each column
   // is; a dry run of the whole shape before anything is stored; then one button.
-  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', bridge: 'Bridge', power: 'Power log', errors: 'Error log' };
+  const KIND_NAME = { sm: 'SM', osd: 'OSD', hypack: 'Hypack raw', ctd: 'CTD', bridge: 'Bridge', bridge_log: 'Bridge log', power: 'Power log', errors: 'Error log' };
   // Read as they are uploaded: a fixed format, or one that names its own columns.
-  const NO_MAP = ['power', 'errors', 'ctd', 'bridge'];
+  const NO_MAP = ['power', 'errors', 'ctd', 'bridge', 'bridge_log'];
   const GROUP = (n) => (['date', 'time'].includes(n) ? 'time' : ['dive', 'hypack_line'].includes(n) ? 'used' : ['x', 'y'].includes(n) ? 'pos' : /^ship_/.test(n) ? 'ship' : n ? 'sens' : '');
   const splitLine = (line, sep) => (sep === 'comma' ? String(line).split(',').map((f) => f.trim()) : String(line).trim().split(/\s+/));
   const fmt = (v) => (v === null || v === undefined ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 1000) / 1000));
@@ -2047,14 +2063,14 @@
         ${sensors.map((c) => { const lo = cellOf(`${c}Min`); const hi = cellOf(`${c}Max`);
           const tag = (x) => (x.from === 'default' ? '' : `<span class="tag" title="${esc(x.row.reason)} · ${esc(x.row.createdBy || '')}">${x.from}</span>`);
           return `<tr><td>${esc(label(c))}</td>
-            <td class="num"><input class="inp num" type="number" step="any" data-rg="${c}Min" value="${lo.value}" data-was="${lo.value}"> ${tag(lo)}</td>
-            <td class="num"><input class="inp num" type="number" step="any" data-rg="${c}Max" value="${hi.value}" data-was="${hi.value}"> ${tag(hi)}</td>
-            <td class="muted small" title="MARP's starting range">${v.defaults[`${c}Min`]} to ${v.defaults[`${c}Max`]}</td></tr>`; }).join('')}
+            <td class="num"><input class="inp num" type="number" step="any" data-rg="${esc(c)}Min" value="${lo.value ?? ''}" data-was="${lo.value ?? ''}"> ${tag(lo)}</td>
+            <td class="num"><input class="inp num" type="number" step="any" data-rg="${esc(c)}Max" value="${hi.value ?? ''}" data-was="${hi.value ?? ''}"> ${tag(hi)}</td>
+            <td class="muted small" title="${/^sensor:/.test(c) ? 'The range the sensor says to expect' : "MARP's starting range"}">${v.defaults[`${c}Min`] ?? '…'} to ${v.defaults[`${c}Max`] ?? '…'}</td></tr>`; }).join('')}
       </tbody></table></div>
       <footer class="qfoot"><input class="inp" id="rgWhy" placeholder="Why" title="Kept with the change"><button class="btn primary sm" id="rgSave" disabled><i class="bi bi-save"></i> Save</button>
         ${others.length ? `<span class="small muted ms-auto">${others.map((x) => `<span class="tag" title="${esc(x.reason)} · ${esc(x.createdBy || '')}">${esc(v.settingNames[x.key])} ${x.value} · ${x.scope?.diveIds?.length ? `dive ${esc(dives.find((d) => d.id === x.scope.diveIds[0])?.dive ?? '')}` : 'cruise'}
           <button class="linkbtn danger" data-unset="${x.id}" title="Withdraw: kept in the record"><i class="bi bi-x"></i></button></span>`).join(' ')}</span>` : ''}</footer>`;
-    const changed = () => [...box.querySelectorAll('[data-rg]')].filter((el) => el.value !== '' && Number(el.value) !== Number(el.dataset.was));
+    const changed = () => [...box.querySelectorAll('[data-rg]')].filter((el) => el.value !== '' && (el.dataset.was === '' || Number(el.value) !== Number(el.dataset.was)));
     box.querySelectorAll('[data-rg]').forEach((el) => el.addEventListener('input', () => { $('rgSave').disabled = !changed().length; }));
     $('rgScope').addEventListener('change', act(async (e) => { state.rangeDive = e.target.value; await drawRanges(); }));
     $('rgSave').addEventListener('click', act(async () => {

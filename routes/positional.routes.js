@@ -13,6 +13,7 @@
 
 const multer = require('multer');
 const service = require('../service/positional.service');
+const diveLog = require('../service/dive-log.service');
 const storage = require('../service/positional-storage.service');
 const db = require('../model');
 const { asyncHandler, ApiError, ERROR_CODES } = require('../middleware/error-contract.middleware');
@@ -38,7 +39,7 @@ const step = (fn) => asyncHandler(async (req, res) => {
     try {
         res.json(await fn(req));
     } catch (error) {
-        if (error instanceof service.StepError) {
+        if (error instanceof service.StepError || error instanceof diveLog.LogError) {
             throw new ApiError(error.status, error.status === 404 ? ERROR_CODES.RESOURCE_NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, error.message);
         }
         if (error instanceof TypeError && /cruise/.test(error.message)) throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, error.message);
@@ -74,6 +75,19 @@ module.exports = function registerPositionalRoutes(app) {
             return row;
         }));
 
+    const uploading = (req, res, next) => upload(req, res, (error) => {
+        if (!error) return next();
+        const message = error.code === 'LIMIT_FILE_SIZE' ? 'A file is larger than 500 MB.' : `The upload failed: ${error.message}`;
+        return next(new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message));
+    });
+
+    route('post', 'projects:write', '/api/positional/bridge-projects', 'Start a cruise from a MARE Bridge project file',
+        'Multipart field `files`, one project file. The cruise is made with the name in the file (`created`), or, when MARP already has that project, brought up to date. `projectId` says which cruise it is; `imported` says what was read.',
+        [uploading, step(async (req) => {
+            if (req.files?.length !== 1) throw new service.StepError('Choose one Bridge project file.');
+            return service.startFromBridge({ name: req.files[0].originalname, buffer: req.files[0].buffer }, userOf(req));
+        })]);
+
     route('get', 'projects:read', '/api/positional/vehicles', 'ROVs and their versions',
         "Each vehicle with its versions' screen-width constants and the date each took effect.", step(() => service.vehicles()));
 
@@ -103,11 +117,7 @@ module.exports = function registerPositionalRoutes(app) {
 
     route('post', 'projects:write', '/api/positional/projects/:projectId/files', 'Upload raw files',
         'Multipart field `files`, one or more. Each is kept on this server and copied to the backup location. A file MARP knows but no longer has is put back (`restored`). Its kind (OSD, SM, Hypack raw, CTD or a MARE Bridge project) comes from what is in it unless `kind` says otherwise; a file that is none of them is left out and said so (`skipped`). A Bridge project file is imported as it arrives: the ROV, dives, lines, off-transect stretches, crew log, video gaps and readings (`imported`, with `notes` in plain words). A later copy of the same project updates them.',
-        [(req, res, next) => upload(req, res, (error) => {
-            if (!error) return next();
-            const message = error.code === 'LIMIT_FILE_SIZE' ? 'A file is larger than 500 MB.' : `The upload failed: ${error.message}`;
-            return next(new ApiError(400, ERROR_CODES.VALIDATION_ERROR, message));
-        }), step(async (req) => {
+        [uploading, step(async (req) => {
             const projectId = id(req.params.projectId, 'projectId');
             const out = [];
             for (const f of req.files ?? []) {
@@ -211,6 +221,41 @@ module.exports = function registerPositionalRoutes(app) {
     route('get', 'projects:read', '/api/positional/dives/:diveId/seconds/:second', 'Everything about one second of a dive',
         "`second`: seconds since 2000-01-01 UTC. The processed row, its line and any stop, pull or off, any cleaning covering it, and the raw readings within two seconds of it that it was made from, each with its file and line number, as the fix steps left it, naming any column a fix changed.",
         step((req) => service.secondDetail(id(req.params.diveId, 'diveId'), req.params.second)));
+
+    route('get', 'projects:read', '/api/positional/projects/:projectId/sensors', "What a cruise's sensors are",
+        'Each sensor of a MARE Bridge cruise as it describes itself: what it measures, its unit, the range it can read and the range expected, how often it reports, and which of MARP\'s readings it is (`marp_reading`, null for one kept under its own name). `described` is false for one that came with no description.',
+        step((req) => service.sensorsOfProject(id(req.params.projectId, 'projectId'))));
+
+    route('get', 'projects:read', '/api/positional/dives/:diveId/setup', 'How a dive was recorded',
+        "From its MARE Bridge project file: the crew, the ROV's settings, the cameras, each video's start with how well it is known, and the full-rate logs with whether MARP has each (`kept`). Null for any other dive.",
+        step((req) => service.diveSetup(id(req.params.diveId, 'diveId'))));
+
+    // ---- the dive's log
+    const LOG = '/api/positional/dives/:diveId/log';
+    const entryIds = (req) => [id(req.params.diveId, 'diveId'), id(req.params.entryId, 'entryId')];
+    route('get', 'projects:read', LOG, "A dive's log",
+        'What the crew wrote and what Bridge recorded, in order, as it stands now. An entry changed in MARP carries the `original`, who changed it and when; `observations` are the ones linked to it.',
+        step((req) => diveLog.logOfDive(id(req.params.diveId, 'diveId'))));
+    route('post', 'projects:write', LOG, 'Write a note in the log',
+        '`note`, `second` (seconds since 2000-01-01 UTC, inside the dive) and `kind`: crew_note (default) or highlight.',
+        step((req) => diveLog.add(id(req.params.diveId, 'diveId'), { note: req.body?.note, kind: req.body?.kind || 'crew_note', second: Number(req.body?.second) }, userOf(req))));
+    route('put', 'projects:write', `${LOG}/:entryId`, 'Correct a note',
+        'Any of `note`, `kind` and `second`. What the crew first wrote is kept, and a later Bridge file does not undo the change.',
+        step((req) => diveLog.edit(...entryIds(req), { note: req.body?.note, kind: req.body?.kind, second: req.body?.second === undefined ? undefined : Number(req.body.second) }, userOf(req))));
+    route('delete', 'projects:write', `${LOG}/:entryId`, 'Take a note out of the log',
+        'It is marked removed, with who did it, and can be put back.', step((req) => diveLog.mark(...entryIds(req), 'remove', userOf(req))));
+    route('post', 'projects:write', `${LOG}/:entryId/restore`, 'Put a note back as it was first logged',
+        'Undoes every change made to it in MARP. The changes stay in its history.', step((req) => diveLog.mark(...entryIds(req), 'restore', userOf(req))));
+    route('get', 'projects:read', `${LOG}/:entryId/history`, 'Every change to a note', 'Oldest first, each with who and when.', step((req) => diveLog.history(...entryIds(req))));
+    route('get', 'projects:read', `${LOG}/:entryId/observations`, 'Observations around a note',
+        "The dive's observations within `within` seconds (30, up to 600) of the note, nearest first, each with `linked`.",
+        step((req) => diveLog.nearby(...entryIds(req), Math.min(600, Number(req.query.within) || 30))));
+    route('post', 'observations:write', `${LOG}/:entryId/observations/:observationId`, 'Link a note to an observation',
+        'The observation has to be on the same dive. A note can be linked to several.', step((req) => diveLog.link(...entryIds(req), id(req.params.observationId, 'observationId'), userOf(req))));
+    route('delete', 'observations:write', `${LOG}/:entryId/observations/:observationId`, 'Unlink a note from an observation',
+        'Neither the note nor the observation is changed.', step((req) => diveLog.unlink(...entryIds(req), id(req.params.observationId, 'observationId'))));
+    route('get', 'projects:read', '/api/positional/observations/:observationId/notes', "An observation's notes from the log",
+        'The log entries linked to it.', step((req) => diveLog.notesOf(id(req.params.observationId, 'observationId'))));
 
     route('get', 'projects:read', '/api/positional/dives/:diveId/ship', "The ship's track during a dive",
         "From the SM logs' ship GPS columns, where the column mapping names them, inside the dive's window and with the fix steps in force: each second's latitude, longitude, heading, satellites and GPS mode. Empty when the files were read without them.",

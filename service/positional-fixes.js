@@ -23,6 +23,7 @@
 'use strict';
 
 const formula = require('./positional-formula');
+const { isSensorColumn } = require('./positional-sensors');
 
 /** What a step applies to, in words, for the dashboard and the warnings. */
 function scopeWords(scope, names = {}) {
@@ -127,7 +128,7 @@ function catches(rows, { column, op, value }) {
 
 const OP_WORDS = { '>': 'over', '>=': 'at least', '<': 'under', '<=': 'at most', '=': 'equal to', '!=': 'not' };
 const conditionWords = ({ column, op, value }) => {
-    const c = column.replace(/_m$/, '').replace(/_/g, ' ');
+    const c = column.replace(/^sensor:/, '').replace(/_m$/, '').replace(/_/g, ' ');
     if (op === 'outside') return `${c} outside ${value[0]} to ${value[1]}`;
     if (op === 'between') return `${c} between ${value[0]} and ${value[1]}`;
     if (op === 'is_null') return `${c} empty`;
@@ -137,13 +138,16 @@ const conditionWords = ({ column, op, value }) => {
     if (op === 'unchanged_for') return `${c} unchanged for ${value} s or more`;
     return `${c} ${OP_WORDS[op]} ${value}`;
 };
+/** One of a Bridge cruise's own sensors, which MARP has no column for: `sensor:<key>` on a sensor reading. */
+const isOther = (readings, column) => readings === 'sensors' && isSensorColumn(column);
+
 /**
  * What is wrong with a list of conditions, or null. `columns` defaults to the kind's readings;
  * the query designer passes its own table's fields.
  */
 function conditionsProblem(readings, when, columns = COLUMNS[readings]) {
     for (const c of when) {
-        if (!columns.includes(c?.column)) return `"${c?.column}" is not a ${readings} reading MARP keeps.`;
+        if (!columns.includes(c?.column) && !isOther(readings, c?.column)) return `"${c?.column}" is not a ${readings} reading MARP keeps.`;
         if (!OPS.includes(c.op)) return `"${c.op}" is not a test MARP knows.`;
         const range = c.op === 'outside' || c.op === 'between';
         const valueless = c.op === 'is_null' || c.op === 'not_null';
@@ -218,7 +222,7 @@ const KINDS = {
             if (!['position', 'sensors'].includes(d?.readings)) return 'Say which readings: position (SM or Hypack fixes) or sensors (OSD).';
             const bad = groupsProblem(d.readings, d);
             if (bad) return bad;
-            for (const m of d.mark || []) if (!COLUMNS[d.readings].includes(m)) return `"${m}" is not a ${d.readings} reading MARP keeps.`;
+            for (const m of d.mark || []) if (!COLUMNS[d.readings].includes(m) && !isOther(d.readings, m)) return `"${m}" is not a ${d.readings} reading MARP keeps.`;
             if (d.fill && !['interpolate', 'hold'].includes(d.fill)) return 'Fill by interpolation or by holding the last good value.';
             return null;
         },

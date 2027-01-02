@@ -11134,6 +11134,26 @@
         }
       }
     },
+    "/v2/positional/bridge-projects": {
+      "post": {
+        "summary": "Start a cruise from a MARE Bridge project file",
+        "description": "Multipart field `files`, one project file. The cruise is made with the name in the file (`created`), or, when MARP already has that project, brought up to date. `projectId` says which cruise it is; `imported` says what was read. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Start a cruise from a MARE Bridge project file"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
     "/v2/positional/vehicles": {
       "get": {
         "summary": "ROVs and their versions",
@@ -11738,6 +11758,240 @@
         "responses": {
           "200": {
             "description": "Everything about one second of a dive"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/projects/{projectId}/sensors": {
+      "get": {
+        "summary": "What a cruise's sensors are",
+        "description": "Each sensor of a MARE Bridge cruise as it describes itself: what it measures, its unit, the range it can read and the range expected, how often it reports, and which of MARP's readings it is (`marp_reading`, null for one kept under its own name). `described` is false for one that came with no description. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "What a cruise's sensors are"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/setup": {
+      "get": {
+        "summary": "How a dive was recorded",
+        "description": "From its MARE Bridge project file: the crew, the ROV's settings, the cameras, each video's start with how well it is known, and the full-rate logs with whether MARP has each (`kept`). Null for any other dive. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "How a dive was recorded"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/log": {
+      "get": {
+        "summary": "A dive's log",
+        "description": "What the crew wrote and what Bridge recorded, in order, as it stands now. An entry changed in MARP carries the `original`, who changed it and when; `observations` are the ones linked to it. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "A dive's log"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Write a note in the log",
+        "description": "`note`, `second` (seconds since 2000-01-01 UTC, inside the dive) and `kind`: crew_note (default) or highlight. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Write a note in the log"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/log/{entryId}": {
+      "put": {
+        "summary": "Correct a note",
+        "description": "Any of `note`, `kind` and `second`. What the crew first wrote is kept, and a later Bridge file does not undo the change. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Correct a note"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Take a note out of the log",
+        "description": "It is marked removed, with who did it, and can be put back. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Take a note out of the log"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/log/{entryId}/restore": {
+      "post": {
+        "summary": "Put a note back as it was first logged",
+        "description": "Undoes every change made to it in MARP. The changes stay in its history. Requires the `projects:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Put a note back as it was first logged"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/log/{entryId}/history": {
+      "get": {
+        "summary": "Every change to a note",
+        "description": "Oldest first, each with who and when. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every change to a note"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/log/{entryId}/observations": {
+      "get": {
+        "summary": "Observations around a note",
+        "description": "The dive's observations within `within` seconds (30, up to 600) of the note, nearest first, each with `linked`. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Observations around a note"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/dives/{diveId}/log/{entryId}/observations/{observationId}": {
+      "post": {
+        "summary": "Link a note to an observation",
+        "description": "The observation has to be on the same dive. A note can be linked to several. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Link a note to an observation"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Unlink a note from an observation",
+        "description": "Neither the note nor the observation is changed. Requires the `observations:write` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "Unlink a note from an observation"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/v2/positional/observations/{observationId}/notes": {
+      "get": {
+        "summary": "An observation's notes from the log",
+        "description": "The log entries linked to it. Requires the `projects:read` permission.",
+        "tags": [
+          "V2 · Positional processing"
+        ],
+        "responses": {
+          "200": {
+            "description": "An observation's notes from the log"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"

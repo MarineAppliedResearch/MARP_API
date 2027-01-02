@@ -86,7 +86,10 @@ function parseCriteria(text) {
     return { problem: `"${t}" is not a test MARP knows. Try > 5, between 1 and 10, is null, unchanged for 10, jumps over 3.` };
 }
 
-const fieldName = (table, f) => TABLES[table]?.fields.find(([k]) => k === f)?.[1] ?? f;
+/** The tables with a cruise's own sensors among their fields: [[column, name], ...]. */
+const tablesWith = (sensors = []) => Object.fromEntries(Object.entries(TABLES).map(([k, t]) => [k, ['sensors', 'seconds'].includes(k) ? { ...t, fields: [...t.fields, ...sensors] } : t]));
+
+const fieldName = (table, f, tables = TABLES) => tables[table]?.fields.find(([k]) => k === f)?.[1] ?? f;
 
 /**
  * A query's criteria as groups of conditions -- the criteria row, then each "or" row -- and any
@@ -95,8 +98,8 @@ const fieldName = (table, f) => TABLES[table]?.fields.find(([k]) => k === f)?.[1
  * @param {{table: string, fields: Array<{column, show, sort, total, criteria, or: string[]}>}} query
  * @returns {{groups: Array<Array<{column, op, value}>>, problem: (string|null)}}
  */
-function groupsFrom(query) {
-    const t = TABLES[query?.table];
+function groupsFrom(query, tables = TABLES) {
+    const t = tables[query?.table];
     if (!t) return { groups: [], problem: 'Choose the table to look in.' };
     const fields = Array.isArray(query.fields) ? query.fields : [];
     const known = new Set(t.fields.map(([k]) => k));
@@ -109,10 +112,10 @@ function groupsFrom(query) {
             const cell = row === 0 ? f.criteria : f.or?.[row - 1];
             const c = parseCriteria(cell);
             if (!c) continue;
-            if (c.problem) return { groups: [], problem: `${fieldName(query.table, f.column)}: ${c.problem}` };
-            if (fixes.NEIGHBOUR_OPS.includes(c.op) && !t.time) return { groups: [], problem: `${fieldName(query.table, f.column)}: "${cell}" compares a row with the ones either side, which ${t.name} does not have.` };
+            if (c.problem) return { groups: [], problem: `${fieldName(query.table, f.column, tables)}: ${c.problem}` };
+            if (fixes.NEIGHBOUR_OPS.includes(c.op) && !t.time) return { groups: [], problem: `${fieldName(query.table, f.column, tables)}: "${cell}" compares a row with the ones either side, which ${t.name} does not have.` };
             if (f.column === 'time') return { groups: [], problem: 'Choose the times in "Look in" (from and to), not as criteria.' };
-            if (typeof c.value === 'string' && !TEXT.has(f.column)) return { groups: [], problem: `${fieldName(query.table, f.column)}: "${cell}" needs a number, like > 5 or between 1 and 10.` };
+            if (typeof c.value === 'string' && !TEXT.has(f.column)) return { groups: [], problem: `${fieldName(query.table, f.column, tables)}: "${cell}" needs a number, like > 5 or between 1 and 10.` };
             g.push({ column: f.column, op: c.op, value: c.value });
         }
         if (g.length) groups.push(g);
@@ -123,7 +126,7 @@ function groupsFrom(query) {
     }
     for (const f of fields) {
         if (f.total && !TOTALS.includes(f.total)) return { groups: [], problem: `"${f.total}" is not a total MARP knows.` };
-        if (['sum', 'avg'].includes(f.total) && TEXT.has(f.column)) return { groups: [], problem: `${fieldName(query.table, f.column)} is text: it can be counted or grouped, not added up.` };
+        if (['sum', 'avg'].includes(f.total) && TEXT.has(f.column)) return { groups: [], problem: `${fieldName(query.table, f.column, tables)} is text: it can be counted or grouped, not added up.` };
         if (f.sort && !['asc', 'desc'].includes(f.sort)) return { groups: [], problem: 'Sort first to last, or last to first.' };
     }
     return { groups, problem: null };
@@ -150,7 +153,7 @@ const display = (v) => (v instanceof Date ? v.toISOString().replace('T', ' ').sl
  *
  * @returns {{columns: Array<{key, name}>, rows: object[], total: number}} `total`: rows before the cap.
  */
-function answer(matched, query, { cap = 2000 } = {}) {
+function answer(matched, query, { cap = 2000, tables = TABLES } = {}) {
     const fields = (query.fields || []).filter((f) => f.column);
     const totals = fields.some((f) => f.total && f.total !== 'group');
     const shown = fields.filter((f) => f.show !== false);
@@ -166,8 +169,8 @@ function answer(matched, query, { cap = 2000 } = {}) {
             if (!groups.has(key)) groups.set(key, { key: by.map((f) => display(value(r, f.column))), rows: [] });
             groups.get(key).rows.push(r);
         }
-        columns = [...by.map((f) => ({ key: f.column, name: fieldName(query.table, f.column) })),
-            ...agg.map((f) => ({ key: `${f.total}_${f.column}`, name: `${TOTAL_WORDS[f.total]} of ${fieldName(query.table, f.column)}` }))];
+        columns = [...by.map((f) => ({ key: f.column, name: fieldName(query.table, f.column, tables) })),
+            ...agg.map((f) => ({ key: `${f.total}_${f.column}`, name: `${TOTAL_WORDS[f.total]} of ${fieldName(query.table, f.column, tables)}` }))];
         rows = [...groups.values()].map((g) => {
             const row = {};
             by.forEach((f, i) => { row[f.column] = g.key[i]; });
@@ -186,7 +189,7 @@ function answer(matched, query, { cap = 2000 } = {}) {
         const time = TABLES[query.table]?.time;
         const ref = time && query.table !== 'seconds' ? [{ key: 'file', name: 'File' }, { key: 'line_number', name: 'File line' }] : [];
         const withTime = time && !shown.some((f) => f.column === 'time') ? [{ key: 'time', name: 'Time' }] : [];
-        columns = [...ref, ...withTime, ...shown.filter((f) => !(ref.some((x) => x.key === f.column))).map((f) => ({ key: f.column, name: fieldName(query.table, f.column) }))];
+        columns = [...ref, ...withTime, ...shown.filter((f) => !(ref.some((x) => x.key === f.column))).map((f) => ({ key: f.column, name: fieldName(query.table, f.column, tables) }))];
         rows = matched.map((r) => Object.fromEntries(columns.map((c) => [c.key, display(c.key === 'position' ? value(r, 'position') : r[c.key] ?? null)])));
     }
     // Sort by the fields that say so, in their order on the grid.
@@ -229,4 +232,4 @@ function whereInTime(matched) {
     return out;
 }
 
-module.exports = { TABLES, TOTALS, TOTAL_WORDS, parseCriteria, groupsFrom, matchRows, answer, whereInTime };
+module.exports = { TABLES, tablesWith, TOTALS, TOTAL_WORDS, parseCriteria, groupsFrom, matchRows, answer, whereInTime };

@@ -142,6 +142,7 @@
         <div class="card" id="compareCard"></div>
         <div class="card" id="placesCard" hidden></div>
         <div class="card" id="logCard" hidden></div>
+        <div class="card" id="setupCard" hidden></div>
         <div class="card" id="videoCard" hidden></div>
         <div class="card" id="readingCard" hidden></div>
         <div class="card"><h5>Cleaning on this dive</h5><div id="decisions"></div></div>
@@ -798,23 +799,84 @@
     if ($('plNext')) $('plNext').onclick = () => goPlace(placeAt >= look.length - 1 ? 0 : placeAt + 1);
   }
   // ------------------------------------------------------------------ the crew's log (MARP#39)
-  // What MARE Bridge logged for a person to read. Starts, ends and video losses are on the map already.
-  const LOG_SHOWN_ELSEWHERE = ['dive_start', 'dive_end', 'line_start', 'line_end', 'on_transect', 'off_transect', 'submerged', 'surfaced', 'video_lost', 'video_restored', 'confirm_gap', 'cancel'];
+  // What was logged for a person to read: starts, ends and video losses are on the map already. An
+  // entry opens to be corrected, or linked to the observations it is about; the crew's own words stay.
+  const LOG_WORDS = (k) => { const s = k.replace(/_/g, ' '); return s[0].toUpperCase() + s.slice(1); };
+  const logged = (v) => new Date(v).toISOString().slice(0, 16).replace('T', ' ');
+  let logOpen = null; // an entry's id, or 'new'
   function drawLog() {
     const card = $('logCard');
-    const log = (state.view.events || []).filter((e) => !LOG_SHOWN_ELSEWHERE.includes(e.kind));
-    card.hidden = !log.length;
-    if (!log.length) return;
-    const words = (k) => { const s = k.replace(/_/g, ' '); return s[0].toUpperCase() + s.slice(1); };
-    card.innerHTML = `<h5 style="margin:0" title="What the crew logged in MARE Bridge during the dive. Click one to go to its second.">Crew log <span class="muted">(${log.length})</span></h5>
-      <div style="max-height:220px;overflow:auto;margin-top:6px">${log.map((e) => `<div class="place" data-log="${e.second}" title="${esc([words(e.kind), e.camera && `${e.camera} camera`, e.cancelled && 'cancelled by the crew'].filter(Boolean).join(' · '))}"><span>${clock(e.second)}${e.line ? ` · line ${esc(e.line)}` : ''}</span><span class="muted">${e.cancelled ? 'cancelled' : esc(words(e.kind))}</span><span class="muted"${e.cancelled ? ' style="text-decoration:line-through"' : ''}>${esc(e.note || '')}</span></div>`).join('')}</div>`;
-    card.querySelectorAll('[data-log]').forEach((el) => { el.onclick = () => goLog(Number(el.dataset.log)); });
+    const log = (state.view.events || []).filter((e) => !e.system);
+    card.hidden = !log.length && state.view.source !== 'bridge';
+    if (card.hidden) return;
+    card.innerHTML = `<div class="status-row"><h5 style="margin:0" title="What was noted during the dive, and since. Click one to go to its second, correct it, or link it to observations.">Crew log <span class="muted">(${log.filter((e) => !e.removed).length})</span></h5>
+        <button class="btn sm" type="button" id="logNew" title="Write a note at the second on show, or the first selected one"><i class="bi bi-plus-lg"></i> Note</button></div>
+      <div style="max-height:${logOpen ? 460 : 240}px;overflow:auto;margin-top:6px">${logOpen === 'new' ? '<div id="logForm"></div>' : ''}${log.map((e) => `<div class="place${e.id === logOpen ? ' on' : ''}" data-log="${e.id}" title="${esc([LOG_WORDS(e.kind), e.camera && `${e.camera} camera`, e.cancelled && 'cancelled by the crew', e.removed && `removed by ${e.changedBy || 'someone'}`, !e.fromBridge && `written in MARP by ${e.writtenBy || 'someone'}`].filter(Boolean).join(' · '))}"><span>${clock(e.second)}${e.line ? ` · line ${esc(e.line)}` : ''}</span><span class="muted">${e.observations.length ? `<i class="bi bi-link-45deg" title="Linked to ${e.observations.length} observation${e.observations.length === 1 ? '' : 's'}"></i> ` : ''}${e.original ? `<i class="bi bi-pencil" title="Corrected by ${esc(e.changedBy || 'someone')}"></i> ` : ''}${e.removed ? 'removed' : e.cancelled ? 'cancelled' : esc(LOG_WORDS(e.kind))}</span><span class="muted"${e.cancelled || e.removed ? ' style="text-decoration:line-through"' : ''}>${esc(e.note || '')}</span></div>${e.id === logOpen ? '<div id="logForm"></div>' : ''}`).join('')}</div>`;
+    $('logNew').onclick = () => { logOpen = logOpen === 'new' ? null : 'new'; drawLog(); };
+    card.querySelectorAll('[data-log]').forEach((el) => { el.onclick = () => { const e = log.find((x) => x.id === Number(el.dataset.log)); logOpen = logOpen === e.id ? null : e.id; goLog(e.second); drawLog(); }; });
+    if ($('logForm')) drawLogForm(log.find((e) => e.id === logOpen) || null);
+  }
+  const reloadLog = async () => { state.view.events = await api(`dives/${diveId}/log`); drawLog(); };
+
+  /** One entry, or a new one: its words, time and kind, and the observations around it. */
+  function drawLogForm(e) {
+    const second = e ? e.second : state.readingSecond ?? (state.selected.size ? Math.min(...state.selected) : state.view.track[0]?.second);
+    const own = e && !['crew_note', 'highlight'].includes(e.kind);
+    $('logForm').innerHTML = `<div style="padding:6px 8px 10px">
+        <textarea class="inp" id="lgNote" rows="2" style="width:100%" aria-label="Note">${esc(e?.note || '')}</textarea>
+        <div class="row-btns" style="margin-top:6px"><input class="inp" id="lgTime" style="width:96px" value="${clock(second)}" aria-label="Time (UTC)" title="Time, UTC">
+          <select class="sel mini" id="lgKind" aria-label="Kind">${own ? `<option value="${esc(e.kind)}">${esc(LOG_WORDS(e.kind))}</option>` : ''}<option value="crew_note" ${e?.kind === 'crew_note' ? 'selected' : ''}>Crew note</option><option value="highlight" ${e?.kind === 'highlight' ? 'selected' : ''}>Highlight</option></select>
+          <button class="btn sm primary" type="button" id="lgSave">${e ? 'Save' : 'Add'}</button>
+          ${e && !e.removed ? '<button class="btn sm" type="button" id="lgRemove" title="Kept in the record, and can be put back">Remove</button>' : ''}
+          ${e && (e.original || e.removed) ? '<button class="btn sm" type="button" id="lgBack" title="As it was first logged"><i class="bi bi-arrow-counterclockwise"></i> Put back</button>' : ''}</div>
+        ${e?.original ? `<p class="small muted" style="margin:6px 0 0">First logged ${clock(e.original.second)}: ${esc(e.original.note || '')}<br>Changed by ${esc(e.changedBy || 'someone')}, ${logged(e.changedAt)}</p>` : ''}
+        ${e ? `<div class="status-row" style="margin-top:8px"><b class="small">Observations within 30 s</b><button class="btn sm" type="button" id="lgVideo" title="The dive's video at this note"><i class="bi bi-play-circle"></i> Video</button></div><div id="lgObs" class="small muted">Looking…</div>` : ''}</div>`;
+    // A time typed is on the dive's own day: the one of the seconds nearest it.
+    const typed = () => {
+      const m = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec($('lgTime').value.trim()); if (!m) throw new Error('Give the time as hh:mm:ss.');
+      const ofDay = (+m[1] * 60 + +m[2]) * 60 + +m[3]; const day = Math.floor(second / 86400) * 86400;
+      return [day - 86400 + ofDay, day + ofDay, day + 86400 + ofDay].reduce((x, y) => (Math.abs(y - second) < Math.abs(x - second) ? y : x));
+    };
+    $('lgSave').onclick = act(async () => {
+      const json = { note: $('lgNote').value, kind: $('lgKind').value, second: typed() };
+      const r = await api(e ? `dives/${diveId}/log/${e.id}` : `dives/${diveId}/log`, { method: e ? 'PUT' : 'POST', json });
+      logOpen = r.id; await reloadLog();
+    });
+    if ($('lgRemove')) $('lgRemove').onclick = act(async () => { await api(`dives/${diveId}/log/${e.id}`, { method: 'DELETE' }); logOpen = null; await reloadLog(); });
+    if ($('lgBack')) $('lgBack').onclick = act(async () => { await api(`dives/${diveId}/log/${e.id}/restore`, { json: {} }); await reloadLog(); });
+    if (!e) return;
+    $('lgVideo').onclick = () => openVideo(e.second);
+    api(`dives/${diveId}/log/${e.id}/observations`).then((list) => {
+      const box = $('lgObs'); if (!box || logOpen !== e.id) return;
+      // One linked from further away is shown as well, so it can be unlinked.
+      const far = e.observations.filter((o) => !list.some((x) => x.id === o.id)).map((o) => ({ ...o, linked: true, offsetS: null }));
+      const all = [...list, ...far];
+      box.innerHTML = all.length ? all.map((o) => `<label style="display:flex;gap:6px;align-items:center;padding:2px 0;cursor:pointer"><input type="checkbox" data-obs="${o.id}" ${o.linked ? 'checked' : ''}> <span>${esc(o.name || 'Observation')}${o.count > 1 ? ` ×${o.count}` : ''} <span class="muted">${esc(o.type || '')}${o.offsetS === null ? '' : ` · ${o.offsetS > 0 ? '+' : ''}${o.offsetS} s`}</span></span></label>`).join('') : 'None yet.';
+      box.querySelectorAll('[data-obs]').forEach((c) => { c.onchange = act(async () => { await api(`dives/${diveId}/log/${e.id}/observations/${c.dataset.obs}`, c.checked ? { json: {} } : { method: 'DELETE' }); await reloadLog(); }); });
+    }).catch(showError);
   }
   /** Go to one entry's second: the map on it, and every reading at it. */
   function goLog(second) {
     const r = state.bySecond.get(second);
     if (r && r.lat !== null) map.setView([r.lat, r.lon], Math.max(map.getZoom(), 20));
     showReading(second);
+  }
+
+  // ------------------------------------------------------------------ how the dive was recorded
+  async function drawSetup() {
+    const card = $('setupCard');
+    const s = state.view.source === 'bridge' ? await api(`dives/${diveId}/setup`) : null;
+    card.hidden = !s;
+    if (!s) return;
+    const line = (k, v) => (v ? `<dt>${esc(k)}</dt><dd>${v}</dd>` : '');
+    const words = (o, skip) => Object.entries(o).filter(([k, v]) => !skip.includes(k) && v !== null && v !== '').map(([k, v]) => `${esc(k.replace(/_/g, ' '))} ${esc(typeof v === 'number' ? Math.round(v * 100) / 100 : v)}`).join(', ');
+    const size = (b) => (b ? ` · ${(b / 1048576).toFixed(1)} MB` : '');
+    card.innerHTML = `<details><summary title="The crew, cameras, videos and logs, from the Bridge project file"><b>How it was recorded</b></summary>
+      <dl class="kv" style="margin-top:8px">${line('Crew', s.crew.map((c) => `${esc(c.name)}${c.role ? ` <span class="muted">${esc(c.role)}</span>` : ''}`).join('<br>'))}
+        ${line('ROV setup', esc(s.rov.version || ''))}
+        ${s.cameras.map((c) => line(`${c.id} camera`, words(c, ['id']))).join('')}
+        ${s.videos.map((v) => line(`${v.camera || ''} video`, `starts ${new Date(v.start).toISOString().slice(11, 23)} <span class="muted">${v.uncertaintyMs === null ? 'accuracy not known' : `± ${v.uncertaintyMs} ms`}${v.timeSource ? ` · ${esc(v.timeSource)}` : ''}${v.driftMs > 100 ? ` · drifts ${v.driftMs} ms` : ''}</span>`)).join('')}
+        ${s.logs.map((l) => line('Full-rate log', `${esc(l.name)}<span class="muted">${size(l.bytes)} · ${l.kept ? 'kept in MARP' : 'not in MARP: add it on the Files step'}</span>`)).join('')}</dl></details>`;
   }
 
   /** Go to one place: the map on it, a little either side. */
@@ -1288,7 +1350,7 @@
       + (flagged ? ` · <span class="warn-text">${flagged} to look at again</span>` : '');
     $('backLink').href = `/apps/dashboard/positional.html?project=${v.projectId}&step=cleaning`;
     if (videoDone === null) loadVideoLines().catch(() => {});
-    drawTrack(); drawSegments(); drawPlaces(); drawLog(); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
+    drawTrack(); drawSegments(); drawPlaces(); drawLog(); drawSetup().catch(showError); renderStatus(); renderDecisions(); renderLegend(); renderSelection();
     // Cleaned or processed again: measured against the new track.
     if (compare.projects) { measureCompare(); drawCompare(); renderCompare(); }
     if (map.hasLayer(depthLayer)) drawDepth();

@@ -36,6 +36,8 @@ const { stretchesOf, protectLineEnds, lineOf, summarise, whatChanged, videosAt }
 const { utmToLatLon } = require('../scripts/load-position-data');
 const { readBridgeFile } = require('./bridge-file');
 const { importBridge, setVideoClocks } = require('./bridge-import.service');
+const sensorsLib = require('./positional-sensors');
+const diveLog = require('./dive-log.service');
 const jellyfinRepository = require('../repository/jellyfin.repository');
 // Videos are found on Jellyfin by name, never by a stored item id: ids change, names do not.
 const { resolveVideo } = require('./mosaic-video-context.service');
@@ -83,7 +85,8 @@ async function overview(projectId) {
                 (SELECT COUNT(*)::int FROM position_samples ps WHERE ps.dive_id = d.id AND ps.run_id IS NULL) AS "importedSeconds",
                 (SELECT row_to_json(r) FROM (SELECT id, source, status, error, started_at AS "startedAt", finished_at AS "finishedAt", reason
                    FROM positional_runs WHERE dive_id = d.id ORDER BY started_at DESC LIMIT 1) r) AS "lastRun",
-                (SELECT COUNT(*)::int FROM cleaning_decisions c WHERE c.dive_id = d.id AND c.withdrawn_at IS NULL) AS cleanings
+                (SELECT COUNT(*)::int FROM cleaning_decisions c WHERE c.dive_id = d.id AND c.withdrawn_at IS NULL) AS cleanings,
+                (SELECT string_agg(c.name || CASE WHEN c.role <> '' THEN ' (' || c.role || ')' ELSE '' END, ', ' ORDER BY c.role, c.name) FROM dive_crew c WHERE c.dive_id = d.id) AS crew
            FROM dives d WHERE d.project_id = :projectId
           ORDER BY CASE WHEN d.dive_number ~ '^[0-9]+$' THEN d.dive_number::int END, d.dive_number`, { projectId });
     const lines = await q(
@@ -108,7 +111,9 @@ async function overview(projectId) {
         fileId: f.scope.fileId ?? null, fileName: f.scope.fileId ? files.find((x) => x.id === f.scope.fileId)?.name ?? null : null,
         diveId: f.scope.diveIds?.[0] ?? null, dive: f.scope.diveIds?.length ? dives.find((x) => x.id === f.scope.diveIds[0])?.dive ?? null : null,
         createdAt: f.createdAt, withdrawnAt: f.withdrawnAt, withdrawnReason: f.withdrawnReason }));
-    return { project: p, setup: setup ?? null, imported: await hasImportedPositions(projectId, true), dives, lines, stops, files, corrections, fixSteps };
+    // The full-rate logs a Bridge project file lists: taken by name when they are dropped in with it.
+    const bridgeLogs = (await q("SELECT DISTINCT l->>'name' AS name FROM bridge_dives b JOIN dives d ON d.id = b.dive_id, jsonb_array_elements(b.logs) l WHERE d.project_id = :projectId", { projectId })).map((l) => l.name);
+    return { project: p, setup: setup ?? null, bridgeLogs, imported: await hasImportedPositions(projectId, true), dives, lines, stops, files, corrections, fixSteps };
 }
 
 // ---------------------------------------------------------------------------------- setup
@@ -316,8 +321,10 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
     await project(projectId);
     const sha256 = require('crypto').createHash('sha256').update(buffer).digest('hex');
     // What is in the file says what it is; anything that is none of the three is left out, by name.
-    const k = kind || kindOf(name, buffer.subarray(0, 65536).toString('latin1'));
-    if (!['osd', 'sm', 'hypack', 'ctd', 'bridge'].includes(k)) throw new StepError(`${name} is not an SM, OSD, Hypack raw, CTD or Bridge project file, so it was left out.`);
+    let k = kind || kindOf(name, buffer.subarray(0, 65536).toString('latin1'));
+    // A full-rate log a Bridge project file lists is kept with it: it is the raw record, whatever its format.
+    if (!k && await listedByBridge(projectId, sha256)) k = 'bridge_log';
+    if (!['osd', 'sm', 'hypack', 'ctd', 'bridge', 'bridge_log'].includes(k)) throw new StepError(`${name} is not an SM, OSD, Hypack raw, CTD or Bridge project file, so it was left out.`);
     const [dupe] = await q('SELECT id, file_name, storage_key FROM raw_files WHERE project_id = :projectId AND sha256 = :sha256', { projectId, sha256 });
     // MARP once removed older cruises' files, and asks for one again when it is needed: put it back.
     if (dupe && !(await storage.has(dupe.storage_key))) {
@@ -331,12 +338,12 @@ async function addFile(projectId, { name, buffer, kind }, userId) {
                            VALUES (:projectId, :k, :name, :sha256, :size, :userId) RETURNING id`, { projectId, k, name, sha256, size: buffer.length, userId });
     const kept = await storage.keep(projectId, row.id, name, buffer);
     // A file with nothing in it has nothing to read: it is read as it arrives, so it never waits on the Read step.
-    const empty = !buffer.toString('latin1').trim();
+    const empty = k === 'bridge_log' || !buffer.toString('latin1').trim();
     await run(`UPDATE raw_files SET storage_key = :key${empty ? ', read_at = NOW()' : ''} WHERE id = :id`, { key: kept.storageKey, id: row.id });
     // A power or error log's format is fixed, and a CTD file names its own columns: read now, with nothing to map.
     const read = ['power', 'errors', 'ctd'].includes(k) ? await readLog(row.id, buffer.toString('latin1'), k, name) : null;
     if (k === 'ctd' && read.stored) await ctdForFile(row.id);
-    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, ...(empty ? { empty: true } : {}), ...(read ? { read } : {}) };
+    return { id: row.id, kind: k, backedUp: kept.backedUp, backupProblem: kept.backupProblem, ...(empty && k !== 'bridge_log' ? { empty: true } : {}), ...(read ? { read } : {}) };
 }
 
 /**
@@ -361,12 +368,78 @@ async function addBridgeFile(projectId, { name, buffer, sha256 }, userId) {
         imported: { ...imported, project: file.project.name, simulated: file.simulated, clocks: clocks.set.length, notes: [...imported.notes, ...clocks.notes] } };
 }
 
-/** What the crew and Bridge logged on a dive, in order, cancelled entries included. */
-async function eventsOfDive(did) {
-    return (await q(`SELECT e.recorded_at AS at, e.kind, e.note, e.camera, e.cancelled_by_uid IS NOT NULL AS cancelled, x.label AS line
-                       FROM dive_events e LEFT JOIN transects x ON x.id = e.transect_id WHERE e.dive_id = :did ORDER BY e.recorded_at, e.id`, { did }))
-        .map((e) => ({ ...e, second: secondOf(e.at) }));
+/** Whether one of a cruise's Bridge project files lists a file with this checksum. */
+async function listedByBridge(projectId, sha256) {
+    const [r] = await q(`SELECT 1 AS yes FROM bridge_dives b JOIN dives d ON d.id = b.dive_id WHERE d.project_id = :projectId AND b.logs @> CAST(:one AS jsonb) LIMIT 1`,
+        { projectId, one: JSON.stringify([{ sha256 }]) });
+    return Boolean(r);
 }
+
+/**
+ * A cruise made from a Bridge project file, or brought up to date when MARP already has that
+ * project: the file names it, so there is nothing to set up first.
+ */
+async function startFromBridge({ name, buffer }, userId) {
+    let file;
+    try { file = readBridgeFile(buffer); } catch (error) { throw new StepError(`${name}: ${error.message}`); }
+    const [known] = await q("SELECT project_id AS id FROM raw_files WHERE kind = 'bridge' AND details->'project'->>'uid' = :uid LIMIT 1", { uid: file.project.uid });
+    if (known) return { projectId: known.id, created: false, ...await addFile(known.id, { name, buffer }, userId) };
+    const title = String(file.project.name ?? '').trim();
+    if (!title) throw new StepError(`${name} does not name its project. Start a cruise by name, then add the file to it.`);
+    const [same] = await q('SELECT project_id AS id FROM projects WHERE lower(name) = lower(:title)', { title });
+    if (same) throw new StepError(`There is already a cruise called "${title}". Open it and add the file there, or ask for the project to be named differently in Bridge.`);
+    const [made] = await q('INSERT INTO projects (name, "createdAt", "updatedAt") VALUES (:title, NOW(), NOW()) RETURNING project_id AS id', { title });
+    try { return { projectId: made.id, created: true, ...await addFile(made.id, { name, buffer }, userId) }; }
+    catch (error) { await run('DELETE FROM projects WHERE project_id = :id', { id: made.id }); throw error; }
+}
+
+/** How a dive was recorded, from its Bridge project file: null for any other dive. */
+async function diveSetup(did) {
+    const [b] = await q('SELECT b.rov, b.cameras, b.videos, b.logs, d.project_id AS "projectId" FROM bridge_dives b JOIN dives d ON d.id = b.dive_id WHERE b.dive_id = :did', { did });
+    if (!b) return null;
+    const kept = new Set((await q('SELECT sha256 FROM raw_files WHERE project_id = :p', { p: b.projectId })).map((f) => f.sha256));
+    return { rov: b.rov, cameras: b.cameras, videos: b.videos.map(({ checks, ...v }) => ({ ...v, checks: checks.length })), logs: b.logs.map((l) => ({ ...l, kept: kept.has(l.sha256) })),
+        crew: await q('SELECT name, role FROM dive_crew WHERE dive_id = :did ORDER BY role, name', { did }) };
+}
+
+/** What each of a cruise's sensors says it is. */
+const sensorsOfProject = (projectId) => q('SELECT * FROM project_sensors WHERE project_id = :projectId ORDER BY key, effective_from NULLS FIRST', { projectId });
+
+/** A cruise's sensors that MARP has no column for, as the query designer names them. */
+async function otherSensors(projectId) {
+    const seen = new Map();
+    for (const s of await sensorsOfProject(projectId)) if (!s.marp_reading) seen.set(sensorsLib.PREFIX + s.key, `${s.name || s.key}${s.unit ? ` (${s.unit})` : ''}`);
+    return [...seen];
+}
+
+/**
+ * Each sensor's readings on a dive, for its checks: how many MARP holds and their range, in the
+ * sensor's own unit, from the readings as recorded.
+ */
+async function sensorValues(did, sensors) {
+    const [d] = await q('SELECT project_id AS p, start_utc AS a, end_utc AS b FROM dives WHERE id = :did', { did });
+    const from = `FROM raw_readings r JOIN raw_files f ON f.id = r.raw_file_id WHERE f.project_id = :p AND f.kind = 'bridge' AND r.stamped_at BETWEEN :a AND :b`;
+    const byName = new Map((await q(`SELECT o.key, COUNT(*)::int AS n, MIN(CASE WHEN jsonb_typeof(o.value) = 'number' THEN o.value::float8 END) AS min,
+                                            MAX(CASE WHEN jsonb_typeof(o.value) = 'number' THEN o.value::float8 END) AS max
+                                       FROM raw_readings r JOIN raw_files f ON f.id = r.raw_file_id, jsonb_each(r.other) o
+                                      WHERE f.project_id = :p AND f.kind = 'bridge' AND r.stamped_at BETWEEN :a AND :b GROUP BY 1`, d)).map((v) => [v.key, v]));
+    // The ones with a column of their own. Positions are in `other` as degrees, under MARP's name.
+    const columns = [...sensors.values()].filter((s) => s.marp_reading && READINGS[s.marp_reading] && !byName.has(s.marp_reading)).map((s) => s.marp_reading);
+    if (sensors.size && [...sensors.values()].some((s) => s.marp_reading === 'pressure')) columns.push('pressure');
+    const [row] = columns.length ? await q(`SELECT ${columns.map((c) => `COUNT(r.${c})::int AS n_${c}, MIN(r.${c}) AS lo_${c}, MAX(r.${c}) AS hi_${c}`).join(', ')} ${from}`, d) : [{}];
+    const out = new Map();
+    for (const [key, s] of sensors) {
+        const c = s.marp_reading;
+        if (!c || byName.has(c)) { const v = byName.get(c || key); if (v) out.set(key, { n: v.n, min: v.min, max: v.max }); continue; }
+        if (!row?.[`n_${c}`]) continue;
+        const scale = sensorsLib.COLUMN_UNITS[c][s.unit ?? ''](1);
+        out.set(key, { n: row[`n_${c}`], min: row[`lo_${c}`] / scale, max: row[`hi_${c}`] / scale });
+    }
+    return out;
+}
+
+/** What the crew and Bridge logged on a dive, in order, cancelled entries included. */
+const eventsOfDive = (did) => diveLog.logOfDive(did);
 
 /** When a dive's cameras lost their video, in seconds. A gap is half open: it ends at the first frame back. */
 async function gapsOfDive(did) {
@@ -411,7 +484,7 @@ async function sample(fileId) {
  */
 async function fileLines(fileId, { from = 1, count = 200, find = '' } = {}) {
     const { file, text } = await fileText(fileId);
-    if (file.kind === 'bridge') throw new StepError(`${file.file_name} is a database, not lines of text. What MARP read from it is on the Tables and Process steps.`);
+    if (['bridge', 'bridge_log'].includes(file.kind)) throw new StepError(`${file.file_name} is kept as it is, and not shown line by line. What MARP read from a Bridge project is on the Tables and Process steps.`);
     // A power log has no line breaks: its records are its lines, numbered as its readings are.
     const all = file.kind === 'power' ? powerRecords(text).map((m) => m[0].trim()) : fileLinesOf(text);
     if (all.length && all[all.length - 1] === '') all.pop();
@@ -540,7 +613,7 @@ async function shapesOf(projectId) {
                              FROM raw_files f LEFT JOIN column_layouts l ON l.id = f.column_layout_id WHERE f.project_id = :projectId ORDER BY f.file_name`, { projectId });
     const groups = new Map();
     for (const f of files) {
-        const { fieldCount, separator, dateField, startHeader } = ['hypack', 'power', 'errors', 'ctd', 'bridge'].includes(f.kind) || !f.stored
+        const { fieldCount, separator, dateField, startHeader } = ['hypack', 'power', 'errors', 'ctd', 'bridge', 'bridge_log'].includes(f.kind) || !f.stored
             ? { fieldCount: null, separator: null, dateField: null, startHeader: null } : await shapeOf(f);
         const lineFirst = dateField === 2;
         const key = `${f.kind}|${fieldCount ?? (f.stored ? '' : 'gone')}${f.kind === 'sm' && separator === 'comma' ? '|comma' : ''}${lineFirst ? '|line first' : ''}`;
@@ -548,7 +621,7 @@ async function shapesOf(projectId) {
         if (!groups.has(key)) groups.set(key, { key, kind: f.kind, fieldCount, separator, dateField, startHeader, stored: f.stored, files: [] });
         groups.get(key).files.push({ id: f.id, name: f.name, readAt: f.readAt, layoutId: f.layoutId, layoutName: f.layoutName });
     }
-    const order = { sm: 0, osd: 1, hypack: 2, ctd: 3, power: 4, errors: 5, bridge: 6 };
+    const order = { sm: 0, osd: 1, hypack: 2, ctd: 3, power: 4, errors: 5, bridge: 6, bridge_log: 7 };
     return [...groups.values()].map((g) => ({ ...g, read: g.files.filter((f) => f.readAt).length,
         layouts: [...new Set(g.files.map((f) => f.layoutName).filter(Boolean))] }))
         .sort((a, b) => order[a.kind] - order[b.kind] || b.files.length - a.files.length);
@@ -772,7 +845,8 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
           WHERE f.project_id = :p AND r.reading_kind <> 'ctd' AND r.stamped_at BETWEEN :from AND :to`,
         { p: d.projectId, from: new Date(d.start.getTime() - margin), to: new Date(d.end.getTime() + margin) });
     // The fix steps in force, in order, on copies of the stored readings (R8).
-    const { readings: shifted, report: fixReport } = fixes.applySteps(stored, steps, did);
+    const { readings: shifted, report: fixReport } = fixes.applySteps(stored.map(sensorsLib.flatten), steps, did);
+    const described = source === 'bridge' ? sensorsLib.inForce(await sensorsOfProject(d.projectId), d.start) : new Map();
     const positions = shifted.filter((r) => r.reading_kind === 'position' && r.file_kind === SOURCE_FILES[source].kind);
     const sensors = sensorsFor(source, shifted);
     const powers = shifted.filter((r) => r.reading_kind === 'power');
@@ -783,7 +857,7 @@ async function gather(did, source = 'sm_osd', { keepAll = false } = {}) {
                                WHERE c.dive_id = :did AND c.withdrawn_at IS NULL`, { did });
     const window = { start: secondOf(d.start), end: secondOf(d.end) };
     const settings = { ...DEFAULTS, utmZone: d.utmZone, ...(await settingsFor(d.projectId, did)) };
-    return { d, source, version, positions, sensors, powers, errors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
+    return { d, source, version, positions, sensors, described, powers, errors, settings, window, steps, fixReport, readings: keepAll ? stored : undefined,
         cleaningIds: [...new Set(cleaning.map((c) => c.id))],
         removals: cleaning.filter((c) => c.kind === 'remove').map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc), via: c.via || null })),
         compass: cleaning.filter((c) => c.kind === 'compass_to_track').map((c) => ({ start: secondOf(c.start_utc), end: secondOf(c.end_utc) })),
@@ -879,11 +953,13 @@ async function processDiveSteps(did, { source = 'sm_osd', reason = null } = {}, 
             ['heading', 'float8'], ['pitch', 'float8'], ['roll', 'float8'], ['camera_tilt', 'float8'], ['altitude_m', 'float8'],
             ['forward_range_m', 'float8'], ['temperature', 'float8'], ['conductivity', 'float8'], ['total_dissolved_solids', 'float8'],
             ['salinity', 'float8'], ['specific_gravity', 'float8'], ['dissolved_oxygen', 'float8'], ['o2_saturation', 'float8'],
-            ['run_id', 'int'], ['origin', 'text'], ['power_v', 'float8']];
+            ['run_id', 'int'], ['origin', 'text'], ['power_v', 'float8'], ['other', 'jsonb']];
         // The power system's volts at each second: the reading in that second, or the one either side.
+        // The sensors MARP has no column for, at each second.
+        const others = sensorsLib.perSecond(g.sensors, g.window, g.described);
         const volts = new Map(g.powers.map((p) => [Math.floor((p.stamped_at.getTime() - 946684800000) / 1000), p.power_v]));
         const rows = [...track].map(([s, r]) => ({ ...r, dive_id: did, recorded_at: momentOf(s), utm_zone: d.utmZone, easting: r.x, northing: r.y,
-            easting_raw: r.x_raw, northing_raw: r.y_raw, run_id: runRow.id, power_v: volts.get(s) ?? volts.get(s - 1) ?? volts.get(s + 1) ?? null }));
+            easting_raw: r.x_raw, northing_raw: r.y_raw, run_id: runRow.id, other: others.has(s) ? JSON.stringify(others.get(s)) : null, power_v: volts.get(s) ?? volts.get(s - 1) ?? volts.get(s + 1) ?? null }));
         for (let i = 0; i < rows.length; i += 5000) {
             await stepOf(did, `Saving the positions: ${Math.round((100 * i) / rows.length)}% of ${rows.length.toLocaleString()} seconds`);
             const part = rows.slice(i, i + 5000);
@@ -1034,22 +1110,25 @@ async function secondDetail(did, second) {
                                  WHERE c.dive_id = :did AND c.withdrawn_at IS NULL AND s.start_utc <= :at AND s.end_utc >= :at LIMIT 1`, { did, at });
     const g = await gatheredFor(did, now);
     const names = new Map((await q('SELECT id, file_name FROM raw_files WHERE project_id = :p', { p: g.d.projectId })).map((f) => [f.id, f.file_name]));
-    const stored = new Map((g.readings || []).map((r) => [`${r.raw_file_id}:${r.line_number}`, r]));
+    const stored = new Map((g.readings || []).map((r) => [`${r.raw_file_id}:${r.line_number}`, sensorsLib.flatten(r)]));
+    // The cruise's own sensors, by the names they gave themselves.
+    const named = new Map([...g.described.values()].map((s) => [s.key, { name: s.name || s.key, unit: s.unit }]));
+    const plain = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [named.has(k) ? `${named.get(k).name}${named.get(k).unit ? ` (${named.get(k).unit})` : ''}` : k, v]));
     // The readings each side of the second: the ones its value was interpolated from.
     const near = (list) => {
         const t = at.getTime();
         const sorted = list.filter((r) => Math.abs(r.stamped_at.getTime() - t) <= 2000).sort((a, b) => a.stamped_at - b.stamped_at);
         return sorted.map((r) => {
             const was = stored.get(`${r.raw_file_id}:${r.line_number}`);
-            const fixed = was ? [...READING_COLUMNS, 'stamped_at'].filter((c) => String(was[c]) !== String(r[c])) : [];
-            const values = { ...Object.fromEntries(READING_COLUMNS.filter((c) => r[c] !== null && r[c] !== undefined).map((c) => [c, r[c]])), ...(r.other || {}) };
+            const fixed = was ? [...READING_COLUMNS, 'stamped_at', ...Object.keys(was).filter(sensorsLib.isSensorColumn)].filter((c) => String(was[c]) !== String(r[c])) : [];
+            const values = { ...Object.fromEntries(READING_COLUMNS.filter((c) => r[c] !== null && r[c] !== undefined).map((c) => [c, r[c]])), ...plain(r.other) };
             return { file: names.get(r.raw_file_id) || `file ${r.raw_file_id}`, fileId: r.raw_file_id, line: r.line_number, kind: r.reading_kind,
-                time: r.stamped_at, offsetS: Math.round((r.stamped_at.getTime() - t)) / 1000, values, fixed };
+                time: r.stamped_at, offsetS: Math.round((r.stamped_at.getTime() - t)) / 1000, values, fixed, ...(r.quality ? { quality: r.quality } : {}) };
         });
     };
     return {
         second: sec, time: at, runId: now.id, source: now.source,
-        processed: row ? Object.fromEntries(Object.entries(row).filter(([k, v]) => !['dive_id', 'import_id', 'source_id', 'run_id'].includes(k) && v !== null)) : null,
+        processed: row ? Object.fromEntries(Object.entries(row).filter(([k, v]) => !['dive_id', 'import_id', 'source_id', 'run_id', 'other'].includes(k) && v !== null).concat(Object.entries(plain(row.other)))) : null,
         line: lineOf(sec, lines), segment: segment || null, cleaning: cleaning || null,
         // The note written against the line in the dive log, if any.
         lineNote: lineOf(sec, lines) ? ((await q(`SELECT notes FROM transects WHERE dive_id = :did AND label = :l AND notes IS NOT NULL LIMIT 1`, { did, l: lineOf(sec, lines) }))[0]?.notes || null) : null,
@@ -1289,7 +1368,7 @@ async function loadTable(projectId, table, scope = {}, { basis = 'fixed', stepsB
                 const moved = prev && prev.easting !== null && p.easting !== null ? Math.round(Math.hypot(p.easting - prev.easting, p.northing - prev.northing) * 100) / 100 : null;
                 prev = p;
                 if (!inTime(ms)) continue;
-                rows.push({ ...p, stamped_at: p.recorded_at, time: p.recorded_at, dive: d.dive, line: lineAt(d.id, ms), moved, diveId: d.id });
+                rows.push({ ...sensorsLib.flatten(p), stamped_at: p.recorded_at, time: p.recorded_at, dive: d.dive, line: lineAt(d.id, ms), moved, diveId: d.id });
             }
             sequences.push(rows);
         }
@@ -1307,7 +1386,7 @@ async function loadTable(projectId, table, scope = {}, { basis = 'fixed', stepsB
                                  WHERE f.project_id = :projectId AND r.reading_kind = :kind ${scope.fileId ? 'AND r.raw_file_id = :fileId' : ''}
                                    AND r.stamped_at BETWEEN :a AND :b`,
         { projectId, kind: t.readings, fileId: scope.fileId, a: new Date(d.start.getTime() - margin), b: new Date(d.end.getTime() + margin) });
-        const fixed = steps.length ? fixes.applySteps(stored, steps, d.id).readings : stored.map((r) => ({ ...r }));
+        const fixed = steps.length ? fixes.applySteps(stored.map(sensorsLib.flatten), steps, d.id).readings : stored.map((r) => ({ ...sensorsLib.flatten(r) }));
         const byFile = new Map();
         for (const r of fixed) {
             const ms = r.stamped_at.getTime();
@@ -1327,11 +1406,12 @@ async function loadTable(projectId, table, scope = {}, { basis = 'fixed', stepsB
 async function runQuery(projectId, { scope = {}, query = {} } = {}) {
     await project(projectId);
     const sc = await checkScope(projectId, scope);
-    const { groups, problem } = queries.groupsFrom(query);
+    const tables = queries.tablesWith(await otherSensors(projectId));
+    const { groups, problem } = queries.groupsFrom(query, tables);
     if (problem) throw new StepError(problem);
     const { sequences } = await loadTable(projectId, query.table, sc, { basis: query.basis === 'stored' ? 'stored' : 'fixed' });
     const matched = queries.matchRows(sequences, groups);
-    const out = queries.answer(matched, query);
+    const out = queries.answer(matched, query, { tables });
     return { ...out, matched: matched.length, where: queries.TABLES[query.table].time ? queries.whereInTime(matched) : [] };
 }
 
@@ -1341,14 +1421,14 @@ const FIX_KINDS = ['time_offset', 'mark_bad', 'formula', 'delete'];
  * A fix built in the designer, as the fix step it is stored as: the query's criteria become the
  * step's conditions, and the action its kind. The designer's state is kept with it to open it again.
  */
-function fixFrom(kind, query, action = {}) {
+function fixFrom(kind, query, action = {}, tables = queries.TABLES) {
     if (kind === 'time_offset') return { seconds: Number(action.seconds), query };
-    const t = queries.TABLES[query?.table];
+    const t = tables[query?.table];
     if (!t?.readings) throw new StepError('A fix changes readings: look in the tracking fixes or the sensor readings.');
-    const { groups, problem } = queries.groupsFrom(query);
+    const { groups, problem } = queries.groupsFrom(query, tables);
     if (problem) throw new StepError(problem);
     for (const c of groups.flat()) {
-        if (!fixes.COLUMNS[t.readings].includes(c.column)) throw new StepError(`A fix tests the readings' own values; choose the dive or file in "Look in" rather than testing ${c.column}.`);
+        if (!fixes.COLUMNS[t.readings].includes(c.column) && !sensorsLib.isSensorColumn(c.column)) throw new StepError(`A fix tests the readings' own values; choose the dive or file in "Look in" rather than testing ${c.column}.`);
     }
     const base = { readings: t.readings, whenAny: groups, query };
     if (kind === 'mark_bad') return { ...base, fill: action.fill === 'hold' ? 'hold' : 'interpolate', ...(action.mark?.length ? { mark: action.mark } : {}) };
@@ -1365,7 +1445,7 @@ async function previewFix(projectId, { kind, scope = {}, query = {}, action = {}
     await project(projectId);
     if (!FIX_KINDS.includes(kind)) throw new StepError('That is not a kind of fix MARP knows.');
     const sc = await checkScope(projectId, scope);
-    const definition = fixFrom(kind, query, action);
+    const definition = fixFrom(kind, query, action, queries.tablesWith(await otherSensors(projectId)));
     const bad = fixes.stepProblem(kind, definition);
     if (bad) throw new StepError(bad);
     const all = await stepsOf(projectId);
@@ -1420,7 +1500,7 @@ async function queriesOf(projectId, { all = false } = {}) {
 /** Everything the Queries page starts from: the tables, the fixes in order, the look-ups and checks. */
 async function queriesView(projectId) {
     await project(projectId);
-    return { tables: queries.TABLES, totals: queries.TOTALS, totalWords: queries.TOTAL_WORDS,
+    return { tables: queries.tablesWith(await otherSensors(projectId)), totals: queries.TOTALS, totalWords: queries.TOTAL_WORDS,
         formula: { functions: Object.keys(FORMULA_FUNCTIONS), columns: { position: fixes.COLUMNS.position.filter((c) => c !== 'position'), sensors: fixes.COLUMNS.sensors } }, fixes: await stepsOf(projectId, { all: true }), queries: await queriesOf(projectId, { all: true }) };
 }
 
@@ -1432,12 +1512,12 @@ async function saveDesign(projectId, { kind, name, scope = {}, query = {}, actio
     await project(projectId);
     if (!String(name ?? '').trim()) throw new StepError('Give it a name.');
     if (FIX_KINDS.includes(kind)) {
-        const definition = fixFrom(kind, query, action);
+        const definition = fixFrom(kind, query, action, queries.tablesWith(await otherSensors(projectId)));
         if (replaces?.type === 'fix') return editStep(projectId, Number(replaces.id), { scope, definition, reason, name }, userId);
         return addStep(projectId, { kind, scope, definition, reason, name }, userId);
     }
     if (!['lookup', 'check'].includes(kind)) throw new StepError('Save it as a look-up, a check or a fix.');
-    const { problem } = queries.groupsFrom(query);
+    const { problem } = queries.groupsFrom(query, queries.tablesWith(await otherSensors(projectId)));
     if (problem) throw new StepError(problem);
     const sc = await checkScope(projectId, scope);
     const definition = JSON.stringify({ table: query.table, basis: query.basis === 'stored' ? 'stored' : 'fixed', fields: query.fields || [] });
@@ -1569,7 +1649,7 @@ async function settingsFor(projectId, did) {
 /** The check numbers one dive is judged by: the manual's, then the cruise's, then the dive's own. */
 function checkLimitsOf(settings, did) {
     const out = {};
-    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...QA_KEYS, ...RANGE_KEYS]) {
+    for (const key of [...Object.keys(stagesOf.CHECK_DEFAULTS), ...QA_KEYS, ...RANGE_KEYS, ...new Set(settings.map((r) => r.key).filter(sensorsLib.isSensorColumn))]) {
         const mine = settings.filter((r) => r.key === key && (!r.scope?.diveIds?.length || r.scope.diveIds.includes(did)))
             .sort((a, b) => ((a.scope?.diveIds?.length ? 1 : 0) - (b.scope?.diveIds?.length ? 1 : 0)) || (new Date(a.createdAt) - new Date(b.createdAt)));
         if (mine.length) out[key] = mine[mine.length - 1].value;
@@ -1577,12 +1657,41 @@ function checkLimitsOf(settings, did) {
     return out;
 }
 
+/**
+ * The ranges of a cruise's own sensors as settings, as the built-in sensors' are: their names, and
+ * the range each sensor says to expect. Sensors MARP already has a range for are not repeated.
+ */
+async function sensorSettings(projectId) {
+    const names = {}; const defaults = {};
+    for (const s of sensorsLib.inForce(await sensorsOfProject(projectId), new Date(8.64e15)).values()) {
+        if (!s.described || SENSOR_RANGES[s.marp_reading] || ['switch', 'text'].includes(s.value_kind)) continue;
+        for (const [end, value, word] of [['Min', s.expected_min, 'lowest'], ['Max', s.expected_max, 'highest']]) {
+            names[`${sensorsLib.PREFIX}${s.key}:${end}`] = `${s.name || s.key}${s.unit ? ` (${s.unit})` : ''}: ${word}`;
+            defaults[`${sensorsLib.PREFIX}${s.key}:${end}`] = value;
+        }
+    }
+    return { names, defaults };
+}
+
+/** MARP's starting range for a built-in sensor, or the one the cruise's own sensor says to expect, in MARP's unit. */
+function describedRanges(sensors) {
+    const out = {};
+    for (const s of sensors.values()) {
+        if (!s.described || !SENSOR_RANGES[s.marp_reading]) continue;
+        const scale = sensorsLib.COLUMN_UNITS[s.marp_reading][s.unit ?? ''];
+        if (s.expected_min !== null) out[`${s.marp_reading}Min`] = scale(s.expected_min);
+        if (s.expected_max !== null) out[`${s.marp_reading}Max`] = scale(s.expected_max);
+    }
+    return out;
+}
+
 /** Change a processing setting for the whole cruise, some dives, or a stretch. */
 async function addSetting(projectId, { key, value, scope = {}, reason }, userId) {
-    if (!SETTING_NAMES[key]) throw new StepError('That is not a setting MARP has.');
+    const name = SETTING_NAMES[key] || (sensorsLib.isSensorColumn(key) ? (await sensorSettings(projectId)).names[key] : null);
+    if (!name) throw new StepError('That is not a setting MARP has.');
     const v = Number(value);
-    if (!Number.isFinite(v)) throw new StepError(`${SETTING_NAMES[key]} must be a number.`);
-    if (v <= 0 && !RANGE_KEYS.includes(key)) throw new StepError(`${SETTING_NAMES[key]} must be a number above 0.`);
+    if (!Number.isFinite(v)) throw new StepError(`${name} must be a number.`);
+    if (v <= 0 && !RANGE_KEYS.includes(key) && !sensorsLib.isSensorColumn(key)) throw new StepError(`${name} must be a number above 0.`);
     if (key === 'smoothWindow' && (!Number.isInteger(v) || v % 2 === 0)) throw new StepError('The smoothing window is an odd number of seconds, like 21.');
     if (!String(reason ?? '').trim()) throw new StepError('Say why, so it is kept with the setting.');
     if (!PROCESSING_KEYS.includes(key) && (scope.from || scope.to)) throw new StepError('A check number is set for the cruise or a dive, not a stretch.');
@@ -1662,7 +1771,9 @@ async function processView(projectId) {
                     lines: mine.length, done: mine.filter((r) => ['done', 'none'].includes(r.status)).length, error: mine.find((r) => r.error)?.error || null };
             })() });
     }
-    return { project: p, stages: stagesOf.STAGES, defaults: DEFAULT_OF, processingKeys: PROCESSING_KEYS, settingNames: SETTING_NAMES, settings, dives: out };
+    const own = await sensorSettings(projectId);
+    const ranges = describedRanges(sensorsLib.inForce(await sensorsOfProject(projectId), new Date(8.64e15)));
+    return { project: p, stages: stagesOf.STAGES, defaults: { ...DEFAULT_OF, ...ranges, ...own.defaults }, processingKeys: PROCESSING_KEYS, settingNames: { ...SETTING_NAMES, ...own.names }, settings, dives: out };
 }
 
 // ---------------------------------------------------------------------------------- cleaned marks
@@ -2248,7 +2359,15 @@ async function qa(did) {
         .map((l) => ({ label: l.label, start: secondOf(l.start_utc), end: secondOf(l.end_utc), site: l.site ?? null }));
     // The same check numbers as the Process page: the manual's, or the cruise's or dive's own.
     const [pd] = await q('SELECT project_id FROM dives WHERE id = :did', { did });
-    const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: checkLimitsOf(await settingsOf(pd.project_id), did) });
+    const limits = checkLimitsOf(await settingsOf(pd.project_id), did);
+    const described = sensorsLib.inForce(await sensorsOfProject(pd.project_id), d.start || samples[0].recorded_at);
+    const findings = checkDive({ rows, derived: derive(rows, constants), lines, version: constants, settings: { ...describedRanges(described), ...limits } });
+    if (described.size) {
+        const [span] = await q('SELECT extract(epoch FROM end_utc - start_utc)::float8 AS seconds FROM dives WHERE id = :did', { did });
+        findings.push(...sensorsLib.checkSensors({ sensors: described, values: await sensorValues(did, described), limits, seconds: span.seconds,
+            counts: new Map((await q('SELECT key, received, longest_gap_s FROM dive_sensor_counts WHERE dive_id = :did', { did })).map((c) => [c.key, c])),
+            checkedElsewhere: new Set([...described.values()].filter((s) => SENSOR_RANGES[s.marp_reading]).map((s) => s.key)) }));
+    }
     // Forward-camera video over each line: without it the models and the video reader have nothing to
     // run on (2026-12-24: two CAMPA 2026-A lines fell in gaps between recordings). Asks the video server.
     try {
@@ -2322,6 +2441,6 @@ module.exports = {
     saveLayout, layouts, readFiles, addCorrection, withdrawCorrection, stepsOf, addStep, editStep, withdrawStep, stepChanges, processDive, qa,
     cleaningView, cleaningOverview, rawFixes, videoAt, previewCleaning, addCleaning, withdrawCleaning, checkCleaning, markCleaned, unmarkCleaned, secondDetail, shipTrack, fileLines, processView, reviewStage, settingsOf, addSetting, withdrawSetting,
     queriesView, runQuery, previewFix, saveDesign, withdrawQuery, moveStep, marksOfDive, queueVideoRead, videoReadOf, queueLines, queueDives, videoOf, resumeVideoReads, shapesOf, previewRead, formulaCheck, sensorsFor, zoneHints, fixesChanged,
-    gapMarks, gapsOfDive, eventsOfDive,
+    gapMarks, gapsOfDive, eventsOfDive, startFromBridge, diveSetup, sensorsOfProject,
     findRecordings, recordingsOfDive, searchRecordings, addRecording, coveredShare, linkSessions,
 };

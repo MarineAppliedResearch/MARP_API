@@ -21,6 +21,7 @@ process.env.MARP_FILES_BUILT_IN = 'no';
 const db = require('../model');
 const service = require('../service/positional.service');
 const { readBridgeFile } = require('../service/bridge-file');
+const diveLog = require('../service/dive-log.service');
 
 const q = (sql, replacements) => db.sequelize.query(sql, { replacements, type: db.Sequelize.QueryTypes.SELECT });
 const T0 = Date.UTC(2031, 2, 4, 10, 0, 0, 250);
@@ -80,6 +81,8 @@ beforeEach(async () => {
     [{ id: projectId }] = await q(`INSERT INTO projects (name, "createdAt", "updatedAt") VALUES (:name, NOW(), NOW()) RETURNING project_id AS id`, { name: `bridge-import test ${uid}` });
 });
 afterEach(async () => {
+    await db.sequelize.query('DELETE FROM observations WHERE project_id = :projectId', { replacements: { projectId } });
+    await db.sequelize.query('DELETE FROM sessions WHERE project_id = :projectId', { replacements: { projectId } });
     await db.sequelize.query('DELETE FROM projects WHERE project_id = :projectId', { replacements: { projectId } });
     await db.sequelize.query('DELETE FROM videos WHERE video_source LIKE :v', { replacements: { v: `${uid}%` } });
     await db.sequelize.query('DELETE FROM vehicles WHERE name = :n', { replacements: { n: `Test ROV ${uid}` } });
@@ -184,6 +187,124 @@ test('another project, or a cruise with dives of its own, is refused and nothing
     } finally { await db.sequelize.query('DELETE FROM projects WHERE project_id = :id', { replacements: { id } }); }
 });
 
+/** The fuller layout MARP asks for: names, sensors that describe themselves, counts, crew and quality. */
+const described = (d, { dive, line, add }) => {
+    d.exec(`ALTER TABLE projects ADD COLUMN vessel TEXT; UPDATE projects SET vessel = 'Test Boat';
+        ALTER TABLE dives ADD COLUMN number TEXT; UPDATE dives SET number = '12';
+        ALTER TABLE transects ADD COLUMN name TEXT; UPDATE transects SET name = '450';
+        ALTER TABLE transect_segments ADD COLUMN type TEXT; UPDATE transect_segments SET type = 'pull' WHERE on_transect = 0;
+        CREATE TABLE crew(dive_id TEXT, name TEXT, role TEXT);
+        CREATE TABLE channel_counts(dive_id TEXT, channel_id TEXT, received INTEGER, longest_gap_s REAL);
+        CREATE TABLE sensor_descriptions(channel_id TEXT, effective_from_utc TEXT, name TEXT, measures TEXT, positive TEXT, value_kind TEXT, sensor_min REAL, sensor_max REAL,
+            expected_min REAL, expected_max REAL, expected_rate_hz REAL, max_gap_s REAL, blank_means TEXT, serial TEXT, calibrated_on TEXT, marp_reading TEXT);`);
+    add('crew', [dive, 'A. Person', 'Pilot'], [dive, 'B. Person', 'Navigator']);
+    add('channel_counts', [dive, 'motor_1', 600, 0.1], [dive, 'depth', 120, 20]);
+    const say = (id, name, reading, [lo, hi] = [null, null], rate = 10) => add('sensor_descriptions', [id, null, name, null, null, 'number', null, null, lo, hi, rate, 1, 'failed', 'S1', '2031-01-02', reading]);
+    say('depth', 'Depth', 'depth_m', [0, 500]); say('conductivity', 'Conductivity', 'conductivity', [39, 60]); say('latitude', 'Latitude', 'latitude', undefined, 1); say('longitude', 'Longitude', 'longitude', undefined, 1);
+    say('motor_1', 'Motor 1 thrust', null, [-100, 10]);
+    d.prepare("UPDATE readings SET quality = 'suspect' WHERE channel_id = 'motor_1' AND time_utc = ?").run(at(5));
+    void line;
+};
+
+test('names, crew, vessel and the kind of off-transect time come from the file', async () => {
+    await upload(bridgeFile(uid, { change: described }));
+    const o = await service.overview(projectId);
+    expect(o.dives.map((d) => [d.dive, d.crew])).toEqual([['12', 'B. Person (Navigator), A. Person (Pilot)']]);
+    expect(o.lines.map((l) => l.line)).toEqual(['450']);
+    expect(o.stops.map((x) => x.type)).toEqual(['pull']);
+    expect((await q('SELECT vessel FROM projects WHERE project_id = :projectId', { projectId }))[0].vessel).toBe('Test Boat');
+});
+
+test('a sensor MARP has never seen is processed, searchable and checked by its own description', async () => {
+    await upload(bridgeFile(uid, { change: described }));
+    const [{ id }] = await q('SELECT id FROM dives WHERE project_id = :projectId', { projectId });
+    await service.processDive(id);
+    const rows = await q('SELECT other, depth_m FROM position_samples WHERE dive_id = :id ORDER BY recorded_at', { id });
+    expect(rows[5].other.motor_1).toBeCloseTo(12.5);
+    expect(rows[5].depth_m).toBeCloseTo(20.06, 1);
+    const { findings } = await service.qa(id);
+    const said = findings.filter((f) => f.check === 'sensors').map((f) => f.message).join(' | ');
+    expect(said).toMatch(/Motor 1 thrust: read 12\.5 to 12\.5 N; -100 to 10 is expected/);
+    expect(said).toMatch(/Depth: 2 readings a second; 10 expected; silent for up to 20 s/);
+    expect(said).toMatch(/no description/);
+    // The range the sensor expects replaces MARP's starting one, in MARP's unit: 39 mS/cm is 39 000.
+    expect(findings.find((f) => f.check === 'conductivity range')).toMatchObject({ status: 'warning', message: expect.stringMatching(/outside 39000 to 60000/) });
+    const view = await service.queriesView(projectId);
+    expect(view.tables.sensors.fields).toContainEqual(['sensor:motor_1', 'Motor 1 thrust (N)']);
+    const found = await service.runQuery(projectId, { query: { table: 'seconds', fields: [{ column: 'sensor:motor_1', show: true, criteria: '> 12' }] } });
+    expect(found.total).toBe(rows.length);
+    // A range changed for the cruise wins.
+    await service.addSetting(projectId, { key: 'sensor:motor_1:Max', value: 20, reason: 'bigger motor' }, null);
+    expect((await service.qa(id)).findings.filter((f) => f.data?.key === 'motor_1' && f.status === 'warning')).toEqual([]);
+    const detail = await service.secondDetail(id, view && (await service.cleaningView(id)).track[4].second);
+    expect(detail.processed['Motor 1 thrust (N)']).toBeCloseTo(12.5);
+    expect(detail.sensors.some((r) => r.quality?.motor_1 === 'suspect')).toBe(true);
+});
+
+test('how the dive was recorded is kept, and a full-rate log it lists is kept with it', async () => {
+    const log = Buffer.from('{"made":"up"}\n');
+    const sha = crypto.createHash('sha256').update(log).digest('hex');
+    const change = (d, x) => { described(d, x); x.add('files', ['R1', x.dive, 'readings.ndjson', 'full_rate', log.length, sha, null]); };
+    await upload(bridgeFile(uid, { change }));
+    const [{ id }] = await q('SELECT id FROM dives WHERE project_id = :projectId', { projectId });
+    const before = await service.diveSetup(id);
+    expect(before.cameras.map((c) => c.id)).toEqual(['forward', 'rear']);
+    expect(before.videos[0]).toMatchObject({ camera: 'forward', uncertaintyMs: null, driftMs: 0, checks: 2 });
+    expect(before.logs).toEqual([{ name: 'readings.ndjson', bytes: log.length, sha256: sha, kept: false }]);
+    expect(await upload(log, 'readings.ndjson')).toMatchObject({ kind: 'bridge_log' });
+    expect((await service.diveSetup(id)).logs[0].kept).toBe(true);
+    await expect(upload(Buffer.from('something else'), 'other.ndjson')).rejects.toThrow(/left out/);
+});
+
+test('a cruise can be started from the file, and the same project goes back to it', async () => {
+    const change = (d) => d.prepare('UPDATE projects SET name = ?').run(`bridge-import test ${uid} named`);
+    const a = await service.startFromBridge({ name: 'p.mare', buffer: bridgeFile(uid, { change }) }, null);
+    try {
+        expect(a).toMatchObject({ created: true, kind: 'bridge' });
+        const later = (d, x) => { change(d); x.add('events', ['E9', x.dive, at(18), 'crew_note', 'More', x.line, null, null, 'crew']); };
+        const b = await service.startFromBridge({ name: 'later.mare', buffer: bridgeFile(uid, { change: later }) }, null);
+        expect(b).toMatchObject({ created: false, projectId: a.projectId });
+    } finally { await db.sequelize.query('DELETE FROM projects WHERE project_id = :id', { replacements: { id: a.projectId } }); }
+});
+
+test('a note is corrected in MARP without losing the original, and a later file does not undo it', async () => {
+    await upload(bridgeFile(uid));
+    const [{ id }] = await q('SELECT id FROM dives WHERE project_id = :projectId', { projectId });
+    const fish = (await diveLog.logOfDive(id)).find((e) => e.note === 'A fish');
+    const fixed = await diveLog.edit(id, fish.id, { note: 'A lingcod', second: fish.second + 2 }, null);
+    expect(fixed).toMatchObject({ note: 'A lingcod', second: fish.second + 2, original: { note: 'A fish', second: fish.second } });
+    const mine = await diveLog.add(id, { note: 'Written in MARP', second: fish.second }, null);
+    expect(mine).toMatchObject({ fromBridge: false, line: 'L1' });
+    await upload(bridgeFile(uid, { change: (d) => d.exec("UPDATE events SET note = 'A fish, big' WHERE id = 'E1'; DELETE FROM events WHERE id = 'E3'") }), 'later.mare');
+    const log = await diveLog.logOfDive(id);
+    expect(log.find((e) => e.id === fish.id)).toMatchObject({ note: 'A lingcod', original: { note: 'A fish, big' } });
+    expect(log.some((e) => e.id === mine.id)).toBe(true);
+    expect(log.some((e) => e.kind === 'cancel')).toBe(false);
+    await diveLog.mark(id, fish.id, 'remove', null);
+    expect((await diveLog.logOfDive(id)).find((e) => e.id === fish.id).removed).toBe(true);
+    expect(await diveLog.mark(id, fish.id, 'restore', null)).toMatchObject({ note: 'A fish, big', removed: false, original: null });
+    expect((await diveLog.history(id, fish.id)).map((h) => h.action)).toEqual(['edit', 'remove', 'restore']);
+    await expect(diveLog.edit(id, fish.id, { second: fish.second + 9999 }, null)).rejects.toThrow(/outside the dive/);
+});
+
+test('a note is linked to observations on its own dive only', async () => {
+    await upload(bridgeFile(uid));
+    const [{ id }] = await q('SELECT id FROM dives WHERE project_id = :projectId', { projectId });
+    const note = (await diveLog.logOfDive(id)).find((e) => e.note === 'A fish');
+    const [{ session_id: session }] = await q(`INSERT INTO sessions (project_id, dive, line, "lineId", type, transect_id, "createdAt", "updatedAt")
+        SELECT :projectId, '1', 'L1', 'L1', 'Fish', x.id, NOW(), NOW() FROM transects x WHERE x.dive_id = :id RETURNING session_id`, { projectId, id });
+    const observe = async (sessionId, s) => (await q(`INSERT INTO observations (project_id, session_id, "obsID", comname, observed_at, "createdAt", "updatedAt") VALUES (:projectId, :sessionId, :s, 'Lingcod', :at, NOW(), NOW()) RETURNING observation_id AS id`, { projectId, sessionId, s, at: at(s) }))[0].id;
+    const [near, far] = [await observe(session, 17), await observe(session, 55)];
+    expect((await diveLog.nearby(id, note.id)).map((o) => [o.id, o.offsetS, o.linked])).toEqual([[near, 2, false]]);
+    await diveLog.link(id, note.id, near, null); await diveLog.link(id, note.id, far, null);
+    expect((await diveLog.logOfDive(id)).find((e) => e.id === note.id).observations.map((o) => o.id)).toEqual([near, far]);
+    expect((await diveLog.notesOf(near)).map((e) => e.note)).toEqual(['A fish']);
+    await diveLog.unlink(id, note.id, near);
+    expect(await diveLog.notesOf(near)).toEqual([]);
+    const [{ session_id: stray }] = await q(`INSERT INTO sessions (project_id, dive, line, "lineId", type, "createdAt", "updatedAt") VALUES (:projectId, '9', '9', '9', 'Fish', NOW(), NOW()) RETURNING session_id`, { projectId });
+    await expect(diveLog.link(id, note.id, await observe(stray, 17), null)).rejects.toThrow(/another dive/);
+});
+
 describe('a file that is not a project file is refused in plain words', () => {
     test('a station log', () => {
         const buffer = bridgeFile(uid, { change: (d) => d.exec('CREATE TABLE dive(id TEXT); CREATE TABLE samples(id TEXT); DROP TABLE projects') });
@@ -191,6 +312,10 @@ describe('a file that is not a project file is refused in plain words', () => {
     });
     test('another database', () => expect(() => readBridgeFile(bridgeFile(uid, { change: (d) => d.exec('DROP TABLE readings') }))).toThrow(/no "readings" table/));
     test('a file cut short', () => expect(() => readBridgeFile(bridgeFile(uid).subarray(0, 9000))).toThrow(/damaged/));
+    test('a numbered dive with no permanent id', () => {
+        const change = (d) => d.exec('CREATE TABLE d2 AS SELECT * FROM dives; DROP TABLE dives; CREATE TABLE dives(id INTEGER, site_id TEXT, vehicle_version_id TEXT, start_utc TEXT, end_utc TEXT); INSERT INTO dives SELECT 1, site_id, vehicle_version_id, start_utc, end_utc FROM d2');
+        expect(() => readBridgeFile(bridgeFile(uid, { change }))).toThrow(/no permanent id/);
+    });
     test('a time that does not say it is UTC', () => {
         const change = (d) => d.exec("UPDATE dives SET start_utc = '2031-03-04 10:00:00'");
         expect(() => readBridgeFile(bridgeFile(uid, { change }))).toThrow(/not UTC/);

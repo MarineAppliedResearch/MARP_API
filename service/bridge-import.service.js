@@ -70,6 +70,10 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
             { projectId, vehicle: vehicle.id, zone, userId });
     }
 
+    // The cruise's own details, where MARP has none.
+    await run('UPDATE projects SET vessel = COALESCE(vessel, :vessel), cruise_id = COALESCE(cruise_id, :cruiseId) WHERE project_id = :projectId', { projectId, vessel: file.project.vessel, cruiseId: file.project.cruiseId });
+    await saveSensors(projectId, file.sensors, run);
+
     // ---- dives, lines and off-transect stretches, by Bridge's ids
     const before = new Map((await q('SELECT kind, uid, record_id, imported FROM bridge_records WHERE project_id = :projectId', { projectId })).map((r) => [`${r.kind}|${r.uid}`, r]));
     const kept = [];
@@ -95,7 +99,7 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
         return id;
     };
 
-    const counts = { dives: 0, lines: 0, off: 0, events: 0, gaps: 0, readings: 0 };
+    const counts = { dives: 0, lines: 0, off: 0, events: 0, gaps: 0, readings: 0, sensors: new Set(file.sensors.map((s) => s.key)).size, described: new Set(file.sensors.filter((s) => s.described).map((s) => s.key)).size };
     const numbers = new Set((await q('SELECT dive_number FROM dives WHERE project_id = :projectId', { projectId })).map((d) => d.dive_number));
     const rows = [];
     for (const d of file.dives) {
@@ -111,7 +115,7 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
             const lineId = await save('line', l.uid, { label: l.label, start_utc: l.start, end_utc: l.end }, { dive_id: diveId, kind: 'survey', site_id: siteId, do_not_process: false }, `line ${l.label} of dive ${dive}`);
             lineIds.set(l.uid, lineId); counts.lines += 1;
             for (const s of l.off) {
-                await save('segment', s.uid, { type: 'off', start_utc: s.start, end_utc: s.end, notes: s.reason }, { transect_id: lineId }, `an off-transect stretch on line ${l.label} of dive ${dive}`);
+                await save('segment', s.uid, { type: s.type, start_utc: s.start, end_utc: s.end, notes: s.reason }, { transect_id: lineId }, `an off-transect stretch on line ${l.label} of dive ${dive}`);
                 segmentUids.push(s.uid); counts.off += 1;
             }
         }
@@ -125,18 +129,25 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
             before.delete(key);
         }
 
-        // ---- the log and the gaps: Bridge's own record, replaced by the newer copy of it
-        await run('DELETE FROM dive_events WHERE dive_id = :diveId', { diveId });
+        // ---- the log and the gaps: Bridge's own record, brought up to the newer copy of it. An entry keeps
+        // its id, so what was corrected in MARP and what it is linked to stay with it.
         for (const e of d.events) {
             await run(`INSERT INTO dive_events (dive_id, uid, recorded_at, kind, note, transect_id, camera, actor, cancelled_by_uid, raw_file_id)
-                       VALUES (:diveId, :uid, :at, :kind, :note, :line, :camera, :actor, :cancelledBy, :file)`, { ...e, diveId, line: lineIds.get(e.lineUid) ?? null, file: rawFile.id });
+                       VALUES (:diveId, :uid, :at, :kind, :note, :line, :camera, :actor, :cancelledBy, :file)
+                       ON CONFLICT (dive_id, uid) DO UPDATE SET recorded_at = EXCLUDED.recorded_at, kind = EXCLUDED.kind, note = EXCLUDED.note, transect_id = EXCLUDED.transect_id,
+                           camera = EXCLUDED.camera, actor = EXCLUDED.actor, cancelled_by_uid = EXCLUDED.cancelled_by_uid, raw_file_id = EXCLUDED.raw_file_id`,
+            { ...e, diveId, line: lineIds.get(e.lineUid) ?? null, file: rawFile.id });
         }
+        await run(`DELETE FROM dive_events e WHERE e.dive_id = :diveId AND e.uid IS NOT NULL AND e.uid NOT IN (:uids)
+                      AND NOT EXISTS (SELECT 1 FROM dive_event_edits x WHERE x.event_id = e.id) AND NOT EXISTS (SELECT 1 FROM dive_event_observations o WHERE o.event_id = e.id)`,
+        { diveId, uids: ['', ...d.events.map((e) => e.uid)] });
         await run('DELETE FROM video_gaps WHERE dive_id = :diveId', { diveId });
         for (const g of d.gaps) {
             await run(`INSERT INTO video_gaps (dive_id, uid, camera, main_camera, start_utc, end_utc, confirmed, raw_file_id)
                        VALUES (:diveId, :uid, :camera, :main, :start, :end, :confirmed, :file)`, { ...g, diveId, file: rawFile.id });
         }
         counts.events += d.events.length; counts.gaps += d.gaps.length;
+        await saveDiveDetails(diveId, d, run);
 
         // ---- the readings. An earlier copy's readings of this dive go: the file itself is kept.
         await run(`DELETE FROM raw_readings r USING raw_files f WHERE f.id = r.raw_file_id AND f.project_id = :projectId AND f.kind = 'bridge' AND f.id <> :id AND r.dive = :dive`,
@@ -148,9 +159,30 @@ async function importBridge(projectId, rawFile, file, userId, { StepError, siteI
     }
     await storeReadings(rawFile.id, rows, t);
     await run('UPDATE raw_files SET read_at = NOW(), details = :details WHERE id = :id', { id: rawFile.id,
-        details: JSON.stringify({ project: file.project, simulated: file.simulated, format: file.format, channels: file.channels, files: file.files }) });
+        details: JSON.stringify({ project: file.project, simulated: file.simulated, format: file.format, files: file.files }) });
     if (kept.length) notes.push(`Changed in MARP since the last import, so left as they are here: ${kept.join('; ')}.`);
     return { ...counts, notes };
+}
+
+/** What each sensor says it is, replaced by what the newer copy says. */
+async function saveSensors(projectId, sensors, run) {
+    await run('DELETE FROM project_sensors WHERE project_id = :projectId', { projectId });
+    for (const s of sensors) {
+        const names = Object.keys(s);
+        await run(`INSERT INTO project_sensors (project_id, ${names.join(', ')}) VALUES (:projectId, ${names.map((n) => `:${n}`).join(', ')})`, { projectId, ...s });
+    }
+}
+
+/** A dive's crew, cameras, ROV settings, videos, full-rate logs, and how many readings arrived. */
+async function saveDiveDetails(diveId, d, run) {
+    await run(`INSERT INTO bridge_dives (dive_id, rov, cameras, videos, logs) VALUES (:diveId, :rov, :cameras, :videos, :logs)
+               ON CONFLICT (dive_id) DO UPDATE SET rov = EXCLUDED.rov, cameras = EXCLUDED.cameras, videos = EXCLUDED.videos, logs = EXCLUDED.logs`,
+    { diveId, rov: JSON.stringify(d.rov), cameras: JSON.stringify(d.cameras), logs: JSON.stringify(d.logs),
+        videos: JSON.stringify(d.videos.map(({ diveId: _, ...v }) => v)) });
+    await run('DELETE FROM dive_crew WHERE dive_id = :diveId', { diveId });
+    for (const c of d.crew) await run('INSERT INTO dive_crew (dive_id, name, role) VALUES (:diveId, :name, :role) ON CONFLICT DO NOTHING', { diveId, ...c });
+    await run('DELETE FROM dive_sensor_counts WHERE dive_id = :diveId', { diveId });
+    for (const c of d.counts) await run('INSERT INTO dive_sensor_counts (dive_id, key, received, longest_gap_s) VALUES (:diveId, :key, :received, :longestGapS)', { diveId, ...c });
 }
 
 /** One moment's readings as raw_readings rows: a tracking fix, and the sensors. */
@@ -158,14 +190,15 @@ function readingRows(r, dive, zone, latLonToUtm, count) {
     const out = [];
     const add = (row) => out.push({ dive, stamped_at: r.at, line_number: count + out.length + 1, ...row });
     const p = r.position;
+    const marks = (names) => { const m = Object.fromEntries(Object.entries(r.quality).filter(([k]) => names(k))); return Object.keys(m).length ? m : null; };
     if (Object.keys(p).length) {
         const rov = p.latitude !== undefined && p.longitude !== undefined ? latLonToUtm(p.latitude, p.longitude, zone) : null;
-        const ship = p.boat_latitude !== undefined && p.boat_longitude !== undefined ? latLonToUtm(p.boat_latitude, p.boat_longitude, zone) : null;
+        const ship = p.ship_latitude !== undefined && p.ship_longitude !== undefined ? latLonToUtm(p.ship_latitude, p.ship_longitude, zone) : null;
         // The degrees are kept beside the metres worked out from them: they are what was recorded.
-        add({ reading_kind: 'position', x: rov?.x, y: rov?.y, ship_x: ship?.x, ship_y: ship?.y, other: p });
+        add({ reading_kind: 'position', x: rov?.x, y: rov?.y, ship_x: ship?.x, ship_y: ship?.y, ship_heading: p.ship_heading, other: p, quality: marks((k) => k in p) });
     }
     const other = Object.keys(r.other).length ? r.other : null;
-    if (other || Object.keys(r.values).length) add({ reading_kind: 'sensors', ...r.values, other });
+    if (other || Object.keys(r.values).length) add({ reading_kind: 'sensors', ...r.values, other, quality: marks((k) => !(k in p)) });
     return out;
 }
 
