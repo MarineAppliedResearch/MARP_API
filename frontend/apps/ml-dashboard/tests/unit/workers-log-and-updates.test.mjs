@@ -144,7 +144,15 @@ test('installers are for anybody, and adding a version is for an administrator',
   const reader = await draw(['jobs:read']);
   assert.equal(reader.into.hidden, false);
   assert.equal(reader.into.querySelector('a').getAttribute('href'), '/api/v2/gpu/worker-installers/windows');
-  assert.equal(reader.into.querySelector('button'), null);
+  assert.equal(reader.into.querySelector('[data-add-worker-version]'), null);
+
+  // What to do when Windows blocks it, on a hover and on a press.
+  const blocked = reader.into.querySelector('[data-installer-blocked]');
+  let told = '';
+  reader.screen.window.alert = (text) => { told = text; };
+  blocked.click();
+  assert.match(told, /Smart App Control settings[^]*Choose Off[^]*every program, not just MARP/);
+  assert.equal(blocked.title, told);
 
   const admin = await draw(['admin']);
   assert.match(admin.into.textContent, /Download failed16\.3 GB of 19\.1 GBRestart/);
@@ -155,6 +163,9 @@ test('installers are for anybody, and adding a version is for an administrator',
   input.dispatchEvent(new admin.screen.window.Event('change'));
   await settle();
   assert.deepEqual(added, ['release.json', 'setup.exe']);
+
+  const linux = await draw(['jobs:read'], { workerInstallers: async () => [{ ...installers[0], platform: 'linux' }] });
+  assert.equal(linux.into.querySelector('[data-installer-blocked]'), null, 'only Windows has Smart App Control');
 
   // Nothing here yet, and nobody who could change that.
   const none = await draw(['jobs:read'], { workerInstallers: async () => [] });

@@ -10296,6 +10296,16 @@ function watchWorkerCopies(into, first) {
   show(first);
 }
 
+/** What to do when Windows will not run the installer, which carries no paid signature. Setup says the same. */
+const INSTALLER_BLOCKED = [
+  'Smart App Control blocks programs Windows does not recognize. To install the worker:',
+  '1. Open Windows Security.',
+  '2. Choose App & browser control, then Smart App Control settings.',
+  '3. Choose Off, then run the installer again.',
+  '',
+  'This turns the protection off for every program, not just MARP. Some computers cannot turn it back on without resetting Windows.',
+].join('\n');
+
 /**
  * Where to get the worker, and what MARP holds to install one with (MARP#40).
  *
@@ -10324,10 +10334,15 @@ async function renderWorkerInstall() {
   const links = installers.map(({ platform, version }) => `<a href="/api/v2/gpu/worker-installers/${encodeURIComponent(platform)}" download>`
     + `${escapeHtml(names[platform] || platform)} (${escapeHtml(version)})</a>`);
   into.hidden = false;
-  into.innerHTML = `<p>${links.length ? `Installer: ${links.join(', ')}` : 'No installer yet'}</p>` + (copies
+  const windows = installers.some(({ platform }) => platform === 'windows');
+  into.innerHTML = `<p>${links.length ? `Installer: ${links.join(', ')}` : 'No installer yet'}`
+    + (windows ? ` <button class="btn sm" type="button" data-installer-blocked title="${escapeHtml(INSTALLER_BLOCKED)}">Blocked by Windows?</button>` : '')
+    + '</p>' + (copies
     ? '<span><button class="btn sm" type="button" data-add-worker-version>Add a version…</button>'
       + '<input type="file" multiple hidden data-worker-version-files aria-label="Files of the worker version"></span>'
       + '<div class="worker-copies" data-worker-copies hidden></div>' : '');
+  // The same words on a press, for a touch screen or a keyboard, which cannot hover.
+  $('[data-installer-blocked]', into)?.addEventListener('click', () => window.alert(INSTALLER_BLOCKED));
   if (!copies) return;
   watchWorkerCopies($('[data-worker-copies]', into), copies);
 
