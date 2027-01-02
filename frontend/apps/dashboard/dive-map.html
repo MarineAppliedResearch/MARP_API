@@ -96,8 +96,11 @@
     .live-rov .halo { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%;
       animation: live-halo 2s ease-out infinite; }
     @keyframes live-halo { from { transform: scale(1); opacity: .8; } to { transform: scale(3.2); opacity: 0; } }
+    /* The computer, then as much of the model as fits: a whole model name covered the line. */
     .live-rov .tag { position: absolute; left: 14px; top: -10px; white-space: nowrap; font-size: .72rem; font-weight: 600;
-      background: rgba(10,20,35,.85); color: #f8fafc; padding: 1px 5px; border-radius: 3px; }
+      background: rgba(10,20,35,.85); color: #f8fafc; padding: 1px 5px; border-radius: 3px;
+      max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
+    .live-rov .tag .model { font-weight: 400; opacity: .85; }
     .live-ping { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%;
       border: 3px solid currentColor; animation: live-ping 1.8s ease-out forwards; pointer-events: none; }
     @keyframes live-ping { from { transform: scale(.2); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
@@ -2229,6 +2232,8 @@
       const rovLayer = L.layerGroup().addTo(map);
       const provLayer = L.layerGroup().addTo(map);
       const obsNew = L.featureGroup().addTo(map);
+      // The observations drawn on obsNew, by id, so each is drawn once.
+      const liveDrawn = new Set();
       const pingLayer = L.layerGroup().addTo(map);
       // attemptId -> { marker, trail, piece, liveAt, motion, from, to, started }
       const rovs = new Map();
@@ -2302,7 +2307,7 @@
         source?.close(); source = null;
         $('liveButton').setAttribute('aria-pressed', 'false');
         panel.remove();
-        rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); lineLayer.clearLayers();
+        rovLayer.clearLayers(); provLayer.clearLayers(); obsNew.clearLayers(); pingLayer.clearLayers(); lineLayer.clearLayers(); liveDrawn.clear();
         rovs.clear(); tracked.clear(); growing.clear(); lines.clear();
       }
 
@@ -2314,7 +2319,7 @@
         const marker = L.marker(at, {
           icon: L.divIcon({ className: 'live-rov', iconSize: [0, 0],
             html: `<span class="halo" style="background:${colour}"></span><span class="dot" style="background:${colour}"></span>`
-              + `<span class="tag">${esc(p.modelName || 'model #' + p.modelId)}</span>` }),
+              + `<span class="tag">${esc(p.worker || 'worker')} · <span class="model">${esc(p.modelName || 'model #' + p.modelId)}</span></span>` }),
           zIndexOffset: 1000,
         }).addTo(rovLayer);
         const trail = L.polyline([at], { color: colour, weight: 6, opacity: 0.95, pane: 'liveTrail', interactive: false }).addTo(rovLayer);
@@ -2404,7 +2409,8 @@
 
       function tooltip(r) {
         const p = r.piece;
-        r.marker.unbindTooltip().bindTooltip(`${esc(p.jobName || '')}<br>${esc(p.projectName)} · dive ${esc(p.diveNumber)} · transect ${esc(p.transect)}`
+        // The whole model name is here, since the tag on the map shows only its start.
+        r.marker.unbindTooltip().bindTooltip(`${esc(p.modelName || 'model #' + p.modelId)}<br>${esc(p.jobName || '')}<br>${esc(p.projectName)} · dive ${esc(p.diveNumber)} · transect ${esc(p.transect)}`
           + `<br>${utc(p.atUtc)} · frame ${p.frame} · depth ${num(p.depth, ' m')}<br>${esc(p.worker)} slot ${p.slot}`);
       }
 
@@ -2586,6 +2592,11 @@
       /** New observations: drawn at once, whatever the zoom, each with a ring where it landed. */
       function arrived(rows) {
         for (const o of rows) {
+          // One marker an observation: not again when it is already on the map from the open
+          // dive, or arrived before. Drawn twice, a click listed the same observation twice.
+          const id = String(o.observationId);
+          if (liveDrawn.has(id) || obsMarkers.has(id)) continue;
+          liveDrawn.add(id);
           seen += 1;
           if (o.lat === null) continue;
           drawObservation(o, obsNew);
@@ -2630,7 +2641,7 @@
 
       return {
         /** Called when what the map shows changes: the stream follows it. */
-        follow() { if (on && wanted() !== query) { obsNew.clearLayers(); connect(); draw(); } },
+        follow() { if (on && wanted() !== query) { obsNew.clearLayers(); liveDrawn.clear(); connect(); draw(); } },
       };
     })();
 
