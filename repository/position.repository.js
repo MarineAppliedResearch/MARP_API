@@ -693,6 +693,22 @@ async function coveredJobs({ modelIds, diveIds = null, projectIds = null }) {
 }
 
 /**
+ * How many observations each model has written on each transect.
+ *
+ * @param {Array<number>} modelIds
+ * @param {Array<number>} transectIds
+ * @returns {Promise<Array<{modelId: number, transectId: number, observations: number}>>}
+ */
+async function observationsByModelLine(modelIds, transectIds) {
+    if (!modelIds.length || !transectIds.length) return [];
+    return select(`
+        SELECT o.ml_model_id AS "modelId", se.transect_id AS "transectId", COUNT(*)::int AS observations
+          FROM sessions se JOIN observations o ON o.session_id = se.session_id
+         WHERE se.transect_id IN (:transectIds) AND o.ml_model_id IN (:modelIds)
+         GROUP BY 1, 2`, { modelIds, transectIds });
+}
+
+/**
  * Where the ROV went in each of several stretches of time, thinned to one reading every `step`
  * seconds: a stretch's first and last readings are kept whatever the step, so a short one still
  * draws.
@@ -805,6 +821,6 @@ async function queryOptions() {
 
 module.exports = {
     listProjects, listDives, diveTrack, projectTracks, diveObservations, diveSeconds, scopeTransects, scopeTrack, scopeObservations, queryOptions,
-    observationsAmong, runningPieces, coveredJobs, positionsInSpans, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
+    observationsAmong, runningPieces, coveredJobs, observationsByModelLine, positionsInSpans, positionAt, positionsBetween, newestObservationId, observationIdsAfter,
     placedObservation, mapQuerySql,
 };

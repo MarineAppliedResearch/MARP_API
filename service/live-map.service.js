@@ -391,12 +391,15 @@ class LiveMapService {
             if (!byK.has(p.k)) byK.set(p.k, []);
             byK.get(p.k).push([p.lat, p.lon]);
         }
+        // What each model has found on each line, for the map's key.
+        const found = new Map((await positionRepository.observationsByModelLine(where.modelIds,
+            [...new Set([...groups.values()].map((g) => g.transectId))])).map((r) => [`${r.modelId}:${r.transectId}`, r.observations]));
         const lines = [];
-        for (const g of groups.values()) {
+        for (const [key, g] of groups) {
             const stretches = g.stretches.map((_, i) => byK.get(g.first + i) || []).filter((s) => s.length >= 2);
             if (!stretches.length) continue;
             const { spans, first, ...line } = g;
-            lines.push({ ...line, stretches });
+            lines.push({ ...line, observations: found.get(key) || 0, stretches });
         }
         return { step, lines, unplaced: [...unplaced.values()] };
     }
