@@ -141,7 +141,6 @@
                   <option disabled>Classification — unavailable in the first worker pipeline</option>
                   <option disabled>Custom runtime — unavailable in the first worker pipeline</option>
                 </select>
-                <span class="hint">The worker runs detection, assigns track IDs, then selects representative frames.</span>
               </div>
 
               <div class="pipeline-status">
@@ -224,7 +223,7 @@
               <article class="run-group" data-run-group>
                 <header class="run-group-head">
                   <span class="group-number" data-rendered></span>
-                  <span data-rendered><b>Run group</b><small>Add video ranges from the search above, then a model</small></span>
+                  <span data-rendered><b>Run group</b><small>Add videos, then a model</small></span>
                   <button class="btn sm icon" type="button" data-remove-group aria-label="Delete run group"><svg class="ico sm"><use href="#i-x"/></svg></button>
                 </header>
 
@@ -258,7 +257,7 @@
                   <div class="model-configs" data-model-configs data-rendered></div>
                 </section>
 
-                <footer class="group-math"><span><b data-target-math></b> video ranges</span><i>×</i><span><b data-model-math></b> model configurations</span><i>=</i><strong><b data-run-math></b> model runs</strong><small>Worker range splitting happens after this plan is submitted.</small></footer>
+                <footer class="group-math" title="Each run is split between workers after this plan is submitted"><span><b data-target-math></b> video ranges</span><i>×</i><span><b data-model-math></b> model configurations</span><i>=</i><strong><b data-run-math></b> model runs</strong></footer>
               </article>
             </div>
           </section>
@@ -274,11 +273,10 @@
           <div class="panel-bd">
             <div class="runrow">
               <div class="field">
-                <label for="dest">Result destination</label>
+                <label for="dest" title="Confidence, model version and track provenance are retained">Result destination</label>
                 <select class="sel wide" id="dest">
                   <option>Write unreviewed observations</option>
                 </select>
-                <span class="hint">Confidence, model version and track provenance are retained.</span>
               </div>
               <div class="field">
                 <label for="workers">Worker selection</label>

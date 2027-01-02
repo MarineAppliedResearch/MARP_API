@@ -80,7 +80,7 @@
 
           <article class="panel inference-flow training-health" data-training-activity>
             <header class="panel-hd inference-flow-hd">
-              <div><h2>Training activity</h2><p>All training work &middot; load, concurrency, queue pressure and completed runs</p></div>
+              <div><h2>Training activity</h2><p>Load, concurrency, queue and completed runs</p></div>
               <div class="seg" aria-label="Training activity range">
                 <button type="button" class="on" data-training-range="1h" aria-pressed="true">1h</button>
                 <button type="button" data-training-range="24h" aria-pressed="false">24h</button>
@@ -136,7 +136,7 @@
               </div>
 
               <div data-viewof="task" data-view="det" class="task-settings">
-                <div class="task-callout"><b>Detection</b><span>Bounding boxes, class labels and confidence per object</span></div>
+                <div class="task-callout" title="Bounding boxes, class labels and confidence per object"><b>Detection</b></div>
                 <div class="field req">
                   <label for="base-det">Detection base model</label>
                   <select data-rendered data-fills="base-det" class="sel wide" id="base-det"><option value="">Loading…</option></select>
@@ -153,7 +153,7 @@
               </div>
 
               <div data-viewof="task" data-view="cls" class="task-settings" hidden>
-                <div class="task-callout"><b>Classification</b><span>One class and confidence distribution for each complete image</span></div>
+                <div class="task-callout" title="One class and confidence distribution for each complete image"><b>Classification</b></div>
                 <div class="field req"><label for="base-cls">Classification base model</label><select data-rendered data-fills="base-cls" class="sel wide" id="base-cls"><option value="">Loading…</option></select></div>
                 <div class="fieldrow">
                   <div class="field"><label for="cls-size">Image size</label><select class="sel wide" id="cls-size" data-choices><option>224</option><option>384</option><option>512</option></select></div>
@@ -162,18 +162,18 @@
               </div>
 
               <div data-viewof="task" data-view="hab" class="task-settings" hidden>
-                <div class="task-callout"><b>Habitat</b><span>A yes or no for each substrate on every frame, several at once, from the habitat crop</span></div>
+                <div class="task-callout" title="A yes or no for each substrate on every frame, several at once, from the habitat crop"><b>Habitat</b></div>
                 <div class="field req"><label for="base-hab">Habitat starting model</label><select data-rendered data-fills="base-hab" class="sel wide" id="base-hab"><option value="">Loading&hellip;</option></select></div>
                 <div class="fieldrow">
                   <div class="field"><label for="hab-head" title="Passes with only the last layer learning, the backbone frozen">Head-only passes</label><input class="inp wide" type="number" min="0" id="hab-head" value="3"></div>
                   <div class="field"><label for="hab-epochs" title="Passes over the whole model, deeper layers learning more slowly">Whole-model passes</label><input class="inp wide" type="number" min="1" id="hab-epochs" value="10"></div>
                   <div class="field"><label for="hab-seed">Random seed</label><input class="inp wide" type="number" id="hab-seed" value="1"></div>
                 </div>
-                <span class="hint">The recipe the habitat feasibility runs settled: 518 px, the bottom half of the frame and the middle half of its width, learning rate 3e-5 with each layer below 0.75 times slower, the pass that scores best on the tuning dives kept, and each substrate&rsquo;s cut-off chosen there.</span>
+                <span class="hint" title="What the habitat feasibility runs settled: 518 px, the bottom half of the frame and the middle half of its width, learning rate 3e-5 with each layer below 0.75 times slower, the pass that scores best on the tuning dives kept, and each substrate&rsquo;s cut-off chosen there">Settled recipe &middot; 518 px</span>
               </div>
 
               <div data-viewof="task" data-view="seg" class="task-settings" hidden>
-                <div class="task-callout"><b>Instance segmentation</b><span>Per-object masks, bounding boxes, class labels and confidence</span></div>
+                <div class="task-callout" title="Per-object masks, bounding boxes, class labels and confidence"><b>Instance segmentation</b></div>
                 <div class="field req"><label for="base-seg">Segmentation base model</label><select data-rendered data-fills="base-seg" class="sel wide" id="base-seg"><option value="">Loading…</option></select></div>
                 <div class="fieldrow">
                   <div class="field"><label for="seg-size">Image size</label><select class="sel wide" id="seg-size" data-choices><option>640</option><option>960</option><option>1280</option></select></div>
@@ -265,21 +265,21 @@
 
               <div data-viewof="task" data-view="det" class="task-dataset">
                 <div class="field req"><label for="dataset-det">Detection dataset</label><select data-rendered data-fills="dataset-det" class="sel wide" id="dataset-det"><option value="">Loading…</option></select></div>
-                <div class="dataset-contract"><b>Detection-compatible</b><span>Every training image has class-labelled bounding boxes.</span></div>
+                <div class="dataset-contract" title="Every training image has class-labelled bounding boxes."><b>Detection-compatible</b></div>
               </div>
               <div data-viewof="task" data-view="cls" class="task-dataset" hidden>
                 <div class="field req"><label for="dataset-cls">Classification dataset</label><select data-rendered data-fills="dataset-cls" class="sel wide" id="dataset-cls"><option value="">Loading…</option></select></div>
-                <div class="dataset-contract"><b>Classification-compatible</b><span>Every image has one whole-image class label.</span></div>
+                <div class="dataset-contract" title="Every image has one whole-image class label."><b>Classification-compatible</b></div>
               </div>
               <div data-viewof="task" data-view="hab" class="task-dataset" hidden>
                 <div class="field req"><label for="dataset-hab">Habitat dataset</label><select data-rendered data-fills="dataset-hab" class="sel wide" id="dataset-hab"><option value="">Loading&hellip;</option></select></div>
-                <div class="dataset-contract"><b>Habitat-compatible</b><span>Every frame has a yes or no for each substrate; whole dives in each split.</span></div>
+                <div class="dataset-contract" title="Every frame has a yes or no for each substrate; whole dives in each split."><b>Habitat-compatible</b></div>
               </div>
               <div data-viewof="task" data-view="seg" class="task-dataset" hidden>
                 <div class="field req"><label for="dataset-seg">Segmentation dataset</label><select data-rendered data-fills="dataset-seg" class="sel wide" id="dataset-seg"><option value="">Loading…</option></select></div>
-                <div class="dataset-contract"><b>Segmentation-compatible</b><span>Every instance has a class-labelled polygon or mask.</span></div>
+                <div class="dataset-contract" title="Every instance has a class-labelled polygon or mask."><b>Segmentation-compatible</b></div>
               </div>
-              <span class="hint dataset-owned-note">Dataset variants and preprocessing are fixed when it is saved; this run does not change them.</span>
+              <span class="hint dataset-owned-note" title="Dataset variants and preprocessing are fixed when it is saved; this run does not change them">Set when the dataset was saved</span>
 
               <!-- Also the selected dataset's, and also four literals before this. Two of
                    the four are columns on a Dataset; videos and dives are not recorded. -->
@@ -345,9 +345,8 @@
           <div class="panel-bd">
             <div class="runrow">
               <div class="field">
-                <label for="trname">Run name</label>
+                <label for="trname" title="One worker runs it start to finish and it cannot be resumed. MARP chooses which worker">Run name</label>
                 <input class="inp wide" type="text" id="trname" placeholder="Optional. Blank is left to MARP.">
-                <span class="hint">One worker, start to finish. No resume. The coordinator chooses which.</span>
               </div>
               <div class="field">
                 <label>&nbsp;</label>

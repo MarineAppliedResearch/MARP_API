@@ -44,7 +44,7 @@ test('the pool\'s power now, idle and above idle, with an offline machine counte
   assert.equal(figure('now'), '300 W');
   assert.equal(figure('idle'), '8 W');
   assert.equal(figure('above'), '292 W');
-  assert.match(screen.document.querySelector('[data-workers-power]').textContent, /GPU power only/);
+  assert.match(screen.document.querySelector('.power-figures').title, /GPU power only/);
 
   const cell = (id) => screen.document.querySelector(`#workers tbody tr[data-worker="${id}"] .wmodel`).textContent;
   assert.match(cell(1), /300 W\s*\+292 W/, 'its row: now, and above idle');
@@ -71,7 +71,7 @@ test('GPU power is drawn in the GPU pool activity chart, on a watts axis (#317)'
   const panel = screen.document.querySelector('#pool-activity');
   assert.ok(panel.matches('[data-workers-power]'), 'the power figures live in the pool activity panel');
   assert.equal(panel.querySelector('[data-power="now"]').textContent, '277 W');
-  assert.match(panel.textContent, /GPU power only/);
+  assert.match(panel.querySelector('.power-figures').title, /GPU power only/);
 
   const option = panel.querySelector('[data-chart]').marpOption;
   const series = (id) => option.series.find((one) => one.id === id);
